@@ -1,12 +1,13 @@
 import { MAX_REPLY_ANNOTATIONS, ReplyAnnotation } from '../models/ReplyAnnotation'
 import { ReplyAnnotationEditor } from '../components/chat/ReplyAnnotationEditor'
+import { ChatSessionSidebar } from '../components/chat/ChatSessionSidebar'
 import { getNewChatGreeting, NewChatWelcome } from '../components/chat/NewChatWelcome'
+import { getSessionsForAssistant } from '../utils/ChatSessionDisplayHelper'
 import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
 import { BuiltinBrowserState } from '../services/BuiltinBrowserService'
 import { getBuiltinBrowserManager } from '../services/BuiltinBrowserManager'
 import { BUILTIN_BROWSER_TOOL_ID } from '../services/BuiltinBrowserPolicy'
 import { sortToolsForDisplay } from '../utils/ToolDisplayOrderUtils'
-import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
 import { getBlurBottomShadow } from '../utils/BlurShadowUtils'
 import { KeyboardAvoidMode, promptAction, SymbolGlyphModifier, uiMaterial } from '@kit.ArkUI'
@@ -15,11 +16,11 @@ import { common } from '@kit.AbilityKit'
 import {
   HdsNavDestination,
   HdsNavDestinationTitleMode,
-  HdsNavigationMenuItemOptions,
   HdsNavigationTitleBarOptions
 } from '@kit.UIDesignKit'
 import {
   ChatMessage,
+  ChatSession,
   MessageRole,
   ModelProvider,
   ModelInfo,
@@ -118,8 +119,7 @@ import { ChatTaskAlertFlow, ChatTaskAlertFlowDependencies } from './chat/ChatTas
 import { ChatScrollUiFlow, ChatScrollUiFlowDependencies } from './chat/ChatScrollUiFlow'
 import {
   buildHdsTopNavigationTitleBarOptions,
-  getHdsTopNavigationBlurEffectiveEndOffset,
-  HdsTopNavigationBlurOptions
+  createChatTitleBarBlurOptions
 } from '../utils/HdsVisualEffectUtil'
 import {
   findMessageIndexById,
@@ -246,7 +246,6 @@ interface ReadScheduleApprovalArgs {
 }
 
 const HDS_NAV_DESTINATION_MINI_TITLE_BAR_HEIGHT: number = 56
-const HDS_NAV_TITLE_SYSTEM_BACK_INSET: number = 64
 // 与 HdsNavigation 标题栏自身的 endPadding 对齐，保证自绘按钮和原生菜单图标位置一致
 const HDS_NAV_TITLE_SYSTEM_MENU_END_MARGIN: number = 16
 
@@ -257,6 +256,8 @@ export struct ChatPage {
   private routeParams: ChatPageRouteParams | null = null
   private initialLoad: Promise<void> | null = null
   private leavingChat: boolean = false
+  @Local private sessionSidebarVisible: boolean = false
+  @Local private sessionSidebarSearchExpanded: boolean = false
   private releaseToolCallbacks?: () => void
   @Local taskAlertVisible: boolean = false
   @Local taskAlertMessage: string = ''
@@ -486,12 +487,6 @@ export struct ChatPage {
   }
   private get chatFontSize(): number {
     return getAppUiState().chatFontSize
-  }
-  private get materialType(): number {
-    return getAppUiState().materialType
-  }
-  private get materialLevel(): number {
-    return getAppUiState().materialLevel
   }
   private get messageThemeRenderKey(): string {
     const uiState = getAppUiState()
@@ -797,6 +792,7 @@ export struct ChatPage {
   }
 
   aboutToDisappear(): void {
+    this.sessionSidebarVisible = false
     getBuiltinBrowserManager().leaveSession(this.sessionId)
     this.isPageVisible = false
     this.clearTaskAlertTimer()
@@ -1962,6 +1958,8 @@ export struct ChatPage {
         this.handlePageShown()
         return
       }
+      // 首次启用系统输入法也会暂时遮住页面。返回后保留正在使用的侧栏搜索。
+      if (!this.sessionSidebarSearchExpanded) this.setSessionSidebarVisible(false)
       getBuiltinBrowserManager().leaveSession(this.sessionId)
       if (this.isMultiSelectMode) {
         this.handleExitMultiSelectMode()
@@ -4043,44 +4041,12 @@ export struct ChatPage {
     return this.isDarkMode ? '#F5F7FA' : '#1F2329'
   }
 
-  private isExistingSessionSeeded(): boolean {
-    const seededSessionId = this.routeParams?.sessionId ?? this.routeParamsSeed?.sessionId ?? ''
-    return seededSessionId.trim() !== ''
-  }
-
-  private shouldShowTitleBarNewChatAction(): boolean {
-    if (!this.hasInitializedRoute) {
-      return this.isExistingSessionSeeded()
-    }
-    if (this.messages.length > 0) {
-      return true
-    }
-    return !this.isNewChatTransition && this.sessionId.trim() !== ''
-  }
-
-  // 标题栏尾部操作全部由 ChatNavigationTitleContent 自绘（新对话 / 上下文用量 / 更多菜单），
-  // HDS 系统菜单保持为空，避免与自绘的“更多”按钮重复，也让上下文按钮可以使用 Progress 组件
-  private getTitleBarMenuItems(): Array<HdsNavigationMenuItemOptions> {
-    return []
-  }
-
   private getTitleBarMenuEndInset(): number {
     return HDS_NAV_TITLE_SYSTEM_MENU_END_MARGIN
   }
 
   private getTitleBarOptions(): HdsNavigationTitleBarOptions {
-    const options = new HdsTopNavigationBlurOptions()
-    options.startPaddingVp = 16
-    options.endPaddingVp = 16
-    options.materialType = this.materialType
-    options.materialLevel = this.materialLevel
-    options.windowWidthVp = this.windowWidthVp
-    options.windowHeightVp = this.windowHeightVp
-    options.maskExtraHeightVp = 24
-    options.blurEffectiveEndOffsetVp = getHdsTopNavigationBlurEffectiveEndOffset(this.windowWidthVp,
-      this.windowHeightVp)
-    options.menuItems = this.getTitleBarMenuItems()
-    options.stackBuilder = (): void => this.ChatTitleStackBuilder()
+    const options = createChatTitleBarBlurOptions((): void => this.ChatTitleStackBuilder())
     if (this.isManuscriptMode) {
       options.bottomBuilder = (): void => this.ChatTitleBottomExtensionBuilder()
       options.bottomBuilderHeightVp = CHAT_NAVIGATION_MANUSCRIPT_BOTTOM_EXTENSION_HEIGHT
@@ -4114,10 +4080,7 @@ export struct ChatPage {
       isTitleGenerating: this.isTitleGenerating,
       titleGenerateFailed: this.titleGenerateFailed,
       isSending: this.isSending,
-      titleStartInset: this.isManuscriptMode ? 8 : (shouldUseDrawnNavigation() ? 16 : HDS_NAV_TITLE_SYSTEM_BACK_INSET),
       titleEndInset: this.getTitleBarMenuEndInset(),
-      showLeadingBackAction: this.isManuscriptMode || shouldUseDrawnNavigation(),
-      showNewChatAction: this.shouldShowTitleBarNewChatAction(),
       // 窗口未知时不显示进度，避免用默认值算出误导性的 100%
       showContextProgress: this.messages.length > 0 && this.contextUsage.resolved,
       contextPercent: this.contextUsage.percent,
@@ -4125,6 +4088,7 @@ export struct ChatPage {
       onNewChat: (): void => {
         void this.leaveChat({})
       },
+      onOpenSessionList: (): void => this.setSessionSidebarVisible(!this.sessionSidebarVisible),
       onContextProgressClick: (): void => {
         this.openContextUsageDialog()
       },
@@ -4182,8 +4146,21 @@ export struct ChatPage {
     }, (toolCall: ToolCall): string => toolCall.id)
   }
 
-  build() {
-    HdsNavDestination() {
+  @Builder
+  private ChatWithSidebar() {
+    ChatSessionSidebar({
+      visible: this.sessionSidebarVisible,
+      searchExpanded: this.sessionSidebarSearchExpanded,
+      activeSessionId: this.sessionId || this.routeParams?.sessionId || '',
+      topInset: this.getPageTopAvoidHeight(),
+      bottomInset: this.px2vp(this.bottomAvoidHeight),
+      loadSessions: (): Promise<ChatSession[]> => this.loadSidebarSessions(),
+      onVisibleChange: (visible: boolean): void => this.setSessionSidebarVisible(visible),
+      onSearchExpandedChange: (expanded: boolean): void => this.setSidebarSearchExpanded(expanded),
+      onToggleFavorite: (id: string): Promise<boolean> => this.chatViewModel.toggleSessionFavorite(id),
+      onDelete: (session: ChatSession, onDeleted: () => void): void => this.handleDeleteChat(session.id, session.title, onDeleted),
+      onSelect: (session: ChatSession): void => this.selectSidebarSession(session)
+    }) {
       Stack() {
         // 消息列表 - 占满全屏
         ChatMessageListSection({
@@ -4706,15 +4683,22 @@ export struct ChatPage {
       .height('100%')
       .clip(true)
       .backgroundColor(this.themeBackground)
+      .accessibilityLevel(this.sessionSidebarVisible ? 'no-hide-descendants' : 'auto')
+    }
+  }
+
+  build() {
+    HdsNavDestination() {
+      this.ChatWithSidebar()
     }
     .titleBar(this.getTitleBarOptions())
     .titleMode(HdsNavDestinationTitleMode.MINI)
-    .hideTitleBar(this.showImagePreview, true)
+    .hideTitleBar(this.showImagePreview || this.sessionSidebarVisible, true)
     .systemBarStyle(
       { statusBarContentColor: this.getStatusBarContentColor() },
       { statusBarContentColor: this.getStatusBarContentColor() }
     )
-    .hideBackButton(this.isManuscriptMode || shouldUseDrawnNavigation())
+    .hideBackButton(true)
     .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
     .backgroundColor(this.themeBackground)
     .onReady((context: NavDestinationContext) => {
@@ -4728,6 +4712,11 @@ export struct ChatPage {
     })
     .onBackPressed((): boolean => {
       if (getBuiltinBrowserManager().dismissOnBack()) {
+        return true
+      }
+      if (this.sessionSidebarVisible) {
+        if (this.sessionSidebarSearchExpanded) this.setSidebarSearchExpanded(false)
+        else this.setSessionSidebarVisible(false)
         return true
       }
       if (this.taskAlertVisible) {
@@ -7014,6 +7003,41 @@ export struct ChatPage {
     this.setSpeakingMessageId('')
   }
 
+  private setSessionSidebarVisible(visible: boolean): void {
+    if (this.sessionSidebarVisible === visible) return
+    if (visible) {
+      if (!this.isPageVisible || this.leavingChat) return
+      this.safeStopInputSession()
+    } else {
+      this.setSidebarSearchExpanded(false)
+    }
+    this.sessionSidebarVisible = visible
+  }
+
+  private setSidebarSearchExpanded(expanded: boolean): void {
+    if (this.sessionSidebarSearchExpanded === expanded) return
+    if (!expanded) this.getUIContext().getFocusController().clearFocus()
+    this.getUIContext().animateTo({ duration: 260, curve: Curve.FastOutSlowIn }, (): void => {
+      this.sessionSidebarSearchExpanded = expanded
+    })
+  }
+
+  private async loadSidebarSessions(): Promise<ChatSession[]> {
+    await this.initialLoad
+    if (!this.isPageVisible || !this.sessionSidebarVisible) return []
+    await this.flushDraftAutosave(true)
+    return getSessionsForAssistant(await this.chatViewModel.getAllSessions(), this.currentAssistantId)
+  }
+
+  private selectSidebarSession(session: ChatSession): void {
+    if (!this.sessionSidebarVisible) return
+    this.setSessionSidebarVisible(false)
+    if (session.id !== this.sessionId) {
+      void this.leaveChat({ sessionId: session.id, sessionTitle: session.title,
+        modelId: session.modelId, providerId: session.providerId })
+    }
+  }
+
   // 处理重新生成标题
   private async handleRegenerateTitle(): Promise<void> {
     if (this.messages.length === 0) {
@@ -7040,10 +7064,11 @@ export struct ChatPage {
   }
 
   // 处理删除对话
-  private handleDeleteChat(): void {
+  private handleDeleteChat(sessionId: string = this.sessionId, title: string = this.sessionTitle, onDeleted?: () => void): void {
     this.getUIContext().showAlertDialog({
       title: $r('app.string.delete_chat'),
-      message: $r('app.string.delete_session_confirm'),
+      message: title ? $r('app.string.delete_named_chat_confirm', title) : $r('app.string.delete_session_confirm'),
+      systemMaterial: getPopupMaterial(),
       primaryButton: {
         value: $r('app.string.cancel'),
         action: () => {
@@ -7054,8 +7079,21 @@ export struct ChatPage {
         value: $r('app.string.delete'),
         fontColor: $r('app.color.status_error'),
         action: async () => {
-          await this.chatViewModel.deleteSession(this.sessionId)
-          this.navPathStack.pop()
+          if (this.leavingChat || !this.isPageVisible) return
+          const deletingCurrent = sessionId === this.sessionId
+          if (deletingCurrent) {
+            this.leavingChat = true
+            this.clearDraftAutosaveTimer()
+            this.clearCanvasAutosaveTimer()
+          }
+          if (!await this.chatViewModel.deleteSession(sessionId)) {
+            if (deletingCurrent) this.leavingChat = false
+            this.showError($r('app.string.action_failed_retry'))
+            return
+          }
+          if (!this.isPageVisible) return
+          onDeleted?.()
+          if (deletingCurrent && this.sessionId === sessionId) this.navPathStack.pop()
         }
       }
     })

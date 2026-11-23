@@ -1820,9 +1820,10 @@ export class ChatViewModel {
   }
 
   // 删除会话
-  async deleteSession(sessionId: string): Promise<void> {
-    await this.sessionStore.deleteSession(sessionId)
+  async deleteSession(sessionId: string): Promise<boolean> {
+    const deleted = await this.sessionStore.deleteSession(sessionId)
     this.currentSession = this.sessionStore.getCurrentSession()
+    return deleted
   }
 
   // 获取当前会话

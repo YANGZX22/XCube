@@ -3,6 +3,7 @@ import { getAppUiState } from '../../state/AppUiState'
 import { getHdsTopNavigationMaskExtraHeight } from '../../utils/HdsVisualEffectUtil'
 import { withColorAlpha } from '../../utils/ColorAlphaUtils'
 import { PlainNavigationButtonModifier, shouldUseDrawnNavigation } from '../../utils/DrawnNavigationSupport'
+import { NavigationBackIcon } from '../NavigationBackIcon'
 
 @ComponentV2
 export struct SettingsCompactTitleBarContent {
@@ -26,9 +27,7 @@ export struct SettingsCompactTitleBarContent {
       .alignItems(VerticalAlign.Center)
       if (shouldUseDrawnNavigation()) {
         Button({ type: ButtonType.Circle, stateEffect: false }) {
-          SymbolGlyph($r('sys.symbol.chevron_left'))
-            .fontSize(20)
-            .fontColor([$r('app.color.text_primary')])
+          NavigationBackIcon()
         }
         .width(40)
         .height(40)

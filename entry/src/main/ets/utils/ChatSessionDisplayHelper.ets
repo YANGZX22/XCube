@@ -1,8 +1,13 @@
 import { ChatSession, MessageAttachment } from '../models/ChatModels'
+import { DEFAULT_ASSISTANT_ID } from '../models/AssistantModels'
 import { getAnnotatedDisplayText } from './LocalizedTextUtils'
 
 export const SESSION_DRAFT_TAG_TEXT: string = '草稿'
 export const SESSION_DRAFT_PREFIX: string = `[${SESSION_DRAFT_TAG_TEXT}]`
+
+export function getSessionsForAssistant(sessions: ChatSession[], assistantId: string): ChatSession[] {
+  return sessions.filter((session: ChatSession): boolean => (session.assistantId || DEFAULT_ASSISTANT_ID) === assistantId)
+}
 
 function normalizePreviewText(text: string): string {
   return text.replace(/\s+/g, ' ').trim()

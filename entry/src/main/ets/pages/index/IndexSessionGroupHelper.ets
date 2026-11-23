@@ -29,22 +29,11 @@ export function getFilteredSessionsForIndex(sessions: ChatSession[], searchText:
   return filtered
 }
 
-function getSessionGroupKey(timestamp: number): string {
-  const now = new Date()
-  now.setHours(0, 0, 0, 0)
-  const target = new Date(timestamp)
-  target.setHours(0, 0, 0, 0)
-  const diffDays = Math.floor((now.getTime() - target.getTime()) / (24 * 60 * 60 * 1000))
-  if (diffDays <= 0) {
-    return 'today'
-  }
-  if (diffDays === 1) {
-    return 'yesterday'
-  }
-  if (diffDays <= 6) {
-    return 'last7days'
-  }
-  return 'older'
+export function getSessionGroupTitle(key: string): Resource {
+  if (key === 'today') return $r('app.string.group_today')
+  if (key === 'yesterday') return $r('app.string.group_yesterday')
+  if (key === 'last7days') return $r('app.string.group_last_7_days')
+  return $r('app.string.group_older')
 }
 
 export function buildSessionGroupsForIndex(filteredSessions: ChatSession[]): SessionGroupData[] {
@@ -53,14 +42,20 @@ export function buildSessionGroupsForIndex(filteredSessions: ChatSession[]): Ses
   const last7DaysSessions: ChatSession[] = []
   const olderSessions: ChatSession[] = []
 
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = now.getMonth()
+  const date = now.getDate()
+  const today = new Date(year, month, date).getTime()
+  const yesterday = new Date(year, month, date - 1).getTime()
+  const weekStart = new Date(year, month, date - 6).getTime()
   for (let i = 0; i < filteredSessions.length; i++) {
     const session = filteredSessions[i]
-    const groupKey = getSessionGroupKey(session.updatedAt)
-    if (groupKey === 'today') {
+    if (session.updatedAt >= today) {
       todaySessions.push(session)
-    } else if (groupKey === 'yesterday') {
+    } else if (session.updatedAt >= yesterday) {
       yesterdaySessions.push(session)
-    } else if (groupKey === 'last7days') {
+    } else if (session.updatedAt >= weekStart) {
       last7DaysSessions.push(session)
     } else {
       olderSessions.push(session)

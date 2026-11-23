@@ -57,6 +57,22 @@ export function getHdsTopNavigationBlurEffectiveEndOffset(windowWidthVp: number,
   return TITLE_BAR_BLUR_EFFECTIVE_END_OFFSET
 }
 
+// 聊天页与侧栏使用 HDS 自动跟随滚动的渐变。显式绑定 Scroller 会在快速滑动时连同标题栏一起隐藏模糊层。
+export function createChatTitleBarBlurOptions(stackBuilder: () => void): HdsTopNavigationBlurOptions {
+  const state = getAppUiState()
+  const options = new HdsTopNavigationBlurOptions()
+  options.startPaddingVp = 16
+  options.endPaddingVp = 16
+  options.materialType = state.materialType
+  options.materialLevel = state.materialLevel
+  options.windowWidthVp = state.windowWidthVp
+  options.windowHeightVp = state.windowHeightVp
+  options.maskExtraHeightVp = 24
+  options.blurEffectiveEndOffsetVp = getHdsTopNavigationBlurEffectiveEndOffset(state.windowWidthVp, state.windowHeightVp)
+  options.stackBuilder = stackBuilder
+  return options
+}
+
 export function getHdsTopNavigationContentTopPadding(topAvoidHeightVp: number, windowWidthVp: number,
   windowHeightVp: number, titleHeightVp: number = 56): number {
   return topAvoidHeightVp + titleHeightVp + getHdsTopNavigationMaskExtraHeight(windowWidthVp, windowHeightVp)

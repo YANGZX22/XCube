@@ -345,8 +345,24 @@
       "value": "What's one thing you'd like to get done today%1$s?"
     },
     {
+      "name": "menu_open",
+      "value": "Open"
+    },
+    {
+      "name": "delete_named_chat_confirm",
+      "value": "Delete “%1$s”?"
+    },
+    {
       "name": "welcome_start",
       "value": "Where should we dive in today%1$s?"
+    },
+    {
+      "name": "chat_new_conversation",
+      "value": "New chat"
+    },
+    {
+      "name": "chat_session_list",
+      "value": "Conversations"
     },
     {
       "name": "navigation_collapse_hint",

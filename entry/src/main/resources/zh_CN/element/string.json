@@ -345,8 +345,24 @@
       "value": "%1$s今天最想搞定哪件事？"
     },
     {
+      "name": "menu_open",
+      "value": "打开"
+    },
+    {
+      "name": "delete_named_chat_confirm",
+      "value": "确定删除「%1$s」吗？"
+    },
+    {
       "name": "welcome_start",
       "value": "%1$s今天从哪儿聊起？"
+    },
+    {
+      "name": "chat_new_conversation",
+      "value": "新建对话"
+    },
+    {
+      "name": "chat_session_list",
+      "value": "对话列表"
     },
     {
       "name": "navigation_collapse_hint",

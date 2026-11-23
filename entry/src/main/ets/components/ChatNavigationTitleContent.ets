@@ -1,5 +1,6 @@
 import { uiMaterial } from '@kit.ArkUI'
-import { PlainNavigationButtonModifier } from '../utils/DrawnNavigationSupport'
+import { InteractiveMaterialRow } from './InteractiveMaterialRow'
+import { NavigationBackIcon } from './NavigationBackIcon'
 import { ChatMarkdownHybridRenderer } from './ChatMarkdownHybridRenderer'
 import { ProviderIconSmall } from './ProviderIcon'
 import { getAppUiState } from '../state/AppUiState'
@@ -43,12 +44,8 @@ export struct ChatNavigationTitleContent {
   @Param isTitleGenerating: boolean = false
   @Param titleGenerateFailed: boolean = false
   @Param isSending: boolean = false
-  @Param titleStartInset: number = 64
   @Param titleEndInset: number = 16
-  @Param showLeadingBackAction: boolean = false
-  // 尾部操作区：新对话、上下文长度窗口、更多菜单。
   // 上下文用量以基础类型传入，保证压缩后父组件重算能可靠触发按钮重绘。
-  @Param showNewChatAction: boolean = false
   @Param showContextProgress: boolean = false
   @Param contextPercent: number = 0
   @Param contextOverThreshold: boolean = false
@@ -61,6 +58,7 @@ export struct ChatNavigationTitleContent {
   @Event onContextProgressClick: () => void = () => {}
   @Event onDeleteChat: () => void = () => {}
   @Event onBack: () => void = () => {}
+  @Event onOpenSessionList: () => void = () => {}
 
   @Local private isEditingTitle: boolean = false
   @Local private editingTitleInput: string = ''
@@ -251,6 +249,9 @@ export struct ChatNavigationTitleContent {
   @Builder
   private MoreMenuBuilder() {
     Menu() {
+      MenuItem({ startIcon: $r('sys.symbol.plus'), content: $r('app.string.chat_new_conversation') })
+        .onClick(() => this.onNewChat())
+
       MenuItem({
         startIcon: $r('sys.symbol.square_and_pencil'),
         content: $r('app.string.edit_chat_title')
@@ -286,30 +287,6 @@ export struct ChatNavigationTitleContent {
   @Builder
   private TrailingActionsBuilder() {
     Row({ space: CHAT_NAVIGATION_ACTION_BUTTON_SPACE }) {
-      if (this.showNewChatAction) {
-        Button({ type: this.isManuscriptMode ? ButtonType.Normal : ButtonType.Circle,
-          stateEffect: false }) {
-          SymbolGlyph($r('sys.symbol.plus'))
-            .fontSize(this.getActionButtonIconSize())
-            .fontColor([this.isManuscriptMode ? getAppUiState().themeTextSecondary :
-              $r('app.color.text_primary')])
-        }
-        .width(this.getActionButtonSize())
-        .height(this.getActionButtonSize())
-        .padding(0)
-        .backgroundColor(Color.Transparent)
-        .borderRadius(this.isManuscriptMode ? 0 : this.getActionButtonSize() / 2)
-        .clip(!this.isManuscriptMode)
-        .onClick(() => {
-          this.onNewChat()
-        })
-        .attributeModifier(this.isManuscriptMode ? undefined : new WrappedMaterialModifier(() => new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.REGULAR,
-          interactive: true,
-          lightEffect: { color: undefined }
-        }), shouldUseWrappedMaterial()))
-      }
-
       if (this.showContextProgress) {
         Button({ type: this.isManuscriptMode ? ButtonType.Normal : ButtonType.Circle,
           stateEffect: false }) {
@@ -352,6 +329,7 @@ export struct ChatNavigationTitleContent {
       .backgroundColor(Color.Transparent)
       .borderRadius(this.isManuscriptMode ? 0 : this.getActionButtonSize() / 2)
       .clip(!this.isManuscriptMode)
+      .accessibilityText($r('app.string.action_more'))
       .bindMenu(this.MoreMenuBuilder(), getThinMenuOptions())
       .attributeModifier(this.isManuscriptMode ? undefined : new WrappedMaterialModifier(() => new uiMaterial.ImmersiveMaterial({
         style: uiMaterial.ImmersiveStyle.REGULAR,
@@ -368,26 +346,62 @@ export struct ChatNavigationTitleContent {
   }
 
   @Builder
+  private LeadingButton(back: boolean) {
+    Button({ type: ButtonType.Normal }) {
+      if (back) {
+        NavigationBackIcon()
+      } else {
+        SymbolGlyph($r('sys.symbol.close_sidebar'))
+          .fontSize(this.getActionButtonIconSize())
+          .fontColor([this.isDarkMode ? Color.White : Color.Black])
+      }
+    }
+    .width(this.getActionButtonSize())
+    .height(this.getActionButtonSize())
+    .padding(0)
+    .borderRadius(back ? { topLeft: this.getActionButtonSize() / 2, bottomLeft: this.getActionButtonSize() / 2 } :
+      { topRight: this.getActionButtonSize() / 2, bottomRight: this.getActionButtonSize() / 2 })
+    .backgroundColor(Color.Transparent)
+    .accessibilityText(back ? $r('app.string.action_back') : $r('app.string.chat_session_list'))
+    .onClick(() => {
+      if (back) this.onBack()
+      else this.onOpenSessionList()
+    })
+  }
+
+  @Builder
+  private LeadingActions() {
+    this.LeadingButton(true)
+    Divider().vertical(true).width(1).strokeWidth(1).height(this.getActionButtonIconSize())
+      .color(getAppUiState().isDarkMode ? Color.White : Color.Black).opacity(0.24)
+      .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+    this.LeadingButton(false)
+  }
+
+  @Builder
+  private NavigationCapsule() {
+    if (this.isManuscriptMode) {
+      Row() {
+        this.LeadingActions()
+      }
+      .borderRadius(this.getActionButtonSize() / 2)
+      .border({ width: 0.5, color: getAppUiState().isDarkMode ? '#44FFFFFF' : '#33000000' })
+    } else {
+      InteractiveMaterialRow({
+        surfaceWidth: this.getActionButtonSize() * 2 + 1,
+        surfaceHeight: this.getActionButtonSize(),
+        horizontalPadding: 0,
+        spacing: 0,
+        content: (): void => this.LeadingActions()
+      }).margin({ right: 8 })
+    }
+  }
+
+  @Builder
   private ManuscriptHeaderBuilder() {
     Column({ space: 0 }) {
       Row() {
-        if (this.showLeadingBackAction) {
-          Button({ type: ButtonType.Normal, stateEffect: false }) {
-            SymbolGlyph($r('sys.symbol.chevron_left'))
-              .fontSize(this.getActionButtonIconSize())
-              .fontColor([getAppUiState().themeTextSecondary])
-          }
-          .width(this.getActionButtonSize())
-          .height(this.getActionButtonSize())
-          .padding(0)
-          .backgroundColor(Color.Transparent)
-          .borderRadius(0)
-          .border({ width: 0, color: Color.Transparent })
-          .clip(false)
-          .onClick(() => {
-            this.onBack()
-          })
-        }
+        this.NavigationCapsule()
 
         Blank()
 
@@ -498,23 +512,7 @@ export struct ChatNavigationTitleContent {
       this.ManuscriptHeaderBuilder()
     } else {
       Row() {
-      if (this.showLeadingBackAction) {
-        Button({ type: ButtonType.Circle, stateEffect: false }) {
-          SymbolGlyph($r('sys.symbol.chevron_left'))
-            .fontSize(CHAT_NAVIGATION_ACTION_BUTTON_ICON_SIZE)
-            .fontColor([this.themePrimary])
-        }
-        .width(CHAT_NAVIGATION_ACTION_BUTTON_SIZE)
-        .height(CHAT_NAVIGATION_ACTION_BUTTON_SIZE)
-        .padding(0)
-        .backgroundColor(Color.Transparent)
-        .borderRadius(20)
-        .margin({ right: 8 })
-        .attributeModifier(new PlainNavigationButtonModifier())
-        .onClick(() => {
-          this.onBack()
-        })
-      }
+      this.NavigationCapsule()
 
       Column() {
         if (this.isManuscriptMode && !this.isEditingTitle) {
@@ -706,7 +704,7 @@ export struct ChatNavigationTitleContent {
     .width('100%')
     .height(CHAT_NAVIGATION_TITLE_STACK_BUILDER_HEIGHT)
     .alignItems(VerticalAlign.Center)
-    .padding({ left: this.titleStartInset, right: this.titleEndInset })
+    .padding({ left: 16, right: this.titleEndInset })
     .translate({ y: CHAT_NAVIGATION_CONTENT_VERTICAL_OFFSET })
     .backgroundColor(Color.Transparent)
       .renderGroup(false)

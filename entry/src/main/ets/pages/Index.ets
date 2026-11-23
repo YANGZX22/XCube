@@ -88,7 +88,7 @@ import {
 } from '../components/AssistantAvatar'
 import { AssistantAvatarEditorSheet } from '../components/AssistantAvatarEditorSheet'
 import { SettingsSheetType, SessionFilterType, SessionGroupData } from './index/IndexPageTypes'
-import { getFilteredSessionsForIndex, buildSessionGroupsForIndex } from './index/IndexSessionGroupHelper'
+import { getFilteredSessionsForIndex, buildSessionGroupsForIndex, getSessionGroupTitle } from './index/IndexSessionGroupHelper'
 import { SessionListGroupViewModel, rebuildSessionListGroupViewModels } from './index/IndexSessionListDataSource'
 import {
   getFabOffsetXForIndex,
@@ -113,6 +113,7 @@ import {
   getSettingsSheetTitleText
 } from './index/IndexSettingsTextHelper'
 import { ChatPageRouteParams } from './chat/ChatPageRouteTypes'
+import { getSessionsForAssistant } from '../utils/ChatSessionDisplayHelper'
 import {
   IndexSettingsSheetActionCallbacks
 } from './index/IndexSettingsSheetCoordinator'
@@ -1624,17 +1625,6 @@ struct Index {
     )
   }
 
-  private getSessionGroupTitle(key: string): Resource {
-    if (key === 'today') {
-      return $r('app.string.group_today')
-    } else if (key === 'yesterday') {
-      return $r('app.string.group_yesterday')
-    } else if (key === 'last7days') {
-      return $r('app.string.group_last_7_days')
-    }
-    return $r('app.string.group_older')
-  }
-
   private getFilterCountText(): string {
     return this.filteredSessionCount.toString()
   }
@@ -2117,13 +2107,7 @@ struct Index {
   }
 
   private getAssistantScopedSessions(): ChatSession[] {
-    const scopedSessions: ChatSession[] = []
-    for (let i = 0; i < this.sessions.length; i++) {
-      if (this.normalizeSessionAssistantId(this.sessions[i].assistantId) === this.currentAssistantId) {
-        scopedSessions.push(this.sessions[i])
-      }
-    }
-    return scopedSessions
+    return getSessionsForAssistant(this.sessions, this.currentAssistantId)
   }
 
   private findAssistantById(assistantId: string): Assistant | null {
@@ -5818,7 +5802,7 @@ struct Index {
               this.setSessionFilter(SessionFilterType.ALL)
             },
             onGetGroupTitle: (groupKey: string): Resource => {
-              return this.getSessionGroupTitle(groupKey)
+              return getSessionGroupTitle(groupKey)
             },
             onToggleSelection: (sessionId: string): void => {
               this.handleSessionCardClick(sessionId)

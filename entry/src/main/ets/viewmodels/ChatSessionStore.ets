@@ -155,10 +155,10 @@ export class ChatSessionStore {
     return await this.databaseService.getAllSessions()
   }
 
-  async deleteSession(sessionId: string): Promise<void> {
+  async deleteSession(sessionId: string): Promise<boolean> {
     const deleted = await this.databaseService.deleteSession(sessionId)
     if (!deleted) {
-      return
+      return false
     }
     if (this.currentSession !== null && this.currentSession.id === sessionId) {
       this.currentSession = null
@@ -167,6 +167,7 @@ export class ChatSessionStore {
       this.pendingSession = null
     }
     this.onSessionListChanged()
+    return true
   }
 
   async toggleSessionFavorite(sessionId: string): Promise<boolean> {
