@@ -20,8 +20,6 @@ const STATUS_BAR_CONTENT_DARK = '#F5F7FA';
 export default class EntryAbility extends UIAbility {
   private mainWindow: window.Window | null = null;
   private settingsCallback: SettingsChangeCallback | null = null;
-  private pendingNewChat: boolean = false;
-  private pendingOpenSessionPayload: string = '';
   private readonly windowSizeChangeCallback = (size: window.Size): void => {
     this.updateLayoutProfile(size.width, size.height);
   };
@@ -36,26 +34,7 @@ export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
 
-    // 检查是否从卡片点击进入
-    if (want.parameters !== undefined && want.parameters !== null) {
-      const action = want.parameters.action as string;
-      if (action === 'newChat') {
-        this.pendingNewChat = true;
-      } else if (action === 'openSession') {
-        const payload = want.parameters.payload as string
-        const sessionId = want.parameters.sessionId as string
-        if (payload !== undefined && payload !== '') {
-          this.pendingOpenSessionPayload = payload
-        } else if (sessionId !== undefined && sessionId !== '') {
-          this.pendingOpenSessionPayload = JSON.stringify({
-            sessionId: sessionId,
-            taskId: '',
-            source: 'notification',
-            timestamp: Date.now()
-          })
-        }
-      }
-    }
+    this.handleChatWant(want)
 
     // 初始化服务
     this.servicesInitPromise = this.initializeServices();
@@ -63,12 +42,14 @@ export default class EntryAbility extends UIAbility {
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, 'testTag', 'Ability onNewWant');
+    this.handleChatWant(want)
+  }
 
-    // 处理卡片点击跳转
+  private handleChatWant(want: Want): void {
     if (want.parameters !== undefined && want.parameters !== null) {
       const action = want.parameters.action as string;
       if (action === 'newChat') {
-        // 通过 AppStorage 通知应用打开新聊天
+        setAppUiStateValue(AppStorageKeys.OPEN_SESSION_PAYLOAD, '')
         setAppUiStateValue(AppStorageKeys.OPEN_NEW_CHAT, Date.now());
       } else if (action === 'openSession') {
         const payload = want.parameters.payload as string
@@ -247,12 +228,6 @@ export default class EntryAbility extends UIAbility {
     // 初始化 WindowManager（TextReader 需要）
     WindowManager.setWindowStage(windowStage);
 
-    // ChatPage 已迁移为 NavDestination，始终加载 Index
-    // 如果从卡片进入需要新建对话，通过 AppStorage 通知 Index
-    if (this.pendingNewChat) {
-      setAppUiStateValue(AppStorageKeys.OPEN_NEW_CHAT, Date.now())
-    }
-    this.pendingNewChat = false;
     const pagePath = 'pages/Index';
 
     // 等待关键初始化完成后再 loadContent，避免冷启动时主题闪烁与设置项状态不同步
@@ -277,6 +252,7 @@ export default class EntryAbility extends UIAbility {
         }
       }
 
+      setAppUiStateValue(AppStorageKeys.ACTIVE_CHAT_SESSION_ID, '')
       windowStage.loadContent(pagePath, (err) => {
       if (err.code) {
         hilog.error(DOMAIN, 'testTag', 'Failed to load the content. Cause: %{public}s', JSON.stringify(err));
@@ -318,13 +294,7 @@ export default class EntryAbility extends UIAbility {
       this.updateColorModeStorage();
       // 初始化后台状态到 AppStorage
       setAppUiStateValue(AppStorageKeys.APP_IN_BACKGROUND, false);
-      setAppUiStateValue(AppStorageKeys.ACTIVE_CHAT_SESSION_ID, '')
       setAppUiStateValue(AppStorageKeys.SPEAKING_MESSAGE_ID, '')
-
-      if (this.pendingOpenSessionPayload !== '') {
-        setAppUiStateValue(AppStorageKeys.OPEN_SESSION_PAYLOAD, this.pendingOpenSessionPayload)
-        this.pendingOpenSessionPayload = ''
-      }
 
       // 首帧加载完成后再启动缺失向量的串行恢复，避免 OCR/切块抢占冷启动。
       ServiceRegistry.knowledgeDocuments().startDeferredVectorMigrations()

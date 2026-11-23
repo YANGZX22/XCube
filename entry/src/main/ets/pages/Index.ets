@@ -391,6 +391,7 @@ struct Index {
   private settingsSheetClosing: boolean = false
   private pendingSettingsSheetType: SettingsSheetType = SettingsSheetType.NONE
   private chatTabNavStack: NavPathStack = new NavPathStack()
+  private initialChatOpened: boolean = false
   private settingsNavPathStack: NavPathStack = new NavPathStack()
   private static readonly CHAT_DETAIL_EMPTY_ROUTE: string = 'ChatDetailEmpty'
   private static readonly CHAT_PAGE_ROUTE: string = 'ChatPage'
@@ -588,13 +589,23 @@ struct Index {
     this.openChatRouteAfterSearchReset(params)
   }
 
-  private openChatRouteAfterSearchReset(params: ChatPageRouteParams): void {
+  private openChatRouteAfterSearchReset(params: ChatPageRouteParams, animated: boolean = true): void {
     this.currentChatRouteName = Index.CHAT_PAGE_ROUTE
     if (this.isChatSplitLayout() && this.chatTabNavStack.size() > 0) {
-      this.chatTabNavStack.replacePath({ name: Index.CHAT_PAGE_ROUTE, param: params as ChatPageRouteParams })
+      this.chatTabNavStack.replacePath({ name: Index.CHAT_PAGE_ROUTE, param: params }, animated)
       return
     }
-    this.chatTabNavStack.pushPath({ name: Index.CHAT_PAGE_ROUTE, param: params as ChatPageRouteParams })
+    this.chatTabNavStack.pushPath({ name: Index.CHAT_PAGE_ROUTE, param: params }, animated)
+  }
+
+  private openInitialChat(): void {
+    if (this.initialChatOpened) return
+    this.initialChatOpened = true
+    const payload = parseOpenSessionPayload(this.openSessionPayload)
+    if (this.openSessionPayload !== '') setAppUiStateValue(AppStorageKeys.OPEN_SESSION_PAYLOAD, '')
+    if (this.openNewChatTimestamp > 0) setAppUiStateValue(AppStorageKeys.OPEN_NEW_CHAT, 0)
+    const params: ChatPageRouteParams = payload ? { sessionId: payload.sessionId } : {}
+    this.openChatRouteAfterSearchReset(params, false)
   }
 
   private isChatSplitLayout(): boolean {
@@ -678,6 +689,7 @@ struct Index {
 
   onOpenNewChat(): void {
     if (this.openNewChatTimestamp > 0) {
+      setAppUiStateValue(AppStorageKeys.OPEN_NEW_CHAT, 0)
       this.openChatRoute({} as ChatPageRouteParams)
     }
   }
@@ -743,7 +755,6 @@ struct Index {
     } catch (error) {
       console.warn('Index', `Failed to register chat serif fonts: ${JSON.stringify(error)}`)
     }
-    this.registerAppUiStateObservers()
     this.chatTabNavStack.setInterception({
       didShow: (from: NavDestinationContext | "navBar", to: NavDestinationContext | "navBar",
         operation: NavigationOperation, isAnimated: boolean): void => {
@@ -784,13 +795,14 @@ struct Index {
       }
     })
 
+    this.openInitialChat()
+    this.registerAppUiStateObservers()
     this.loadAssistants()
     this.loadSessions()
     this.loadSettings()
     this.refreshKnowledgeEmbeddingSelection()
     this.refreshKnowledgeRerankSelection()
     this.registerSettingsCallback()
-    this.handleOpenSessionPayload(this.openSessionPayload)
     this.handleInAppTaskAlertPayload(this.inAppTaskAlertPayload)
   }
 

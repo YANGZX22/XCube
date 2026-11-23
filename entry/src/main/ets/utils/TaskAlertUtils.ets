@@ -6,7 +6,7 @@ export function parseOpenSessionPayload(payloadText: string): OpenSessionPayload
   }
   try {
     const payload = JSON.parse(payloadText) as OpenSessionPayloadData
-    if (payload.sessionId === '') {
+    if (typeof payload?.sessionId !== 'string' || payload.sessionId.trim() === '') {
       return null
     }
     return payload
