@@ -254,6 +254,9 @@ export struct ChatPage {
   private navPathStack: NavPathStack = new NavPathStack()
   @Param routeParamsSeed: ChatPageRouteParams | null = null
   private routeParams: ChatPageRouteParams | null = null
+  private initialLoad: Promise<void> | null = null
+  private leavingChat: boolean = false
+  private releaseToolCallbacks?: () => void
   @Local taskAlertVisible: boolean = false
   @Local taskAlertMessage: string = ''
   @Local taskAlertFailed: boolean = false
@@ -638,11 +641,11 @@ export struct ChatPage {
 
     // 注册内置工具
     registerBuiltinTools()
-    ServiceRegistry.toolExecution().setPendingAskUserChangedCallback((): void => {
+    const releaseAskUser = ServiceRegistry.toolExecution().setPendingAskUserChangedCallback((): void => {
       this.syncPendingAskUserCalls()
     })
     this.syncPendingAskUserCalls()
-    ServiceRegistry.toolExecution().setApprovalCallback(async (toolCall, tool) => {
+    const releaseApproval = ServiceRegistry.toolExecution().setApprovalCallback(async (toolCall, tool) => {
       return await this.requestToolExecutionApproval(
         toolCall,
         tool.id,
@@ -650,6 +653,10 @@ export struct ChatPage {
         tool.config.sourceLabel
       )
     })
+    this.releaseToolCallbacks = (): void => {
+      releaseAskUser()
+      releaseApproval()
+    }
 
     // 设置标题生成回调
     const titleCallbacks: TitleGenerationCallbacks = {
@@ -717,7 +724,11 @@ export struct ChatPage {
       console.info('ChatPage', '[initWithParams] params is null, treating as new chat')
       this.isNewChatTransition = true
     }
-    this.loadData()
+    this.initialLoad = this.loadData().catch((error: Error): void => {
+      this.isLoading = false
+      console.error('ChatPage', `Failed to load chat: ${error.message}`)
+      this.showError($r('app.string.action_failed_retry'))
+    })
   }
 
   private applyRouteDisplaySeed(params: ChatPageRouteParams | null): void {
@@ -787,8 +798,7 @@ export struct ChatPage {
     this.clearTaskAlertTimer()
     this.taskAlertVisible = false
     this.cancelPendingToolExecutionApproval('页面已关闭，工具调用未执行。')
-    ServiceRegistry.toolExecution().setApprovalCallback(null)
-    ServiceRegistry.toolExecution().setPendingAskUserChangedCallback(null)
+    this.releaseToolCallbacks?.()
     // 页面切换时只停止当前播报。系统 TextReader 由应用级共享服务持有，
     // 不在导航转场中 release，避免阻塞转场并与下一页面的 init 竞争。
     this.ttsRequestGeneration += 1
@@ -807,19 +817,22 @@ export struct ChatPage {
     this.clearNavigationLifecycleSyncTimers()
     this.clearSheetDisappearSyncTimers()
     this.clearCanvasAutosaveTimer()
-    this.flushCanvasAutosave(true).catch((error: Error): void => {
-      console.error('ChatPage', `Failed to flush canvas on disappear: ${JSON.stringify(error)}`)
-    })
-    this.flushDraftAutosave(true).catch((error: Error): void => {
-      console.error('ChatPage', `Failed to flush draft on disappear: ${JSON.stringify(error)}`)
-    })
+    this.clearDraftAutosaveTimer()
+    if (!this.leavingChat) {
+      this.flushCanvasAutosave(true).catch((error: Error): void => {
+        console.error('ChatPage', `Failed to flush canvas on disappear: ${JSON.stringify(error)}`)
+      })
+      this.flushDraftAutosave(true).catch((error: Error): void => {
+        console.error('ChatPage', `Failed to flush draft on disappear: ${JSON.stringify(error)}`)
+      })
+    }
     this.unregisterAppUiStateObservers()
     this.unregisterCompactionStateObserver()
     this.syncActiveSessionBinding()
     // 离开页面时确保状态栏恢复
     this.setChatStatusBarVisible(true)
 
-    if (this.shouldDeleteEmptySessionOnDisappear()) {
+    if (!this.leavingChat && this.shouldDeleteEmptySessionOnDisappear()) {
       this.chatViewModel.deleteSession(this.sessionId)
       console.info('ChatPage', '删除空会话: ' + this.sessionId)
     }
@@ -1849,8 +1862,9 @@ export struct ChatPage {
 
   private syncActiveSessionBinding(): void {
     this.bindBrowserSession()
-    const activeSessionId = this.isPageVisible && this.sessionId !== '' ? this.sessionId : ''
-    setAppUiStateValue(AppStorageKeys.ACTIVE_CHAT_SESSION_ID, activeSessionId)
+    if (this.isPageVisible || getAppUiState().activeChatSessionId === this.sessionId) {
+      setAppUiStateValue(AppStorageKeys.ACTIVE_CHAT_SESSION_ID, this.isPageVisible ? this.sessionId : '')
+    }
   }
 
   private syncCurrentSessionFromViewModel(): void {
@@ -4103,7 +4117,7 @@ export struct ChatPage {
       contextPercent: this.contextUsage.percent,
       contextOverThreshold: this.contextUsage.overThreshold,
       onNewChat: (): void => {
-        void this.handleNewChat()
+        void this.leaveChat({})
       },
       onContextProgressClick: (): void => {
         this.openContextUsageDialog()
@@ -5060,17 +5074,27 @@ export struct ChatPage {
       this.handleExitMultiSelectMode()
       return
     }
-    this.handleBackAsync().catch((error: Error): void => {
-      console.error('ChatPage', `Failed to prepare chat before back: ${JSON.stringify(error)}`)
-      this.navPathStack.pop()
-    })
+    void this.leaveChat()
   }
 
-  private async handleBackAsync(): Promise<void> {
-    this.isPageVisible = false
-    this.syncActiveSessionBinding()
-    await this.prepareCurrentSessionForTransition()
-    this.navPathStack.pop()
+  private async leaveChat(target?: ChatPageRouteParams): Promise<void> {
+    if (this.leavingChat) return
+    this.leavingChat = true
+    try {
+      await this.initialLoad
+      if (this.isPageVisible) {
+        await this.prepareCurrentSessionForTransition()
+        if (this.isPageVisible) {
+          if (target === undefined) this.navPathStack.pop()
+          else this.navPathStack.replacePath({ name: 'ChatPage', param: target })
+          return
+        }
+      }
+    } catch (error) {
+      console.error('ChatPage', `Failed to leave conversation: ${JSON.stringify(error)}`)
+      this.showError($r('app.string.action_failed_retry'))
+    }
+    this.leavingChat = false
   }
 
   private safePushUrl(url: string, params?: Object): void {
@@ -5881,6 +5905,7 @@ export struct ChatPage {
       return
     }
     const previousId = this.sessionId
+    if (previousId !== '' && this.chatViewModel.getCurrentSession()?.id !== previousId) return
     const session = await this.chatViewModel.saveSessionDraft(content, attachments, annotations)
     if (session === null || this.sessionId !== previousId) {
       return
@@ -6972,44 +6997,6 @@ export struct ChatPage {
   private clearTTSMessageState(): void {
     this.setTTSLoadingMessageId('')
     this.setSpeakingMessageId('')
-  }
-
-  // 处理新建对话
-  private async handleNewChat(): Promise<void> {
-    await this.prepareCurrentSessionForTransition()
-    this.clearDraftAutosaveTimer()
-    // 创建新会话
-    const assistant = await ServiceRegistry.assistant().getCurrentAssistantForNewChat()
-    const session = await this.chatViewModel.createNewSession(
-      '',
-      assistant.id,
-      assistant.defaultModelId,
-      assistant.defaultProviderId
-    )
-    this.isNewChatTransition = true
-    this.routeParams = {} as ChatPageRouteParams
-    this.inputText = ''
-    this.pendingAttachments = []
-    this.pendingAnnotations = []
-    // 清空当前消息
-    this.clearMessages()
-    // 更新会话ID和标题
-    this.sessionId = session.id
-    this.sessionTitle = session.title
-    this.branchIndex = session.branchIndex
-    this.branchCount = session.branchCount
-    this.branchPointIndex = session.branchPointIndex
-    this.applyAssistantSnapshot(assistant.id, assistant.name, assistant.avatarSymbol, assistant.color)
-    // 重置标题状态
-    this.isTitleGenerating = false
-    this.titleGenerateFailed = false
-    this.isManualTitleRegeneration = false
-    // 标记为新建的空会话（返回时需要删除）
-    this.isNewEmptySession = true
-    this.syncActiveSessionBinding()
-    await this.validateAndSetCurrentModel()
-
-    this.showChatSnack($r('app.string.chat_created'), 2000, SnackBarTone.SUCCESS)
   }
 
   // 处理重新生成标题

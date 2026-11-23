@@ -161,12 +161,18 @@ export class ToolExecutionService {
     this.cancelCheckCallback = null
   }
 
-  setApprovalCallback(callback: ToolApprovalCallback | null): void {
+  setApprovalCallback(callback: ToolApprovalCallback | null): () => void {
     this.approvalCallback = callback
+    return (): void => {
+      if (this.approvalCallback === callback) this.approvalCallback = null
+    }
   }
 
-  setPendingAskUserChangedCallback(callback: PendingAskUserChangedCallback | null): void {
+  setPendingAskUserChangedCallback(callback: PendingAskUserChangedCallback | null): () => void {
     this.pendingAskUserChangedCallback = callback
+    return (): void => {
+      if (this.pendingAskUserChangedCallback === callback) this.pendingAskUserChangedCallback = null
+    }
   }
 
   getPendingAskUserToolCalls(): ToolCall[] {
