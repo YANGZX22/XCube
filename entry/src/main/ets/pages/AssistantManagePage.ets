@@ -1,5 +1,6 @@
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from '../components/settings/SettingsTypography'
 import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
+import { AssistantGreetingNameField } from '../components/AssistantGreetingNameField'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import { uiMaterial } from '@kit.ArkUI'
 import { getStaticSheetMaterial, shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
@@ -107,6 +108,7 @@ struct AssistantManagePage {
   @Local editingSortOrder: number = 0
   @Local editingIsDefault: boolean = false
   @Local formName: string = ''
+  @Local formGreetingName: string = ''
   @Local formAvatarSymbol: string = 'AI'
   @Local formColor: string = DEFAULT_PRIMARY_COLOR
   @Local formSystemPrompt: string = ''
@@ -214,6 +216,7 @@ struct AssistantManagePage {
     this.editingSortOrder = assistant.sortOrder
     this.editingIsDefault = assistant.id === DEFAULT_ASSISTANT_ID || assistant.isDefault
     this.formName = assistant.name
+    this.formGreetingName = assistant.greetingName
     this.formAvatarSymbol = this.normalizeAvatarSymbol(assistant.avatarSymbol)
     this.formColor = assistant.color !== '' ? assistant.color : DEFAULT_PRIMARY_COLOR
     this.formSystemPrompt = assistant.systemPrompt
@@ -231,6 +234,7 @@ struct AssistantManagePage {
     this.editingSortOrder = 0
     this.editingIsDefault = false
     this.formName = ''
+    this.formGreetingName = ''
     this.formAvatarSymbol = 'AI'
     this.formColor = DEFAULT_PRIMARY_COLOR
     this.formSystemPrompt = ''
@@ -271,7 +275,7 @@ struct AssistantManagePage {
   }
 
   private getAssistantRenderKey(assistant: Assistant): string {
-    return `${assistant.id}:${assistant.name}:${assistant.avatarSymbol}:${assistant.color}:` +
+    return `${assistant.id}:${assistant.name}:${assistant.greetingName}:${assistant.avatarSymbol}:${assistant.color}:` +
       `${assistant.defaultProviderId}:${assistant.defaultModelId}:${assistant.defaultModelName}:` +
       `${assistant.systemPrompt}:${assistant.temperatureEnabled ? '1' : '0'}:${assistant.temperature}:` +
       `${assistant.isDefault ? '1' : '0'}:${assistant.sortOrder}:${this.assistantAvatarRenderTick}`
@@ -367,6 +371,7 @@ struct AssistantManagePage {
       this.normalizeAvatarSymbol(this.formAvatarSymbol)
     assistant.color = this.formColor
     assistant.systemPrompt = this.formSystemPrompt.trim()
+    assistant.greetingName = this.formGreetingName.trim()
     assistant.defaultProviderId = this.formDefaultProviderId
     assistant.defaultModelId = this.formDefaultModelId
     assistant.defaultModelName = this.formDefaultModelName
@@ -670,6 +675,11 @@ struct AssistantManagePage {
       this.AssistantEditorPreview()
 
       this.NameAvatarRow()
+
+      AssistantGreetingNameField({
+        value: this.formGreetingName,
+        onChange: (name: string): void => { this.formGreetingName = name }
+      })
 
       Text($r('app.string.assistant_prompt'))
         .font(getSettingsTypography().fieldLabel)

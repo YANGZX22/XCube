@@ -34,6 +34,7 @@ export class AssistantService {
   }
 
   private normalizeAssistant(assistant: Assistant): Assistant {
+    assistant.greetingName = assistant.greetingName.trim()
     assistant.name = assistant.name.trim() !== '' ? assistant.name.trim() : '未命名助手'
     assistant.avatarSymbol = assistant.avatarSymbol.trim() !== '' ? assistant.avatarSymbol.trim() : 'AI'
     assistant.color = assistant.color.trim() !== '' ? assistant.color.trim() : DEFAULT_PRIMARY_COLOR

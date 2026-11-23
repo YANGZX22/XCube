@@ -233,6 +233,122 @@
       "value": "新建"
     },
     {
+      "name": "assistant_greeting_name",
+      "value": "助手对你的称呼"
+    },
+    {
+      "name": "assistant_greeting_name_placeholder",
+      "value": "名字或昵称（选填）"
+    },
+    {
+      "name": "welcome_late",
+      "value": "还没睡呢%1$s？"
+    },
+    {
+      "name": "welcome_late_idea",
+      "value": "夜深了，还在琢磨什么呢%1$s？"
+    },
+    {
+      "name": "welcome_morning",
+      "value": "早上好%1$s"
+    },
+    {
+      "name": "welcome_morning_idea",
+      "value": "%1$s今天想先从哪件事入手？"
+    },
+    {
+      "name": "welcome_noon",
+      "value": "中午好%1$s"
+    },
+    {
+      "name": "welcome_noon_break",
+      "value": "忙了一上午，歇会儿聊两句吗%1$s？"
+    },
+    {
+      "name": "welcome_afternoon",
+      "value": "下午好%1$s"
+    },
+    {
+      "name": "welcome_coffee",
+      "value": "%1$s喝杯咖啡，歇会儿聊聊天？"
+    },
+    {
+      "name": "welcome_evening",
+      "value": "晚上好%1$s"
+    },
+    {
+      "name": "welcome_evening_story",
+      "value": "%1$s今天过得怎么样？"
+    },
+    {
+      "name": "welcome_idea",
+      "value": "%1$s最近冒出什么新点子了吗？"
+    },
+    {
+      "name": "welcome_weekend",
+      "value": "周末愉快%1$s"
+    },
+    {
+      "name": "welcome_late_note",
+      "value": "%1$s睡前有什么想记下来的吗？"
+    },
+    {
+      "name": "welcome_late_company",
+      "value": "夜深了，需要陪你聊会儿吗%1$s？"
+    },
+    {
+      "name": "welcome_morning_plan",
+      "value": "%1$s今早有什么安排？"
+    },
+    {
+      "name": "welcome_morning_read",
+      "value": "今早看到什么有意思的内容了吗%1$s？"
+    },
+    {
+      "name": "welcome_noon_catchup",
+      "value": "上午过得怎么样%1$s？"
+    },
+    {
+      "name": "welcome_noon_next",
+      "value": "%1$s下午想留出时间做点什么？"
+    },
+    {
+      "name": "welcome_afternoon_hand",
+      "value": "手头有哪件事需要搭把手吗%1$s？"
+    },
+    {
+      "name": "welcome_afternoon_detour",
+      "value": "%1$s想换换脑子、聊点轻松的吗？"
+    },
+    {
+      "name": "welcome_evening_keep",
+      "value": "%1$s今天有什么想随手记下的吗？"
+    },
+    {
+      "name": "welcome_evening_tomorrow",
+      "value": "明天有什么值得期待的事吗%1$s？"
+    },
+    {
+      "name": "welcome_curious",
+      "value": "最近对什么感到好奇%1$s？"
+    },
+    {
+      "name": "welcome_make",
+      "value": "%1$s今天想一起做点什么？"
+    },
+    {
+      "name": "welcome_weekend_project",
+      "value": "%1$s周末想折腾点有意思的吗？"
+    },
+    {
+      "name": "welcome_weekday_pick",
+      "value": "%1$s今天最想搞定哪件事？"
+    },
+    {
+      "name": "welcome_start",
+      "value": "%1$s今天从哪儿聊起？"
+    },
+    {
       "name": "navigation_collapse_hint",
       "value": "长按收起或展开导航"
     },

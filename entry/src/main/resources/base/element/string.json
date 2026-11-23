@@ -233,6 +233,122 @@
       "value": "New"
     },
     {
+      "name": "assistant_greeting_name",
+      "value": "How this assistant greets you"
+    },
+    {
+      "name": "assistant_greeting_name_placeholder",
+      "value": "Name or nickname (optional)"
+    },
+    {
+      "name": "welcome_late",
+      "value": "Still up%1$s?"
+    },
+    {
+      "name": "welcome_late_idea",
+      "value": "What's keeping your mind busy tonight%1$s?"
+    },
+    {
+      "name": "welcome_morning",
+      "value": "Good morning%1$s"
+    },
+    {
+      "name": "welcome_morning_idea",
+      "value": "What's top of mind today%1$s?"
+    },
+    {
+      "name": "welcome_noon",
+      "value": "Hope your day's going well%1$s"
+    },
+    {
+      "name": "welcome_noon_break",
+      "value": "Taking a quick lunch break%1$s?"
+    },
+    {
+      "name": "welcome_afternoon",
+      "value": "Good afternoon%1$s"
+    },
+    {
+      "name": "welcome_coffee",
+      "value": "Time for a coffee break%1$s?"
+    },
+    {
+      "name": "welcome_evening",
+      "value": "Good evening%1$s"
+    },
+    {
+      "name": "welcome_evening_story",
+      "value": "How was your day%1$s?"
+    },
+    {
+      "name": "welcome_idea",
+      "value": "What's on your mind%1$s?"
+    },
+    {
+      "name": "welcome_weekend",
+      "value": "Enjoying your weekend%1$s?"
+    },
+    {
+      "name": "welcome_late_note",
+      "value": "Any thoughts to jot down before bed%1$s?"
+    },
+    {
+      "name": "welcome_late_company",
+      "value": "Up for some late-night brainstorming%1$s?"
+    },
+    {
+      "name": "welcome_morning_plan",
+      "value": "What's on the agenda this morning%1$s?"
+    },
+    {
+      "name": "welcome_morning_read",
+      "value": "Come across anything interesting this morning%1$s?"
+    },
+    {
+      "name": "welcome_noon_catchup",
+      "value": "How's your day going so far%1$s?"
+    },
+    {
+      "name": "welcome_noon_next",
+      "value": "What are you making time for this afternoon%1$s?"
+    },
+    {
+      "name": "welcome_afternoon_hand",
+      "value": "Anything on your plate I can help with%1$s?"
+    },
+    {
+      "name": "welcome_afternoon_detour",
+      "value": "Want to switch gears for a bit%1$s?"
+    },
+    {
+      "name": "welcome_evening_keep",
+      "value": "Anything from today worth jotting down%1$s?"
+    },
+    {
+      "name": "welcome_evening_tomorrow",
+      "value": "Anything you're looking forward to tomorrow%1$s?"
+    },
+    {
+      "name": "welcome_curious",
+      "value": "What's caught your curiosity lately%1$s?"
+    },
+    {
+      "name": "welcome_make",
+      "value": "What should we create together%1$s?"
+    },
+    {
+      "name": "welcome_weekend_project",
+      "value": "Working on anything fun this weekend%1$s?"
+    },
+    {
+      "name": "welcome_weekday_pick",
+      "value": "What's one thing you'd like to get done today%1$s?"
+    },
+    {
+      "name": "welcome_start",
+      "value": "Where should we dive in today%1$s?"
+    },
+    {
       "name": "navigation_collapse_hint",
       "value": "Long press to collapse or expand navigation"
     },

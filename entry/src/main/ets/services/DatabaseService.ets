@@ -255,6 +255,7 @@ export class DatabaseService {
 	      CREATE TABLE IF NOT EXISTS ${TableNames.ASSISTANTS} (
 	        id TEXT PRIMARY KEY,
 	        name TEXT,
+	        greeting_name TEXT NOT NULL DEFAULT '',
 	        avatar_symbol TEXT,
 	        color TEXT,
 	        system_prompt TEXT,
@@ -363,6 +364,7 @@ export class DatabaseService {
       await this.rdbStore.executeSql(createSessionsTable)
 	      await this.rdbStore.executeSql(createMessagesTable)
 	      await this.rdbStore.executeSql(createAssistantsTable)
+      await this.ensureAssistantGreetingNameColumn()
       await this.rdbStore.executeSql(createProvidersTable)
       await this.rdbStore.executeSql(createAttachmentsTable)
       await this.rdbStore.executeSql(createToolEventsTable)
@@ -862,6 +864,18 @@ export class DatabaseService {
 	    }
 	  }
 
+  private async ensureAssistantGreetingNameColumn(): Promise<void> {
+    if (this.rdbStore === null) return
+    const columns = await this.rdbStore.querySql(
+      `SELECT name FROM pragma_table_info('${TableNames.ASSISTANTS}') WHERE name = 'greeting_name'`)
+    try {
+      if (columns.goToFirstRow()) return
+    } finally {
+      columns.close()
+    }
+    await this.rdbStore.executeSql(`ALTER TABLE ${TableNames.ASSISTANTS} ADD COLUMN greeting_name TEXT NOT NULL DEFAULT ''`)
+  }
+
 	  private assistantToValueBucket(assistant: Assistant, includeId: boolean = true): relationalStore.ValuesBucket {
 	    const now = Date.now()
 	    if (assistant.updatedAt <= 0) {
@@ -872,6 +886,7 @@ export class DatabaseService {
 	    }
 	    const valueBucket: relationalStore.ValuesBucket = {
 	      name: assistant.name,
+	      greeting_name: assistant.greetingName,
 	      avatar_symbol: assistant.avatarSymbol,
 	      color: assistant.color,
 	      system_prompt: assistant.systemPrompt,
@@ -896,6 +911,7 @@ export class DatabaseService {
 	      this.safeGetString(resultSet, 'id'),
 	      this.safeGetString(resultSet, 'name')
 	    )
+	    assistant.greetingName = this.safeGetString(resultSet, 'greeting_name')
 	    assistant.avatarSymbol = this.safeGetString(resultSet, 'avatar_symbol', 'AI')
 	    assistant.color = this.safeGetString(resultSet, 'color', DEFAULT_PRIMARY_COLOR)
 	    assistant.systemPrompt = this.safeGetString(resultSet, 'system_prompt')

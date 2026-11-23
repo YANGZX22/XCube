@@ -122,6 +122,7 @@ export interface AssistantExportData {
   id: string
   name: string
   avatarSymbol: string
+  greetingName?: string
   avatarFileName?: string
   color: string
   systemPrompt: string
@@ -483,6 +484,7 @@ export class ImportExportService {
         id: assistant.id,
         name: assistant.name,
         avatarSymbol: assistant.avatarSymbol,
+        greetingName: assistant.greetingName,
         color: assistant.color,
         systemPrompt: assistant.systemPrompt,
         defaultProviderId: assistant.defaultProviderId,
@@ -1229,6 +1231,7 @@ export class ImportExportService {
         assistantData.name
       )
       assistant.avatarSymbol = await this.resolveImportedAssistantAvatarSymbol(assistantData, tempDir)
+      assistant.greetingName = typeof assistantData.greetingName === 'string' ? assistantData.greetingName.trim() : ''
       assistant.color = assistantData.color !== '' ? assistantData.color : DEFAULT_PRIMARY_COLOR
       assistant.systemPrompt = assistantData.systemPrompt || ''
       assistant.defaultProviderId = assistantData.defaultProviderId || ''

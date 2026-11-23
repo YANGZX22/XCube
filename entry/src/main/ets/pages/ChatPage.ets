@@ -1,5 +1,6 @@
 import { MAX_REPLY_ANNOTATIONS, ReplyAnnotation } from '../models/ReplyAnnotation'
 import { ReplyAnnotationEditor } from '../components/chat/ReplyAnnotationEditor'
+import { getNewChatGreeting, NewChatWelcome } from '../components/chat/NewChatWelcome'
 import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
 import { BuiltinBrowserState } from '../services/BuiltinBrowserService'
 import { getBuiltinBrowserManager } from '../services/BuiltinBrowserManager'
@@ -268,6 +269,9 @@ export struct ChatPage {
   @Local currentModelId: string = ''
   @Local currentAssistantId: string = DEFAULT_ASSISTANT_ID
   @Local currentAssistantName: string = '默认助手'
+  @Local private assistantGreetingName: string = ''
+  private readonly openedAt: Date = new Date()
+  private readonly greetingVariant: number = Math.random()
   @Local currentAssistantAvatarSymbol: string = 'AI'
   @Local currentAssistantColor: string = DEFAULT_PRIMARY_COLOR
   @Local assistantAvatarRenderTick: number = 0
@@ -358,7 +362,7 @@ export struct ChatPage {
     return getAppUiState().ttsLoadingMessageId
   }
   // 是否为通过"新建对话"创建的空会话（返回时需要删除）
-  private isNewEmptySession: boolean = false
+  @Local private isNewEmptySession: boolean = false
   // 搜索取消标志（用于取消正在进行的联网查询）
   private isSearchCancelled: boolean = false
   private pendingToolExecutionApprovalResolver: ((result: ToolApprovalResult) => void) | null = null
@@ -954,7 +958,7 @@ export struct ChatPage {
     this.isNewChatTransition = loadResult.isNewChatTransition
     this.isNewEmptySession = loadResult.isNewEmptySession
     this.applyAssistantSnapshot(loadResult.assistantId, loadResult.assistantName,
-      loadResult.assistantAvatarSymbol, loadResult.assistantColor)
+      loadResult.assistantAvatarSymbol, loadResult.assistantColor, loadResult.assistantGreetingName)
 
     if (!this.isNewChatTransition) {
       this.replaceMessages(loadResult.messages)
@@ -966,7 +970,9 @@ export struct ChatPage {
     this.clearMessages()
   }
 
-  private applyAssistantSnapshot(assistantId: string, assistantName: string, avatarSymbol: string, color: string): void {
+  private applyAssistantSnapshot(assistantId: string, assistantName: string, avatarSymbol: string, color: string,
+    greetingName: string = ''): void {
+    this.assistantGreetingName = greetingName
     this.currentAssistantId = assistantId.trim() !== '' ? assistantId.trim() : DEFAULT_ASSISTANT_ID
     this.currentAssistantName = assistantName.trim() !== '' ? assistantName.trim() : '默认助手'
     this.currentAssistantAvatarSymbol = normalizeAssistantAvatarValue(avatarSymbol)
@@ -1768,7 +1774,7 @@ export struct ChatPage {
       this.applyAssistantSnapshot(DEFAULT_ASSISTANT_ID, '默认助手', 'AI', DEFAULT_PRIMARY_COLOR)
       return
     }
-    this.applyAssistantSnapshot(assistant.id, assistant.name, assistant.avatarSymbol, assistant.color)
+    this.applyAssistantSnapshot(assistant.id, assistant.name, assistant.avatarSymbol, assistant.color, assistant.greetingName)
   }
 
   private triggerPostLoadActions(): void {
@@ -4284,6 +4290,15 @@ export struct ChatPage {
           .width('100%')
           .height('100%')
           .backgroundColor(this.themeBackground)
+
+        if (this.isNewEmptySession && this.messages.length === 0 && !this.hasDraftContent() &&
+          !this.isSending && !this.isSendDispatching && this.pendingInitialPrompt === '') {
+          NewChatWelcome({
+            greeting: getNewChatGreeting(this.openedAt, this.greetingVariant, this.assistantGreetingName),
+            topInset: this.getMessageListContentTopSpacerHeight(),
+            bottomInset: this.getListBottomPadding()
+          })
+        }
 
         // 编辑模式点击层 - 点击空白处取消编辑
         if (this.isEditingMessage) {

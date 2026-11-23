@@ -6,6 +6,7 @@ export const DEFAULT_ASSISTANT_ID: string = 'default'
 export class Assistant {
   @Trace id: string = ''
   @Trace name: string = ''
+  @Trace greetingName: string = ''
   @Trace avatarSymbol: string = ''
   @Trace color: string = ''
   @Trace systemPrompt: string = ''

@@ -1,5 +1,6 @@
 import { getSettingsTypography } from '../components/settings/SettingsTypography'
 import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
+import { AssistantGreetingNameField } from '../components/AssistantGreetingNameField'
 import { getAppPromptLanguage } from '../utils/LocalizedTextUtils'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/ImmersiveListSurface'
@@ -263,6 +264,7 @@ struct Index {
   @Local editingAssistantSortOrder: number = 0
   @Local editingAssistantIsDefault: boolean = false
   @Local assistantFormName: string = ''
+  @Local assistantFormGreetingName: string = ''
   @Local assistantFormAvatarSymbol: string = 'AI'
   @Local assistantFormColor: string = DEFAULT_PRIMARY_COLOR
   @Local assistantFormSystemPrompt: string = ''
@@ -1054,7 +1056,7 @@ struct Index {
     const parts: string[] = []
     for (let i = 0; i < assistants.length; i++) {
       const assistant = assistants[i]
-      parts.push(`${assistant.id}:${assistant.name}:${assistant.avatarSymbol}:${assistant.color}:` +
+      parts.push(`${assistant.id}:${assistant.name}:${assistant.greetingName}:${assistant.avatarSymbol}:${assistant.color}:` +
         `${assistant.defaultProviderId}:${assistant.defaultModelId}:${assistant.defaultModelName}:` +
         `${assistant.systemPrompt}:${assistant.temperatureEnabled ? '1' : '0'}:${assistant.temperature}:` +
         `${assistant.isDefault ? '1' : '0'}:${assistant.sortOrder}`)
@@ -2187,7 +2189,7 @@ struct Index {
   }
 
   private getAssistantRenderKey(assistant: Assistant): string {
-    return `${assistant.id}:${assistant.name}:${assistant.avatarSymbol}:${assistant.color}:` +
+    return `${assistant.id}:${assistant.name}:${assistant.greetingName}:${assistant.avatarSymbol}:${assistant.color}:` +
       `${assistant.defaultProviderId}:${assistant.defaultModelId}:${assistant.defaultModelName}:` +
       `${assistant.systemPrompt}:${assistant.temperatureEnabled ? '1' : '0'}:${assistant.temperature}:` +
       `${assistant.isDefault ? '1' : '0'}:${assistant.sortOrder}:${this.assistantAvatarRenderTick}`
@@ -3070,6 +3072,7 @@ struct Index {
     this.editingAssistantSortOrder = 0
     this.editingAssistantIsDefault = false
     this.assistantFormName = ''
+    this.assistantFormGreetingName = ''
     this.assistantFormAvatarSymbol = 'AI'
     this.assistantFormColor = DEFAULT_PRIMARY_COLOR
     this.assistantFormSystemPrompt = ''
@@ -3086,6 +3089,7 @@ struct Index {
     this.editingAssistantSortOrder = assistant.sortOrder
     this.editingAssistantIsDefault = assistant.id === DEFAULT_ASSISTANT_ID || assistant.isDefault
     this.assistantFormName = assistant.name
+    this.assistantFormGreetingName = assistant.greetingName
     this.assistantFormAvatarSymbol = this.normalizeAssistantAvatarSymbol(assistant.avatarSymbol)
     this.assistantFormColor = assistant.color !== '' ? assistant.color : DEFAULT_PRIMARY_COLOR
     this.assistantFormSystemPrompt = assistant.systemPrompt
@@ -3162,6 +3166,7 @@ struct Index {
       this.normalizeAssistantAvatarSymbol(this.assistantFormAvatarSymbol)
     assistant.color = this.assistantFormColor
     assistant.systemPrompt = this.assistantFormSystemPrompt.trim()
+    assistant.greetingName = this.assistantFormGreetingName.trim()
     assistant.defaultProviderId = this.assistantFormDefaultProviderId
     assistant.defaultModelId = this.assistantFormDefaultModelId
     assistant.defaultModelName = this.assistantFormDefaultModelName
@@ -4969,6 +4974,11 @@ struct Index {
         Row() {
           Column() {
             this.AssistantNameAvatarRow()
+
+            AssistantGreetingNameField({
+              value: this.assistantFormGreetingName,
+              onChange: (name: string): void => { this.assistantFormGreetingName = name }
+            }).margin({ bottom: 16 })
 
             Divider()
               .color(getAppUiState().themePrimaryLight)
