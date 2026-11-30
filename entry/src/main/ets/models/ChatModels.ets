@@ -311,10 +311,12 @@ export enum ModelRole {
 export enum ReasoningLevel {
   OFF = 'off',           // 关闭推理
   AUTO = 'auto',         // 自动推理
+  MINIMAL = 'minimal',
   LOW = 'low',           // 轻度推理
   MEDIUM = 'medium',     // 中度推理
   HIGH = 'high',         // 重度推理
-  XHIGH = 'xhigh'        // 极限推理
+  XHIGH = 'xhigh',
+  MAX = 'max'
 }
 
 // 默认模型配置类
@@ -370,6 +372,17 @@ export enum OutputMode {
 // ============ 模型能力配置 ============
 @ObservedV2
 export class ModelCapabilities {
+  @Trace reasoningEfforts: string[] = []
+  @Trace catalogReasoningEfforts: string[] = []
+  @Trace customReasoningEfforts: string[] = []
+
+  getDetectedReasoningEfforts(): string[] {
+    return this.reasoningEfforts.length > 0 ? this.reasoningEfforts : this.catalogReasoningEfforts
+  }
+
+  getReasoningEfforts(): string[] {
+    return this.customReasoningEfforts.length > 0 ? this.customReasoningEfforts : this.getDetectedReasoningEfforts()
+  }
   @Trace supportsTools: boolean      // 支持工具调用/Function Calling
   @Trace supportsReasoning: boolean  // 支持推理/思维链（如 o1, DeepSeek R1）
   @Trace supportsWebSearch: boolean  // 支持联网搜索
@@ -395,7 +408,7 @@ export class ModelCapabilities {
 
   // 从 JSON 对象创建
   static fromJson(json: ModelCapabilitiesJson): ModelCapabilities {
-    return new ModelCapabilities(
+    const capabilities = new ModelCapabilities(
       json.supportsTools,
       json.supportsReasoning,
       json.supportsWebSearch,
@@ -403,11 +416,18 @@ export class ModelCapabilities {
       json.supportsDocuments === true,
       json.supportsStreaming
     )
+    capabilities.reasoningEfforts = Array.isArray(json.reasoningEfforts) ? json.reasoningEfforts.slice() : []
+    capabilities.catalogReasoningEfforts = Array.isArray(json.catalogReasoningEfforts) ? json.catalogReasoningEfforts.slice() : []
+    capabilities.customReasoningEfforts = Array.isArray(json.customReasoningEfforts) ? json.customReasoningEfforts.slice() : []
+    return capabilities
   }
 
   // 转换为 JSON 对象
   toJson(): ModelCapabilitiesJson {
     const json: ModelCapabilitiesJson = {
+      reasoningEfforts: this.reasoningEfforts.slice(),
+      catalogReasoningEfforts: this.catalogReasoningEfforts.slice(),
+      customReasoningEfforts: this.customReasoningEfforts.slice(),
       supportsTools: this.supportsTools,
       supportsReasoning: this.supportsReasoning,
       supportsWebSearch: this.supportsWebSearch,
@@ -421,6 +441,9 @@ export class ModelCapabilities {
 
 // 模型能力 JSON 接口
 export interface ModelCapabilitiesJson {
+  reasoningEfforts?: string[]
+  catalogReasoningEfforts?: string[]
+  customReasoningEfforts?: string[]
   supportsTools: boolean
   supportsReasoning: boolean
   supportsWebSearch: boolean
@@ -432,6 +455,7 @@ export interface ModelCapabilitiesJson {
 // ============ 模型默认参数 ============
 @ObservedV2
 export class ModelParameters {
+  @Trace enabled: boolean
   @Trace temperature: number         // 温度 0-2
   @Trace topP: number               // Top P 0-1
   @Trace maxTokens: number          // 最大输出 Token
@@ -443,8 +467,10 @@ export class ModelParameters {
     topP: number = 1.0,
     maxTokens: number = DEFAULT_MAX_OUTPUT_TOKENS,
     presencePenalty: number = 0,
-    frequencyPenalty: number = 0
+    frequencyPenalty: number = 0,
+    enabled: boolean = true
   ) {
+    this.enabled = enabled
     this.temperature = temperature
     this.topP = topP
     this.maxTokens = maxTokens
@@ -459,13 +485,15 @@ export class ModelParameters {
       json.topP,
       json.maxTokens,
       json.presencePenalty,
-      json.frequencyPenalty
+      json.frequencyPenalty,
+      json.enabled !== false
     )
   }
 
   // 转换为 JSON 对象
   toJson(): ModelParametersJson {
     const json: ModelParametersJson = {
+      enabled: this.enabled,
       temperature: this.temperature,
       topP: this.topP,
       maxTokens: this.maxTokens,
@@ -487,6 +515,7 @@ export class ModelParameters {
 
 // 模型参数 JSON 接口
 export interface ModelParametersJson {
+  enabled?: boolean
   temperature: number
   topP: number
   maxTokens: number
@@ -1132,6 +1161,7 @@ export class ChatSession {
   @Trace messages: ChatMessage[]
   @Trace modelId: string
   @Trace providerId: string  // 供应商 ID，用于重启后恢复会话使用的供应商
+  @Trace reasoningLevel: string = ''
   @Trace assistantId: string
   @Trace createdAt: number
   @Trace updatedAt: number

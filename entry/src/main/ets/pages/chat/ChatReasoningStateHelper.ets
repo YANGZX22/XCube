@@ -1,25 +1,16 @@
 import { ReasoningLevel } from '../../models/ChatModels'
-import { ReasoningControlMode } from '../../services/ProviderCompatibilityRegistry'
+import { normalizeReasoningOption, ReasoningControlMode } from '../../services/ProviderCompatibilityRegistry'
 
-export function normalizeStoredChatReasoningLevel(value: string): ReasoningLevel {
-  switch (value) {
-    case ReasoningLevel.OFF:
-      return ReasoningLevel.OFF
-    case ReasoningLevel.AUTO:
-      return ReasoningLevel.AUTO
-    case ReasoningLevel.LOW:
-      return ReasoningLevel.LOW
-    case ReasoningLevel.MEDIUM:
-      return ReasoningLevel.MEDIUM
-    case ReasoningLevel.HIGH:
-      return ReasoningLevel.HIGH
-    case ReasoningLevel.XHIGH:
-      return ReasoningLevel.XHIGH
-    default:
-      return ReasoningLevel.OFF
-  }
+export function normalizeStoredChatReasoningLevel(value: string): string {
+  return value.trim() || ReasoningLevel.OFF
 }
 
-export function resolveModelSwitchReasoningLevel(_controlMode: ReasoningControlMode): ReasoningLevel {
-  return ReasoningLevel.OFF
+export function resolveModelSwitchReasoningLevel(controlMode: ReasoningControlMode,
+  options: string[] = [], remembered: string = ''): string {
+  if (controlMode === ReasoningControlMode.NONE || options.length === 0) return ReasoningLevel.OFF
+  if (remembered !== '') {
+    const level = normalizeReasoningOption(remembered, options)
+    if (options.includes(level)) return level
+  }
+  return options[0]
 }

@@ -220,6 +220,7 @@ interface SessionData {
   providerId: string
   assistantId?: string
   conversationGoal?: string
+  reasoningLevel?: string
   createdAt: number
   updatedAt: number
   isFavorite: boolean
@@ -653,6 +654,7 @@ export class ImportExportService {
         providerId: s.providerId,
         assistantId: s.assistantId !== '' ? s.assistantId : DEFAULT_ASSISTANT_ID,
         conversationGoal: s.conversationGoal,
+        reasoningLevel: s.reasoningLevel,
         createdAt: s.createdAt,
         updatedAt: s.updatedAt,
         isFavorite: s.isFavorite,
@@ -1063,6 +1065,7 @@ export class ImportExportService {
       session.lastMessagePreview = sessionData.lastMessagePreview || ''
       session.messageCount = sessionData.messageCount || 0
       session.conversationGoal = sessionData.conversationGoal || ''
+      session.reasoningLevel = typeof sessionData.reasoningLevel === 'string' ? sessionData.reasoningLevel : ''
       session.syncVersion = sessionData.syncVersion
       session.lastModified = sessionData.lastModified
       session.syncStatus = sessionData.syncStatus as 'synced' | 'pending' | 'conflict'

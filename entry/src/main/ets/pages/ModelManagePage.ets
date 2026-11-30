@@ -1347,11 +1347,9 @@ struct ModelManagePage {
 
     for (let i = 0; i < this.allProviders.length; i++) {
       const provider = this.allProviders[i]
-      const providerCapabilityMatched = capabilityCacheLoaded ?
-        await matcher.applyCapabilitiesBatch(provider.models) : 0
-      capabilityMatchedCount += providerCapabilityMatched
-
+      let providerCapabilityMatched = 0
       for (let j = 0; j < provider.models.length; j++) {
+        if (matcher.applyModelCapabilities(provider.models[j], provider, capabilityCacheLoaded)) providerCapabilityMatched++
         totalModels++
         const logoUrl = resolveLobeModelIconUrl(provider.models[j].id, provider.id)
         if (logoUrl !== '') {
@@ -1366,6 +1364,7 @@ struct ModelManagePage {
         }
       }
 
+      capabilityMatchedCount += providerCapabilityMatched
       if (providerCapabilityMatched > 0) {
         await this.providerViewModel.saveProvider(provider)
       }

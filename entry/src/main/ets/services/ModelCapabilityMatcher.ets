@@ -1,5 +1,8 @@
+import { catalogReasoningLevels, CatalogReasoning } from './ModelCatalogReasoning'
+import { isKnownReasoningModelId, normalizeRoutedModelId, resolveReasoningRequestStrategyWithOverride,
+  ReasoningRequestStrategy, usesReasoningBudget } from './ProviderCompatibilityRegistry'
 import { http } from '@kit.NetworkKit'
-import { ModelInfo, InputMode, OutputMode } from '../models/ChatModels'
+import { ApiStyle, ModelProvider, ModelInfo, InputMode, OutputMode, OpenAITransport } from '../models/ChatModels'
 import { PreferenceKeys, getPreferencesService, DEFAULT_MODELS_DEV_BASE_URL } from './PreferencesService'
 
 // models.dev 单个模型的数据结构
@@ -17,10 +20,31 @@ interface ModelsDevEntry {
   id: string
   name: string
   family: string
-  reasoning: boolean
-  tool_call: boolean
+  reasoning?: boolean
+  tool_call?: boolean
+  capabilities?: ModelsDevCapabilities
+  api?: Record<string, ModelsDevApi>
   modalities: ModelsDevModalities
   limit: ModelsDevLimit
+}
+
+interface ModelsDevCapabilities {
+  reasoning?: CatalogReasoning
+  tools?: ModelsDevTools
+}
+
+interface ModelsDevTools {
+  supported: boolean
+}
+
+interface ModelsDevApi {
+  base_url?: string
+  capabilities?: ModelsDevCapabilities
+}
+
+const PROVIDER_ALIASES: Record<string, string> = {
+  'gemini': 'google', 'kimi': 'moonshotai', 'moonshot': 'moonshotai', 'mimo': 'xiaomi', 'qwen': 'alibaba',
+  'zhipu': 'zhipuai', 'grok': 'xai'
 }
 
 // models.dev 供应商结构
@@ -39,6 +63,10 @@ export class ModelCapabilityMatcher {
   private cache: Map<string, ModelsDevEntry> = new Map()
   // 小写索引：模型 ID 小写 → 原始模型 ID（用于大小写不敏感回退匹配）
   private lowerCaseIndex: Map<string, string> = new Map()
+  private scopedModels: Map<string, Map<string, ModelsDevEntry>> = new Map()
+  private providersByUrl: Map<string, string> = new Map()
+  private retryAfter: number = 0
+  private cacheRoot: string = ''
   private cacheTimestamp: number = 0
   private readonly CACHE_TTL: number = 24 * 60 * 60 * 1000 // 24h
   private fetchPromise: Promise<boolean> | null = null
@@ -53,80 +81,49 @@ export class ModelCapabilityMatcher {
     return ModelCapabilityMatcher.instance
   }
 
-  // 批量匹配并填充模型能力，返回成功匹配数量
-  async applyCapabilitiesBatch(models: ModelInfo[]): Promise<number> {
-    let matched = 0
-    const fallbackMatchedIndexes: Set<number> = new Set()
-    for (let i = 0; i < models.length; i++) {
-      if (this.applyKnownCapabilityFallback(models[i])) {
-        fallbackMatchedIndexes.add(i)
-        matched++
-      }
-    }
-
-    const prefs = getPreferencesService()
-    const enabled = await prefs.getBoolean(PreferenceKeys.MODELS_DEV_ENABLED, true)
-    if (!enabled) {
-      return matched
-    }
-
-    const loaded = await this.ensureCache()
-    if (!loaded) {
-      return matched
-    }
-
-    for (let i = 0; i < models.length; i++) {
-      const model = models[i]
-      const entry = this.findEntry(model.id)
-      if (entry !== null) {
-        this.applyEntry(model, entry)
-        if (!fallbackMatchedIndexes.has(i)) {
-          matched++
-        }
-      }
-    }
-    return matched
+  // Network access finishes before mutating a provider's current model objects.
+  applyModelCapabilities(model: ModelInfo, provider: ModelProvider, useCatalog: boolean): boolean {
+    const fallback = this.applyKnownCapabilityFallback(model)
+    if (!useCatalog) return fallback
+    const scoped = this.findProviderEntry(provider, model.id)
+    const entry = scoped ?? this.findEntry(model.id)
+    if (!entry) return fallback
+    this.applyEntry(model, entry)
+    this.applyCatalogReasoning(model, provider, scoped)
+    return true
   }
 
   // 确保缓存已加载
   private async ensureCache(): Promise<boolean> {
-    if (this.cache.size > 0 && (Date.now() - this.cacheTimestamp) < this.CACHE_TTL) {
-      return true
-    }
-    // 避免并发重复请求
+    const prefs = getPreferencesService()
+    const baseUrl = await prefs.getString(PreferenceKeys.MODELS_DEV_BASE_URL, DEFAULT_MODELS_DEV_BASE_URL)
+    const root = baseUrl.trim().replace(/\/+$/, '')
     if (this.fetchPromise !== null) {
-      return await this.fetchPromise
+      const result = await this.fetchPromise
+      return this.cacheRoot === root ? result : this.ensureCache()
     }
-    this.fetchPromise = this.fetchAndBuildCache()
+    if (this.cacheRoot === root) {
+      if (this.isCacheLoaded()) return true
+      if (Date.now() < this.retryAfter) return false
+    }
+    this.cacheRoot = root
+    this.cacheTimestamp = 0
+    this.fetchPromise = this.fetchAndBuildCache(root)
     const result = await this.fetchPromise
+    this.retryAfter = result ? 0 : Date.now() + 60000
     this.fetchPromise = null
     return result
   }
 
-  // 从 models.dev 拉取数据并构建扁平化缓存
-  private async fetchAndBuildCache(): Promise<boolean> {
+  private async fetchAndBuildCache(root: string): Promise<boolean> {
     try {
-      const prefs = getPreferencesService()
-      const baseUrl = await prefs.getString(PreferenceKeys.MODELS_DEV_BASE_URL, DEFAULT_MODELS_DEV_BASE_URL)
-      const url = `${baseUrl}/api.json`
-
-      const httpRequest = http.createHttp()
-      const response = await httpRequest.request(url, {
-        method: http.RequestMethod.GET,
-        connectTimeout: 10000,
-        readTimeout: 30000
-      })
-      httpRequest.destroy()
-
-      if (response.responseCode !== 200) {
-        console.warn('ModelCapabilityMatcher', `HTTP ${response.responseCode}`)
-        return false
-      }
-
-      const raw = response.result as string
-      const data: ModelsDevData = JSON.parse(raw) as ModelsDevData
+      // Older mirrors expose only the v1 catalog.
+      const data = await this.readCatalog(root + '/experimental/v2.0/api.json') ?? await this.readCatalog(root + '/api.json')
+      if (data === undefined) return false
       this.cache.clear()
       this.lowerCaseIndex.clear()
+      this.scopedModels.clear()
+      this.providersByUrl.clear()
 
       // 扁平化各供应商的模型数据；图标匹配由 LobeIconResolver 独立负责。
       const providerKeys = Object.keys(data)
@@ -136,9 +133,27 @@ export class ModelCapabilityMatcher {
         if (provider.models === undefined || provider.models === null) {
           continue
         }
+        const scoped = new Map<string, ModelsDevEntry>()
+        this.scopedModels.set(providerKey.toLowerCase(), scoped)
         const modelKeys = Object.keys(provider.models)
         for (let j = 0; j < modelKeys.length; j++) {
-          const entry = provider.models[modelKeys[j]]
+          const raw = provider.models[modelKeys[j]]
+          if (typeof raw?.id !== 'string') continue
+          // Keep only fields used for matching, rather than retaining pricing and the full API specs.
+          const entry: ModelsDevEntry = {
+            id: raw.id, name: raw.name, family: raw.family, reasoning: raw.reasoning,
+            tool_call: raw.capabilities?.tools?.supported ?? raw.tool_call, modalities: raw.modalities,
+            limit: raw.limit, capabilities: { reasoning: raw.capabilities?.reasoning }
+          }
+          for (const key of raw.api ? Object.keys(raw.api) : []) {
+            const api = raw.api![key]
+            if (api.base_url) this.providersByUrl.set(api.base_url.toLowerCase().replace(/\/+$/, ''), providerKey)
+            if (api.capabilities?.reasoning !== undefined) {
+              if (!entry.api) entry.api = {}
+              entry.api[key] = { capabilities: { reasoning: api.capabilities.reasoning } }
+            }
+          }
+          scoped.set(entry.id.toLowerCase(), entry)
           // 构建模型缓存：优先保留有 family 信息的条目
           const existing = this.cache.get(entry.id)
           if (existing === undefined ||
@@ -159,6 +174,65 @@ export class ModelCapabilityMatcher {
       console.warn('ModelCapabilityMatcher', `Fetch failed: ${JSON.stringify(error)}`)
       return false
     }
+  }
+
+  private async readCatalog(url: string): Promise<ModelsDevData | undefined> {
+    const request = http.createHttp()
+    try {
+      const response = await request.request(url, {
+        method: http.RequestMethod.GET, connectTimeout: 10000, readTimeout: 30000, maxLimit: 32 * 1024 * 1024
+      })
+      if (response.responseCode !== 200 || typeof response.result !== 'string') return undefined
+      const data = JSON.parse(response.result) as ModelsDevData
+      return data && Object.keys(data).some(key => data[key]?.models !== undefined) ? data : undefined
+    } catch (e) {
+      return undefined
+    } finally {
+      request.destroy()
+    }
+  }
+
+  private findProviderEntry(provider: ModelProvider, modelId: string): ModelsDevEntry | undefined {
+    const id = modelId.trim().toLowerCase()
+    const providerId = provider.id.toLowerCase()
+    const url = provider.baseUrl.toLowerCase().replace(/\/+$/, '')
+    const scopes = [PROVIDER_ALIASES[providerId] ?? providerId, this.providersByUrl.get(url) ?? '']
+    if (id.includes('/')) scopes.push(id.substring(0, id.indexOf('/')))
+    for (const scope of scopes) {
+      const models = this.scopedModels.get(scope)
+      const match = models?.get(id) ?? models?.get(normalizeRoutedModelId(id))
+      if (match !== undefined) return match
+    }
+    return undefined
+  }
+
+  private applyCatalogReasoning(model: ModelInfo, provider: ModelProvider, entry?: ModelsDevEntry): boolean {
+    if (!entry) return false
+    const api = provider.apiStyle === ApiStyle.GOOGLE ? 'generate-content' : provider.apiStyle === ApiStyle.ANTHROPIC ?
+      'messages' : provider.openaiTransport === OpenAITransport.RESPONSES ? 'responses' : 'chat-completions'
+    const strategy = resolveReasoningRequestStrategyWithOverride({ providerId: provider.id, apiStyle: provider.apiStyle,
+      baseUrl: provider.baseUrl, openaiTransport: provider.openaiTransport }, model.id, model.reasoningStrategyOverride, true)
+    const acceptsBudget = usesReasoningBudget(strategy) || strategy === ReasoningRequestStrategy.OPENROUTER_REASONING ||
+      provider.apiStyle === ApiStyle.GOOGLE || provider.apiStyle === ApiStyle.ANTHROPIC
+    const levels = catalogReasoningLevels(entry.capabilities?.reasoning, entry.api?.[api]?.capabilities?.reasoning, acceptsBudget)
+    if (levels === undefined) return false
+    const saved = model.capabilities.catalogReasoningEfforts
+    if (model.capabilities.supportsReasoning && levels.length === saved.length && levels.every((level, i) => level === saved[i])) {
+      return false
+    }
+    model.capabilities.catalogReasoningEfforts = levels
+    model.capabilities.supportsReasoning = true
+    return true
+  }
+
+  async loadModelReasoning(provider: ModelProvider, model: ModelInfo): Promise<boolean> {
+    if (!await this.loadCache()) return false
+    this.applyCachedModelReasoning(provider, model)
+    return true
+  }
+
+  applyCachedModelReasoning(provider: ModelProvider, model: ModelInfo): boolean {
+    return this.isCacheLoaded() && this.applyCatalogReasoning(model, provider, this.findProviderEntry(provider, model.id))
   }
 
   // 通过小写索引查找缓存条目（大小写不敏感回退）
@@ -255,14 +329,14 @@ export class ModelCapabilityMatcher {
       model.capabilities.supportsTools = true
     }
     // reasoning → supportsReasoning
-    if (entry.reasoning) {
+    if (entry.capabilities?.reasoning?.supported ?? entry.reasoning) {
       model.capabilities.supportsReasoning = true
     }
     // modalities.input 含 "image" → supportsVision + inputMode
     if (entry.modalities !== undefined && entry.modalities !== null &&
       entry.modalities.input !== undefined && entry.modalities.input !== null) {
       for (let i = 0; i < entry.modalities.input.length; i++) {
-        if (entry.modalities.input[i] === 'image') {
+        if ((entry.modalities.input[i] === 'image' || entry.modalities.input[i].startsWith('image/'))) {
           model.capabilities.supportsVision = true
           model.inputMode = InputMode.VISION
           break
@@ -273,7 +347,7 @@ export class ModelCapabilityMatcher {
     if (entry.modalities !== undefined && entry.modalities !== null &&
       entry.modalities.output !== undefined && entry.modalities.output !== null) {
       for (let i = 0; i < entry.modalities.output.length; i++) {
-        if (entry.modalities.output[i] === 'image') {
+        if ((entry.modalities.output[i] === 'image' || entry.modalities.output[i].startsWith('image/'))) {
           model.outputMode = OutputMode.IMAGE
           break
         }
@@ -285,45 +359,16 @@ export class ModelCapabilityMatcher {
       model.contextLength = entry.limit.context
     }
     // limit.output → 最大输出预算；上下文安全输入预算会据此预留空间。
-    if (entry.limit !== undefined && entry.limit !== null && entry.limit.output > 0) {
+    if (model.parameters.enabled && entry.limit !== undefined && entry.limit !== null && entry.limit.output > 0) {
       model.parameters.maxTokens = entry.limit.output
     }
   }
 
   private applyKnownCapabilityFallback(model: ModelInfo): boolean {
     const id = model.id.trim().toLowerCase()
-    const slashIndex = id.lastIndexOf('/')
-    const routedId = slashIndex >= 0 ? id.substring(slashIndex + 1) : id
     let changed = false
 
-    if (routedId.startsWith('gpt-5') || routedId.startsWith('o1') ||
-      routedId.startsWith('o3') || routedId.startsWith('o4')) {
-      if (!model.capabilities.supportsReasoning) {
-        model.capabilities.supportsReasoning = true
-        changed = true
-      }
-    }
-
-    if (id.startsWith('qwen3') ||
-      id.startsWith('qwq') ||
-      id.startsWith('qvq') ||
-      id.includes('/qwen3') ||
-      id.includes('/qwq') ||
-      id.includes('/qvq')) {
-      if (!model.capabilities.supportsReasoning) {
-        model.capabilities.supportsReasoning = true
-        changed = true
-      }
-    }
-
-    if (id.startsWith('minimax-m2') || id.includes('/minimax-m2')) {
-      if (!model.capabilities.supportsReasoning) {
-        model.capabilities.supportsReasoning = true
-        changed = true
-      }
-    }
-
-    if (id.includes('kimi-k2-thinking') || id.includes('kimi-k2.5')) {
+    if (isKnownReasoningModelId(id)) {
       if (!model.capabilities.supportsReasoning) {
         model.capabilities.supportsReasoning = true
         changed = true
@@ -362,7 +407,8 @@ export class ModelCapabilityMatcher {
 
   // 主动加载缓存（供外部调用）
   async loadCache(): Promise<boolean> {
-    return await this.ensureCache()
+    const enabled = await getPreferencesService().getBoolean(PreferenceKeys.MODELS_DEV_ENABLED, true)
+    return enabled && await this.ensureCache()
   }
 
   // 判断缓存是否已加载

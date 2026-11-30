@@ -1102,7 +1102,15 @@
     },
     {
       "name": "reasoning_level_xhigh",
-      "value": "Extreme"
+      "value": "X-High"
+    },
+    {
+      "name": "reasoning_level_minimal",
+      "value": "Minimal"
+    },
+    {
+      "name": "reasoning_level_max",
+      "value": "Max"
     },
     {
       "name": "search_service_config",

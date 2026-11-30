@@ -1,4 +1,4 @@
-import { ChatMessage, MessageAttachment, ReasoningLevel } from '../../models/ChatModels'
+import { ChatMessage, MessageAttachment } from '../../models/ChatModels'
 import { ChatViewModel } from '../../viewmodels/ChatViewModel'
 import { ReplyAnnotation } from '../../models/ReplyAnnotation'
 import { findMessageIndexById } from './ChatMessageActionHelper'
@@ -11,7 +11,7 @@ export interface ChatInlineEditFlowDependencies {
     attachments: MessageAttachment[],
     webSearchEnabled: boolean,
     selectedToolIds: string[],
-    reasoningLevel: ReasoningLevel,
+    reasoningLevel: string,
     annotations: ReplyAnnotation[]
   ) => boolean
   onSyncMessages: () => void
@@ -23,14 +23,14 @@ export interface ChatInlineEditFlowDependencies {
     attachments: MessageAttachment[],
     webSearchEnabled: boolean,
     selectedToolIds: string[],
-    reasoningLevel: ReasoningLevel
+    reasoningLevel: string
   ) => void
   onTriggerSend: (
     content: string,
     attachments: MessageAttachment[],
     webSearchEnabled: boolean,
     selectedToolIds: string[],
-    reasoningLevel: ReasoningLevel,
+    reasoningLevel: string,
     annotations: ReplyAnnotation[]
   ) => Promise<void>
   onShowToast: (message: string | Resource) => void
@@ -49,7 +49,7 @@ export class ChatInlineEditFlow {
     pendingAttachments: MessageAttachment[],
     editingWebSearchEnabled: boolean,
     editingSelectedToolIds: string[],
-    editingReasoningLevel: ReasoningLevel,
+    editingReasoningLevel: string,
     annotations: ReplyAnnotation[] = []
   ): Promise<void> {
     if (editingMessageId === '') {

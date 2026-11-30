@@ -1,0 +1,7 @@
+<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" width="24" height="24">
+  <circle cx="12" cy="12" r="9.5" stroke="#fff" stroke-width="1.6" opacity=".16" />
+  <g transform="rotate(-62 12 12)">
+    <circle cx="12" cy="12" r="9.5" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="39.3956 20.2947" />
+  </g>
+  <path d="M12 6.4Q12.84 11.16 17.6 12Q12.84 12.84 12 17.6Q11.16 12.84 6.4 12Q11.16 11.16 12 6.4Z" fill="#fff" stroke="#fff" stroke-width=".8" stroke-linejoin="round" />
+</svg>

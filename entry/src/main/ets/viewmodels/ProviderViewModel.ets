@@ -1,5 +1,6 @@
 import { getDatabaseService, DatabaseService, ProviderConfig } from '../services/DatabaseService'
-import { getAIApiService, AIApiService, AIApiConfig, ModelsListResult, AIApiResult } from '../services/AIApiService'
+import { ModelCapabilityMatcher } from '../services/ModelCapabilityMatcher'
+import { getAIApiService, AIApiService, AIApiConfig, applyModelRequestSettings, ModelsListResult, AIApiResult } from '../services/AIApiService'
 import {
   ModelProvider,
   ModelInfo,
@@ -238,6 +239,7 @@ export class ProviderViewModel {
       testModelId = this.selectConnectionTestModel(provider, modelsResult.models)
     }
 
+    applyModelRequestSettings(config, provider.models.find(model => model.id === testModelId))
     return await this.aiApiService.testConnection(config, testModelId)
   }
 
@@ -254,6 +256,7 @@ export class ProviderViewModel {
       return modelsResult
     }
 
+    applyModelRequestSettings(config, provider.models.find(model => model.id === testModelId))
     const testResult = await this.aiApiService.testConnection(config, testModelId)
     if (!testResult.success) {
       return {
@@ -430,6 +433,7 @@ export class ProviderViewModel {
             )
           }
 
+          ModelCapabilityMatcher.getInstance().applyCachedModelReasoning(provider, modelInfo)
           provider.models.push(modelInfo)
         }
       } catch (error) {

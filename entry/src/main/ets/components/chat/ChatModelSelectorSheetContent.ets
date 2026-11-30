@@ -12,6 +12,7 @@ export struct ChatModelSelectorSheetContent {
   @Param currentProviderId: string = ''
   @Param activePanel: string = 'selector'
   @Param editingModel: ModelInfo | null = null
+  @Param editingProvider: ModelProvider | null = null
   @Event $editingModel: (value: ModelInfo | null) => void = (_value: ModelInfo | null) => {}
   @Event onSelectModel: (providerId: string, modelId: string, modelName: string) => void =
     (_providerId: string, _modelId: string, _modelName: string): void => {}
@@ -29,6 +30,7 @@ export struct ChatModelSelectorSheetContent {
     if (this.editingModel !== null) {
       ModelEditSheet({
         model: this.editingModel,
+        provider: this.editingProvider,
         onSave: (draft: ModelInfoExtendedJson) => {
           return this.onSaveEdit(draft)
         },

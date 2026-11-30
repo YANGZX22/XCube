@@ -7,6 +7,7 @@ import {
   getAIApiService,
   AIApiService,
   AIApiConfig,
+  applyModelRequestSettings,
   RequestMessage,
   AIApiResult,
   ToolCallDelta,
@@ -30,7 +31,7 @@ import { getProviderViewModel, ProviderViewModel } from './ProviderViewModel'
 import { getAssistantService, AssistantService, AssistantRuntimeConfig } from '../services/AssistantService'
 import { getSkillService } from '../services/SkillService'
 import { buildRequiredSkillPrompt } from '../utils/SlashCommandUtils'
-import { ChatMessage, ChatSession, MessageRole, ProviderType, ApiStyle, OpenAITransport, MessageAttachment, AttachmentType, ContextCompactionUiState, ReasoningLevel, ToolDefinition, ToolCall, ToolResult, SearchReference, ModelParameters, ModelProvider, AssistantResponseSegment, AssistantResponseSegmentType } from '../models/ChatModels'
+import { ChatMessage, ChatSession, MessageRole, ProviderType, ApiStyle, OpenAITransport, MessageAttachment, AttachmentType, ContextCompactionUiState, ReasoningLevel, ToolDefinition, ToolCall, ToolResult, SearchReference, ModelInfo, ModelProvider, AssistantResponseSegment, AssistantResponseSegmentType } from '../models/ChatModels'
 import {
   extractNativeAttachmentText,
   markNativeFileInputRejected
@@ -465,12 +466,12 @@ export class ChatViewModel {
 	    return appendResponseLanguageSystemPrompt(promptWithGoal, getAppPromptLanguage())
 	  }
 
-	  private async getRequestTemperature(): Promise<number> {
+	  private async getRequestTemperature(config: AIApiConfig): Promise<number> {
 	    const assistantConfig = await this.getAssistantRuntimeConfig()
 	    if (assistantConfig.temperatureEnabled) {
 	      return assistantConfig.temperature
 	    }
-	    return this.appStateManager.getDefaultTemperature()
+	    return config.modelParameters?.temperature ?? this.appStateManager.getDefaultTemperature()
 	  }
 
   private notifySessionListChanged(): void {
@@ -1049,8 +1050,8 @@ export class ChatViewModel {
 
   private getConfiguredMaxOutputTokens(providerId: string, modelId: string): number {
     const appDefault = Math.max(1, this.appStateManager.getDefaultMaxTokens())
-    const parameters = this.getCurrentModelParameters(providerId, modelId)
-    if (parameters !== null && Number.isFinite(parameters.maxTokens) && parameters.maxTokens > 0) {
+    const parameters = this.getConfiguredModel(providerId, modelId)?.parameters
+    if (parameters !== undefined && parameters.enabled && Number.isFinite(parameters.maxTokens) && parameters.maxTokens > 0) {
       return Math.min(appDefault, Math.floor(parameters.maxTokens))
     }
     return appDefault
@@ -1062,7 +1063,7 @@ export class ChatViewModel {
     requestMessages: RequestMessage[],
     providerId: string,
     modelId: string,
-    reasoningLevel: ReasoningLevel,
+    reasoningLevel: string,
     tools?: ToolDefinition[],
     includeUnloadedAttachments: boolean = false
   ): ContextUsage {
@@ -1231,8 +1232,7 @@ export class ChatViewModel {
       openaiTransport: this.getOpenAITransportForProvider(provider.id),
       customHeadersJson: provider.customHeadersJson !== '' ? provider.customHeadersJson : undefined
     }
-    apiConfig.modelReasoningStrategyOverride = this.getCurrentModelReasoningStrategyOverride(providerId, modelId)
-    apiConfig.modelSupportsReasoning = this.getCurrentModelSupportsReasoning(providerId, modelId)
+    applyModelRequestSettings(apiConfig, this.getConfiguredModel(providerId, modelId))
     return this.computeRequestContextUsage(
       apiConfig,
       requestMessages,
@@ -1419,12 +1419,7 @@ export class ChatViewModel {
       openaiTransport: this.getOpenAITransportForProvider(provider.id),
       customHeadersJson: provider.customHeadersJson !== '' ? provider.customHeadersJson : undefined
     }
-    const modelParams = this.getCurrentModelParameters(provider.id, modelId)
-    if (modelParams !== null) {
-      apiConfig.topP = modelParams.topP
-      apiConfig.presencePenalty = modelParams.presencePenalty
-      apiConfig.frequencyPenalty = modelParams.frequencyPenalty
-    }
+    applyModelRequestSettings(apiConfig, this.getConfiguredModel(provider.id, modelId))
     // 摘要是一次性的结构化输出，不需要推理过程，也不该为它多付一份思考 token
     apiConfig.modelReasoningStrategyOverride = ReasoningRequestStrategy.NONE
     apiConfig.modelSupportsReasoning = false
@@ -1838,8 +1833,8 @@ export class ChatViewModel {
     return isFavorite
   }
 
-  async updateCurrentSessionModelSelection(modelId: string, providerId: string): Promise<boolean> {
-    const updated = await this.sessionStore.updateCurrentSessionModelSelection(modelId, providerId)
+  async updateCurrentSessionModelSelection(modelId: string, providerId: string, reasoningLevel: string): Promise<boolean> {
+    const updated = await this.sessionStore.updateCurrentSessionModelSelection(modelId, providerId, reasoningLevel)
     this.currentSession = this.sessionStore.getCurrentSession()
     return updated
   }
@@ -1881,7 +1876,7 @@ export class ChatViewModel {
     onError: (error: string) => void,
     attachments: MessageAttachment[] = [],
     contextStartIndex: number = 0,
-    reasoningLevel: ReasoningLevel = ReasoningLevel.OFF,
+    reasoningLevel: string = ReasoningLevel.OFF,
     modelSupportsDocuments: boolean = true,
     modelSupportsVision: boolean = true,
     requestContent: string = '',
@@ -2016,14 +2011,7 @@ export class ChatViewModel {
       customHeadersJson: customHeadersJson
     }
 
-    const modelParams = this.getCurrentModelParameters(providerId, modelId)
-    if (modelParams !== null) {
-      apiConfig.topP = modelParams.topP
-      apiConfig.presencePenalty = modelParams.presencePenalty
-      apiConfig.frequencyPenalty = modelParams.frequencyPenalty
-    }
-    apiConfig.modelReasoningStrategyOverride = this.getCurrentModelReasoningStrategyOverride(providerId, modelId)
-    apiConfig.modelSupportsReasoning = this.getCurrentModelSupportsReasoning(providerId, modelId)
+    applyModelRequestSettings(apiConfig, this.getConfiguredModel(providerId, modelId))
     await this.prepareProviderDocumentsForRequest(apiConfig, requestMessages, cancelSnapshot)
 
     if (this.isCancelled(cancelSnapshot)) {
@@ -2035,7 +2023,7 @@ export class ChatViewModel {
     let cancelled = false
     let userCancelled = false
     let resetCurrentRoundThrottles = (): void => {}
-    const requestTemperature = await this.getRequestTemperature()
+    const requestTemperature = await this.getRequestTemperature(apiConfig)
 
     const startStreamingRound = async (): Promise<void> => {
       if (cancelled || this.isCancelled(cancelSnapshot)) {
@@ -2391,8 +2379,7 @@ Answer the user's question from this material. State any material gaps or unavai
       openaiTransport: this.getOpenAITransportForProvider(providerId),
       customHeadersJson: customHeadersJson
     }
-    apiConfig.modelReasoningStrategyOverride = this.getCurrentModelReasoningStrategyOverride(providerId, modelId)
-    apiConfig.modelSupportsReasoning = this.getCurrentModelSupportsReasoning(providerId, modelId)
+    applyModelRequestSettings(apiConfig, this.getConfiguredModel(providerId, modelId))
     await this.prepareProviderDocumentsForRequest(apiConfig, requestMessages, cancelSnapshot)
 
     if (this.isCancelled(cancelSnapshot)) {
@@ -2421,7 +2408,7 @@ Answer the user's question from this material. State any material gaps or unavai
     const localReasoningThrottle = createThrottle(150)
     const requestId = this.generateId()
 
-    const requestTemperature = await this.getRequestTemperature()
+    const requestTemperature = await this.getRequestTemperature(apiConfig)
     if (this.isCancelled(cancelSnapshot)) {
       return
     }
@@ -2619,7 +2606,7 @@ Answer the user's question from this material. State any material gaps or unavai
     onAIMessageUpdated: (message: ChatMessage) => void,
     onComplete: () => void,
     onError: (error: string) => void,
-    reasoningLevel: ReasoningLevel = ReasoningLevel.OFF,
+    reasoningLevel: string = ReasoningLevel.OFF,
     apiPath?: string,
     customHeadersJson?: string,
     annotations: ReplyAnnotation[] = [],
@@ -2764,8 +2751,7 @@ Use relevant facts already present in these results to answer directly. Report m
       openaiTransport: this.getOpenAITransportForProvider(providerId),
       customHeadersJson: customHeadersJson
     }
-    apiConfig.modelReasoningStrategyOverride = this.getCurrentModelReasoningStrategyOverride(providerId, modelId)
-    apiConfig.modelSupportsReasoning = this.getCurrentModelSupportsReasoning(providerId, modelId)
+    applyModelRequestSettings(apiConfig, this.getConfiguredModel(providerId, modelId))
     await this.prepareProviderDocumentsForRequest(apiConfig, requestMessages, cancelSnapshot)
 
     if (this.isCancelled(cancelSnapshot)) {
@@ -2794,7 +2780,7 @@ Use relevant facts already present in these results to answer directly. Report m
     const localReasoningThrottle = createThrottle(150)
     const requestId = this.generateId()
 
-    const requestTemperature = await this.getRequestTemperature()
+    const requestTemperature = await this.getRequestTemperature(apiConfig)
     if (this.isCancelled(cancelSnapshot)) {
       return
     }
@@ -2991,7 +2977,7 @@ Use relevant facts already present in these results to answer directly. Report m
     onError: (error: string) => void,
     attachments: MessageAttachment[] = [],
     contextStartIndex: number = 0,
-    reasoningLevel: ReasoningLevel = ReasoningLevel.OFF,
+    reasoningLevel: string = ReasoningLevel.OFF,
     tools: ToolDefinition[] = [],
     toolCallbacks?: ToolCallCallbacks,
     modelSupportsDocuments: boolean = true,
@@ -3170,8 +3156,7 @@ Use relevant facts already present in these results to answer directly. Report m
       openaiTransport: this.getOpenAITransportForProvider(providerId),
       customHeadersJson: customHeadersJson
     }
-    apiConfig.modelReasoningStrategyOverride = this.getCurrentModelReasoningStrategyOverride(providerId, modelId)
-    apiConfig.modelSupportsReasoning = this.getCurrentModelSupportsReasoning(providerId, modelId)
+    applyModelRequestSettings(apiConfig, this.getConfiguredModel(providerId, modelId))
 
     apiConfig.modelSupportsVision = modelSupportsVision
     apiConfig.modelSupportsDocuments = modelSupportsDocuments
@@ -3229,12 +3214,6 @@ Use relevant facts already present in these results to answer directly. Report m
       return
     }
 
-    const modelParams = this.getCurrentModelParameters(providerId, modelId)
-    if (modelParams !== null) {
-      apiConfig.topP = modelParams.topP
-      apiConfig.presencePenalty = modelParams.presencePenalty
-      apiConfig.frequencyPenalty = modelParams.frequencyPenalty
-    }
     await this.prepareProviderDocumentsForRequest(apiConfig, requestMessages, cancelSnapshot)
 
     if (this.isCancelled(cancelSnapshot)) {
@@ -3264,7 +3243,7 @@ Use relevant facts already present in these results to answer directly. Report m
 	    if (this.isCancelled(cancelSnapshot)) {
 	      return
 	    }
-	    const requestTemperature = await this.getRequestTemperature()
+	    const requestTemperature = await this.getRequestTemperature(apiConfig)
 
 	    // 先注册到活跃请求 Map（使用占位 httpRequest，executeToolCallLoop 内部会更新实际引用）
     // 必须在 await 之前注册，否则 stopGeneration 无法取消正在执行的请求
@@ -3983,7 +3962,7 @@ Use relevant facts already present in these results to answer directly. Report m
     onError: (error: string) => void,
 	    tools: ToolDefinition[],
 	    toolCallbacks: ToolCallCallbacks | undefined,
-	    reasoningLevel: ReasoningLevel,
+	    reasoningLevel: string,
 	    requestTemperature: number,
     iteration: number,
     webSearchCallLimit: number,
@@ -5767,6 +5746,7 @@ ${context !== '' ? context : '(无历史对话)'}
         new RequestMessage('user', cleanedUserQuery)
       ]
 
+      applyModelRequestSettings(apiConfig, this.getConfiguredModel(providerId, modelId))
       // 使用非流式请求获取优化后的关键词
       const result = await this.aiApiService.sendChatRequest(apiConfig, messages, modelId, 0.3, 200)
 
@@ -5909,53 +5889,8 @@ ${context !== '' ? context : '(无历史对话)'}
     return this.sessionStore.getCurrentSessionTitle()
   }
 
-  // 获取当前模型的参数配置
-  private getCurrentModelParameters(providerId: string, modelId: string): ModelParameters | null {
-    const provider = this.providerViewModel.getProviderById(providerId)
-    if (provider === null) {
-      return null
-    }
-
-    for (let i = 0; i < provider.models.length; i++) {
-      if (provider.models[i].id === modelId) {
-        return provider.models[i].parameters
-      }
-    }
-
-    return null
-  }
-
-  private getCurrentModelReasoningStrategyOverride(providerId: string, modelId: string): string {
-    const provider = this.providerViewModel.getProviderById(providerId)
-    if (provider === null) {
-      return ''
-    }
-
-    for (let i = 0; i < provider.models.length; i++) {
-      if (provider.models[i].id === modelId) {
-        if (!provider.models[i].capabilities.supportsReasoning) {
-          return ''
-        }
-        return provider.models[i].reasoningStrategyOverride
-      }
-    }
-
-    return ''
-  }
-
-  private getCurrentModelSupportsReasoning(providerId: string, modelId: string): boolean {
-    const provider = this.providerViewModel.getProviderById(providerId)
-    if (provider === null) {
-      return false
-    }
-
-    for (let i = 0; i < provider.models.length; i++) {
-      if (provider.models[i].id === modelId) {
-        return provider.models[i].capabilities.supportsReasoning
-      }
-    }
-
-    return false
+  private getConfiguredModel(providerId: string, modelId: string): ModelInfo | undefined {
+    return this.providerViewModel.getProviderById(providerId)?.models.find((model: ModelInfo) => model.id === modelId)
   }
 
   private getCurrentModelSupportsDocuments(providerId: string, modelId: string): boolean {

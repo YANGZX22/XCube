@@ -1309,11 +1309,21 @@ export default function refactorGuardTest() {
       expect(normalizeStoredChatReasoningLevel('')).assertEqual(ReasoningLevel.OFF)
     })
 
-    it('chatReasoningState_should_reset_model_switch_to_off', 0, () => {
+    it('chatReasoningState_should_use_off_when_the_model_has_no_levels', 0, () => {
       expect(resolveModelSwitchReasoningLevel(ReasoningControlMode.NONE)).assertEqual(ReasoningLevel.OFF)
       expect(resolveModelSwitchReasoningLevel(ReasoningControlMode.TOGGLE)).assertEqual(ReasoningLevel.OFF)
       expect(resolveModelSwitchReasoningLevel(ReasoningControlMode.EFFORT)).assertEqual(ReasoningLevel.OFF)
       expect(resolveModelSwitchReasoningLevel(ReasoningControlMode.LOW_HIGH_MAX)).assertEqual(ReasoningLevel.OFF)
+    })
+
+    it('chatReasoningState_should_restore_the_saved_level_using_the_new_model_options', 0, () => {
+      const toggle = ['off', 'auto']
+      expect(resolveModelSwitchReasoningLevel(ReasoningControlMode.TOGGLE, toggle, 'off')).assertEqual('off')
+      expect(resolveModelSwitchReasoningLevel(ReasoningControlMode.TOGGLE, toggle, 'auto')).assertEqual('auto')
+      const custom = ['auto', 'Light', 'Deep']
+      expect(resolveModelSwitchReasoningLevel(ReasoningControlMode.EFFORT, custom, 'Deep')).assertEqual('Deep')
+      expect(resolveModelSwitchReasoningLevel(ReasoningControlMode.EFFORT, custom, 'retired')).assertEqual('auto')
+      expect(resolveModelSwitchReasoningLevel(ReasoningControlMode.EFFORT, ['low', 'high'])).assertEqual('low')
     })
 
     it('messageBubbleDisplayUtils_should_hide_assistant_toolbar_while_generating', 0, () => {

@@ -13,7 +13,7 @@ import { DEFAULT_PRIMARY_COLOR } from '../../config/ThemeDefaults'
 export class ChatPageLoadResult {
   webSearchEnabled: boolean = false
   webSearchConversationEnabled: boolean = false
-  reasoningLevel: ReasoningLevel = ReasoningLevel.OFF
+  reasoningLevel: string = ReasoningLevel.OFF
   providers: ModelProvider[] = []
   pendingInitialPrompt: string = ''
   pendingInitialToolIds: string[] = []
@@ -65,10 +65,6 @@ export class ChatPageLoadFlow {
       PreferenceKeys.SEARCH_CONVERSATION_ENABLED,
       result.webSearchEnabled
     )
-    result.reasoningLevel = normalizeStoredChatReasoningLevel(await this.deps.preferencesService.getString(
-      PreferenceKeys.CHAT_REASONING_LEVEL,
-      ReasoningLevel.OFF
-    ))
     result.providers = await this.deps.providerViewModel.loadProviders()
 
     result.pendingInitialPrompt =
@@ -86,6 +82,7 @@ export class ChatPageLoadFlow {
       const session = await this.deps.chatViewModel.loadSession(routeParams.sessionId)
       if (session !== null) {
         result.sessionTitle = session.title
+        result.reasoningLevel = normalizeStoredChatReasoningLevel(session.reasoningLevel)
         // 展示当前活跃路径（对话树），而非全部消息（含非活跃版本）
         result.messages = this.deps.chatViewModel.getActivePathForSession(session)
         result.draftAnnotations = session.draftAnnotations.slice()

@@ -96,10 +96,11 @@ import { ChatMarkdownRenderer } from '../components/ChatMarkdownRenderer'
 import { buildChatNavigationTitleBar, ChatNavigationTitleContent } from '../components/ChatNavigationTitleContent'
 import {
   ReasoningControlMode,
-  normalizeReasoningLevelForControl,
+  normalizeReasoningOption,
   resolveReasoningControlMode,
-  supportsReasoningXhighControl
+  resolveReasoningLevelOptions
 } from '../services/ProviderCompatibilityRegistry'
+import { ModelCapabilityMatcher } from '../services/ModelCapabilityMatcher'
 import {
   getListBottomPaddingForChat,
   getPreviewTimeTextForChat,
@@ -414,8 +415,8 @@ export struct ChatPage {
   @Local planActivated: boolean = false
   @Local planRevision: number = 0
   // 推理级别状态
-  @Local reasoningLevel: ReasoningLevel = ReasoningLevel.OFF
-  @Local reasoningPanelOpenRequestTick: number = 0
+  @Local reasoningLevel: string = ReasoningLevel.OFF
+  @Local reasoningPickerOpen: boolean = false
   // 最近截图检测状态（由 ChatInputBar 回调设置，ScreenshotBanner 独立渲染）
   @Local hasRecentScreenshot: boolean = false
   // 是否为新建对话（用于加载和自动发送策略）
@@ -502,7 +503,7 @@ export struct ChatPage {
   @Local editingOriginalContent: string = '' // 原始内容（用于取消编辑）
   @Local editingOriginalAttachments: MessageAttachment[] = [] // 原始附件
   @Local editingMessageIsUser: boolean = true // 是否为用户消息（决定是否显示"保存并发送"）
-  @Local editingReasoningLevel: ReasoningLevel = ReasoningLevel.OFF
+  @Local editingReasoningLevel: string = ReasoningLevel.OFF
   @Local messageListSyncVersion: number = 0
   private scroller: Scroller = new Scroller()
   private maxScrollOffset: number = 0
@@ -526,7 +527,7 @@ export struct ChatPage {
   private ttsService: TTSService = getTTSService()
   private ttsRequestGeneration: number = 0
   // 当前服务商配置
-  private currentProvider: ModelProvider | null = null
+  @Local private currentProvider: ModelProvider | null = null
   private sessionId: string = ''
   @Local branchIndex: number = 0
   @Local branchCount: number = 1
@@ -2856,21 +2857,19 @@ export struct ChatPage {
     return this.getReasoningControlModeForCurrentModel() !== ReasoningControlMode.NONE
   }
 
-  private supportsReasoningXhighForCurrentModel(): boolean {
+  @Computed
+  get reasoningLevelOptions(): string[] {
     const model = this.getCurrentModelInfo()
-    if (this.currentProvider === null || model === null) {
-      return false
-    }
-    return supportsReasoningXhighControl(
-      {
-        providerId: this.currentProvider.id,
-        baseUrl: this.currentProvider.baseUrl,
-        apiStyle: this.currentProvider.apiStyle
-      },
-      model.id,
-      model.capabilities.supportsReasoning,
-      this.getCurrentReasoningStrategyOverride(model)
-    )
+    if (this.currentProvider === null || model === null) return []
+    return this.getModelReasoningOptions(this.currentProvider, model)
+  }
+
+  private getModelReasoningOptions(provider: ModelProvider, model: ModelInfo): string[] {
+    return resolveReasoningLevelOptions({
+      providerId: provider.id, baseUrl: provider.baseUrl, apiStyle: provider.apiStyle,
+      openaiTransport: provider.openaiTransport
+    }, model.id, model.capabilities.supportsReasoning, model.reasoningStrategyOverride,
+      model.capabilities.getReasoningEfforts())
   }
 
   private getReasoningControlModeForCurrentModel(): ReasoningControlMode {
@@ -2886,82 +2885,34 @@ export struct ChatPage {
       {
         providerId: provider.id,
         baseUrl: provider.baseUrl,
-        apiStyle: provider.apiStyle
+        apiStyle: provider.apiStyle,
+        openaiTransport: provider.openaiTransport
       },
       model.id,
       model.capabilities.supportsReasoning,
-      this.getCurrentReasoningStrategyOverride(model)
+      model.reasoningStrategyOverride,
+      model.capabilities.getReasoningEfforts()
     )
-  }
-
-  private getCurrentReasoningStrategyOverride(model: ModelInfo): string {
-    if (!model.capabilities.supportsReasoning) {
-      return ''
-    }
-    return model.reasoningStrategyOverride
   }
 
   private syncReasoningAvailabilityWithCurrentModel(): void {
     const controlMode = this.getReasoningControlModeForCurrentModel()
     if (controlMode === ReasoningControlMode.NONE) {
+      this.reasoningPickerOpen = false
       this.reasoningLevel = ReasoningLevel.OFF
       return
     }
     this.reasoningLevel = this.normalizeReasoningLevelForCurrentModel(this.reasoningLevel)
   }
 
-  private resetReasoningForSelectedModel(provider: ModelProvider, model: ModelInfo): void {
+  private restoreModelReasoning(provider: ModelProvider, model: ModelInfo, preferred: string): void {
     const controlMode = this.getReasoningControlModeForModel(provider, model)
-    const resetLevel = resolveModelSwitchReasoningLevel(controlMode)
-    if (resetLevel === ReasoningLevel.OFF) {
-      this.reasoningLevel = ReasoningLevel.OFF
-    } else {
-      this.reasoningLevel = this.normalizeReasoningLevelForControlMode(
-        ReasoningLevel.AUTO,
-        controlMode,
-        provider,
-        model
-      )
-    }
-    if (this.isEditingMessage) {
-      this.editingReasoningLevel = this.reasoningLevel
-    }
-    this.persistReasoningPreference(this.reasoningLevel)
+    if (controlMode === ReasoningControlMode.NONE) this.reasoningPickerOpen = false
+    this.reasoningLevel = resolveModelSwitchReasoningLevel(controlMode, this.getModelReasoningOptions(provider, model), preferred)
   }
 
-  private normalizeReasoningLevelForCurrentModel(value: ReasoningLevel): ReasoningLevel {
-    const model = this.getCurrentModelInfo()
-    if (this.currentProvider === null || model === null) {
-      return ReasoningLevel.OFF
-    }
-    return this.normalizeReasoningLevelForControlMode(
-      value,
-      this.getReasoningControlModeForModel(this.currentProvider, model),
-      this.currentProvider,
-      model
-    )
-  }
-
-  private normalizeReasoningLevelForControlMode(
-    value: ReasoningLevel,
-    controlMode: ReasoningControlMode,
-    provider: ModelProvider,
-    model: ModelInfo
-  ): ReasoningLevel {
-    const normalized = normalizeReasoningLevelForControl(value, controlMode)
-    if (normalized === ReasoningLevel.XHIGH && !supportsReasoningXhighControl(
-      {
-        providerId: provider.id,
-        baseUrl: provider.baseUrl,
-        apiStyle: provider.apiStyle
-      },
-      model.id,
-      model.capabilities.supportsReasoning,
-      this.getCurrentReasoningStrategyOverride(model)
-    )) {
-      return ReasoningLevel.HIGH
-    }
-    return normalized
+  private normalizeReasoningLevelForCurrentModel(value: string): string {
+    return normalizeReasoningOption(value, this.reasoningLevelOptions)
   }
 
   private applySelectedToolIdsInMemory(toolIds: string[], enabledMcpServerIds?: Set<string>): void {
@@ -3253,7 +3204,7 @@ export struct ChatPage {
     return this.selectedToolIds
   }
 
-  private getActiveComposerReasoningLevel(): ReasoningLevel {
+  private getActiveComposerReasoningLevel(): string {
     return this.isEditingMessage ? this.editingReasoningLevel : this.reasoningLevel
   }
 
@@ -3262,24 +3213,34 @@ export struct ChatPage {
     return this.setSelectedToolIds(normalizedToolIds)
   }
 
-  private updateActiveComposerReasoningLevel(value: ReasoningLevel): void {
+  private updateActiveComposerReasoningLevel(value: string): void {
     const normalizedLevel = this.normalizeReasoningLevelForCurrentModel(value)
     if (this.isEditingMessage) {
       this.editingReasoningLevel = normalizedLevel
       return
     }
-    this.reasoningLevel = normalizedLevel
-    this.persistReasoningPreference(normalizedLevel)
+    this.saveComposerReasoningLevel(normalizedLevel)
   }
 
-  private persistReasoningPreference(level: ReasoningLevel): void {
-    this.persistReasoningPreferenceAsync(level).catch((error: Object) => {
-      console.error('ChatPage', `[persistReasoningPreference] Failed: ${JSON.stringify(error)}`)
-    })
+  private saveComposerReasoningLevel(level: string): void {
+    this.reasoningLevel = level
+    const provider = this.currentProvider
+    if (provider === null || !this.currentModelId) return
+    this.rememberReasoningUse(provider.id, this.currentModelId)
+    this.saveSessionModelSelection(provider.id, this.currentModelId, level)
+      .catch((error: Object) => console.error('ChatPage', 'Failed to save session reasoning level', error))
   }
 
-  private async persistReasoningPreferenceAsync(level: ReasoningLevel): Promise<void> {
-    await this.preferencesService.setString(PreferenceKeys.CHAT_REASONING_LEVEL, level)
+  private rememberReasoningUse(providerId: string, modelId: string): string {
+    this.preferencesService.rememberModelReasoningLevel(providerId, modelId, this.reasoningLevel)
+      .catch((error: Object) => console.error('ChatPage', 'Failed to remember model reasoning level', error))
+    return this.reasoningLevel
+  }
+
+  private async saveSessionModelSelection(providerId: string, modelId: string, level: string): Promise<void> {
+    if (this.chatViewModel.getCurrentSession()?.id === this.sessionId) {
+      await this.chatViewModel.updateCurrentSessionModelSelection(modelId, providerId, level)
+    }
   }
 
   private updateKnowledgeConversationEnabled(enabled: boolean): void {
@@ -3433,7 +3394,7 @@ export struct ChatPage {
       getCurrentModelId: (): string => this.currentModelId,
       getCurrentModelName: (): string => this.currentModel,
       getMessages: (): ChatMessage[] => this.messages,
-      getReasoningLevel: (): ReasoningLevel => this.reasoningLevel,
+      useReasoningLevel: (providerId: string, modelId: string): string => this.rememberReasoningUse(providerId, modelId),
       executeManualSearch: async (messageContent: string, attachmentsToSend: MessageAttachment[],
         annotations: ReplyAnnotation[]): Promise<void> => {
         console.info('ChatPage', '[联网查询] 显式联网模式，使用手动搜索执行链路')
@@ -3546,7 +3507,6 @@ export struct ChatPage {
       webSearchService: this.webSearchService,
       defaultModelService: this.defaultModelService,
       preferencesService: this.preferencesService,
-      appStateManager: this.appStateManager,
       messages: this.messages,
       getSessionId: (): string => this.sessionId,
       getSessionTitle: (): string => this.sessionTitle,
@@ -3558,7 +3518,7 @@ export struct ChatPage {
       getCurrentModelId: (): string => this.currentModelId,
       getCurrentModelName: (): string => this.currentModel,
       getMessages: (): ChatMessage[] => this.messages,
-      getReasoningLevel: (): ReasoningLevel => this.reasoningLevel,
+      useReasoningLevel: (providerId: string, modelId: string): string => this.rememberReasoningUse(providerId, modelId),
       isSearchCancelled: (): boolean => this.isSearchCancelled,
       onSyncMessages: (): void => {
         this.markMessageListChanged()
@@ -3609,7 +3569,7 @@ export struct ChatPage {
         attachments: MessageAttachment[],
         _webSearchEnabled: boolean,
         _selectedToolIds: string[],
-        _reasoningLevel: ReasoningLevel,
+        _reasoningLevel: string,
         annotations: ReplyAnnotation[]
       ): boolean => {
         const prepareResult = this.getSendFlow().prepareSendRequest(
@@ -3631,16 +3591,16 @@ export struct ChatPage {
       },
       onResetEditState: (): void => this.handleCancelEdit(),
       onApplySavedDraft: (_content: string, _attachments: MessageAttachment[], webSearchEnabled: boolean,
-        selectedToolIds: string[], reasoningLevel: ReasoningLevel): void => {
+        selectedToolIds: string[], reasoningLevel: string): void => {
         const nextToolIds = [...selectedToolIds]
         if (this.webSearchAvailable && webSearchEnabled && !nextToolIds.includes('web_search')) {
           nextToolIds.push('web_search')
         }
         this.applySelectedToolIdsInMemory(nextToolIds)
-        this.reasoningLevel = this.normalizeReasoningLevelForCurrentModel(reasoningLevel)
+        this.saveComposerReasoningLevel(this.normalizeReasoningLevelForCurrentModel(reasoningLevel))
       },
       onTriggerSend: (content: string, attachments: MessageAttachment[], _web: boolean, _tools: string[],
-        _reasoning: ReasoningLevel, annotations: ReplyAnnotation[]): Promise<void> =>
+        _reasoning: string, annotations: ReplyAnnotation[]): Promise<void> =>
         this.sendMessage(content, attachments, { replyAnnotations: annotations }),
       onShowToast: (message: string | Resource): void => {
         this.showChatSnack(message)
@@ -3887,24 +3847,39 @@ export struct ChatPage {
     provider: ModelProvider,
     model: ModelInfo,
     preferredName: string = '',
-    syncGlobalModel: boolean = true,
-    resetReasoning: boolean = false
+    syncGlobalModel: boolean = true
   ): Promise<void> {
     const modelName = model.name !== '' ? model.name : (preferredName !== '' ? preferredName : model.id)
+    const changed = this.currentProvider?.id !== provider.id || this.currentModelId !== model.id
+    const sessionId = this.sessionId
+    const session = this.chatViewModel.getCurrentSession()
+    const saved = session?.id === sessionId && session.providerId === provider.id && session.modelId === model.id ?
+      session.reasoningLevel : ''
+    const preferred = saved || this.preferencesService.getModelReasoningLevel(provider.id, model.id)
     this.currentProvider = provider
     this.currentModelId = model.id
     this.currentModel = modelName
-    if (resetReasoning) {
-      this.resetReasoningForSelectedModel(provider, model)
-    } else {
-      this.syncReasoningAvailabilityWithCurrentModel()
+    this.restoreModelReasoning(provider, model, preferred)
+    if (changed && this.isEditingMessage) this.editingReasoningLevel = this.reasoningLevel
+    const needsCatalog = model.capabilities.getReasoningEfforts().length === 0 && model.reasoningStrategyOverride !== 'none'
+    // 目录到达前保留原始档位，避免用临时的 Off/Auto 覆盖已存的高档位。
+    const write = this.saveSessionModelSelection(provider.id, model.id, needsCatalog && preferred ? preferred : this.reasoningLevel)
+    if (needsCatalog) {
+      ModelCapabilityMatcher.getInstance().loadModelReasoning(provider, model).then(async (catalogAvailable: boolean) => {
+        const current = this.chatViewModel.getCurrentSession()
+        if (!catalogAvailable || this.sessionId !== sessionId || current?.id !== sessionId || this.currentProvider !== provider ||
+          this.getCurrentModelInfo() !== model) return
+        this.restoreModelReasoning(provider, model, current.reasoningLevel)
+        if (this.isEditingMessage) this.editingReasoningLevel = this.normalizeReasoningLevelForCurrentModel(this.editingReasoningLevel)
+        await this.saveSessionModelSelection(provider.id, model.id, this.reasoningLevel)
+      }).catch((error: Object) => console.warn('ChatPage', 'Model capability lookup failed', error))
     }
     if (syncGlobalModel) {
       await this.appStateManager.setCurrentModel(model.id, modelName, provider.id)
     }
     // 供应商/模型解析完成后窗口大小才可知，需要重算上下文用量
     this.refreshContextUsage()
-    await this.chatViewModel.updateCurrentSessionModelSelection(model.id, provider.id)
+    await write
   }
 
   // 验证当前模型是否有效，如果无效则自动选择第一个可用模型
@@ -4322,8 +4297,10 @@ export struct ChatPage {
               hasSelectedTools: this.hasSelectedTools(),
               reasoningAvailable: this.supportsReasoningForCurrentModel(),
               reasoningControlMode: this.getReasoningControlModeForCurrentModel(),
-              reasoningXhighAvailable: this.supportsReasoningXhighForCurrentModel(),
-              reasoningPanelOpenRequestTick: this.reasoningPanelOpenRequestTick,
+              reasoningOptions: this.reasoningLevelOptions,
+              reasoningInProgress: this.activeComposerReply?.isStreamingReasoning() ?? false,
+              reasoningPickerOpen: this.reasoningPickerOpen,
+              onReasoningPickerChange: (open: boolean) => { this.reasoningPickerOpen = open },
               onOpenTools: (): void => {
                 this.syncToolAvailabilityFromPreferences()
                   .catch((error: Object): void => {
@@ -4334,7 +4311,7 @@ export struct ChatPage {
                   })
               },
               reasoningLevel: this.getActiveComposerReasoningLevel(),
-              onReasoningLevelChange: (value: ReasoningLevel): void => {
+              onReasoningLevelChange: (value: string): void => {
                 this.updateActiveComposerReasoningLevel(value)
               },
               knowledgeEnabled: this.knowledgeConversationEnabled,
@@ -4703,6 +4680,10 @@ export struct ChatPage {
         this.setCanvasPanelOpen(false)
         return true
       }
+      if (this.reasoningPickerOpen) {
+        this.reasoningPickerOpen = false
+        return true
+      }
       if (dismissActiveSnackBarOnBack()) {
         return true
       }
@@ -4763,6 +4744,7 @@ export struct ChatPage {
       currentProviderId: this.currentProvider?.id ?? '',
       activePanel: this.modelSheetActivePanel,
       editingModel: this.editingModel!!,
+      editingProvider: this.editingModelProvider,
       onSelectModel: (providerId: string, modelId: string, modelName: string): void => {
         this.handleModelSelect(providerId, modelId, modelName)
         this.isModelSelectorVisible = false
@@ -6033,7 +6015,7 @@ export struct ChatPage {
         return
       }
       this.safeStopInputSession()
-      this.reasoningPanelOpenRequestTick++
+      this.reasoningPickerOpen = true
       return
     }
     if (commandId === SLASH_COMMAND_CANVAS) {
@@ -6444,7 +6426,7 @@ export struct ChatPage {
       console.warn('ChatPage', `[handleModelSelect] Model not found: ${providerId}/${modelId}`)
       return
     }
-    this.applyModelSelection(selection.provider, selection.model, modelName, true, true).catch((error: Object) => {
+    this.applyModelSelection(selection.provider, selection.model, modelName).catch((error: Object) => {
       console.error('ChatPage', `[handleModelSelect] Failed to persist model selection: ${JSON.stringify(error)}`)
     })
 

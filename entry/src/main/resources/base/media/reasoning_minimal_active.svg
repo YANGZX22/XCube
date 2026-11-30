@@ -1,0 +1,12 @@
+<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" width="24" height="24">
+  <g transform="translate(12 12)">
+    <g>
+      <animateTransform attributeName="transform" dur="4.2s" values=".84 .84;1 1;.84 .84" keyTimes="0;0.5;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1" type="scale" />
+      <g transform="translate(-12 -12)">
+        <path d="M12 5Q13.05 10.95 19 12Q13.05 13.05 12 19Q10.95 13.05 5 12Q10.95 10.95 12 5Z" fill="#fff" stroke="#fff" stroke-width=".8" stroke-linejoin="round">
+          <animate attributeName="opacity" dur="4.2s" values=".72;1;.72" keyTimes="0;0.5;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1" />
+        </path>
+      </g>
+    </g>
+  </g>
+</svg>

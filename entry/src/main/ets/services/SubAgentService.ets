@@ -89,7 +89,7 @@ export class SubAgentRuntimeConfig {
   modelId: string
   temperature: number
   maxTokens: number
-  reasoningLevel: ReasoningLevel
+  reasoningLevel: string
   tools: ToolDefinition[]
   timeContext: string
   toolExecutionContext: ToolExecutionContext
@@ -110,7 +110,7 @@ export class SubAgentRuntimeConfig {
     modelId: string,
     temperature: number,
     maxTokens: number,
-    reasoningLevel: ReasoningLevel,
+    reasoningLevel: string,
     tools: ToolDefinition[],
     timeContext: string,
     toolExecutionContext: ToolExecutionContext,
@@ -1257,9 +1257,7 @@ ${knowledgeSearchRule}
       apiPath: source.apiPath,
       openaiTransport: source.openaiTransport,
       customHeadersJson: source.customHeadersJson,
-      topP: source.topP,
-      presencePenalty: source.presencePenalty,
-      frequencyPenalty: source.frequencyPenalty
+      modelParameters: source.modelParameters
     }
     config.modelReasoningStrategyOverride = ReasoningRequestStrategy.NONE
     config.modelSupportsReasoning = false

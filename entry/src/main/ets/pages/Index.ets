@@ -1568,6 +1568,7 @@ struct Index {
             existing.isFavorite = fresh.isFavorite
             existing.modelId = fresh.modelId
             existing.providerId = fresh.providerId
+            existing.reasoningLevel = fresh.reasoningLevel
             existing.assistantId = this.normalizeSessionAssistantId(fresh.assistantId)
             reorderedSessions.push(existing)
           }

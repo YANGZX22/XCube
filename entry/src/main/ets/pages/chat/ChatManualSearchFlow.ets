@@ -23,7 +23,6 @@ import {
 import { ChatTaskOrchestratorService } from '../../services/ChatTaskOrchestratorService'
 import { DefaultModelService } from '../../services/DefaultModelService'
 import { PreferenceKeys, PreferencesService } from '../../services/PreferencesService'
-import { AppStateManager } from '../../viewmodels/AppStateManager'
 import { getEffectiveApiKey } from '../../config/PresetProviders'
 import {
   cleanSearchQuery,
@@ -48,7 +47,6 @@ export interface ChatManualSearchFlowDependencies {
   webSearchService: WebSearchService
   defaultModelService: DefaultModelService
   preferencesService: PreferencesService
-  appStateManager: AppStateManager
   messages: ChatMessage[]
   getSessionId: () => string
   getSessionTitle: () => string
@@ -58,7 +56,7 @@ export interface ChatManualSearchFlowDependencies {
   getCurrentModelId: () => string
   getCurrentModelName: () => string
   getMessages: () => ChatMessage[]
-  getReasoningLevel: () => ReasoningLevel
+  useReasoningLevel: (providerId: string, modelId: string) => string
   isSearchCancelled: () => boolean
   onSyncMessages: () => void
   onScrollBottom: () => void
@@ -505,7 +503,7 @@ export class ChatManualSearchFlow {
       return
     }
 
-    const modelId = this.deps.appStateManager.getCurrentModelId()
+    const modelId = this.deps.getCurrentModelId()
     const billing = this.getModelBillingSnapshot(currentProvider, modelId)
     let userAdded = false
     await this.deps.chatViewModel.sendMessageWithSearchResult(
@@ -562,7 +560,7 @@ export class ChatManualSearchFlow {
         this.failTask(taskId, error)
         this.deps.onShowError(error)
       },
-      this.deps.getReasoningLevel(),
+      this.deps.useReasoningLevel(currentProvider.id, modelId),
       currentProvider.apiPath || undefined,
       currentProvider.customHeadersJson || undefined,
       pendingUser.replyAnnotations,

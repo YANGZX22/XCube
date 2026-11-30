@@ -179,6 +179,7 @@ export struct ProviderDetailPanel {
   @Local isModelEditAdvancedExpanded: boolean = false
   // 模型选择器相关状态
   @Local fetchedModels: string[] = []
+  private fetchedReasoningEfforts: Map<string, string[]> = new Map()
   // 统一的弹窗控制：'none' | 'edit' | 'picker' | 'icon'
   @Local activeSheet: string = 'none'
   @Local showSheet: boolean = false
@@ -244,6 +245,7 @@ export struct ProviderDetailPanel {
     this.showSheet = false
     this.activeSheet = 'none'
     this.fetchedModels = []
+    this.fetchedReasoningEfforts.clear()
     this.providerCustomHeaderEntries = []
     this.showProviderCustomHeadersEditor = false
     this.showAddModelInput = false
@@ -571,6 +573,7 @@ export struct ProviderDetailPanel {
       }
 
       // 打开选择器让用户选择需要保留的模型
+      this.fetchedReasoningEfforts = result.reasoningEfforts ?? new Map<string, string[]>()
       this.fetchedModels = result.models
       this.activeSheet = 'picker'
       this.showSheet = true
@@ -615,6 +618,13 @@ export struct ProviderDetailPanel {
       }
     }
 
+    for (const model of newModels) {
+      const efforts = this.fetchedReasoningEfforts.get(model.id)
+      if (efforts !== undefined) {
+        model.capabilities.reasoningEfforts = efforts.slice()
+        model.capabilities.supportsReasoning = true
+      }
+    }
     this.provider.models = newModels
 
     await this.saveCurrentProvider()
@@ -637,9 +647,7 @@ export struct ProviderDetailPanel {
       }, 200)
     }
 
-    if (newlyAddedModelIds.length > 0) {
-      this.applySelectedModelCapabilitiesAsync(providerId, newlyAddedModelIds)
-    }
+    this.applySelectedModelCapabilitiesAsync(providerId, newlyAddedModelIds, selectedIds)
   }
 
   // 手动添加模型
@@ -676,35 +684,27 @@ export struct ProviderDetailPanel {
     this.applySelectedModelCapabilitiesAsync(this.provider.id, [modelId])
   }
 
-  private applySelectedModelCapabilitiesAsync(providerId: string, modelIds: string[]): void {
-    this.applySelectedModelCapabilities(providerId, modelIds).catch((error: Object) => {
+  private applySelectedModelCapabilitiesAsync(providerId: string, addedIds: string[], selectedIds: string[] = addedIds): void {
+    this.applySelectedModelCapabilities(providerId, addedIds, selectedIds).catch((error: Object) => {
       console.warn('ProviderDetailSheet', `[applySelectedModelCapabilitiesAsync] skipped: ${JSON.stringify(error)}`)
     })
   }
 
-  private async applySelectedModelCapabilities(providerId: string, modelIds: string[]): Promise<void> {
-    if (modelIds.length === 0) {
-      return
-    }
+  private async applySelectedModelCapabilities(providerId: string, addedIds: string[], selectedIds: string[]): Promise<void> {
+    if (selectedIds.length === 0) return
+    const matcher = ModelCapabilityMatcher.getInstance()
+    const useCatalog = await matcher.loadCache()
     const provider = await this.providerViewModel.getProviderByIdAsync(providerId)
-    if (provider === null) {
-      return
-    }
-
-    const targetModels: ModelInfo[] = []
-    for (let i = 0; i < provider.models.length; i++) {
-      if (modelIds.includes(provider.models[i].id)) {
-        targetModels.push(provider.models[i])
+    if (provider === null) return
+    let changed = false
+    for (const model of provider.models) {
+      if (addedIds.includes(model.id)) {
+        if (matcher.applyModelCapabilities(model, provider, useCatalog)) changed = true
+      } else if (useCatalog && selectedIds.includes(model.id)) {
+        if (matcher.applyCachedModelReasoning(provider, model)) changed = true
       }
     }
-    if (targetModels.length === 0) {
-      return
-    }
-
-    const matchedCount = await ModelCapabilityMatcher.getInstance().applyCapabilitiesBatch(targetModels)
-    if (matchedCount <= 0) {
-      return
-    }
+    if (!changed) return
 
     await this.providerViewModel.saveProvider(provider)
     if (this.provider !== null && this.provider.id === providerId) {
@@ -973,6 +973,7 @@ export struct ProviderDetailPanel {
     this.isModelEditAdvancedExpanded = false
     this.activeSheet = 'none'
     this.fetchedModels = []
+    this.fetchedReasoningEfforts.clear()
   }
 
   private px2vp(px: number): number {
@@ -2816,6 +2817,7 @@ ModelsCard() {
     if (this.activeSheet === 'edit' && this.editingModel !== null) {
       ModelEditSheet({
         model: this.editingModel,
+        provider: this.provider,
         onSave: async (draft: ModelInfoExtendedJson): Promise<void> => {
           await this.saveModelEdit(draft)
         },

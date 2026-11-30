@@ -8,12 +8,15 @@ import {
 } from './HttpService'
 import { util } from '@kit.ArkTS'
 import { http } from '@kit.NetworkKit'
+import { CatalogReasoning, catalogReasoningLevels } from './ModelCatalogReasoning'
 import {
   ProviderType,
   ApiStyle,
   MessageAttachment,
   AttachmentType,
   ReasoningLevel,
+  ModelInfo,
+  ModelParametersJson,
   ToolDefinition,
   ToolCall,
   ToolResult,
@@ -28,7 +31,10 @@ import {
   OpenAIStreamContentMode,
   ProviderCompatibilityProfile,
   ReasoningRequestStrategy,
-  normalizeReasoningLevelForControl,
+  normalizeReasoningOption,
+  resolveReasoningLevelOptions,
+  openAIReasoningEffort,
+  supportsOpenAISampling,
   resolveProviderCompatibilityProfile,
   resolveReasoningRequestStrategyWithOverride,
   supportsOpenAIUsageInStreaming
@@ -236,7 +242,7 @@ interface MessageContent {
 interface TestRequestBody {
   model: string
   messages: MessageContent[]
-  max_tokens: number
+  max_tokens?: number
 }
 
 // OpenAI 工具定义接口（用于 API 请求）
@@ -296,7 +302,7 @@ interface OpenAIRequestBody {
   model: string
   messages: (MessageContent | MultimodalMessageContent | ToolResultMessageContent | AssistantMessageWithToolCalls)[]
   temperature?: number
-  max_tokens: number
+  max_tokens?: number
   stream?: boolean
   stream_options?: OpenAIStreamOptions
   reasoning_effort?: string  // OpenAI/OpenAI-compatible 推理级别: none, low, medium, high, xhigh/max
@@ -484,6 +490,58 @@ export interface ModelData {
   object: string
   created: number
   owned_by: string
+  supported_reasoning_levels?: (string | AdvertisedReasoningLevel)[]
+  supported_reasoning_efforts?: string[]
+  supported_parameters?: string[]
+  capabilities?: CatalogCapabilities
+}
+
+interface AdvertisedReasoningLevel {
+  effort: string
+}
+
+interface CatalogCapability {
+  supported: boolean
+}
+
+interface CatalogThinking {
+  supported: boolean
+  types?: Record<string, CatalogCapability>
+}
+
+interface CatalogCapabilities {
+  effort?: Record<string, boolean | CatalogCapability>
+  thinking?: CatalogThinking
+  reasoning?: CatalogReasoning
+}
+
+function readCatalogReasoningEfforts(model: ModelData): string[] | undefined {
+  const advertised = model.supported_reasoning_levels ?? model.supported_reasoning_efforts
+  if (Array.isArray(advertised)) {
+    const efforts: string[] = []
+    for (const item of advertised) {
+      const value = typeof item === 'string' ? item : item?.effort
+      if (typeof value === 'string' && value.trim() !== '') efforts.push(value.trim())
+    }
+    if (efforts.length > 0) return efforts
+  }
+  const capabilities = model.capabilities
+  const levels = catalogReasoningLevels(capabilities?.reasoning)
+  if (levels !== undefined) return levels
+  const effort = capabilities?.effort
+  if (effort && effort.supported !== false) {
+    const supported = Object.keys(effort).filter((key: string): boolean => {
+      const field = effort[key]
+      return key !== 'supported' && (field === true || typeof field === 'object' && field !== null && field.supported === true)
+    })
+    const order = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+    const levels = order.filter(key => supported.includes(key)).concat(supported.filter(key => !order.includes(key)))
+    if (capabilities?.thinking?.types?.['disabled']?.supported) levels.unshift('none')
+    if (levels.length > 0) return levels
+  }
+  if (capabilities?.thinking?.supported || model.supported_parameters?.some((key: string) =>
+    key === 'reasoning' || key === 'reasoning_effort' || key === 'include_reasoning')) return []
+  return undefined
 }
 
 // Google ListModels 响应:GET /v1beta/models 返回 { models: [{ name, supportedGenerationMethods, ... }] }
@@ -491,6 +549,7 @@ export interface ModelData {
 interface GoogleModelDescriptor {
   name: string
   supportedGenerationMethods?: string[]
+  thinking?: boolean
 }
 
 interface GoogleModelsListResponse {
@@ -511,10 +570,16 @@ export interface AIApiConfig {
   modelSupportsReasoning?: boolean
   modelSupportsVision?: boolean
   modelSupportsDocuments?: boolean
-  // 模型参数（可选）
-  topP?: number
-  presencePenalty?: number
-  frequencyPenalty?: number
+  modelParameters?: ModelParametersJson
+  modelReasoningEfforts?: string[]
+}
+
+export function applyModelRequestSettings(config: AIApiConfig, model: ModelInfo | undefined): void {
+  if (model === undefined) return
+  config.modelParameters = model.parameters.toJson()
+  config.modelSupportsReasoning = model.capabilities.supportsReasoning
+  config.modelReasoningStrategyOverride = model.reasoningStrategyOverride
+  config.modelReasoningEfforts = model.capabilities.getReasoningEfforts().slice()
 }
 
 // AI API 响应结果
@@ -537,6 +602,7 @@ export interface AIApiResult {
 export interface ModelsListResult {
   success: boolean
   models: string[]
+  reasoningEfforts?: Map<string, string[]>
   errorMessage: string
 }
 
@@ -598,8 +664,8 @@ interface GoogleThinkingConfig {
 }
 
 interface GoogleGenerationConfig {
-  temperature: number
-  maxOutputTokens: number
+  temperature?: number
+  maxOutputTokens?: number
   thinkingConfig?: GoogleThinkingConfig
 }
 
@@ -1132,6 +1198,7 @@ export class AIApiService {
     return {
       providerId: config.providerId,
       baseUrl: config.baseUrl,
+      openaiTransport: config.openaiTransport,
       apiStyle: config.apiStyle
     }
   }
@@ -1146,10 +1213,13 @@ export class AIApiService {
     const strategy = resolveReasoningRequestStrategyWithOverride(
       this.toCompatibilityInfo(config),
       model,
-      rawOverride
+      rawOverride,
+      config.modelSupportsReasoning === true, config.modelReasoningEfforts
     )
-    const supportsReasoning = config.modelSupportsReasoning === true || isKnownReasoningModelId(model)
-    if (!hasOverride && strategy === ReasoningRequestStrategy.OPENAI_COMPAT_REASONING_EFFORT &&
+    const supportsReasoning = config.modelSupportsReasoning === true || (config.modelReasoningEfforts?.length ?? 0) > 0 ||
+      isKnownReasoningModelId(model)
+    if (!hasOverride && (strategy === ReasoningRequestStrategy.OPENAI_COMPAT_REASONING_EFFORT ||
+      strategy === ReasoningRequestStrategy.OPENAI_REASONING_EFFORT) &&
       !supportsReasoning) {
       return ReasoningRequestStrategy.NONE
     }
@@ -1720,7 +1790,7 @@ export class AIApiService {
     model: string,
     temperature: number = 0.7,
     maxTokens: number = DEFAULT_MAX_OUTPUT_TOKENS,
-    reasoningLevel: ReasoningLevel = ReasoningLevel.OFF,
+    reasoningLevel: string = ReasoningLevel.OFF,
     timeoutMs: number = 120000
   ): Promise<AIApiResult> {
     const url = this.buildChatUrl(config, model)
@@ -1767,10 +1837,11 @@ export class AIApiService {
 
     // 根据 API 风格构建测试请求
     let requestBodyStr: string
+    const sendParameters = config.modelParameters?.enabled !== false
     if (config.apiStyle === ApiStyle.GOOGLE) {
       const googleBody: GoogleRequestBody = {
         contents: [{ role: 'user', parts: [{ text: 'Hi' }] }],
-        generationConfig: { temperature: 0.7, maxOutputTokens: 100 }
+        generationConfig: sendParameters ? { temperature: 0.7, maxOutputTokens: 100 } : {}
       }
       requestBodyStr = JSON.stringify(googleBody)
     } else if (config.apiStyle === ApiStyle.ANTHROPIC) {
@@ -1778,21 +1849,21 @@ export class AIApiService {
         model: testModel,
         messages: [{ role: 'user', content: 'Hi' }],
         max_tokens: 100,
-        temperature: 0.7
+        temperature: sendParameters ? 0.7 : undefined
       }
       requestBodyStr = JSON.stringify(anthropicBody)
     } else if (this.shouldUseOpenAIResponses(config)) {
       const responsesBody: OpenAIResponsesRequestBody = {
         model: testModel,
         input: 'Hi',
-        max_output_tokens: 100
+        max_output_tokens: sendParameters ? 100 : undefined
       }
       requestBodyStr = JSON.stringify(responsesBody)
     } else {
       const openaiBody: TestRequestBody = {
         model: testModel,
         messages: testMessages,
-        max_tokens: 100
+        max_tokens: sendParameters ? 100 : undefined
       }
       requestBodyStr = JSON.stringify(openaiBody)
     }
@@ -1849,6 +1920,7 @@ export class AIApiService {
     }
 
     try {
+      const reasoningEfforts = new Map<string, string[]>()
       if (config.apiStyle === ApiStyle.GOOGLE) {
         // Google 返回 { models: [{ name: "models/gemini-2.5-flash", supportedGenerationMethods: [...] }] }
         // 需要:1) 取 name 字段 2) 去掉 "models/" 前缀(否则后续拼 chat URL 会变成 models/models/xxx) 3) 过滤掉
@@ -1868,12 +1940,14 @@ export class AIApiService {
             }
             if (modelId !== '') {
               googleModelIds.push(modelId)
+              if (descriptor.thinking) reasoningEfforts.set(modelId, [])
             }
           }
         }
         const googleResult: ModelsListResult = {
           success: true,
           models: googleModelIds,
+          reasoningEfforts: reasoningEfforts,
           errorMessage: ''
         }
         return googleResult
@@ -1883,12 +1957,16 @@ export class AIApiService {
       const modelIds: string[] = []
       if (modelsResponse.data !== undefined && modelsResponse.data !== null) {
         for (let i = 0; i < modelsResponse.data.length; i++) {
-          modelIds.push(modelsResponse.data[i].id)
+          const descriptor = modelsResponse.data[i]
+          modelIds.push(descriptor.id)
+          const efforts = readCatalogReasoningEfforts(descriptor)
+          if (efforts !== undefined) reasoningEfforts.set(descriptor.id, efforts)
         }
       }
       const result: ModelsListResult = {
         success: true,
         models: modelIds,
+        reasoningEfforts: reasoningEfforts,
         errorMessage: ''
       }
       return result
@@ -2113,7 +2191,7 @@ export class AIApiService {
     config: AIApiConfig,
     messages: RequestMessage[],
     model: string,
-    reasoningLevel: ReasoningLevel = ReasoningLevel.OFF,
+    reasoningLevel: string = ReasoningLevel.OFF,
     tools?: ToolDefinition[],
     forceChatCompletions: boolean = false,
     includeUnloadedAttachments: boolean = false
@@ -2177,14 +2255,26 @@ export class AIApiService {
     model: string,
     temperature: number,
     maxTokens: number,
-    reasoningLevel: ReasoningLevel = ReasoningLevel.OFF,
+    reasoningLevel: string = ReasoningLevel.OFF,
     tools?: ToolDefinition[],
     toolChoice?: string,
     forceChatCompletions: boolean = false
   ): OpenAIRequestBody | OpenAIResponsesRequestBody | AnthropicRequestBody | GoogleRequestBody {
     const reasoningRequestStrategy = this.getReasoningRequestStrategy(config, model)
-    const normalizedReasoningLevel = normalizeReasoningLevelForControl(reasoningLevel)
+    const options = resolveReasoningLevelOptions(this.toCompatibilityInfo(config), model,
+      reasoningRequestStrategy !== ReasoningRequestStrategy.NONE, config.modelReasoningStrategyOverride, config.modelReasoningEfforts)
+    const normalizedReasoningLevel = normalizeReasoningOption(reasoningLevel, options)
     const reasoningTokenLimit = this.getReasoningTokenLimit(normalizedReasoningLevel)
+    const namedDashScopeEffort = reasoningRequestStrategy === ReasoningRequestStrategy.DASHSCOPE_THINKING &&
+      normalizedReasoningLevel !== ReasoningLevel.OFF && normalizedReasoningLevel !== ReasoningLevel.AUTO &&
+      !/^\d+$/.test(normalizedReasoningLevel) && config.modelReasoningEfforts?.includes(normalizedReasoningLevel)
+    const parameters = config.modelParameters
+    const sendParameters = parameters?.enabled !== false
+    const openAIEffortStrategy = reasoningRequestStrategy === ReasoningRequestStrategy.OPENAI_REASONING_EFFORT ||
+      reasoningRequestStrategy === ReasoningRequestStrategy.OPENAI_COMPAT_REASONING_EFFORT
+    const effort = openAIEffortStrategy ? openAIReasoningEffort(model, normalizedReasoningLevel,
+      reasoningRequestStrategy === ReasoningRequestStrategy.OPENAI_COMPAT_REASONING_EFFORT, config.modelReasoningEfforts) : undefined
+    const sendSampling = sendParameters && supportsOpenAISampling(model, effort)
 
     if (config.apiStyle === ApiStyle.GOOGLE) {
       // Google Gemini 格式
@@ -2233,8 +2323,8 @@ export class AIApiService {
       const googleBody: GoogleRequestBody = {
         contents: googleContents,
         generationConfig: {
-          temperature: temperature,
-          maxOutputTokens: maxTokens
+          temperature: sendParameters ? temperature : undefined,
+          maxOutputTokens: sendParameters ? maxTokens : undefined
         }
       }
       if (googleSystemInstruction !== undefined) {
@@ -2325,7 +2415,7 @@ export class AIApiService {
           model: model,
           messages: anthropicMessages,
           max_tokens: maxTokens,
-          temperature: temperature,
+          temperature: sendParameters ? temperature : undefined,
           system: systemPrompt
         }
         this.applyAnthropicReasoningConfig(
@@ -2342,7 +2432,7 @@ export class AIApiService {
         model: model,
         messages: anthropicMessages,
         max_tokens: maxTokens,
-        temperature: temperature
+        temperature: sendParameters ? temperature : undefined
       }
       this.applyAnthropicReasoningConfig(
         body,
@@ -2459,27 +2549,23 @@ export class AIApiService {
       const responsesBody: OpenAIResponsesRequestBody = {
         model: model,
         input: responseInputs,
-        temperature: temperature,
-        max_output_tokens: maxTokens
+        temperature: sendSampling ? temperature : undefined,
+        max_output_tokens: sendParameters ? maxTokens : undefined
       }
       if (instructionParts.length > 0) {
         responsesBody.instructions = instructionParts.join('\n\n')
       }
-      if (config.topP !== undefined && config.topP !== 1.0) {
-        responsesBody.top_p = config.topP
+      if (sendSampling && parameters !== undefined && parameters.topP !== 1.0) {
+        responsesBody.top_p = parameters.topP
       }
-      if (reasoningRequestStrategy === ReasoningRequestStrategy.OPENAI_REASONING_EFFORT ||
-        reasoningRequestStrategy === ReasoningRequestStrategy.OPENAI_COMPAT_REASONING_EFFORT) {
-        const effort = this.getOpenAIReasoningEffortForStrategy(
-          reasoningRequestStrategy,
-          model,
-          normalizedReasoningLevel
-        )
+      if (openAIEffortStrategy) {
         if (effort !== undefined) {
           responsesBody.reasoning = { effort: effort, summary: 'auto' }
         } else if (normalizedReasoningLevel === ReasoningLevel.AUTO) {
           responsesBody.reasoning = { summary: 'auto' }
         }
+      } else if (namedDashScopeEffort) {
+        responsesBody.reasoning = { effort: normalizedReasoningLevel }
       } else if (reasoningRequestStrategy === ReasoningRequestStrategy.DASHSCOPE_THINKING) {
         this.applyDashScopeReasoningConfig(responsesBody, normalizedReasoningLevel, reasoningTokenLimit)
       }
@@ -2633,43 +2719,36 @@ export class AIApiService {
     const requestBody: OpenAIRequestBody = {
       model: model,
       messages: openaiMessages,
-      temperature: temperature,
-      max_tokens: maxTokens
+      temperature: sendSampling ? temperature : undefined,
+      max_tokens: sendParameters ? maxTokens : undefined
     }
 
     // 添加模型参数（仅在非默认值时发送，避免不支持这些参数的 API 返回 400）
-    if (config.topP !== undefined && config.topP !== 1.0) {
-      requestBody.top_p = config.topP
+    if (sendSampling && parameters !== undefined && parameters.topP !== 1.0) {
+      requestBody.top_p = parameters.topP
     }
-    if (config.presencePenalty !== undefined && config.presencePenalty !== 0) {
-      requestBody.presence_penalty = config.presencePenalty
+    if (sendSampling && parameters !== undefined && parameters.presencePenalty !== 0) {
+      requestBody.presence_penalty = parameters.presencePenalty
     }
-    if (config.frequencyPenalty !== undefined && config.frequencyPenalty !== 0) {
-      requestBody.frequency_penalty = config.frequencyPenalty
+    if (sendSampling && parameters !== undefined && parameters.frequencyPenalty !== 0) {
+      requestBody.frequency_penalty = parameters.frequencyPenalty
     }
 
-    if (reasoningRequestStrategy === ReasoningRequestStrategy.OPENAI_REASONING_EFFORT ||
-      reasoningRequestStrategy === ReasoningRequestStrategy.OPENAI_COMPAT_REASONING_EFFORT) {
-      const effort = this.getOpenAIReasoningEffortForStrategy(
-        reasoningRequestStrategy,
-        model,
-        normalizedReasoningLevel
-      )
+    if (openAIEffortStrategy) {
       if (effort !== undefined) {
         requestBody.reasoning_effort = effort
       }
-    } else if (reasoningRequestStrategy === ReasoningRequestStrategy.OPENAI_REASONING_SPLIT &&
-      normalizedReasoningLevel !== ReasoningLevel.OFF) {
-      requestBody.reasoning_split = true
+    } else if (reasoningRequestStrategy === ReasoningRequestStrategy.OPENAI_REASONING_SPLIT) {
+      if (normalizedReasoningLevel !== ReasoningLevel.OFF) requestBody.reasoning_split = true
     } else if (reasoningRequestStrategy === ReasoningRequestStrategy.OPENROUTER_REASONING) {
-      const openRouterReasoning = this.getOpenRouterReasoningConfig(normalizedReasoningLevel, reasoningTokenLimit)
+      const openRouterReasoning = this.getOpenRouterReasoningConfig(normalizedReasoningLevel, reasoningTokenLimit, config.modelReasoningEfforts)
       if (openRouterReasoning !== undefined) {
         requestBody.reasoning = openRouterReasoning
       }
     } else if (reasoningRequestStrategy === ReasoningRequestStrategy.DEEPSEEK_THINKING) {
       if (normalizedReasoningLevel !== ReasoningLevel.OFF) {
         requestBody.thinking = { type: 'enabled' }
-        const effort = this.getDeepSeekReasoningEffort(normalizedReasoningLevel)
+        const effort = normalizedReasoningLevel === ReasoningLevel.AUTO ? undefined : normalizedReasoningLevel
         if (effort !== undefined) {
           requestBody.reasoning_effort = effort
         }
@@ -2686,16 +2765,25 @@ export class AIApiService {
       } else {
         requestBody.thinking = { type: 'disabled' }
       }
+    } else if (namedDashScopeEffort) {
+      requestBody.reasoning_effort = normalizedReasoningLevel
     } else if (reasoningRequestStrategy === ReasoningRequestStrategy.DASHSCOPE_THINKING) {
       this.applyDashScopeReasoningConfig(requestBody, normalizedReasoningLevel, reasoningTokenLimit)
     } else if (reasoningRequestStrategy === ReasoningRequestStrategy.KIMI_THINKING) {
       this.applyKimiReasoningConfig(requestBody, normalizedReasoningLevel)
     } else if (reasoningRequestStrategy === ReasoningRequestStrategy.SILICONFLOW_THINKING) {
-      if (normalizedReasoningLevel === ReasoningLevel.OFF) {
-        requestBody.enable_thinking = false
-      } else if (normalizedReasoningLevel !== ReasoningLevel.AUTO) {
+      requestBody.enable_thinking = normalizedReasoningLevel !== ReasoningLevel.OFF
+      if (normalizedReasoningLevel !== ReasoningLevel.OFF && normalizedReasoningLevel !== ReasoningLevel.AUTO) {
         requestBody.thinking_budget = this.getSiliconFlowThinkingTokenLimit(reasoningTokenLimit)
       }
+    }
+    // These APIs can expose both a thinking switch and named efforts on individual models.
+    if ((reasoningRequestStrategy === ReasoningRequestStrategy.KIMI_THINKING ||
+      reasoningRequestStrategy === ReasoningRequestStrategy.ZHIPU_THINKING ||
+      reasoningRequestStrategy === ReasoningRequestStrategy.MIMO_THINKING ||
+      reasoningRequestStrategy === ReasoningRequestStrategy.OPENAI_REASONING_SPLIT) &&
+      normalizedReasoningLevel !== ReasoningLevel.OFF && normalizedReasoningLevel !== ReasoningLevel.AUTO) {
+      requestBody.reasoning_effort = normalizedReasoningLevel
     }
     // DeepSeek 思考模式不接受显式 tool_choice；省略后仍可通过 tools 自动调用。
     // required 的知识库调用由 ChatViewModel 校验并受控重试，不能以关闭思考来替代。
@@ -2941,7 +3029,7 @@ export class AIApiService {
     return result
   }
 
-  private getReasoningTokenLimit(level: ReasoningLevel): number {
+  private getReasoningTokenLimit(level: string): number {
     switch (level) {
       case ReasoningLevel.OFF:
         return 0
@@ -2953,10 +3041,13 @@ export class AIApiService {
         return 16000
       case ReasoningLevel.HIGH:
         return 32000
+      case ReasoningLevel.MAX:
       case ReasoningLevel.XHIGH:
         return 64000
+      case ReasoningLevel.MINIMAL:
+        return 512
       default:
-        return -1
+        return /^\d+$/.test(level) && Number.isSafeInteger(Number(level)) ? Number(level) : -1
     }
   }
 
@@ -2965,20 +3056,6 @@ export class AIApiService {
       return tokenLimit
     }
     return 16000
-  }
-
-  private normalizeModelId(model: string): string {
-    const normalized = model.trim().toLowerCase()
-    const slashIndex = normalized.lastIndexOf('/')
-    return slashIndex >= 0 ? normalized.substring(slashIndex + 1) : normalized
-  }
-
-  private supportsAnthropicAdaptiveThinking(model: string): boolean {
-    const modelLower = this.normalizeModelId(model)
-    return modelLower.includes('claude-opus-4-7') ||
-      modelLower.includes('claude-opus-4-6') ||
-      modelLower.includes('claude-sonnet-4-6') ||
-      modelLower.includes('claude-mythos')
   }
 
   // 判断 assistant 历史消息是否需要原样回传 reasoning_content 字段。
@@ -2994,7 +3071,7 @@ export class AIApiService {
 
   private applyDashScopeReasoningConfig(
     body: OpenAIRequestBody | OpenAIResponsesRequestBody,
-    level: ReasoningLevel,
+    level: string,
     tokenLimit: number
   ): void {
     if (level === ReasoningLevel.OFF) {
@@ -3006,53 +3083,24 @@ export class AIApiService {
     body.thinking_budget = tokenLimit > 0 ? tokenLimit : undefined
   }
 
-  private applyKimiReasoningConfig(body: OpenAIRequestBody, level: ReasoningLevel): void {
+  private applyKimiReasoningConfig(body: OpenAIRequestBody, level: string): void {
     body.thinking = {
       type: level === ReasoningLevel.OFF ? 'disabled' : 'enabled'
     }
-    body.reasoning_effort = undefined
     body.temperature = undefined
     body.top_p = undefined
     body.presence_penalty = undefined
     body.frequency_penalty = undefined
   }
 
-  private getAnthropicAdaptiveEffort(model: string, level: ReasoningLevel): string | undefined {
-    switch (level) {
-      case ReasoningLevel.LOW:
-        return 'low'
-      case ReasoningLevel.MEDIUM:
-        return 'medium'
-      case ReasoningLevel.HIGH:
-        return 'high'
-      case ReasoningLevel.XHIGH:
-        return this.getAnthropicMaxEffort(model)
-      default:
-        return undefined
-    }
-  }
-
-  private getAnthropicMaxEffort(model: string): string {
-    const modelLower = this.normalizeModelId(model)
-    if (modelLower.includes('claude-opus-4-7')) {
-      return 'xhigh'
-    }
-    if (modelLower.includes('claude-opus-4-6') ||
-      modelLower.includes('claude-sonnet-4-6') ||
-      modelLower.includes('claude-mythos')) {
-      return 'max'
-    }
-    return 'high'
-  }
-
   private applyAnthropicReasoningConfig(
     body: AnthropicRequestBody,
     model: string,
     strategy: ReasoningRequestStrategy,
-    level: ReasoningLevel,
+    level: string,
     tokenLimit: number
   ): void {
-    if (strategy !== ReasoningRequestStrategy.ANTHROPIC_THINKING) {
+    if (strategy !== ReasoningRequestStrategy.ANTHROPIC_THINKING && strategy !== ReasoningRequestStrategy.ANTHROPIC_ADAPTIVE) {
       return
     }
 
@@ -3061,105 +3109,31 @@ export class AIApiService {
       return
     }
 
-    if (this.supportsAnthropicAdaptiveThinking(model)) {
+    if (strategy === ReasoningRequestStrategy.ANTHROPIC_ADAPTIVE) {
       body.thinking = {
         type: 'adaptive',
         display: 'summarized'
       }
       body.temperature = undefined
-      const effort = this.getAnthropicAdaptiveEffort(model, level)
-      if (effort !== undefined) {
-        body.output_config = { effort: effort }
+      if (level !== ReasoningLevel.AUTO) {
+        body.output_config = { effort: level }
       }
       return
     }
 
+    if (body.max_tokens <= 1024) throw new Error('Claude thinking requires max_tokens greater than 1024')
+    body.temperature = undefined
     body.thinking = {
       type: 'enabled',
-      budget_tokens: this.getAnthropicThinkingTokenLimit(tokenLimit)
+      budget_tokens: Math.max(1024, Math.min(this.getAnthropicThinkingTokenLimit(tokenLimit), body.max_tokens - 1))
     }
   }
 
-  // 获取 OpenAI 推理强度
-  private getOpenAIReasoningEffortForStrategy(
-    strategy: ReasoningRequestStrategy,
-    model: string,
-    level: ReasoningLevel
-  ): string | undefined {
-    if (strategy === ReasoningRequestStrategy.OPENAI_COMPAT_REASONING_EFFORT) {
-      return this.getOpenAICompatReasoningEffort(level)
+  private getOpenRouterReasoningConfig(level: string, tokenLimit: number, advertised?: string[]): OpenRouterReasoningConfig | undefined {
+    if (advertised && advertised.length > 0 && level !== ReasoningLevel.AUTO && level !== ReasoningLevel.OFF) {
+      if (/^\d+$/.test(level)) return { enabled: true, max_tokens: tokenLimit }
+      return { effort: level }
     }
-    return this.getOpenAIReasoningEffort(model, level)
-  }
-
-  private getOpenAIReasoningEffort(model: string, level: ReasoningLevel): string | undefined {
-    switch (level) {
-      case ReasoningLevel.OFF:
-        return this.supportsOpenAINoReasoning(model) ? 'none' : undefined
-      case ReasoningLevel.AUTO:
-        return undefined
-      case ReasoningLevel.LOW:
-        return 'low'
-      case ReasoningLevel.MEDIUM:
-        return 'medium'
-      case ReasoningLevel.HIGH:
-        return 'high'
-      case ReasoningLevel.XHIGH:
-        return this.supportsOpenAIXhighReasoning(model) ? 'xhigh' : 'high'
-      default:
-        return undefined
-    }
-  }
-
-  private supportsOpenAINoReasoning(model: string): boolean {
-    const modelLower = this.normalizeModelId(model)
-    return modelLower.startsWith('gpt-5')
-  }
-
-  private supportsOpenAIXhighReasoning(model: string): boolean {
-    const modelLower = this.normalizeModelId(model)
-    return modelLower.startsWith('gpt-5.4') ||
-      modelLower.startsWith('gpt-5.3-codex') ||
-      modelLower.startsWith('gpt-5.3-chat-latest') ||
-      modelLower.startsWith('gpt-5.2')
-  }
-
-  private getOpenAICompatReasoningEffort(level: ReasoningLevel): string | undefined {
-    switch (level) {
-      case ReasoningLevel.OFF:
-        return 'none'
-      case ReasoningLevel.AUTO:
-        return undefined
-      case ReasoningLevel.LOW:
-        return 'low'
-      case ReasoningLevel.MEDIUM:
-        return 'medium'
-      case ReasoningLevel.HIGH:
-        return 'high'
-      case ReasoningLevel.XHIGH:
-        return 'xhigh'
-      default:
-        return undefined
-    }
-  }
-
-  private getDeepSeekReasoningEffort(level: ReasoningLevel): string | undefined {
-    switch (level) {
-      case ReasoningLevel.OFF:
-      case ReasoningLevel.AUTO:
-        return undefined
-      case ReasoningLevel.XHIGH:
-        return 'max'
-      case ReasoningLevel.LOW:
-        return 'low'
-      case ReasoningLevel.MEDIUM:
-      case ReasoningLevel.HIGH:
-      default:
-        return 'high'
-    }
-  }
-
-  private getOpenRouterReasoningConfig(level: ReasoningLevel, tokenLimit: number): OpenRouterReasoningConfig | undefined {
     switch (level) {
       case ReasoningLevel.OFF:
         return { enabled: false }
@@ -3204,38 +3178,11 @@ export class AIApiService {
     return model.trim().toLowerCase().replace(/^models\//, '')
   }
 
-  private isGeminiThreeThinkingModel(model: string): boolean {
-    return this.normalizeGoogleModelId(model).startsWith('gemini-3')
-  }
-
-  private isGeminiTwoFiveThinkingModel(model: string): boolean {
-    const normalizedModel = this.normalizeGoogleModelId(model)
-    return normalizedModel.startsWith('gemini-2.5') ||
-      normalizedModel.startsWith('gemini-robotics')
-  }
-
   private isGeminiTwoFiveProModel(model: string): boolean {
     return this.normalizeGoogleModelId(model).startsWith('gemini-2.5-pro')
   }
 
-  private getGoogleThinkingLevel(level: ReasoningLevel): string | undefined {
-    switch (level) {
-      case ReasoningLevel.OFF:
-        return 'minimal'
-      case ReasoningLevel.AUTO:
-        return undefined
-      case ReasoningLevel.LOW:
-        return 'low'
-      case ReasoningLevel.XHIGH:
-      case ReasoningLevel.HIGH:
-        return 'high'
-      case ReasoningLevel.MEDIUM:
-      default:
-        return 'medium'
-    }
-  }
-
-  private getGoogleThinkingTokenLimit(model: string, level: ReasoningLevel): number | undefined {
+  private getGoogleThinkingTokenLimit(model: string, level: string): number | undefined {
     switch (level) {
       case ReasoningLevel.OFF:
         return this.isGeminiTwoFiveProModel(model) ? 128 : 0
@@ -3250,42 +3197,40 @@ export class AIApiService {
       case ReasoningLevel.XHIGH:
         return 64000
       default:
-        return undefined
+        return this.getReasoningTokenLimit(level)
     }
   }
 
   private getGoogleThinkingConfig(
     model: string,
     reasoningRequestStrategy: ReasoningRequestStrategy,
-    reasoningLevel: ReasoningLevel
+    reasoningLevel: string
   ): GoogleThinkingConfig | undefined {
-    if (reasoningRequestStrategy !== ReasoningRequestStrategy.GOOGLE_THINKING_CONFIG) {
+    if (reasoningRequestStrategy !== ReasoningRequestStrategy.GOOGLE_THINKING_CONFIG &&
+      reasoningRequestStrategy !== ReasoningRequestStrategy.GOOGLE_THINKING_BUDGET) {
       return undefined
     }
 
-    if (this.isGeminiThreeThinkingModel(model)) {
+    if (reasoningRequestStrategy === ReasoningRequestStrategy.GOOGLE_THINKING_CONFIG) {
       const config: GoogleThinkingConfig = {
         includeThoughts: reasoningLevel !== ReasoningLevel.OFF
       }
-      const thinkingLevel = this.getGoogleThinkingLevel(reasoningLevel)
+      const thinkingLevel = reasoningLevel === ReasoningLevel.AUTO ? undefined :
+        (reasoningLevel === ReasoningLevel.OFF ? ReasoningLevel.MINIMAL : reasoningLevel)
       if (thinkingLevel !== undefined) {
         config.thinkingLevel = thinkingLevel
       }
       return config
     }
 
-    if (this.isGeminiTwoFiveThinkingModel(model)) {
-      const thinkingTokenLimit = this.getGoogleThinkingTokenLimit(model, reasoningLevel)
-      const config: GoogleThinkingConfig = {
-        includeThoughts: reasoningLevel !== ReasoningLevel.OFF
-      }
-      if (thinkingTokenLimit !== undefined) {
-        config.thinkingBudget = thinkingTokenLimit
-      }
-      return config
+    const thinkingTokenLimit = this.getGoogleThinkingTokenLimit(model, reasoningLevel)
+    const config: GoogleThinkingConfig = {
+      includeThoughts: reasoningLevel !== ReasoningLevel.OFF
     }
-
-    return undefined
+    if (thinkingTokenLimit !== undefined) {
+      config.thinkingBudget = thinkingTokenLimit
+    }
+    return config
   }
 
   // 流式发送聊天请求
@@ -3300,7 +3245,7 @@ export class AIApiService {
     maxTokens: number = DEFAULT_MAX_OUTPUT_TOKENS,
     onReasoningData?: (content: string) => void,
     onImageData?: (base64Data: string, mimeType: string) => void,
-    reasoningLevel: ReasoningLevel = ReasoningLevel.OFF,  // 推理级别参数
+    reasoningLevel: string = ReasoningLevel.OFF,  // 推理级别参数
     onUsage?: (usage: UsageInfo) => void
   ): http.HttpRequest {
     this.resetThinkingState()
@@ -3412,7 +3357,7 @@ export class AIApiService {
     maxTokens: number = DEFAULT_MAX_OUTPUT_TOKENS,
     onReasoningData?: (content: string) => void,
     onImageData?: (base64Data: string, mimeType: string) => void,
-    reasoningLevel: ReasoningLevel = ReasoningLevel.OFF,
+    reasoningLevel: string = ReasoningLevel.OFF,
     tools?: ToolDefinition[],
     toolChoice?: string,
     onToolCallDelta?: (toolCallDeltas: ToolCallDelta[]) => void,

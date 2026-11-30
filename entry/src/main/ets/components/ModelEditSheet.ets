@@ -2,6 +2,7 @@ import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
+import { getCinzelFontFamily } from '../utils/ChatSerifFontUtils'
 /**
  * 模型编辑半模态组件
  * 单页滚动布局：核心信息 → 能力标签 → 可折叠高级参数
@@ -29,6 +30,9 @@ import {
 import { showToast } from '../utils/ToastUtil'
 import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
 import { DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS } from '../utils/ContextWindowUtils'
+import { availableReasoningStrategies, CompatibilityProviderInfo, declaredReasoningOptions,
+  isKnownReasoningModelId, isReasoningBudgetLevel, ReasoningRequestStrategy,
+  resolveReasoningLevelOptions, resolveReasoningRequestStrategyWithOverride, usesReasoningBudget } from '../services/ProviderCompatibilityRegistry'
 
 @ComponentV2
 struct ModelCapabilityButton {
@@ -83,6 +87,7 @@ struct ModelCapabilityButton {
 @ComponentV2
 export struct ModelEditSheet {
   @Param model: ModelInfo = new ModelInfo('', '')
+  @Param provider: ModelProvider | null = null
   private get themePrimary(): string {
     return getAppUiState().themePrimary
   }
@@ -100,8 +105,10 @@ export struct ModelEditSheet {
   @Local capSupportsStreaming: boolean = false
   @Local capOutputImage: boolean = false
   @Local reasoningStrategyOverride: string = ''
+  @Local reasoningEffortsText: string = ''
   // 高级参数折叠状态
   @Local isAdvancedExpanded: boolean = false
+  @Local parametersEnabled: boolean = true
   // 高级参数本地状态（驱动 Slider 实时刷新）
   @Local paramTemperature: number = 0.7
   @Local paramTopP: number = 1.0
@@ -161,13 +168,16 @@ export struct ModelEditSheet {
     this.tempName = this.model.name
     this.contextLengthText = this.model.contextLength > 0 ? this.model.contextLength.toString() : ''
     this.capSupportsTools = this.model.capabilities.supportsTools
-    this.capSupportsReasoning = this.model.capabilities.supportsReasoning
+    this.capSupportsReasoning = this.model.reasoningStrategyOverride !== ReasoningRequestStrategy.NONE &&
+      (this.model.capabilities.supportsReasoning || isKnownReasoningModelId(this.model.id))
     this.capSupportsWebSearch = this.model.capabilities.supportsWebSearch
     this.capSupportsVision = this.model.capabilities.supportsVision
     this.capSupportsDocuments = this.model.capabilities.supportsDocuments
     this.capSupportsStreaming = this.model.capabilities.supportsStreaming
     this.capOutputImage = this.model.outputMode === OutputMode.IMAGE
     this.reasoningStrategyOverride = this.model.reasoningStrategyOverride
+    this.reasoningEffortsText = this.model.capabilities.customReasoningEfforts.join(', ')
+    this.parametersEnabled = this.model.parameters.enabled
     this.paramTemperature = this.model.parameters.temperature
     this.paramTopP = this.model.parameters.topP
     this.paramPresencePenalty = this.model.parameters.presencePenalty
@@ -344,6 +354,11 @@ export struct ModelEditSheet {
   }
 
   private saveDraft(): void {
+    if (this.capSupportsReasoning && this.usesBudget() &&
+      declaredReasoningOptions(this.reasoningEffortsText.split(/[,，、\s]+/)).some(level => !isReasoningBudgetLevel(level))) {
+      showToast(this.getUIContext(), pickLocalizedText('请填写正整数 Token 预算或预设强度。', 'Enter a positive token budget or a preset effort.'))
+      return
+    }
     if (this.billingEnabled && this.billingTimeOfUseEnabled &&
       hasOverlappingBillingPeakPeriods(this.billingPeakPeriods)) {
       this.showBillingPeriodOverlapMessage()
@@ -483,6 +498,10 @@ export struct ModelEditSheet {
       inputMode: this.capSupportsVision ? InputMode.VISION : InputMode.TEXT,
       outputMode: this.capOutputImage ? OutputMode.IMAGE : OutputMode.TEXT,
       capabilities: {
+        reasoningEfforts: this.model.capabilities.reasoningEfforts.slice(),
+        catalogReasoningEfforts: this.model.capabilities.catalogReasoningEfforts.slice(),
+        customReasoningEfforts: declaredReasoningOptions(this.reasoningEffortsText.split(/[,，、\s]+/))
+          .map((level: string) => level === 'off' ? 'none' : level),
         supportsTools: this.capSupportsTools,
         supportsReasoning: this.capSupportsReasoning,
         supportsWebSearch: this.capSupportsWebSearch,
@@ -509,6 +528,7 @@ export struct ModelEditSheet {
       billingOffPeakOutputPricePerMillion: parseBillingPrice(this.billingOffPeakOutputPriceText),
       billingOffPeakCacheReadPricePerMillion: parseBillingPrice(this.billingOffPeakCacheReadPriceText),
       parameters: {
+        enabled: this.parametersEnabled,
         temperature: this.paramTemperature,
         topP: this.paramTopP,
         maxTokens: Number.isFinite(parsedMaxOutputTokens) && parsedMaxOutputTokens > 0 ?
@@ -704,6 +724,7 @@ export struct ModelEditSheet {
           selected: this.capSupportsReasoning,
           onTap: (): void => {
             this.capSupportsReasoning = !this.capSupportsReasoning
+            this.reasoningStrategyOverride = this.capSupportsReasoning ? '' : ReasoningRequestStrategy.NONE
           }
         })
         ModelCapabilityButton({
@@ -1188,7 +1209,7 @@ export struct ModelEditSheet {
     Column() {
       // 折叠标题行
       Row() {
-        Text('高级参数')
+        Text(pickLocalizedText('高级参数', 'Advanced parameters'))
           .font(getSettingsTypography().sectionTitle)
           .fontColor(getAppUiState().themeTextPrimary)
           .layoutWeight(1)
@@ -1214,6 +1235,12 @@ export struct ModelEditSheet {
         Divider()
           .color(getAppUiState().themePrimaryLight)
 
+        this.ParameterSettingsToggle()
+        if (this.capSupportsReasoning) {
+          this.ReasoningSettings()
+        }
+      }
+      if (this.isAdvancedExpanded && this.parametersEnabled) {
         Column() {
           Column({ space: 8 }) {
             Text(pickLocalizedText('最大输出 Token', 'Maximum output tokens'))
@@ -1475,12 +1502,118 @@ export struct ModelEditSheet {
       }
     }
     .width('100%')
-    .padding({
-      left: 16,
-      right: 16,
-      top: 0,
-      bottom: 16
-    })
-    .backgroundColor(Color.Transparent)
+    .padding({ left: 16, right: 16, bottom: 16 })
+  }
+
+  @Builder
+  private ReasoningSettings() {
+    Column({ space: 8 }) {
+      Row({ space: 8 }) {
+        Text(pickLocalizedText('推理协议', 'Reasoning protocol'))
+          .font(getSettingsTypography().itemTitle)
+          .layoutWeight(1)
+        Select(this.reasoningStrategies.map((key: string): SelectOption => ({ value: this.protocolName(key) })))
+          .selected(Math.max(0, this.reasoningStrategies.indexOf(this.reasoningStrategyOverride)))
+          .value(this.protocolName(this.reasoningStrategyOverride))
+          .font({ size: 13 })
+          .attributeModifier(new SelectMaterialModifier())
+          .onSelect((index: number) => { this.reasoningStrategyOverride = this.reasoningStrategies[index] })
+      }
+      .width('100%')
+      if (this.reasoningStrategyOverride !== ReasoningRequestStrategy.NONE) {
+        Text(pickLocalizedText('自定义推理强度', 'Custom reasoning efforts'))
+          .font(getSettingsTypography().fieldLabel)
+          .fontColor($r('app.color.text_secondary'))
+        ImmersiveFieldSurface({ cornerRadius: 14 }) {
+          TextInput({ text: this.reasoningEffortsText, placeholder: this.defaultEffortsText() })
+            .fontFamily(getCinzelFontFamily())
+            .fontSize(15)
+            .placeholderFont({ family: getCinzelFontFamily(), size: 15 })
+            .height(42)
+            .width('100%')
+            .backgroundColor(Color.Transparent)
+            .padding({ left: 12, right: 12 })
+            .onChange((value: string) => { this.reasoningEffortsText = value })
+        }
+        Text(this.usesBudget() ? pickLocalizedText('用逗号分隔 Token 预算，例如 1024, 8192。留空使用默认档位。',
+          'Separate token budgets with commas, e.g. 1024, 8192. Leave blank for defaults.') :
+          pickLocalizedText('按服务商文档填写，用逗号分隔。留空使用自动识别的档位。',
+          'Enter the provider’s effort values, separated by commas. Leave blank to use detected levels.'))
+          .font(getSettingsTypography().subtitle)
+          .fontColor($r('app.color.text_caption'))
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({ top: 8, bottom: 12 })
+  }
+
+  private get compatibilityInfo(): CompatibilityProviderInfo {
+    return { providerId: this.provider?.id ?? '', apiStyle: this.provider?.apiStyle ?? ApiStyle.OPENAI,
+      baseUrl: this.provider?.baseUrl ?? '', openaiTransport: this.provider?.openaiTransport }
+  }
+
+  private get reasoningStrategies(): string[] {
+    // The reasoning capability button already provides the explicit off setting.
+    return ['', ...availableReasoningStrategies(this.compatibilityInfo).filter(s => s !== ReasoningRequestStrategy.NONE)]
+  }
+
+  private usesBudget(): boolean {
+    const custom = declaredReasoningOptions(this.reasoningEffortsText.split(/[,，、\s]+/))
+    const levels = custom.length > 0 ? custom : this.model.capabilities.getDetectedReasoningEfforts()
+    const strategy = resolveReasoningRequestStrategyWithOverride(this.compatibilityInfo, this.model.id,
+      this.reasoningStrategyOverride, true, levels)
+    if (strategy === ReasoningRequestStrategy.DASHSCOPE_THINKING &&
+      levels.some(level => !['off', 'none', 'auto', 'default'].includes(level) && !/^\d+$/.test(level))) return false
+    return usesReasoningBudget(strategy)
+  }
+
+  private defaultEffortsText(): string {
+    return resolveReasoningLevelOptions(this.compatibilityInfo, this.model.id, true, this.reasoningStrategyOverride,
+      this.model.capabilities.getDetectedReasoningEfforts()).map(s => s === 'off' ? 'none' : s).join(', ')
+  }
+
+  private protocolName(key: string): string {
+    switch (key) {
+      case ReasoningRequestStrategy.OPENAI_REASONING_EFFORT: return 'OpenAI'
+      case ReasoningRequestStrategy.OPENAI_COMPAT_REASONING_EFFORT: return pickLocalizedText('OpenAI 兼容', 'OpenAI compatible')
+      case ReasoningRequestStrategy.OPENROUTER_REASONING: return 'OpenRouter'
+      case ReasoningRequestStrategy.ANTHROPIC_THINKING: return 'Claude · budget_tokens'
+      case ReasoningRequestStrategy.ANTHROPIC_ADAPTIVE: return 'Claude · adaptive'
+      case ReasoningRequestStrategy.DEEPSEEK_THINKING: return 'DeepSeek'
+      case ReasoningRequestStrategy.GOOGLE_THINKING_CONFIG: return 'Gemini · thinkingLevel'
+      case ReasoningRequestStrategy.GOOGLE_THINKING_BUDGET: return 'Gemini · thinkingBudget'
+      case ReasoningRequestStrategy.DASHSCOPE_THINKING: return 'DashScope'
+      case ReasoningRequestStrategy.SILICONFLOW_THINKING: return 'SiliconFlow'
+      case ReasoningRequestStrategy.MIMO_THINKING: return 'MiMo'
+      case ReasoningRequestStrategy.ZHIPU_THINKING: return 'GLM'
+      case ReasoningRequestStrategy.KIMI_THINKING: return 'Kimi'
+      case ReasoningRequestStrategy.OPENAI_REASONING_SPLIT: return 'MiniMax'
+      default: return pickLocalizedText('自动识别', 'Automatic')
+    }
+  }
+
+  @Builder
+  private ParameterSettingsToggle() {
+    Row({ space: 12 }) {
+      Column({ space: 3 }) {
+        Text(pickLocalizedText('使用自定义参数', 'Use custom parameters'))
+          .font(getSettingsTypography().itemTitle)
+          .fontColor(getAppUiState().themeTextPrimary)
+        Text(pickLocalizedText('关闭后使用服务商默认值，已设数值会保留。',
+          'Turn off to use provider defaults and keep your saved values.'))
+          .font(getSettingsTypography().subtitle)
+          .fontColor($r('app.color.text_caption'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      Toggle({ type: ToggleType.Switch, isOn: this.parametersEnabled })
+        .selectedColor(this.themePrimary)
+        .systemMaterial(createAppImmersiveMaterial())
+        .accessibilityText(pickLocalizedText('使用自定义参数', 'Use custom parameters'))
+        .onChange((enabled: boolean) => { this.parametersEnabled = enabled })
+    }
+    .width('100%')
+    .padding({ top: 12, bottom: 12 })
   }
 }

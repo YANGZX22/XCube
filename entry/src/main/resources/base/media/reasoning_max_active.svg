@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" width="24" height="24">
+  <defs>
+    <linearGradient id="ii6g" x1="5" y1="4" x2="19" y2="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7C5CFF" />
+      <stop offset=".55" stop-color="#FF4F9A" />
+      <stop offset="1" stop-color="#FFB23E" />
+    </linearGradient>
+    <radialGradient id="ii6h" cx="12" cy="12" r="12" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF4F9A" stop-opacity=".5" />
+      <stop offset=".5" stop-color="#7C5CFF" stop-opacity=".2" />
+      <stop offset="1" stop-color="#7C5CFF" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="ii6t" x1="3.54" y1="15.08" x2="12" y2="3" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF4F9A" stop-opacity="0" />
+      <stop offset="1" stop-color="#FFB23E" />
+    </linearGradient>
+  </defs>
+  <g transform="translate(12 12)">
+    <g>
+      <animateTransform attributeName="transform" dur="4.8s" values=".82 .82;1 1;.82 .82" keyTimes="0;0.5;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1" type="scale" />
+      <g transform="translate(-12 -12)">
+        <circle cx="12" cy="12" r="12" fill="url(#ii6h)">
+          <animate attributeName="opacity" dur="4.8s" values=".55;1;.55" keyTimes="0;0.5;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1" />
+        </circle>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(12 12)">
+    <g>
+      <animateTransform attributeName="transform" dur="2.1s" values="0;360" keyTimes="0;1" repeatCount="indefinite" calcMode="linear" type="rotate" />
+      <g transform="translate(-12 -12)">
+        <g>
+          <path d="M2.6034 15.4210 A10 10 0 0 1 12.0000 2.0000 A1 1 0 0 1 12.0000 4.0000 A8 8 0 0 0 4.4827 14.7368 A1 1 0 0 1 2.6034 15.4210 Z" fill="url(#ii6t)" />
+          <circle cx="12" cy="3" r="1.6" fill="#FFB23E" />
+          <circle cx="12" cy="3" r=".7" fill="#fff" />
+        </g>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(12 12)">
+    <g>
+      <animateTransform attributeName="transform" dur="4.8s" values="0;45;90" keyTimes="0;0.5;1" repeatCount="indefinite" calcMode="spline" keySplines=".6 0 .4 1;.6 0 .4 1" type="rotate" />
+      <g>
+        <animateTransform attributeName="transform" dur="4.8s" values="1 1;.84 .84;1 1" keyTimes="0;0.5;1" repeatCount="indefinite" calcMode="spline" keySplines=".6 0 .4 1;.6 0 .4 1" type="scale" />
+        <g transform="translate(-12 -12)">
+          <g>
+            <path d="M12 5.9Q12.91 11.09 18.1 12Q12.91 12.91 12 18.1Q11.09 12.91 5.9 12Q11.09 11.09 12 5.9Z" fill="url(#ii6g)" stroke="url(#ii6g)" stroke-width=".8" stroke-linejoin="round" />
+            <g transform="translate(12 12)">
+              <g>
+                <animateTransform attributeName="transform" dur="2.4s" values=".6 .6;1.15 1.15;.6 .6" keyTimes="0;0.5;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1" type="scale" />
+                <g transform="translate(-12 -12)">
+                  <path d="M12 9.7Q12.35 11.65 14.3 12Q12.35 12.35 12 14.3Q11.65 12.35 9.7 12Q11.65 11.65 12 9.7Z" fill="#fff" opacity=".9">
+                    <animate attributeName="opacity" dur="2.4s" values=".55;1;.55" keyTimes="0;0.5;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1" />
+                  </path>
+                </g>
+              </g>
+            </g>
+          </g>
+        </g>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(20.3 3.7)">
+    <g>
+      <animateTransform attributeName="transform" dur="3.6s" values="0 0;1 1;1 1;0 0" keyTimes="0;0.45;0.55;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1;.42 0 .58 1" type="scale" />
+      <g>
+        <animateTransform attributeName="transform" dur="3.6s" values="0;45;45;0" keyTimes="0;0.45;0.55;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1;.42 0 .58 1" type="rotate" />
+        <g transform="translate(-20.3 -3.7)">
+          <path d="M20.3 1.4Q20.64 3.36 22.6 3.7Q20.64 4.04 20.3 6Q19.96 4.04 18 3.7Q19.96 3.36 20.3 1.4Z" fill="#FFB23E">
+            <animate attributeName="opacity" dur="3.6s" values="0;1;1;0" keyTimes="0;0.45;0.55;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1;.42 0 .58 1" />
+          </path>
+        </g>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(3.6 20.2)">
+    <g>
+      <animateTransform attributeName="transform" dur="3.6s" values="0 0;1 1;1 1;0 0" keyTimes="0;0.45;0.55;1" repeatCount="indefinite" begin="-1.2s" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1;.42 0 .58 1" type="scale" />
+      <g>
+        <animateTransform attributeName="transform" dur="3.6s" values="0;45;45;0" keyTimes="0;0.45;0.55;1" repeatCount="indefinite" begin="-1.2s" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1;.42 0 .58 1" type="rotate" />
+        <g transform="translate(-3.6 -20.2)">
+          <path d="M3.6 18.3Q3.89 19.91 5.5 20.2Q3.89 20.48 3.6 22.1Q3.31 20.48 1.7 20.2Q3.31 19.91 3.6 18.3Z" fill="#22C3F5">
+            <animate attributeName="opacity" dur="3.6s" values="0;1;1;0" keyTimes="0;0.45;0.55;1" repeatCount="indefinite" begin="-1.2s" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1;.42 0 .58 1" />
+          </path>
+        </g>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(20.6 20)">
+    <g>
+      <animateTransform attributeName="transform" dur="3.6s" values="0 0;1 1;1 1;0 0" keyTimes="0;0.45;0.55;1" repeatCount="indefinite" begin="-2.4s" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1;.42 0 .58 1" type="scale" />
+      <g>
+        <animateTransform attributeName="transform" dur="3.6s" values="0;45;45;0" keyTimes="0;0.45;0.55;1" repeatCount="indefinite" begin="-2.4s" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1;.42 0 .58 1" type="rotate" />
+        <g transform="translate(-20.6 -20)">
+          <path d="M20.6 18.5Q20.83 19.77 22.1 20Q20.83 20.23 20.6 21.5Q20.38 20.23 19.1 20Q20.38 19.77 20.6 18.5Z" fill="#FF4F9A">
+            <animate attributeName="opacity" dur="3.6s" values="0;1;1;0" keyTimes="0;0.45;0.55;1" repeatCount="indefinite" begin="-2.4s" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1;.42 0 .58 1" />
+          </path>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

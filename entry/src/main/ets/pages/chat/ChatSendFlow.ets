@@ -58,7 +58,7 @@ export interface ChatSendFlowDependencies {
   getCurrentModelId: () => string
   getCurrentModelName: () => string
   getMessages: () => ChatMessage[]
-  getReasoningLevel: () => ReasoningLevel
+  useReasoningLevel: (providerId: string, modelId: string) => string
   executeManualSearch: (messageContent: string, attachmentsToSend: MessageAttachment[], annotations: ReplyAnnotation[]) => Promise<void>
   onBeforeSend: () => void
   onSetSending: (value: boolean) => void
@@ -476,7 +476,7 @@ export class ChatSendFlow {
         },
         attachmentsToSend,
         0,
-        this.deps.getReasoningLevel(),
+        this.deps.useReasoningLevel(currentProvider.id, modelId),
         modelSupportsDocuments,
         modelSupportsVision,
         requestContent,
@@ -576,7 +576,7 @@ export class ChatSendFlow {
         },
         attachmentsToSend,
         0,
-        this.deps.getReasoningLevel(),
+        this.deps.useReasoningLevel(currentProvider.id, modelId),
         tools,
         toolCallbacks,
         modelSupportsDocuments,

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" width="24" height="24">
+  <defs>
+    <linearGradient id="ii6g" x1="5" y1="4" x2="19" y2="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7C5CFF" />
+      <stop offset=".55" stop-color="#FF4F9A" />
+      <stop offset="1" stop-color="#FFB23E" />
+    </linearGradient>
+    <radialGradient id="ii6h" cx="12" cy="12" r="12" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF4F9A" stop-opacity=".5" />
+      <stop offset=".5" stop-color="#7C5CFF" stop-opacity=".2" />
+      <stop offset="1" stop-color="#7C5CFF" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="ii6t" x1="3.54" y1="15.08" x2="12" y2="3" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF4F9A" stop-opacity="0" />
+      <stop offset="1" stop-color="#FFB23E" />
+    </linearGradient>
+  </defs>
+  <circle cx="12" cy="12" r="12" fill="url(#ii6h)" />
+  <g>
+    <path d="M2.6034 15.4210 A10 10 0 0 1 12.0000 2.0000 A1 1 0 0 1 12.0000 4.0000 A8 8 0 0 0 4.4827 14.7368 A1 1 0 0 1 2.6034 15.4210 Z" fill="url(#ii6t)" />
+    <circle cx="12" cy="3" r="1.6" fill="#FFB23E" />
+    <circle cx="12" cy="3" r=".7" fill="#fff" />
+  </g>
+  <g>
+    <path d="M12 5.9Q12.91 11.09 18.1 12Q12.91 12.91 12 18.1Q11.09 12.91 5.9 12Q11.09 11.09 12 5.9Z" fill="url(#ii6g)" stroke="url(#ii6g)" stroke-width=".8" stroke-linejoin="round" />
+    <path d="M12 9.7Q12.35 11.65 14.3 12Q12.35 12.35 12 14.3Q11.65 12.35 9.7 12Q11.65 11.65 12 9.7Z" fill="#fff" opacity=".9" />
+  </g>
+  <path d="M20.3 1.4Q20.64 3.36 22.6 3.7Q20.64 4.04 20.3 6Q19.96 4.04 18 3.7Q19.96 3.36 20.3 1.4Z" fill="#FFB23E" />
+  <path d="M3.6 18.3Q3.89 19.91 5.5 20.2Q3.89 20.48 3.6 22.1Q3.31 20.48 1.7 20.2Q3.31 19.91 3.6 18.3Z" fill="#22C3F5" />
+  <path d="M20.6 18.5Q20.83 19.77 22.1 20Q20.83 20.23 20.6 21.5Q20.38 20.23 19.1 20Q20.38 19.77 20.6 18.5Z" fill="#FF4F9A" />
+</svg>

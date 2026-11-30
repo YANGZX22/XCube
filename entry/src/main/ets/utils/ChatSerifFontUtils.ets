@@ -162,6 +162,17 @@ export function importChatSerifFont(uiContext: UIContext, sourceUri: string): vo
   }
 }
 
+export function getCinzelFontFamily(): string {
+  if (!cinzelRegistered) {
+    const collection = text.FontCollection.getGlobalInstance()
+    collection.loadFontSync(CINZEL_ALIAS, $rawfile('fonts/Cinzel/static/Cinzel-Regular.ttf'))
+    collection.loadFontSync(CINZEL_ALIAS, $rawfile('fonts/Cinzel/static/Cinzel-Medium.ttf'))
+    collection.loadFontSync(CINZEL_ALIAS, $rawfile('fonts/Cinzel/static/Cinzel-Bold.ttf'))
+    cinzelRegistered = true
+  }
+  return CINZEL_ALIAS
+}
+
 export function detectAndRegisterChatSerifFonts(uiContext: UIContext): ChatSerifFontAvailability {
   if (cachedAvailability !== null) {
     return cachedAvailability
@@ -175,11 +186,7 @@ export function detectAndRegisterChatSerifFonts(uiContext: UIContext): ChatSerif
     fontCollection.loadFontSync(COMMON_SERIF_ALIAS, $rawfile('fonts/CommonSerif-BoldItalic.ttf'))
     commonSerifRegistered = true
   }
-  if (!cinzelRegistered) {
-    fontCollection.loadFontSync(CINZEL_ALIAS, $rawfile('fonts/Cinzel/static/Cinzel-Regular.ttf'))
-    fontCollection.loadFontSync(CINZEL_ALIAS, $rawfile('fonts/Cinzel/static/Cinzel-Bold.ttf'))
-    cinzelRegistered = true
-  }
+  getCinzelFontFamily()
   if (!domineRegistered) {
     fontCollection.loadFontSync(DOMINE_ALIAS, $rawfile('fonts/Domine/static/Domine-Regular.ttf'))
     fontCollection.loadFontSync(DOMINE_ALIAS, $rawfile('fonts/Domine/static/Domine-Bold.ttf'))

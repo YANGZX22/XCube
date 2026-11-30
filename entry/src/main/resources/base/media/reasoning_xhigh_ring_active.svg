@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" width="24" height="24">
+  <g transform="translate(12 12)">
+    <g>
+      <animateTransform attributeName="transform" dur="3.6s" values=".48 .48;1 1;1 1" keyTimes="0;0.8;1" repeatCount="indefinite" calcMode="spline" keySplines=".2 .6 .3 1;.2 .6 .3 1" type="scale" />
+      <g transform="translate(-12 -12)">
+        <circle cx="12" cy="12" r="11" stroke="#fff" stroke-width="1" opacity=".28">
+          <animate attributeName="opacity" dur="3.6s" values=".95;0;0" keyTimes="0;0.8;1" repeatCount="indefinite" calcMode="spline" keySplines=".2 .6 .3 1;.2 .6 .3 1" />
+        </circle>
+      </g>
+    </g>
+  </g>
+  <circle cx="12" cy="12" r="9.5" stroke="#fff" stroke-width="1.8" opacity=".12" />
+  <g transform="rotate(-30 12 12)">
+    <g transform="translate(12 12)">
+      <g>
+        <animateTransform attributeName="transform" dur="2.7s" values="0;360" keyTimes="0;1" repeatCount="indefinite" calcMode="linear" type="rotate" />
+        <g transform="translate(-12 -12)">
+          <g>
+            <path stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="59.6903 59.6903" stroke-dashoffset="40.5894" d="M21.5 12 A9.5 9.5 0 0 1 2.5 12">
+              <animate attributeName="stroke-dashoffset" dur="3.6s" values="40.5894;51.3336;40.5894" keyTimes="0;0.5;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1" />
+            </path>
+            <path stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="59.6903 59.6903" stroke-dashoffset="40.5894" d="M2.5 12 A9.5 9.5 0 0 1 21.5 12">
+              <animate attributeName="stroke-dashoffset" dur="3.6s" values="40.5894;51.3336;40.5894" keyTimes="0;0.5;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1" />
+            </path>
+          </g>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

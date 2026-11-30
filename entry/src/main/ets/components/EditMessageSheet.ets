@@ -1,4 +1,6 @@
+import { getReasoningLevelLabel } from '../utils/ReasoningLevelText'
 import { getAppMenuOptions } from '../utils/WrappedMaterialSupport'
+import { getCinzelFontFamily } from '../utils/ChatSerifFontUtils'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
 /**
  * 编辑消息半模态面板组件（重构版）
@@ -19,9 +21,9 @@ export struct EditMessageSheet {
   @Param hasSelectedTools: boolean = false
   @Param reasoningAvailable: boolean = false
   @Param reasoningControlMode: ReasoningControlMode = ReasoningControlMode.NONE
-  @Param reasoningXhighAvailable: boolean = false
-  @Param reasoningLevel: ReasoningLevel = ReasoningLevel.OFF
-  @Event $reasoningLevel: (value: ReasoningLevel) => void = () => {}
+  @Param reasoningOptions: string[] = []
+  @Param reasoningLevel: string = ReasoningLevel.OFF
+  @Event $reasoningLevel: (value: string) => void = () => {}
   @Param isUserMessage: boolean = true
   // 原始内容（用于判断是否有修改）
   originalContent: string = ''
@@ -122,7 +124,8 @@ export struct EditMessageSheet {
             .fontColor(this.isReasoningEnabled() ? Color.White : $r('app.color.text_secondary'))
             .margin({ left: 4 })
           Text(this.getReasoningLevelText(this.reasoningLevel))
-            .fontSize(12)
+            .fontFamily(getCinzelFontFamily())
+            .fontSize(11)
             .fontColor(this.isReasoningEnabled() ? Color.White : $r('app.color.text_secondary'))
             .margin({ left: 6 })
           SymbolGlyph($r('sys.symbol.chevron_down'))
@@ -168,54 +171,28 @@ export struct EditMessageSheet {
     return this.reasoningLevel !== ReasoningLevel.OFF
   }
 
-  private getReasoningLevelText(level: ReasoningLevel): Resource {
-    switch (level) {
-      case ReasoningLevel.AUTO:
-        return this.reasoningControlMode === ReasoningControlMode.LOW_HIGH_MAX
-          ? $r('app.string.reasoning_level_provider_default') : $r('app.string.reasoning_level_auto')
-      case ReasoningLevel.LOW:
-        return $r('app.string.reasoning_level_low')
-      case ReasoningLevel.MEDIUM:
-        return $r('app.string.reasoning_level_medium')
-      case ReasoningLevel.HIGH:
-        return $r('app.string.reasoning_level_high')
-      case ReasoningLevel.XHIGH:
-        return $r('app.string.reasoning_level_xhigh')
-      default:
-        return $r('app.string.reasoning_level_off')
-    }
+  private getReasoningLevelText(level: string): ResourceStr {
+    return getReasoningLevelLabel(level, this.reasoningOptions[0] === ReasoningLevel.AUTO ||
+      this.reasoningControlMode === ReasoningControlMode.LOW_HIGH_MAX)
   }
 
   @Builder
   private ReasoningMenuBuilder() {
     Menu() {
-      this.ReasoningMenuItem(ReasoningLevel.OFF)
-      this.ReasoningMenuItem(ReasoningLevel.AUTO)
-      if (this.reasoningControlMode === ReasoningControlMode.EFFORT) {
-        this.ReasoningMenuItem(ReasoningLevel.LOW)
-        this.ReasoningMenuItem(ReasoningLevel.MEDIUM)
-        this.ReasoningMenuItem(ReasoningLevel.HIGH)
-        if (this.reasoningXhighAvailable) {
-          this.ReasoningMenuItem(ReasoningLevel.XHIGH)
-        }
-      } else if (this.reasoningControlMode === ReasoningControlMode.LOW_HIGH_MAX) {
-        this.ReasoningMenuItem(ReasoningLevel.LOW)
-        this.ReasoningMenuItem(ReasoningLevel.HIGH)
-        if (this.reasoningXhighAvailable) {
-          this.ReasoningMenuItem(ReasoningLevel.XHIGH)
-        }
-      }
+      ForEach(this.reasoningOptions, (level: string) => {
+        this.ReasoningMenuItem(level)
+      }, (level: string) => level)
     }
   }
 
   @Builder
-  private ReasoningMenuItem(level: ReasoningLevel) {
+  private ReasoningMenuItem(level: string) {
     if (this.reasoningLevel === level) {
       MenuItem({
         startIcon: $r('sys.symbol.checkmark'),
         content: this.getReasoningLevelText(level)
       })
-        .contentFont({ size: 14 })
+        .contentFont({ size: 13, family: getCinzelFontFamily() })
         .onClick(() => {
           this.$reasoningLevel(level)
         })
@@ -223,7 +200,7 @@ export struct EditMessageSheet {
       MenuItem({
         content: this.getReasoningLevelText(level)
       })
-        .contentFont({ size: 14 })
+        .contentFont({ size: 13, family: getCinzelFontFamily() })
         .onClick(() => {
           this.$reasoningLevel(level)
         })

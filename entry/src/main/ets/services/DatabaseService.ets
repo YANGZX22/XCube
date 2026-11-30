@@ -10,7 +10,6 @@ import {
   ModelInfo,
   ProviderType,
   ModelInfoExtendedJson,
-  BillingTimePeriodJson,
   MessageAttachment,
   AttachmentType,
   ContextCompactionUiState,
@@ -45,56 +44,6 @@ export class TableNames {
 	  static readonly TOOL_EVENTS: string = 'tool_events'
 	  static readonly ASSISTANTS: string = 'assistants'
 	}
-
-// 模型数据接口（用于 JSON 序列化，兼容扩展格式）
-interface ModelJsonData {
-  id: string
-  name: string
-  contextLength: number
-  isEnabled: boolean
-  isRecommended: boolean
-  // 扩展字段（可选，用于向后兼容）
-  modelType?: string
-  inputMode?: string
-  outputMode?: string
-  capabilities?: CapabilitiesJsonData
-  parameters?: ParametersJsonData
-  reasoningStrategyOverride?: string
-  billingEnabled?: boolean
-  billingCurrency?: string
-  inputPricePerMillion?: number
-  outputPricePerMillion?: number
-  billingCacheHitEnabled?: boolean
-  cacheReadPricePerMillion?: number
-  billingTimeOfUseEnabled?: boolean
-  billingRestDayOffPeakEnabled?: boolean
-  billingPeakPeriods?: BillingTimePeriodJson[]
-  billingPeakInputPricePerMillion?: number
-  billingPeakOutputPricePerMillion?: number
-  billingPeakCacheReadPricePerMillion?: number
-  billingOffPeakInputPricePerMillion?: number
-  billingOffPeakOutputPricePerMillion?: number
-  billingOffPeakCacheReadPricePerMillion?: number
-}
-
-// 能力配置 JSON 数据
-interface CapabilitiesJsonData {
-  supportsTools: boolean
-  supportsReasoning: boolean
-  supportsWebSearch: boolean
-  supportsVision: boolean
-  supportsDocuments: boolean
-  supportsStreaming: boolean
-}
-
-// 参数配置 JSON 数据
-interface ParametersJsonData {
-  temperature: number
-  topP: number
-  maxTokens: number
-  presencePenalty: number
-  frequencyPenalty: number
-}
 
 // 搜索引用 JSON 数据接口（用于序列化）
 interface SearchReferenceJsonData {
@@ -244,6 +193,7 @@ export class DatabaseService {
         branch_point_index INTEGER DEFAULT -1,
         active_leaf_id TEXT DEFAULT '',
         conversation_goal TEXT DEFAULT '',
+        reasoning_level TEXT DEFAULT '',
         sync_version INTEGER DEFAULT 0,
         last_modified INTEGER DEFAULT 0,
         sync_status TEXT DEFAULT 'synced',
@@ -717,6 +667,11 @@ export class DatabaseService {
   private async addSessionMetaColumnsIfNeeded(): Promise<void> {
     if (this.rdbStore === null) {
       return
+    }
+    try {
+      await this.rdbStore.executeSql(`ALTER TABLE ${TableNames.SESSIONS} ADD COLUMN reasoning_level TEXT DEFAULT ''`)
+    } catch (error) {
+      console.info('DatabaseService', 'reasoning_level column may already exist')
     }
     try {
       await this.rdbStore.executeSql(`ALTER TABLE ${TableNames.SESSIONS} ADD COLUMN is_favorite INTEGER DEFAULT 0`)
@@ -1433,7 +1388,8 @@ export class DatabaseService {
       branch_count: session.branchCount,
       branch_point_index: session.branchPointIndex,
       active_leaf_id: session.activeLeafId,
-      conversation_goal: session.conversationGoal
+      conversation_goal: session.conversationGoal,
+      reasoning_level: session.reasoningLevel
     }
     try {
       await this.rdbStore.insert(TableNames.SESSIONS, valueBucket)
@@ -1459,7 +1415,8 @@ export class DatabaseService {
 	      branch_count: session.branchCount,
 	      branch_point_index: session.branchPointIndex,
 	      active_leaf_id: session.activeLeafId,
-	      conversation_goal: session.conversationGoal
+	      conversation_goal: session.conversationGoal,
+	      reasoning_level: session.reasoningLevel
     }
     const predicates = new relationalStore.RdbPredicates(TableNames.SESSIONS)
     predicates.equalTo('id', session.id)
@@ -1521,14 +1478,16 @@ export class DatabaseService {
   }
 
   // 仅更新会话当前模型选择（不修改 updated_at，避免切模型时打乱会话排序）
-  async updateSessionModelSelection(sessionId: string, modelId: string, providerId: string): Promise<void> {
+  async updateSessionModelSelection(sessionId: string, modelId: string, providerId: string,
+    reasoningLevel: string): Promise<void> {
     await this.waitForInitialization()
     if (this.rdbStore === null || sessionId === '') {
       return
     }
     const valueBucket: relationalStore.ValuesBucket = {
       model_id: modelId,
-      provider_id: providerId
+      provider_id: providerId,
+      reasoning_level: reasoningLevel
     }
     const predicates = new relationalStore.RdbPredicates(TableNames.SESSIONS)
     predicates.equalTo('id', sessionId)
@@ -2180,6 +2139,7 @@ export class DatabaseService {
         session.branchPointIndex = this.safeGetLong(resultSet, 'branch_point_index', -1)
         session.activeLeafId = this.safeGetString(resultSet, 'active_leaf_id')
         session.conversationGoal = this.safeGetString(resultSet, 'conversation_goal')
+        session.reasoningLevel = this.safeGetString(resultSet, 'reasoning_level')
         sessions.push(session)
       }
       resultSet.close()
@@ -2268,6 +2228,7 @@ export class DatabaseService {
         session.branchPointIndex = this.safeGetLong(resultSet, 'branch_point_index', -1)
         session.activeLeafId = this.safeGetString(resultSet, 'active_leaf_id')
         session.conversationGoal = this.safeGetString(resultSet, 'conversation_goal')
+        session.reasoningLevel = this.safeGetString(resultSet, 'reasoning_level')
         // 压缩摘要只在打开会话时读取；会话列表不需要它，避免首屏多读长文本
         session.contextSummary = this.safeGetString(resultSet, 'context_summary')
         session.contextSummaryAnchorId = this.safeGetString(resultSet, 'context_summary_anchor_id')
@@ -2792,61 +2753,7 @@ export class DatabaseService {
     }
 
     // 将 models 数组转换为 JSON 字符串（使用扩展格式）
-    const modelsArray: ModelJsonData[] = []
-    for (let i = 0; i < provider.models.length; i++) {
-      const model = provider.models[i]
-
-      // 构建能力配置对象
-      const capabilitiesData: CapabilitiesJsonData = {
-        supportsTools: model.capabilities.supportsTools,
-        supportsReasoning: model.capabilities.supportsReasoning,
-        supportsWebSearch: model.capabilities.supportsWebSearch,
-        supportsVision: model.capabilities.supportsVision,
-        supportsDocuments: model.capabilities.supportsDocuments,
-        supportsStreaming: model.capabilities.supportsStreaming
-      }
-
-      // 构建参数配置对象
-      const parametersData: ParametersJsonData = {
-        temperature: model.parameters.temperature,
-        topP: model.parameters.topP,
-        maxTokens: model.parameters.maxTokens,
-        presencePenalty: model.parameters.presencePenalty,
-        frequencyPenalty: model.parameters.frequencyPenalty
-      }
-
-      // 构建模型数据对象
-      const modelObj: ModelJsonData = {
-        id: model.id,
-        name: model.name,
-        contextLength: model.contextLength,
-        isEnabled: model.isEnabled,
-        isRecommended: model.isRecommended,
-        modelType: model.modelType,
-        inputMode: model.inputMode,
-        outputMode: model.outputMode,
-        capabilities: capabilitiesData,
-        parameters: parametersData,
-        reasoningStrategyOverride: model.reasoningStrategyOverride,
-        billingEnabled: model.billingEnabled,
-        billingCurrency: model.billingCurrency,
-        inputPricePerMillion: model.inputPricePerMillion,
-        outputPricePerMillion: model.outputPricePerMillion,
-        billingCacheHitEnabled: model.billingCacheHitEnabled,
-        cacheReadPricePerMillion: model.cacheReadPricePerMillion,
-        billingTimeOfUseEnabled: model.billingTimeOfUseEnabled,
-        billingRestDayOffPeakEnabled: model.billingRestDayOffPeakEnabled,
-        billingPeakPeriods: model.billingPeakPeriods.slice(0, 3)
-          .map((period): BillingTimePeriodJson => period.toJson()),
-        billingPeakInputPricePerMillion: model.billingPeakInputPricePerMillion,
-        billingPeakOutputPricePerMillion: model.billingPeakOutputPricePerMillion,
-        billingPeakCacheReadPricePerMillion: model.billingPeakCacheReadPricePerMillion,
-        billingOffPeakInputPricePerMillion: model.billingOffPeakInputPricePerMillion,
-        billingOffPeakOutputPricePerMillion: model.billingOffPeakOutputPricePerMillion,
-        billingOffPeakCacheReadPricePerMillion: model.billingOffPeakCacheReadPricePerMillion
-      }
-      modelsArray.push(modelObj)
-    }
+    const modelsArray = provider.models.map((model: ModelInfo): ModelInfoExtendedJson => model.toExtendedJson())
     const modelsJson = JSON.stringify(modelsArray)
 
     const valueBucket: relationalStore.ValuesBucket = {

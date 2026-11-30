@@ -42,11 +42,13 @@ export struct ChatInputAreaSection {
   @Event onOpenTools: () => void = (): void => {}
   @Param reasoningAvailable: boolean = false
   @Param reasoningControlMode: ReasoningControlMode = ReasoningControlMode.NONE
-  @Param reasoningXhighAvailable: boolean = false
-  @Param reasoningLevel: ReasoningLevel = ReasoningLevel.OFF
-  @Param reasoningPanelOpenRequestTick: number = 0
-  @Event onReasoningLevelChange: (value: ReasoningLevel) => void =
-    (_value: ReasoningLevel): void => {}
+  @Param reasoningOptions: string[] = []
+  @Param reasoningInProgress: boolean = false
+  @Param reasoningLevel: string = ReasoningLevel.OFF
+  @Param reasoningPickerOpen: boolean = false
+  @Event onReasoningPickerChange: (open: boolean) => void = () => {}
+  @Event onReasoningLevelChange: (value: string) => void =
+    (_value: string): void => {}
   @Param knowledgeEnabled: boolean = false
   @Param knowledgeAvailable: boolean = false
   @Event onKnowledgeToggle: (enabled: boolean) => void =
@@ -211,10 +213,12 @@ export struct ChatInputAreaSection {
           },
           reasoningAvailable: this.reasoningAvailable,
           reasoningControlMode: this.reasoningControlMode,
-          reasoningXhighAvailable: this.reasoningXhighAvailable,
+          reasoningOptions: this.reasoningOptions,
+          reasoningInProgress: this.reasoningInProgress,
           reasoningLevel: this.reasoningLevel,
-          reasoningPanelOpenRequestTick: this.reasoningPanelOpenRequestTick,
-          onReasoningLevelChange: (value: ReasoningLevel): void => {
+          reasoningPickerOpen: this.reasoningPickerOpen,
+          onReasoningPickerChange: (open: boolean) => this.onReasoningPickerChange(open),
+          onReasoningLevelChange: (value: string): void => {
             this.onReasoningLevelChange(value)
           },
           knowledgeEnabled: this.knowledgeEnabled,

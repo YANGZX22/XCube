@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" width="24" height="24">
+  <defs>
+    <linearGradient id="ii5g" x1="4" y1="4" x2="20" y2="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7C5CFF" />
+      <stop offset="1" stop-color="#22C3F5" />
+    </linearGradient>
+  </defs>
+  <g transform="translate(12 12)">
+    <g>
+      <animateTransform attributeName="transform" dur="4.5s" values="45;-315" keyTimes="0;1" repeatCount="indefinite" calcMode="linear" type="rotate" />
+      <g transform="translate(-12 -12)">
+        <g>
+          <circle cx="12" cy="4.8" r="1.05" fill="#22C3F5" />
+          <circle cx="12" cy="19.2" r="1.05" fill="#7C5CFF" />
+        </g>
+      </g>
+    </g>
+  </g>
+  <g transform="translate(12 12)">
+    <g>
+      <animateTransform attributeName="transform" dur="3.6s" values=".88 .88;1.04 1.04;.88 .88" keyTimes="0;0.5;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1" type="scale" />
+      <g>
+        <animateTransform attributeName="transform" dur="3.6s" values="-12;12;-12" keyTimes="0;0.5;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1" type="rotate" />
+        <g transform="translate(-12 -12)">
+          <path d="M12 6.9Q12.77 11.23 17.1 12Q12.77 12.77 12 17.1Q11.23 12.77 6.9 12Q11.23 11.23 12 6.9Z" fill="url(#ii5g)" stroke="url(#ii5g)" stroke-width=".8" stroke-linejoin="round" />
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

@@ -1077,34 +1077,6 @@
       "value": "工作区"
     },
     {
-      "name": "reasoning_level_off",
-      "value": "关闭"
-    },
-    {
-      "name": "reasoning_level_provider_default",
-      "value": "默认"
-    },
-    {
-      "name": "reasoning_level_auto",
-      "value": "自动"
-    },
-    {
-      "name": "reasoning_level_low",
-      "value": "轻度"
-    },
-    {
-      "name": "reasoning_level_medium",
-      "value": "中度"
-    },
-    {
-      "name": "reasoning_level_high",
-      "value": "重度"
-    },
-    {
-      "name": "reasoning_level_xhigh",
-      "value": "极限"
-    },
-    {
       "name": "search_service_config",
       "value": "搜索服务"
     },

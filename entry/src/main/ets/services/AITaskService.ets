@@ -1,8 +1,8 @@
 // 对话标题生成服务
-import { AIApiService, AIApiConfig, RequestMessage } from './AIApiService'
+import { AIApiService, AIApiConfig, applyModelRequestSettings, RequestMessage } from './AIApiService'
 import { getDefaultModelService, DefaultModelService } from './DefaultModelService'
 import { getProviderViewModel, ProviderViewModel } from '../viewmodels/ProviderViewModel'
-import { ModelRole, OpenAITransport, ReasoningLevel } from '../models/ChatModels'
+import { ModelRole, ReasoningLevel } from '../models/ChatModels'
 import { getEffectiveApiKey } from '../config/PresetProviders'
 
 // AI 任务服务 - 单例模式
@@ -236,18 +236,11 @@ export class AITaskService {
       apiKey: effectiveApiKey,
       baseUrl: provider.baseUrl,
       apiPath: provider.apiPath !== '' ? provider.apiPath : undefined,
-      openaiTransport: OpenAITransport.CHAT_COMPLETIONS,
+      openaiTransport: provider.openaiTransport,
       customHeadersJson: provider.customHeadersJson || undefined
     }
 
-    for (let i = 0; i < provider.models.length; i++) {
-      if (provider.models[i].id === titleModel.modelId) {
-        apiConfig.topP = provider.models[i].parameters.topP
-        apiConfig.presencePenalty = provider.models[i].parameters.presencePenalty
-        apiConfig.frequencyPenalty = provider.models[i].parameters.frequencyPenalty
-        break
-      }
-    }
+    applyModelRequestSettings(apiConfig, provider.models.find(model => model.id === titleModel.modelId))
 
     const messages: RequestMessage[] = this.defaultModelService.isDefaultTitlePrompt() ? [
       new RequestMessage('system', this.defaultModelService.getTitleSystemPrompt(effectiveLocale)),

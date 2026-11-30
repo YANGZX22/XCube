@@ -12,6 +12,8 @@ export class ChatSessionStore {
 
   private currentSession: ChatSession | null = null
   private pendingSession: ChatSession | null = null
+  private pendingInserts: Map<string, Promise<void>> = new Map()
+  private modelSelectionWrite: Promise<void> = Promise.resolve()
 
   constructor(
     databaseService: DatabaseService,
@@ -65,15 +67,16 @@ export class ChatSessionStore {
   }
 
   async persistPendingSession(): Promise<void> {
-    if (this.pendingSession === null) {
-      return
-    }
-
-    await this.databaseService.createSession(this.pendingSession)
-    console.info('ChatSessionStore', 'Pending session persisted: ' + this.pendingSession.id)
-    this.currentSession = this.pendingSession
-    this.pendingSession = null
-    this.onSessionListChanged()
+    const session = this.pendingSession
+    if (session === null) return
+    const existing = this.pendingInserts.get(session.id)
+    if (existing) return existing
+    const insert = this.databaseService.createSession(session).then((): void => {
+      if (this.pendingSession === session) this.pendingSession = null
+      this.onSessionListChanged()
+    }).finally((): void => { this.pendingInserts.delete(session.id) })
+    this.pendingInserts.set(session.id, insert)
+    return insert
   }
 
   async loadSession(sessionId: string): Promise<ChatSession | null> {
@@ -87,6 +90,7 @@ export class ChatSessionStore {
     sessionId: string,
     loadMessages: () => Promise<ChatMessage[]>
   ): Promise<ChatSession | null> {
+    await this.modelSelectionWrite
     const session = await this.databaseService.getSession(sessionId)
     if (session === null) {
       return null
@@ -190,22 +194,21 @@ export class ChatSessionStore {
     return true
   }
 
-  async updateCurrentSessionModelSelection(modelId: string, providerId: string): Promise<boolean> {
-    if (this.currentSession === null) {
-      return false
-    }
-
-    if (this.currentSession.modelId === modelId && this.currentSession.providerId === providerId) {
-      return true
-    }
-
-    this.currentSession.modelId = modelId
-    this.currentSession.providerId = providerId
-    if (this.pendingSession !== null && this.pendingSession.id === this.currentSession.id) {
-      return true
-    }
-
-    await this.databaseService.updateSessionModelSelection(this.currentSession.id, modelId, providerId)
+  async updateCurrentSessionModelSelection(modelId: string, providerId: string, reasoningLevel: string): Promise<boolean> {
+    const session = this.currentSession
+    if (session === null) return false
+    if (session.modelId === modelId && session.providerId === providerId && session.reasoningLevel === reasoningLevel) return true
+    session.modelId = modelId
+    session.providerId = providerId
+    session.reasoningLevel = reasoningLevel
+    const insert = this.pendingInserts.get(session.id)
+    if (this.pendingSession === session && !insert) return true
+    const write = this.modelSelectionWrite.then(async (): Promise<void> => {
+      if (insert) await insert
+      await this.databaseService.updateSessionModelSelection(session.id, modelId, providerId, reasoningLevel)
+    })
+    this.modelSelectionWrite = write.catch((error: Object) => console.error('ChatSessionStore', 'Failed to save model selection', error))
+    await write
     return true
   }
 

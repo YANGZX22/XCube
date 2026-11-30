@@ -66,6 +66,7 @@ export class PreferenceKeys {
   static readonly EMAIL_ACCOUNT_SECRET: string = 'email_account_secret'
   static readonly SAVED_PLACES_JSON: string = 'saved_places_json'
   static readonly CHAT_REASONING_LEVEL: string = 'chat_reasoning_level'
+  static readonly MODEL_REASONING_LEVELS: string = 'model_reasoning_levels'
   static readonly KNOWLEDGE_CONVERSATION_ENABLED: string = 'knowledge_conversation_enabled'
   static readonly KNOWLEDGE_EMBEDDING_SELECTION_JSON: string = 'knowledge_embedding_selection_json'
   static readonly KNOWLEDGE_RERANK_SELECTION_JSON: string = 'knowledge_rerank_selection_json'
@@ -222,6 +223,7 @@ export class PreferencesService {
       // 获取偏好设置实例
       this.dataPreferences = await preferences.getPreferences(context, this.PREFERENCES_NAME)
       await this.removeRetiredPreferences(this.dataPreferences)
+      await this.migrateLegacyReasoningLevel(this.dataPreferences)
       // 标记为已初始化
       this.isInitialized = true
     } catch (error) {
@@ -249,8 +251,55 @@ export class PreferencesService {
         await store.flush()
       }
     } catch (error) {
-      console.warn('PreferencesService', `Failed to clean up legacy translation preferences: ${JSON.stringify(error)}`)
+      console.warn('PreferencesService', `Failed to clean up retired preferences: ${JSON.stringify(error)}`)
     }
+  }
+
+  private async migrateLegacyReasoningLevel(store: preferences.Preferences): Promise<void> {
+    try {
+      if (store.hasSync(PreferenceKeys.MODEL_REASONING_LEVELS) || !store.hasSync(PreferenceKeys.CHAT_REASONING_LEVEL)) return
+      const provider = store.getSync(PreferenceKeys.CURRENT_PROVIDER_ID, '')
+      const model = store.getSync(PreferenceKeys.CURRENT_MODEL_ID, '')
+      const level = store.getSync(PreferenceKeys.CHAT_REASONING_LEVEL, '')
+      const levels: Record<string, string> = {}
+      if (typeof provider === 'string' && provider && typeof model === 'string' && model &&
+        typeof level === 'string' && level) {
+        levels[JSON.stringify([provider, model])] = level
+      }
+      store.putSync(PreferenceKeys.MODEL_REASONING_LEVELS, JSON.stringify(levels))
+      await store.flush()
+    } catch (error) {
+      console.warn('PreferencesService', 'Failed to migrate the legacy reasoning level', error)
+    }
+  }
+
+  private readModelReasoningLevels(): Record<string, string> {
+    try {
+      const raw = this.dataPreferences?.getSync(PreferenceKeys.MODEL_REASONING_LEVELS, '')
+      if (typeof raw === 'string' && raw !== '') {
+        const levels = JSON.parse(raw) as Record<string, string>
+        if (levels !== null && typeof levels === 'object' && !Array.isArray(levels)) return levels
+      }
+    } catch (error) {
+      console.warn('PreferencesService', 'Failed to read model reasoning levels', error)
+    }
+    return {}
+  }
+
+  getModelReasoningLevel(providerId: string, modelId: string): string {
+    const level = this.readModelReasoningLevels()[JSON.stringify([providerId, modelId])]
+    return typeof level === 'string' ? level : ''
+  }
+
+  async rememberModelReasoningLevel(providerId: string, modelId: string, level: string): Promise<void> {
+    if (!this.dataPreferences || !providerId || !modelId || !level) return
+    const levels = this.readModelReasoningLevels()
+    const key = JSON.stringify([providerId, modelId])
+    if (levels[key] === level) return
+    levels[key] = level
+    // 先同步更新 Preferences 的内存值，让快速换档、换模型和另一个聊天页都看到最新选择。
+    this.dataPreferences.putSync(PreferenceKeys.MODEL_REASONING_LEVELS, JSON.stringify(levels))
+    await this.dataPreferences.flush()
   }
 
   // 获取字符串值
