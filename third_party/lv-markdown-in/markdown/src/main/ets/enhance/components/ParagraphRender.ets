@@ -1,4 +1,3 @@
-import { ImageBuilder } from '../builders/ImageBuilder'
 import { TextSelectionController } from '../controller/TextSelectionController'
 import { MDBaseController } from '../controller/BaseController'
 import { LatexNode, PluginNode, TreeNode } from '../model/TreeNode'
@@ -257,11 +256,7 @@ export struct ParagraphRender {
         if (MDBaseController.getMarkdownController(this.markdownUnion).getTextSelectionEnable()) {
           Text('', { controller: this.textController }) {
             ForEach(this.base?.children, (item: TreeNode) => {
-              if (item.type == "image") {
-                ImageBuilder(this.markdownUnion, item)
-              } else {
-                SpanRenderBuilder(this.markdownUnion, this.pluginUnion, item, this.getUIContext(), this.latexRefreshTick)
-              }
+              SpanRenderBuilder(this.markdownUnion, this.pluginUnion, item, this.getUIContext(), this.latexRefreshTick)
             }, (item: TreeNode, index: number) => this.getChildNodeKey(item, index))
           }
           .id(this.selectionId)
@@ -294,11 +289,7 @@ export struct ParagraphRender {
         } else {
           Text('', { controller: this.textController }) {
             ForEach(this.base?.children, (item: TreeNode) => {
-              if (item.type == "image") {
-                ImageBuilder(this.markdownUnion, item)
-              } else {
-                SpanRenderBuilder(this.markdownUnion, this.pluginUnion, item, this.getUIContext(), this.latexRefreshTick)
-              }
+              SpanRenderBuilder(this.markdownUnion, this.pluginUnion, item, this.getUIContext(), this.latexRefreshTick)
             }, (item: TreeNode, index: number) => this.getChildNodeKey(item, index))
           }
           .id(this.selectionId)
@@ -318,12 +309,8 @@ export struct ParagraphRender {
           if (MDBaseController.getMarkdownController(this.markdownUnion).getTextSelectionEnable()) {
             Text('', { controller: this.textController }) {
               ForEach(this.base?.children, (item: TreeNode) => {
-                if (item.type == "image") {
-                  ImageBuilder(this.markdownUnion, item)
-                } else {
-                  SpanRenderBuilder(this.markdownUnion, this.pluginUnion, item, this.getUIContext(),
-                    this.latexRefreshTick)
-                }
+                SpanRenderBuilder(this.markdownUnion, this.pluginUnion, item, this.getUIContext(),
+                  this.latexRefreshTick)
               }, (item: TreeNode, index: number) => this.getChildNodeKey(item, index))
             }
             .id(this.selectionId)
@@ -359,12 +346,8 @@ export struct ParagraphRender {
           } else {
             Text('', { controller: this.textController }) {
               ForEach(this.base?.children, (item: TreeNode) => {
-                if (item.type == "image") {
-                  ImageBuilder(this.markdownUnion, item)
-                } else {
-                  SpanRenderBuilder(this.markdownUnion, this.pluginUnion, item, this.getUIContext(),
-                    this.latexRefreshTick)
-                }
+                SpanRenderBuilder(this.markdownUnion, this.pluginUnion, item, this.getUIContext(),
+                  this.latexRefreshTick)
               }, (item: TreeNode, index: number) => this.getChildNodeKey(item, index))
             }
             .id(this.selectionId)

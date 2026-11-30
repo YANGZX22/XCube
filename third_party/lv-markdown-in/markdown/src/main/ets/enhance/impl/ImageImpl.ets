@@ -12,10 +12,7 @@ export namespace ImageImpl {
   }
 
   function checkRawfileUri(src?: string) {
-    if (src && src.indexOf("$rawfile(") !== -1) {
-      return true
-    }
-    return false
+    return src?.startsWith('$rawfile(') ?? false
   }
 
   export function handleRawfileImage(src?: string): Resource | "" {

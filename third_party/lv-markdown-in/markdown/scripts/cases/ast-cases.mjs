@@ -100,6 +100,31 @@ export const astCases = [
     ])]
   },
   {
+    name: '网络图片直链保留查询参数和签名',
+    input: '前文 ![预览](https://cdn.example.test/render?sig=A%2BB%3D&amp;size=800x600) 后文',
+    expected: [paragraph([text('前文 '), {
+      type: 'image', alt: '预览', url: 'https://cdn.example.test/render?sig=A%2BB%3D&size=800x600', title: ''
+    }, text(' 后文')])]
+  },
+  {
+    name: '尖括号图片地址允许空格与独立括号并支持尺寸和标题',
+    input: '![图](<https://cdn.example.test/a)b c> =300x "示例 (1")',
+    expected: [paragraph([{ type: 'image', alt: '图', url: 'https://cdn.example.test/a)b%20c',
+      title: '示例 (1', width: 300 }])]
+  },
+  {
+    name: '强调内的 HTTP 图片解开 Markdown 转义',
+    input: '**![图](http://img.example.test/a\\(b\\).webp?token=%2F#preview)**',
+    expected: [paragraph([{ type: 'bold', children: [{ type: 'image', alt: '图',
+      url: 'http://img.example.test/a(b).webp?token=%2F#preview', title: '' }] }])]
+  },
+  {
+    name: '转义的感叹号保留普通链接',
+    input: '\\![图片](https://cdn.example.test/photo.png)',
+    expected: [paragraph([text('!'), { type: 'link', url: 'https://cdn.example.test/photo.png',
+      children: [text('图片')] }])]
+  },
+  {
     name: 'font 与段落组合语法',
     input: '正文 <font color="#ff0000" size="24px" face="HarmonyOS Sans">红字</font> **粗体** ~~删除~~ ![图](a.png) https://example.com',
     expected: [paragraph([

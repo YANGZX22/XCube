@@ -1,4 +1,5 @@
 import { TextImpl } from '../impl/TextImpl'
+import { ImageBuilder } from './ImageBuilder'
 import { LatexNode, PluginNode, TextNode, TreeNode } from '../model/TreeNode'
 import {
   getCachedLatexImage,
@@ -39,6 +40,8 @@ export function SpanRenderBuilder(markdownUnion: string, pluginUnion: string, da
   if (data?.type == "text" || data?.type == "inlineCode" || data?.type == "footnoteRef" ||
     data?.type == "inlineHtmlFont") {
     BaseSpanRenderBuilder(markdownUnion, data, rootBase)
+  } else if (data?.type == 'image') {
+    ImageBuilder(markdownUnion, data)
   } else if (data?.type == 'plugin') {
     if (hasPluginInlineOverlay(pluginUnion, data as PluginNode)) {
       PluginInlinePlaceholderSpan(pluginUnion, data as PluginNode)
@@ -73,7 +76,7 @@ export function SpanRenderBuilder(markdownUnion: string, pluginUnion: string, da
       } else {
         if (item?.type == "inlineCode") {
           BaseSpanRenderBuilder(markdownUnion, item, (rootBase || data) as TreeNode)
-        } else if (item?.type == "latex") {
+        } else if (item?.type == "latex" || item?.type == "image") {
           SpanRenderBuilder(markdownUnion, pluginUnion, item, ctx, _refreshKey, rootBase)
         } else {
           // 被其他语法包裹的文本
@@ -85,7 +88,7 @@ export function SpanRenderBuilder(markdownUnion: string, pluginUnion: string, da
                 BaseSpanRenderBuilder(markdownUnion, { text: (item2 as PluginNode).raw, type: 'text' },
                   (rootBase || data) as TreeNode)
               }
-            } else if (item2.type == 'latex') {
+            } else if (item2.type == 'latex' || item2.type == 'image') {
               SpanRenderBuilder(markdownUnion, pluginUnion, item2, ctx, _refreshKey, rootBase)
             } else if (item2.type == 'inlineCode') {
               // 保留嵌套强调/链接内的代码节点类型，避免丢失代码字体和背景。

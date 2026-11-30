@@ -57,6 +57,18 @@ export interface LinkNode extends BaseNode {
   children: TreeNode[];
 }
 
+export interface MarkdownImageSpanOptions {
+  source: ResourceStr
+  url: string
+  alt: string
+  width?: Length
+  height?: Length
+  maxWidth?: Length
+  maxHeight?: Length
+  radius: Length
+  onOpen: () => void
+}
+
 // 图片
 export interface ImageNode extends BaseNode {
   type: "image";

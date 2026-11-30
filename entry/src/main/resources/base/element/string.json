@@ -1,6 +1,14 @@
 {
   "string": [
     {
+      "name": "markdown_image_failed_retry",
+      "value": "Image couldn’t load · Tap to retry"
+    },
+    {
+      "name": "markdown_image_timeout_retry",
+      "value": "Image timed out · Tap to retry"
+    },
+    {
       "name": "module_desc",
       "value": "A native AI agent harness for HarmonyOS 7."
     },

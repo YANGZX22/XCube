@@ -4,6 +4,7 @@ import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { ChatMarkdownHybridRenderer } from './ChatMarkdownHybridRenderer'
 import { chatRichContentBackdrop } from './ChatRichContentSurface'
 import { chatMarkdownImageMaterial } from './MarkdownMediaMaterial'
+import { chatMarkdownImageSpan, MarkdownImageFeedbackHost, PendingImageSpans } from './MarkdownImageFeedback'
 import { AppStorageKeys } from '../config/AppStorageKeys'
 import { MarkdownRenderer } from '../services/PreferencesService'
 import { getAppUiState, observeAppUiState } from '../state/AppUiState'
@@ -19,9 +20,11 @@ import {
 
 const CHAT_MARKDOWN_BACKDROP = wrapBuilder(chatRichContentBackdrop)
 const CHAT_MARKDOWN_IMAGE = wrapBuilder(chatMarkdownImageMaterial)
+const CHAT_MARKDOWN_IMAGE_SPAN = wrapBuilder(chatMarkdownImageSpan)
 
 @ComponentV2
 struct ChatLvMarkdownRenderer {
+  @Provider('pendingMarkdownImages') pendingImages: PendingImageSpans = new PendingImageSpans()
   @Param useRichBlockMaterial: boolean = false
   @Param content: string = ''
   @Param isInputEnded: boolean = true
@@ -208,6 +211,7 @@ struct ChatLvMarkdownRenderer {
 
     this.controller.richBlockBackdrop = this.useRichBlockMaterial ? CHAT_MARKDOWN_BACKDROP : undefined
     this.controller.imageSurface = this.useRichBlockMaterial ? CHAT_MARKDOWN_IMAGE : undefined
+    this.controller.imageSpanBuilder = CHAT_MARKDOWN_IMAGE_SPAN
     this.controller.setTextSelectionActionItems(this.allowAnnotations ? [
       new TextSelectionActionItem(pickLocalizedText('复制', 'Copy'), (selection: TextSelectionActionContext) => selection.copy()),
       new TextSelectionActionItem(pickLocalizedText('添加到对话', 'Add to chat'), (selection: TextSelectionActionContext) => {
@@ -234,13 +238,15 @@ struct ChatLvMarkdownRenderer {
   build() {
     // 建立 themeRefreshVersion 的组件依赖，使非代码块节点也读取控制器中的新颜色。
     if (this.themeRefreshVersion >= 0) {
-      Markdown({
-        controller: this.configureController(),
-        selectionMenuOptions: getLvMarkdownSelectionMenuOptions,
-        text: this.content
-      })
-        .width('100%')
-        .backgroundColor(Color.Transparent)
+      MarkdownImageFeedbackHost({ pending: this.pendingImages }) {
+        Markdown({
+          controller: this.configureController(),
+          selectionMenuOptions: getLvMarkdownSelectionMenuOptions,
+          text: this.content
+        })
+          .width('100%')
+          .backgroundColor(Color.Transparent)
+      }
     }
   }
 }

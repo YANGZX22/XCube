@@ -463,6 +463,22 @@ function parseDocument(md, plugins, options, sourceBlocks) {
     return ast;
 }
 
+// Use the same parsed URLs as the image renderer, including images nested in links and tables.
+export function getMarkdownImageSources(md) {
+    if (!md.includes('![')) return [];
+    const sources = [];
+    function collect(nodes) {
+        for (const node of nodes) {
+            if (node.type === 'image' && node.url) sources.push(node.url);
+            if (node.children) collect(node.children);
+            if (node.header) collect(node.header);
+            if (node.rows) collect(node.rows);
+        }
+    }
+    collect(parseMarkdown(md, undefined, { setextHeading: true }));
+    return sources;
+}
+
 // Keep the source of each top-level block intact for renderers that supply their own Markdown view.
 export function getMarkdownSurfaceBlocks(md) {
     if (!/`{3}|~{3}|!\[|\|/.test(md)) return [];
@@ -1057,19 +1073,32 @@ function findMatchingBracket(text, startIdx) {
 /**
  * Helper: 在 '(' ... ')', 支持嵌套小括号，返回结束位置索引
  */
-function findMatchingParen(text, startIdx) {
-    // startIdx 指向 '('
-    let depth = 0;
-    for (let i = startIdx; i < text.length; i++) {
-        if (text[i] === '(') {
+function findMatchingParen(text, startIdx, imageTarget = false) {
+    let depth = 1;
+    let start = startIdx + 1;
+    let delimiter = '';
+    if (imageTarget) {
+        while (start < text.length && /\s/.test(text[start])) start++;
+        if (text[start] === '<') {
+            delimiter = '>';
+            start++;
+        }
+    }
+    for (let i = start; i < text.length; i++) {
+        const ch = text[i];
+        if (ch === '\\') {
+            i++;
+        } else if (delimiter) {
+            if (ch === delimiter) delimiter = '';
+        } else if (imageTarget && depth === 1 && (ch === '"' || ch === "'") && /\s/.test(text[i - 1])) {
+            delimiter = ch;
+        } else if (ch === '(') {
             depth++;
-        } else if (text[i] === ')') {
+        } else if (ch === ')') {
             depth--;
             if (depth === 0) {
                 return i;
             }
-        } else if (text[i] === '\\') {
-            i++;
         }
     }
     return -1;
@@ -1217,32 +1246,36 @@ function parseInline(text, plugins) {
                     q++;
                 }
                 if (text[q] === '(') {
-                    const parenEnd = findMatchingParen(text, q);
+                    const parenEnd = findMatchingParen(text, q, true);
                     if (parenEnd !== -1) {
                         let inside = text.slice(q + 1, parenEnd).trim();
 
-                        let url = inside;
                         let title = "";
                         let width = undefined;
                         let height = undefined;
 
                         // 1️⃣ 提取 title（保持你原有逻辑）
-                        const mTitle = inside.match(/\s+("([^"]*)"|'([^']*)')\s*$/);
+                        const mTitle = inside.match(/\s+("((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')\s*$/);
                         if (mTitle) {
                             title = mTitle[2] !== undefined ? mTitle[2] : mTitle[3];
                             inside = inside.slice(0, mTitle.index).trim();
                         }
 
                         // 2️⃣ 提取宽高 =600x400 / =600x / =x400
-                        const mSize = inside.match(/\s*=\s*(\d*)x(\d*)\s*$/);
+                        // A size annotation starts after whitespace. A URL can itself end in &size=800x600.
+                        const mSize = inside.match(/\s+=\s*(\d*)x(\d*)\s*$/);
                         if (mSize) {
                             width = mSize[1] ? Number(mSize[1]) : undefined;
                             height = mSize[2] ? Number(mSize[2]) : undefined;
                             inside = inside.slice(0, mSize.index).trim();
                         }
 
-                        // 3️⃣ 剩下的就是纯 url
-                        url = inside;
+                        let url = inside.startsWith('<') && inside.endsWith('>') ? inside.slice(1, -1) : inside;
+                        if (/^https?:\/\//i.test(url)) {
+                            // Interpret Markdown escapes once and preserve percent-encoded signatures and query fields.
+                            url = url.replace(/\\([\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e])|&amp;| /g,
+                                (match, escaped) => escaped ?? (match === ' ' ? '%20' : '&'));
+                        }
 
                         nodes.push({
                             type: 'image',
@@ -1344,6 +1377,11 @@ function parseInline(text, plugins) {
         // LaTeX delimiters: \(...\) and \[...\]
         if (ch === '\\') {
             const next = text[p + 1];
+            if (next === '!' && text[p + 2] === '[') {
+                nodes.push({ type: 'text', text: '!' });
+                p += 2;
+                continue;
+            }
             if (next === '(' || next === '[') {
                 const close = next === '(' ? '\\)' : '\\]';
                 const end = text.indexOf(close, p + 2);

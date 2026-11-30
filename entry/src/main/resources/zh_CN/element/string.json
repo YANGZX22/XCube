@@ -1,6 +1,14 @@
 {
   "string": [
     {
+      "name": "markdown_image_failed_retry",
+      "value": "图片加载失败 · 点击重试"
+    },
+    {
+      "name": "markdown_image_timeout_retry",
+      "value": "图片加载超时 · 点击重试"
+    },
+    {
       "name": "module_desc",
       "value": "为 HarmonyOS 7 打造的原生 AI 智能体工作台"
     },

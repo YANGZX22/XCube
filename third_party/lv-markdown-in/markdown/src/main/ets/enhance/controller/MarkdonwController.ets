@@ -1,6 +1,7 @@
 import { CodeTheme, markdownMermaidThemeChangeEventName } from '../constant/CodeTheme';
 import { CodeBlockImpl } from '../impl/CodeBlockImpl';
 import { CodeHighlight } from '../model/CodeHighlight';
+import { MarkdownImageSpanOptions } from '../model/TreeNode'
 import { LongPressMenuInfo, TextSelectionActionItem } from '../model/TextSelectionInfo';
 import { MermaidSecurityLevel } from '../utils/MermaidHtmlBuilder';
 import { generateRandomString } from '../utils/RandomString';
@@ -18,6 +19,7 @@ export class MarkdownController {
   // 可选的代码块、表格背板和行内图片装饰，前景仍由原生组件处理。
   @Trace richBlockBackdrop?: WrappedBuilder<[number]>
   @Trace imageSurface?: WrappedBuilder<[() => void]>
+  @Trace imageSpanBuilder?: WrappedBuilder<[MarkdownImageSpanOptions]>
 
   // 随机字符串
   private union: string = ""

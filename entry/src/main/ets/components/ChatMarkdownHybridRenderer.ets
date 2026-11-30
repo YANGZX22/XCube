@@ -8,6 +8,7 @@ import {
 } from '@cangjie-tpc/markdown_arkui'
 import { getMarkdownSurfaceBlocks } from '@luvi/lv-markdown-in'
 import { ChatRichContentSurface } from './ChatRichContentSurface'
+import { chatMarkdownImageSpan, MarkdownImageFeedbackHost, PendingImageSpans } from './MarkdownImageFeedback'
 import { MarkdownMediaMaterial, CANGJIE_TABLE_BORDER, CANGJIE_TABLE_RADIUS } from './MarkdownMediaMaterial'
 import { getAppUiState } from '../state/AppUiState'
 import {
@@ -25,6 +26,7 @@ interface MarkdownSurfaceBlock {
 
 @ComponentV2
 export struct ChatMarkdownHybridRenderer {
+  @Provider('pendingMarkdownImages') pendingImages: PendingImageSpans = new PendingImageSpans()
   @Param useRichBlockMaterial: boolean = false
   @Param content: string = ''
   @Param isInputEnded: boolean = true
@@ -361,6 +363,9 @@ export struct ChatMarkdownHybridRenderer {
     plugin.setIsTaskListPlugin(true)
     plugin.setIsLinkifyPlugin(true, [])
     plugin.setIsHtmlPlugin(true)
+    plugin.setIsBlockCustomCardPlugin(true,
+      (_alt: string, _url: string, _title: string): boolean => true,
+      (_text: string, _url: string, _title: string): boolean => false)
     plugin.setIsSubPlugin(true)
     plugin.setIsSupPlugin(true)
     plugin.setIsTocPlugin(true)
@@ -387,16 +392,28 @@ export struct ChatMarkdownHybridRenderer {
   }
 
   @Builder
+  private ImageCard(alt: string, url: string, _title: string) {
+    Text() {
+      chatMarkdownImageSpan({
+        source: url, url: url, alt: alt, maxWidth: '100%', radius: 0,
+        onOpen: (): void => { this.onImageClick(url) }
+      })
+    }
+    .width('100%')
+  }
+
+  @Builder
   private NativeMarkdown(index: number) {
     CJMarkdown({
       content: index < 0 ? this.getTypefaceAwareContent() : this.materialBlocks[index].source,
       config: this.getMarkdownConfig(),
-      plugin: this.getMarkdownPlugin()
+      plugin: this.getMarkdownPlugin(),
+      blockImageCardComponent: this.ImageCard.bind(this)
     })
   }
 
   build() {
-    Column() {
+    MarkdownImageFeedbackHost({ pending: this.pendingImages }) {
       ForEach([this.buildConfigSignature()], (_renderKey: string) => {
         if (this.materialBlocks.length > 0) {
           Column({ space: getMarkdownBlockSpacing(this.chatFontSize, this.compact) }) {
@@ -429,7 +446,5 @@ export struct ChatMarkdownHybridRenderer {
         }
       }, (renderKey: string): string => renderKey)
     }
-    .width('100%')
-    .backgroundColor(Color.Transparent)
   }
 }
