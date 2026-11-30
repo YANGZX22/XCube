@@ -11,6 +11,7 @@ import { ServiceRegistry } from '../services/ServiceRegistry';
 import { IconDownloadCache } from '../services/IconDownloadCache';
 import { isExpandedLayoutClass, resolveLayoutSizeClass } from '../config/LayoutProfile';
 import { setAppUiStateValue } from '../state/AppUiState';
+import { applyImagePreviewWindowBackground } from '../utils/ImagePreviewWindow';
 
 const DOMAIN = 0x0000;
 
@@ -429,7 +430,7 @@ export default class EntryAbility extends UIAbility {
     const backgroundColor = ServiceRegistry.theme().getCurrentColors().background;
     const statusBarContentColor = isDarkMode ? STATUS_BAR_CONTENT_DARK : STATUS_BAR_CONTENT_LIGHT;
     try {
-      this.mainWindow.setWindowBackgroundColor(backgroundColor);
+      applyImagePreviewWindowBackground(this.mainWindow, backgroundColor);
       hilog.info(DOMAIN, 'testTag', 'Window background color set to: %{public}s', backgroundColor);
     } catch (error) {
       hilog.error(DOMAIN, 'testTag', 'Failed to set window background color: %{public}s', JSON.stringify(error));

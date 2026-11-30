@@ -78,6 +78,7 @@ import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { ImmersiveTaskAlertBanner } from '../components/ImmersiveTaskAlertBanner'
 import { PyodideWebHost } from '../components/PyodideWebHost'
 import { BuiltinBrowserHosts } from '../components/BuiltinBrowserHost'
+import { ChatWindowOverlay, ChatWindowOverlays } from '../components/chat/ChatWindowOverlay'
 import { BuiltinBrowserManagerState, getBuiltinBrowserManager } from '../services/BuiltinBrowserManager'
 import { KnowledgeBasePanel } from '../components/KnowledgeBasePanel'
 import { KnowledgeEmbeddingSelectSheetContent } from '../components/KnowledgeEmbeddingSelectSheetContent'
@@ -166,6 +167,7 @@ type SessionListLoadState = 'unloaded' | 'loading' | 'ready'
 @Entry
 @ComponentV2
 struct Index {
+  @Provider('chatWindowOverlays') private chatOverlays: ChatWindowOverlays = new ChatWindowOverlays()
   @Local browserManagerState: BuiltinBrowserManagerState = getBuiltinBrowserManager().state
   private static readonly COMPACT_TABS_BAR_HEIGHT: number = 56
   private static readonly ASSISTANT_SWIPE_BUTTON_SIZE: number = 56
@@ -843,6 +845,10 @@ struct Index {
   // 处理返回键/返回手势
   onBackPress(): boolean {
     if (getBuiltinBrowserManager().dismissOnBack()) {
+      return true
+    }
+    if (this.chatOverlays.page?.gallery) {
+      if (this.chatOverlays.page.questions.length === 0) this.chatOverlays.page.onCloseGallery()
       return true
     }
     if (this.taskAlertVisible) {
@@ -1847,6 +1853,15 @@ struct Index {
           preferType: SheetType.BOTTOM
         })
 
+      if (this.chatOverlays.page &&
+        (this.chatOverlays.page.gallery !== null || this.chatOverlays.page.questions.length > 0)) {
+        ChatWindowOverlay({
+          page: this.chatOverlays.page,
+          topInset: this.getUIContext().px2vp(this.topAvoidHeight),
+          bottomInset: this.getUIContext().px2vp(this.bottomAvoidHeight)
+        })
+      }
+
       // Python 运行时必须跨导航常驻。如果挂在 ChatPage，用户打开工作区等子页时
       // WebView 会被销毁，正在加载包的请求只能等到超时。
       PyodideWebHost()
@@ -1854,6 +1869,9 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+    .backgroundColor(this.chatOverlays.page?.gallery ? Color.Black : Color.Transparent)
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.chatOverlays.page?.gallery
+      ? [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM, LayoutSafeAreaEdge.START, LayoutSafeAreaEdge.END] : [])
   }
 
   @Builder

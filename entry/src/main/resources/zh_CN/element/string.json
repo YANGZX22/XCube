@@ -1713,6 +1713,14 @@
       "value": "图片不存在"
     },
     {
+      "name": "preview_image_position",
+      "value": "第 %1$d 张，共 %2$d 张"
+    },
+    {
+      "name": "preview_image_navigator",
+      "value": "点按或拖动缩略图，移动放大后的画面"
+    },
+    {
       "name": "image_saved_to_album",
       "value": "已保存到相册"
     },

@@ -38,7 +38,9 @@ import {
   ApiStyle
 } from '../models/ChatModels'
 import { Assistant, DEFAULT_ASSISTANT_ID } from '../models/AssistantModels'
-import { ImagePreview } from '../components/ImagePreview'
+import { ChatPageOverlayState, ChatWindowOverlays } from '../components/chat/ChatWindowOverlay'
+import { buildChatImageGallery } from '../utils/ChatImageGallery'
+import { enterImagePreviewWindow } from '../utils/ImagePreviewWindow'
 import { SharePreviewSheet } from '../components/SharePreviewSheet'
 import { ChatViewModel, TitleGenerationCallbacks } from '../viewmodels/ChatViewModel'
 import { ProviderViewModel } from '../viewmodels/ProviderViewModel'
@@ -193,7 +195,6 @@ import {
 } from '../utils/ManuscriptVisualUtils'
 import { ManuscriptWorkingMark } from '../components/chat/ManuscriptWorkingIndicator'
 import { ImmersiveSheetHeader } from '../components/ImmersiveSheetHeader'
-import { AskUserPromptSurface } from '../components/AskUserPromptSurface'
 import { MapRoutePageParams } from './MapRoutePage'
 import { PythonWorkspacePageParams } from './PythonWorkspacePage'
 import {
@@ -257,7 +258,9 @@ export struct ChatPage {
   private routeParams: ChatPageRouteParams | null = null
   private initialLoad: Promise<void> | null = null
   private leavingChat: boolean = false
-  @Local private sessionSidebarVisible: boolean = false
+  @Consumer('chatWindowOverlays') private windowOverlays: ChatWindowOverlays = new ChatWindowOverlays()
+  private readonly overlayState: ChatPageOverlayState = new ChatPageOverlayState()
+  private get sessionSidebarVisible(): boolean { return this.overlayState.sidebarVisible }
   @Local private sessionSidebarSearchExpanded: boolean = false
   private releaseToolCallbacks?: () => void
   @Local taskAlertVisible: boolean = false
@@ -342,9 +345,7 @@ export struct ChatPage {
   @Local isContextCompacting: boolean = false
   private compactionStateListener: CompactionStateListener | null = null
   // 图片预览状态
-  @Local showImagePreview: boolean = false
-  @Local previewImages: Array<string> = []
-  @Local previewImageIndex: number = 0
+  private releasePreviewWindow?: () => void
   @Local showMessageWebSheet: boolean = false
   @Local messageWebSheetUrl: string = ''
   @Local messageWebSheetTitle: string = ''
@@ -372,7 +373,7 @@ export struct ChatPage {
   private pendingToolExecutionApprovalToolCall: ToolCall | null = null
   private pendingToolExecutionApprovalToolId: string = ''
   // ask_user 待回答栈：Map 插入顺序是到达顺序，界面始终展示最后一项。
-  @Local pendingAskUserCalls: ToolCall[] = []
+  private get pendingAskUserCalls(): ToolCall[] { return this.overlayState.questions }
   // 联网查询全局可用状态（工具中心控制）
   @Local webSearchAvailable: boolean = false
   @Local webSearchConversationEnabled: boolean = false
@@ -623,6 +624,8 @@ export struct ChatPage {
   }
 
   aboutToAppear(): void {
+    this.overlayState.onCloseGallery = (): void => this.closeImagePreview()
+    this.overlayState.onAnswer = (id: string, answer: string): void => this.handleAskUserAnswer(id, answer)
     ensureManuscriptFonts()
     if (this.routeParams === null && this.routeParamsSeed !== null) {
       this.routeParams = this.routeParamsSeed
@@ -779,26 +782,27 @@ export struct ChatPage {
     }
   }
 
-  /**
-   * 状态栏联动：仅图片预览时隐藏状态栏。
-   * 输入框、标题栏、状态栏始终显示（用户要求）。
-   */
-  private updateStatusBar(): void {
-    this.setChatStatusBarVisible(!this.showImagePreview)
-  }
-
-  private setChatStatusBarVisible(visible: boolean): void {
-    const hostContext = this.getUIContext().getHostContext()
-    if (hostContext === undefined || hostContext === null) {
+  private syncPreviewWindow(visible: boolean): void {
+    if (visible) this.windowOverlays.page = this.overlayState
+    else if (this.windowOverlays.page === this.overlayState) this.windowOverlays.page = null
+    const gallery = this.overlayState.gallery
+    if (!visible || !gallery) {
+      this.releasePreviewWindow?.()
+      this.releasePreviewWindow = undefined
       return
     }
-    const context = hostContext as common.UIAbilityContext
-    const mainWindow = context.windowStage.getMainWindowSync()
-    mainWindow.setSpecificSystemBarEnabled('status', visible).catch((): void => {})
+    if (this.releasePreviewWindow) return
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined
+    if (!context) return
+    try {
+      this.releasePreviewWindow = enterImagePreviewWindow(context.windowStage.getMainWindowSync(), gallery.images.length > 1)
+    } catch (error) {
+      console.warn('ChatPage', `Image preview window unavailable: ${error}`)
+    }
   }
 
   aboutToDisappear(): void {
-    this.sessionSidebarVisible = false
+    this.overlayState.sidebarVisible = false
     getBuiltinBrowserManager().leaveSession(this.sessionId)
     this.isPageVisible = false
     this.clearTaskAlertTimer()
@@ -838,8 +842,7 @@ export struct ChatPage {
     this.unregisterAppUiStateObservers()
     this.unregisterCompactionStateObserver()
     this.syncActiveSessionBinding()
-    // 离开页面时确保状态栏恢复
-    this.setChatStatusBarVisible(true)
+    this.syncPreviewWindow(false)
 
     if (!this.leavingChat && this.shouldDeleteEmptySessionOnDisappear()) {
       this.chatViewModel.deleteSession(this.sessionId)
@@ -1905,6 +1908,7 @@ export struct ChatPage {
 
   private schedulePageVisibilityUpdate(visible: boolean): void {
     this.isPageVisible = visible
+    this.syncPreviewWindow(visible)
     this.pendingPageVisible = visible
     if (this.pageVisibilitySyncTimerId >= 0) {
       clearTimeout(this.pageVisibilitySyncTimerId)
@@ -4078,33 +4082,6 @@ export struct ChatPage {
   }
 
   @Builder
-  private AskUserPromptOverlayBuilder() {
-    ForEach(this.pendingAskUserCalls, (toolCall: ToolCall, index: number) => {
-      Row() {
-        AskUserPromptSurface({
-          toolCall: toolCall,
-          questionArguments: toolCall.arguments,
-          pendingCount: this.pendingAskUserCalls.length,
-          onAnswer: (toolCallId: string, answerJson: string): void => {
-            this.handleAskUserAnswer(toolCallId, answerJson)
-          }
-        })
-        .width('92%')
-        .constraintSize({ maxWidth: 560 })
-      }
-        .width('100%')
-        .padding({ left: 12, right: 12 })
-        .justifyContent(FlexAlign.Center)
-        .position({ x: 0, y: '50%' })
-        .translate({ y: '-50%' })
-        .opacity(index === this.pendingAskUserCalls.length - 1 ? 1 : 0)
-        .hitTestBehavior(index === this.pendingAskUserCalls.length - 1 ? HitTestMode.Default : HitTestMode.None)
-        .zIndex(80 + index)
-        .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
-    }, (toolCall: ToolCall): string => toolCall.id)
-  }
-
-  @Builder
   private ChatWithSidebar() {
     ChatSessionSidebar({
       visible: this.sessionSidebarVisible,
@@ -4161,8 +4138,8 @@ export struct ChatPage {
           onShareMessage: (message: ChatMessage): void => {
             this.handleShareSingleMessage(message)
           },
-          onImageClick: (images: Array<string>, imageIndex: number): void => {
-            this.handleImagePreview(images, imageIndex)
+          onImageClick: (messageId: string, src: string): void => {
+            this.handleImagePreview(messageId, src)
           },
           onFileAttachmentClick: (attachment: MessageAttachment): void => {
             this.handlePdfAttachmentPreview(attachment).catch((error: Error): void => {
@@ -4614,27 +4591,6 @@ export struct ChatPage {
           })
         }
 
-        // 图片预览（全屏覆盖层，不使用 bindContentCover 以避免模态层拦截手势）
-        if (this.showImagePreview) {
-          ImagePreview({
-            images: this.previewImages,
-            currentIndex: this.previewImageIndex,
-            topSafeAreaVp: this.px2vp(this.topAvoidHeight),
-            bottomSafeAreaVp: this.px2vp(this.bottomAvoidHeight),
-            onClose: () => {
-              this.showImagePreview = false
-              this.updateStatusBar()
-            }
-          })
-            .transition(TransitionEffect.OPACITY.animation({ duration: 200 }))
-        }
-
-        // ask_user 悬浮卡片栈：直接挂在页面最外层 Stack，仅栈顶可见。
-        // 新请求到达时压到最上层；回答后自动露出前一张，不会覆盖其草稿状态。
-        if (this.pendingAskUserCalls.length > 0) {
-          this.AskUserPromptOverlayBuilder()
-        }
-
       }
       .width('100%')
       .height('100%')
@@ -4646,7 +4602,10 @@ export struct ChatPage {
 
   build() {
     HdsNavDestination() {
-      this.ChatWithSidebar()
+      Stack() {
+        this.ChatWithSidebar()
+      }.width('100%').height('100%')
+        .onAreaChange((_old: Area, area: Area): void => { this.overlayState.chatArea = area })
     }
     .titleBar(this.getTitleBarOptions())
     .titleMode(HdsNavDestinationTitleMode.MINI)
@@ -4684,8 +4643,7 @@ export struct ChatPage {
         return true
       }
       if (this.showImagePreview) {
-        this.showImagePreview = false
-        this.updateStatusBar()
+        this.closeImagePreview()
         return true
       }
       if (this.isCanvasPanelOpen) {
@@ -4739,13 +4697,20 @@ export struct ChatPage {
   }
 
   // 处理图片预览
-  private handleImagePreview(images: Array<string>, index: number): void {
-    hilog.info(DOMAIN, TAG, '🖼️ ChatPage.handleImagePreview (images: %{public}d, index: %{public}d)', images.length,
-      index)
-    this.previewImages = images
-    this.previewImageIndex = index
-    this.showImagePreview = true
-    this.updateStatusBar()
+  private get showImagePreview(): boolean {
+    return this.overlayState.gallery !== null
+  }
+
+  private handleImagePreview(messageId: string, src: string): void {
+    if (!src) return
+    this.safeStopInputSession()
+    this.overlayState.gallery = buildChatImageGallery(this.messages, messageId, src)
+    this.syncPreviewWindow(true)
+  }
+
+  private closeImagePreview(): void {
+    this.overlayState.gallery = null
+    this.syncPreviewWindow(this.isPageVisible)
   }
 
   @Builder
@@ -6837,7 +6802,7 @@ export struct ChatPage {
         currentSessionPending.push(pending[i])
       }
     }
-    this.pendingAskUserCalls = currentSessionPending
+    this.overlayState.questions = currentSessionPending
     if (currentSessionPending.length > 0) {
       this.safeStopInputSession()
     }
@@ -6954,7 +6919,7 @@ export struct ChatPage {
     } else {
       this.setSidebarSearchExpanded(false)
     }
-    this.sessionSidebarVisible = visible
+    this.overlayState.sidebarVisible = visible
   }
 
   private setSidebarSearchExpanded(expanded: boolean): void {

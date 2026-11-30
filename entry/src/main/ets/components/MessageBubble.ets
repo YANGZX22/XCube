@@ -46,6 +46,7 @@ import {
   MANUSCRIPT_COMPACT_BAR_HEIGHT
 } from '../utils/ManuscriptVisualUtils'
 import { getAnnotatedDisplayText, pickLocalizedText } from '../utils/LocalizedTextUtils'
+import { getChatAttachmentImageSource } from '../utils/ChatImageGallery'
 import {
   appendTimelineBar,
   finalizeTimelineBlocks,
@@ -271,7 +272,7 @@ export struct MessageBubble {
   @Event onCancelEdit: () => void = () => {}  // 取消编辑回调
   @Event onShareMessage: () => void = () => {}
   // 图片点击预览回调
-  @Event onImageClick: (images: Array<string>, index: number) => void = () => {}
+  @Event onImageClick: (src: string) => void = () => {}
   @Event onFileAttachmentClick: (attachment: MessageAttachment) => void = (_attachment: MessageAttachment): void => {}
   @Event onAnnotateSelection: (quote: string) => void = () => {}
   @Event onReviewSentAnnotations: (notes: ReplyAnnotation[]) => void = () => {}
@@ -513,9 +514,7 @@ export struct MessageBubble {
       onOpenLink: (title: string, url: string): void => {
         this.openWebSheetForLink(title, url)
       },
-      onImageClick: (src: string): void => {
-        this.onImageClick([src], 0)
-      },
+      onImageClick: this.onImageClick,
       onCopyText: (text: string): void => {
         this.copyToClipboard(text)
       },
@@ -547,9 +546,7 @@ export struct MessageBubble {
       onOpenLink: (title: string, url: string): void => {
         this.openWebSheetForLink(title, url)
       },
-      onImageClick: (src: string): void => {
-        this.onImageClick([src], 0)
-      },
+      onImageClick: this.onImageClick,
       onCopyText: (text: string): void => {
         this.copyToClipboard(text)
       },
@@ -581,9 +578,7 @@ export struct MessageBubble {
       onOpenLink: (title: string, url: string): void => {
         this.openWebSheetForLink(title, url)
       },
-      onImageClick: (src: string): void => {
-        this.onImageClick([src], 0)
-      },
+      onImageClick: this.onImageClick,
       onCopyText: (text: string): void => {
         this.copyToClipboard(text)
       },
@@ -997,17 +992,6 @@ export struct MessageBubble {
     return this.cachedHasDisplayAttachments
   }
 
-  // 获取附件图片数据源（优先 file://，其次 base64）
-  private getAttachmentImageSource(attachment: MessageAttachment): string {
-    if (attachment.filePath !== '') {
-      return 'file://' + attachment.filePath
-    }
-    if (attachment.base64Data !== '') {
-      return `data:${attachment.mimeType};base64,${attachment.base64Data}`
-    }
-    return ''
-  }
-
   // 消息中持久化的是稳定的沙箱附件 URL；渲染时再解析为当前设备上的应用沙箱路径。
   // 这样正文可以决定图片位置，同时附件仍跟随消息参与删除与缓存清理。
   private resolvePythonSandboxImageSources(content: string): string {
@@ -1018,7 +1002,7 @@ export struct MessageBubble {
         continue
       }
       const internalUrl = buildPythonSandboxImageUrl(attachment.id)
-      const imageSource = this.getAttachmentImageSource(attachment)
+      const imageSource = getChatAttachmentImageSource(attachment)
       if (internalUrl !== '' && imageSource !== '' && resolved.indexOf(internalUrl) >= 0) {
         resolved = resolved.split(internalUrl).join(imageSource)
       }
@@ -1778,7 +1762,7 @@ export struct MessageBubble {
   @Builder
   private ThumbnailContent(attachment: MessageAttachment, attachmentIndex: number) {
     Column() {
-      Image(this.getAttachmentImageSource(attachment))
+      Image(getChatAttachmentImageSource(attachment))
         .id(attachmentIndex >= 0 ? 'img_' + attachment.id : undefined)
         .width('100%')
         .height('100%')
@@ -1788,12 +1772,12 @@ export struct MessageBubble {
     }
     .width('100%')
     .height(this.compactImageMaxHeight)
-    .onClick(attachmentIndex < 0 ? undefined : (): void => { this.handleImagePreview(attachmentIndex) })
+    .onClick(attachmentIndex < 0 ? undefined : (): void => { this.onImageClick(getChatAttachmentImageSource(attachment)) })
   }
 
   @Builder
   CompactSingleImage(attachment: MessageAttachment, attachmentIndex: number, bottomMargin: number) {
-    if (this.getAttachmentImageSource(attachment) !== '') {
+    if (getChatAttachmentImageSource(attachment) !== '') {
       ChatRichContentSurface({
         cornerRadius: 8,
         layoutWidth: this.compactImageContainerWidth,
@@ -1805,7 +1789,7 @@ export struct MessageBubble {
 
   @Builder
   CompactGridImage(attachment: MessageAttachment, attachmentIndex: number = -1) {
-    if (this.getAttachmentImageSource(attachment) !== '') {
+    if (getChatAttachmentImageSource(attachment) !== '') {
       ChatRichContentSurface({
         cornerRadius: 8,
         content: (): void => { this.ThumbnailContent(attachment, attachmentIndex) }
@@ -1943,38 +1927,6 @@ export struct MessageBubble {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
-  }
-
-  // 处理图片预览点击
-  private handleImagePreview(clickedIndex: number): void {
-    // 收集所有图片附件的路径
-    const imageAttachments = this.message.getImageAttachments()
-    const imagePaths: Array<string> = []
-
-    for (let i = 0; i < imageAttachments.length; i++) {
-      const attachment = imageAttachments[i]
-      if (attachment.filePath !== '') {
-        imagePaths.push('file://' + attachment.filePath)
-      } else if (attachment.base64Data !== '') {
-        imagePaths.push(`data:${attachment.mimeType};base64,${attachment.base64Data}`)
-      }
-    }
-
-    if (imagePaths.length > 0) {
-      // 计算点击的图片在纯图片列表中的索引
-      let imageIndex = 0
-      let imageCount = 0
-      for (let i = 0; i < this.message.attachments.length; i++) {
-        if (this.message.attachments[i].type === AttachmentType.IMAGE) {
-          if (i === clickedIndex) {
-            imageIndex = imageCount
-            break
-          }
-          imageCount++
-        }
-      }
-      this.onImageClick(imagePaths, imageIndex)
-    }
   }
 
   @Builder
@@ -2569,9 +2521,7 @@ export struct MessageBubble {
       onOpenLink: (title: string, url: string): void => {
         this.openWebSheetForLink(title, url)
       },
-      onImageClick: (src: string): void => {
-        this.onImageClick([src], 0)
-      },
+      onImageClick: this.onImageClick,
       onCopyText: (text: string): void => {
         this.copyToClipboard(text)
       },

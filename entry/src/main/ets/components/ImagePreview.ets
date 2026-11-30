@@ -1,538 +1,720 @@
-import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
-import { uiMaterial } from '@kit.ArkUI'
-import { getBlurBottomShadow } from '../utils/BlurShadowUtils'
-import { photoAccessHelper } from '@kit.MediaLibraryKit'
-import { fileIo, fileUri } from '@kit.CoreFileKit'
-import { buffer } from '@kit.ArkTS'
 import { common } from '@kit.AbilityKit'
-import { showToast } from '../utils/ToastUtil'
-import { hilog } from '@kit.PerformanceAnalysisKit'
+import { i18n } from '@kit.LocalizationKit'
+import { LengthMetrics, uiMaterial } from '@kit.ArkUI'
 import { getAppUiState } from '../state/AppUiState'
+import { HttpRequestController } from '../services/HttpService'
+import { preparePreviewImage, PreviewImageFile, removePreviewTempFile, savePreviewImageToAlbum } from '../services/ImagePreviewFile'
+import { getShareService } from '../services/ShareService'
+import { canInvertCardMaterialColors } from '../utils/AppMaterial'
+import { getImageViewport, ImageViewport } from '../utils/ImageViewport'
+import { showToast } from '../utils/ToastUtil'
+import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
+import { InteractiveMaterialButton } from './InteractiveMaterialButton'
+import { InteractiveMaterialRow } from './InteractiveMaterialRow'
+import { MaterialForegroundInk } from './MaterialForegroundInk'
 
-/**
- * 图片预览组件
- * 支持：全屏查看、双指缩放、双击缩放、Swiper 多图滑动切换、下拉关闭
- *
- * 架构：使用 Swiper 原生处理水平滑动切换，手势绑定在根 Stack 上处理缩放/拖拽/点击。
- * 不能在 bindContentCover 内使用（模态层会拦截连续手势），
- * 应作为条件渲染的全屏覆盖层直接嵌入页面 Stack 中。
- * 需在宿主页面的 onBackPress() 中拦截返回键。
- *
- * 手势架构（绑定在根 Stack 上，子组件按钮优先）：
- * .parallelGesture(PinchGesture)  → 双指缩放，始终可用，与其他手势并行
- * .gesture(Exclusive: PanGesture | TapGesture)  → 拖动和点击互斥
- *   PanGesture：放大时全向拖动，未放大时仅处理垂直下拉关闭
- *   TapGesture：单击关闭，双击缩放
- */
+const CURRENT_PAGE_SIZE: number = 22
+const TOTAL_PAGES_SIZE: number = 13
+const TAP_TRAVEL_VP: number = 8
+const OVERVIEW_INSET_VP: number = 6
+const DOT_SLOT_VP: number = 18
+const DOT_TOUCH_HEIGHT: number = 44
+const DOT_INSET: number = 20
+const SELECTED_DOT_WIDTH: number = 16
+const DOT_BAR_GAP: number = 4
+const PAGE_ANIMATION_MS: number = 300
+
+// The gallery is a snapshot of the current conversation when the user opens an image.
+class PreviewPages implements IDataSource {
+  private readonly count: number
+  constructor(count: number) { this.count = count }
+  totalCount(): number { return this.count }
+  getData(index: number): number { return index }
+  registerDataChangeListener(_listener: DataChangeListener): void {}
+  unregisterDataChangeListener(_listener: DataChangeListener): void {}
+}
+
+enum ImageAction {
+  SHARE = 'share',
+  SAVE = 'save'
+}
 
 @ComponentV2
 export struct ImagePreview {
-  @Param images: Array<string> = []
+  @Param images: string[] = []
   @Param currentIndex: number = 0
   @Param topSafeAreaVp: number = 0
   @Param bottomSafeAreaVp: number = 0
   @Event onClose: () => void = () => {}
+  @Event onPageChange: (index: number) => void = () => {}
 
-  // 缩放状态
+  @Local displayIndex: number = 0
   @Local imageScale: number = 1
-  @Local lastImageScale: number = 1
-
-  // 位移状态
   @Local offsetX: number = 0
   @Local offsetY: number = 0
-  @Local lastOffsetX: number = 0
-  @Local lastOffsetY: number = 0
-
-  // 当前显示图片索引
-  @Local displayIndex: number = 0
-
-  // 背景透明度（下拉退出时渐变）
-  @Local backgroundOpacity: number = 1
-
-  // 下拉关闭时的缩放（"抽离"效果）
+  @Local viewWidth: number = 0
+  @Local viewHeight: number = 0
+  @Local aspect: number = 0
+  @Local pinching: boolean = false
   @Local dragScale: number = 1
-
-  // 是否正在执行关闭动画（防止重复触发）
-  @Local isDismissing: boolean = false
-
-  // 保存状态
-  @Local isSaving: boolean = false
-
-  // 拖动方向锁定
-  private panDirection: string = 'none'
-  private readonly overlayHorizontalMarginVp: number = 16
-  private readonly overlayBottomMarginVp: number = 20
-  private readonly overlayTopMarginVp: number = 22
-  private readonly saveButtonWidthVp: number = 104
-  private readonly saveButtonHeightVp: number = 48
-
-  private get themePrimary(): string {
-    return getAppUiState().themePrimary
-  }
-
-  private get themePrimaryLight(): string {
-    return getAppUiState().themePrimaryLight
-  }
+  @Local backgroundOpacity: number = 1
+  @Local fileAction: ImageAction | undefined = undefined
+  private pages: PreviewPages = new PreviewPages(0)
+  private pager: SwiperController = new SwiperController()
+  private requestedPage?: number
+  private indicatorTapX?: number
+  private indicatorTapPage: number = 0
+  private pageIndicator: IndicatorComponentController = new IndicatorComponentController()
+  private ratios: Map<number, number> = new Map()
+  private fileRequest?: HttpRequestController
+  private mounted: boolean = false
+  private isDismissing: boolean = false
+  private panning: boolean = false
+  private verticalDrag: boolean = false
+  private tapEligible: boolean = false
+  private pageSwiped: boolean = false
+  private overviewDragCenterX: number = 0.5
+  private overviewDragCenterY: number = 0.5
+  private startScale: number = 1
+  private startX: number = 0
+  private startY: number = 0
+  private pinchX: number = 0
+  private pinchY: number = 0
+  private readonly horizontalInset: number = 16
+  private readonly actionsHeight: number = 48
 
   aboutToAppear(): void {
+    this.mounted = true
     this.displayIndex = this.currentIndex
+    this.pages = new PreviewPages(this.images.length)
   }
 
-  /**
-   * 统一关闭入口：淡出遮罩后关闭。
-   * 状态栏由宿主 ChatPage 统一管理，本组件不介入。
-   */
-  private dismiss(): void {
+  aboutToDisappear(): void {
+    this.mounted = false
+    this.cancelFileAction()
+  }
+
+  private get actionsBottom(): number {
+    return this.bottomSafeAreaVp + 20
+  }
+
+  private get actionsWidth(): number {
+    return this.counterWidth + 1 + 2 * 48 + 8
+  }
+
+  private get dotBarWidth(): number {
+    const ideal = Math.max(64, 2 * DOT_INSET + (this.images.length - 1) * DOT_SLOT_VP)
+    return Math.max(0, Math.min(ideal, this.viewWidth - 2 * this.horizontalInset))
+  }
+
+  private get dotPitch(): number {
+    return Math.max(0, this.dotBarWidth - 2 * DOT_INSET) / Math.max(1, this.images.length - 1)
+  }
+
+  private get dotWidth(): number { return Math.min(5, this.dotPitch * 0.6) }
+
+  @Computed
+  private get pageDotStyle(): DotIndicator {
+    return Indicator.dot().itemWidth(this.dotWidth).itemHeight(Math.max(2, this.dotWidth))
+      .selectedItemWidth(SELECTED_DOT_WIDTH).selectedItemHeight(5).space(LengthMetrics.vp(this.dotPitch - this.dotWidth))
+      .color('#66000000').selectedColor(Color.Black).mask(false)
+  }
+
+  private get overviewWidth(): number {
+    return Math.min(112, this.viewWidth * 0.32, Math.min(92, this.viewHeight * 0.2) * this.aspect)
+  }
+
+  private get overviewHeight(): number {
+    return this.aspect > 0 ? this.overviewWidth / this.aspect : 0
+  }
+
+  @Computed
+  get visibleRect(): ImageViewport {
+    return getImageViewport(this.viewWidth, this.viewHeight, this.aspect, this.imageScale, this.offsetX, this.offsetY)
+  }
+
+  @Computed
+  private get zoomed(): boolean {
+    return this.imageScale > 1
+  }
+
+  private get invertColors(): boolean {
+    return canInvertCardMaterialColors()
+  }
+
+  private get controlInk(): ResourceColor {
+    return shouldUseWrappedMaterial() ? $r('sys.color.icon_primary') : Color.White
+  }
+
+  @Computed
+  private get counterWidth(): number {
+    const ui = this.getUIContext()
+    const measure = ui.getMeasureUtils()
+    const total = this.images.length.toString()
+    const currentSize = measure.measureTextSize({ textContent: '8'.repeat(total.length),
+      fontSize: CURRENT_PAGE_SIZE, fontWeight: FontWeight.Bold })
+    const totalSize = measure.measureTextSize({ textContent: ' / ' + total, fontSize: TOTAL_PAGES_SIZE })
+    return Math.ceil(ui.px2vp(Number(currentSize.width) + Number(totalSize.width))) + 24
+  }
+
+  private dismiss(dragged: boolean = false): void {
     if (this.isDismissing) return
     this.isDismissing = true
-    this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
+    this.cancelFileAction()
+    this.getUIContext().animateTo({
+      duration: dragged ? 280 : 200, curve: dragged ? Curve.FastOutLinearIn : Curve.EaseOut,
+      onFinish: () => { if (this.mounted) this.onClose() }
+    }, () => {
       this.backgroundOpacity = 0
-    })
-    setTimeout(() => this.onClose(), 210)
-  }
-
-  private showImageToast(message: string | Resource, duration: number = 2000): void {
-    showToast(this.getUIContext(), message, duration)
-  }
-
-
-  private getOverlayControlMaterial(interactive: boolean): uiMaterial.Material {
-    return new uiMaterial.ImmersiveMaterial({
-      style: uiMaterial.ImmersiveStyle.REGULAR,
-      materialColor: this.themePrimaryLight,
-      interactive: interactive,
-      lightEffect: { color: undefined }
+      if (dragged) {
+        this.offsetY = this.viewHeight
+        this.dragScale = 0.6
+      }
     })
   }
 
-  private getSaveButtonTranslateX(): number {
-    return -(this.saveButtonWidthVp + this.overlayHorizontalMarginVp)
+  private changePage(index: number): void {
+    if (this.requestedPage === index) this.requestedPage = undefined
+    if (this.displayIndex === index) return
+    this.cancelFileAction()
+    this.tapEligible = false
+    this.displayIndex = index
+    this.panning = false
+    this.aspect = this.ratios.get(index) ?? 0
+    this.resetTransform()
+    this.onPageChange(index)
   }
 
-  private getSaveButtonTranslateY(): number {
-    return -(this.saveButtonHeightVp + this.overlayBottomMarginVp + this.bottomSafeAreaVp)
+  private trackIndicatorTap(event: TouchEvent): void {
+    const touch = event.touches[0]
+    if (event.type === TouchType.Down && event.touches.length === 1 && this.dotPitch > 0) {
+      this.indicatorTapX = touch.x
+      const x = i18n.isRTL(i18n.System.getAppPreferredLanguage()) ? this.dotBarWidth - touch.x : touch.x
+      const offset = x - DOT_INSET - this.displayIndex * this.dotPitch
+      // The wide selected marker shifts the centers of the dots on either side.
+      const shift = (SELECTED_DOT_WIDTH - this.dotWidth) / 2
+      const steps = Math.round(Math.max(0, Math.abs(offset) - shift) / this.dotPitch)
+      this.indicatorTapPage = Math.max(0, Math.min(this.images.length - 1, this.displayIndex + Math.sign(offset) * steps))
+    } else if (event.type === TouchType.Cancel || event.touches.length > 1 ||
+      (event.type === TouchType.Move && touch && this.indicatorTapX !== undefined &&
+        Math.abs(touch.x - this.indicatorTapX) > TAP_TRAVEL_VP)) {
+      this.indicatorTapX = undefined
+    }
   }
 
-  private getIndicatorTranslateY(): number {
-    return -(this.saveButtonHeightVp + this.overlayBottomMarginVp + this.bottomSafeAreaVp + 28)
+  private selectFromIndicator(value: number, mode: SliderChangeMode): void {
+    if (mode === SliderChangeMode.Begin) return
+    if (mode === SliderChangeMode.Moving) this.indicatorTapX = undefined
+    const index = this.indicatorTapX !== undefined ? this.indicatorTapPage :
+      Math.max(0, Math.min(this.images.length - 1, Math.round(value)))
+    if (mode === SliderChangeMode.End) this.indicatorTapX = undefined
+    if (index === (this.requestedPage ?? this.displayIndex)) return
+    this.requestedPage = index
+    this.pager.changeIndex(index, mode !== SliderChangeMode.Moving)
+  }
+
+  private resetTransform(): void {
+    this.imageScale = 1
+    this.offsetX = 0
+    this.offsetY = 0
+    this.dragScale = 1
+    this.backgroundOpacity = 1
+  }
+
+  private setPan(x: number, y: number): void {
+    const rect = getImageViewport(this.viewWidth, this.viewHeight, this.aspect, this.imageScale, x, y)
+    this.offsetX = rect.offsetX
+    this.offsetY = rect.offsetY
+  }
+
+  private pinchStart(event: GestureEvent): void {
+    this.tapEligible = false
+    this.pinching = true
+    this.panning = false
+    this.startScale = this.imageScale
+    this.startX = this.offsetX
+    this.startY = this.offsetY
+    this.pinchX = event.pinchCenterX - this.viewWidth / 2
+    this.pinchY = event.pinchCenterY - this.viewHeight / 2
+    this.dragScale = 1
+    this.backgroundOpacity = 1
+  }
+
+  private pinchUpdate(event: GestureEvent): void {
+    this.imageScale = Math.max(0.5, Math.min(4, this.startScale * event.scale))
+    const ratio = this.imageScale / this.startScale
+    this.setPan(event.pinchCenterX - this.viewWidth / 2 - (this.pinchX - this.startX) * ratio,
+      event.pinchCenterY - this.viewHeight / 2 - (this.pinchY - this.startY) * ratio)
+  }
+
+  private pinchEnd(): void {
+    this.pinching = false
+    if (this.imageScale < 1) {
+      this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseOut }, () => this.resetTransform())
+    }
+  }
+
+  private notePageSwipe(): void {
+    this.tapEligible = false
+    this.pageSwiped = true
+    if (this.imageScale === 1 && this.dragScale !== 1) this.resetTransform()
+  }
+
+  private panUpdate(event: GestureEvent): void {
+    if (!this.panning || this.pinching || this.isDismissing) return
+    if (this.imageScale > 1) {
+      this.setPan(this.startX + event.offsetX, this.startY + event.offsetY)
+    } else {
+      if (this.pageSwiped) return
+      if (Math.abs(event.offsetX) >= 12 && Math.abs(event.offsetX) >= Math.abs(event.offsetY)) {
+        this.notePageSwipe()
+        return
+      }
+      if (!this.verticalDrag) {
+        if (Math.max(Math.abs(event.offsetX), Math.abs(event.offsetY)) < 6) return
+        if (Math.abs(event.offsetY) <= Math.abs(event.offsetX) * 1.5) return
+        this.verticalDrag = true
+      }
+      const distance = Math.max(0, event.offsetY)
+      this.offsetY = distance * 0.55 / (1 + distance / 500)
+      this.dragScale = 1 - Math.min(distance / 600, 0.2)
+      this.backgroundOpacity = Math.max(0.15, 1 - distance / 450)
+    }
+  }
+
+  private panEnd(event?: GestureEvent): void {
+    if (!this.panning || this.pinching || this.isDismissing) return
+    this.panning = false
+    if (this.imageScale > 1) {
+      // A new outward swipe at an image edge can turn the page without sacrificing detail panning.
+      if (event && Math.abs(event.offsetX) > Math.max(60, Math.abs(event.offsetY) * 1.5)) {
+        const start = getImageViewport(this.viewWidth, this.viewHeight, this.aspect, this.imageScale, this.startX, this.startY)
+        if (event.offsetX > 0 && start.left < 0.001 && this.displayIndex > 0) {
+          this.pager.showPrevious()
+        } else if (event.offsetX < 0 && start.left + start.width > 0.999 && this.displayIndex < this.images.length - 1) {
+          this.pager.showNext()
+        }
+      }
+      return
+    }
+    if (this.pageSwiped || !this.verticalDrag) return
+    if (event && this.offsetY > 70 && event.offsetY > Math.abs(event.offsetX) * 1.5) {
+      this.dismiss(true)
+    } else {
+      this.getUIContext().animateTo({ duration: 260, curve: Curve.EaseOut }, () => this.resetTransform())
+    }
+  }
+
+  private doubleTap(event: GestureEvent): void {
+    const point = event.fingerList[0]
+    this.getUIContext().animateTo({ duration: 250, curve: Curve.EaseOut }, () => {
+      if (this.imageScale > 1) {
+        this.resetTransform()
+      } else {
+        this.imageScale = 2
+        this.setPan(point ? this.viewWidth / 2 - point.localX : 0, point ? this.viewHeight / 2 - point.localY : 0)
+      }
+    })
+  }
+
+  private centerFromOverview(x: number, y: number): void {
+    if (!this.zoomed || this.overviewWidth <= 0 || this.overviewHeight <= 0) return
+    const rect = this.visibleRect
+    this.setPan((0.5 - x) * this.viewWidth / rect.width, (0.5 - y) * this.viewHeight / rect.height)
+  }
+
+  private overviewTap(event: GestureEvent): void {
+    const point = event.fingerList[0]
+    if (!point) return
+    this.centerFromOverview((point.localX - OVERVIEW_INSET_VP) / this.overviewWidth,
+      (point.localY - OVERVIEW_INSET_VP) / this.overviewHeight)
+  }
+
+  private beginOverviewDrag(event: GestureEvent): void {
+    const point = event.fingerList[0]
+    if (!point) return
+    const x = (point.localX - event.offsetX - OVERVIEW_INSET_VP) / this.overviewWidth
+    const y = (point.localY - event.offsetY - OVERVIEW_INSET_VP) / this.overviewHeight
+    const rect = this.visibleRect
+    const inside = x >= rect.left && x <= rect.left + rect.width && y >= rect.top && y <= rect.top + rect.height
+    // Grabbing inside the rectangle preserves the finger's position relative to its center.
+    this.overviewDragCenterX = inside ? rect.left + rect.width / 2 : x
+    this.overviewDragCenterY = inside ? rect.top + rect.height / 2 : y
+    this.updateOverviewDrag(event)
+  }
+
+  private updateOverviewDrag(event: GestureEvent): void {
+    this.centerFromOverview(this.overviewDragCenterX + event.offsetX / this.overviewWidth,
+      this.overviewDragCenterY + event.offsetY / this.overviewHeight)
   }
 
   @Builder
-  private SaveActionButtonBuilder() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      ImmersiveButtonSurface({
-        materialFactory: () => (this.getOverlayControlMaterial(true)),
-        cornerRadius: this.saveButtonHeightVp / 2
-      }) {
-        Button({ type: ButtonType.Normal, stateEffect: false }) {
-          Row({ space: 8 }) {
-            if (this.isSaving) {
-              LoadingProgress()
-                .width(18)
-                .height(18)
-                .color(this.themePrimary)
-            } else {
-              Stack({ alignContent: Alignment.Center }) {
-                SymbolGlyph($r('sys.symbol.square_and_arrow_down'))
-                  .fontSize(16)
-                  .fontColor([this.themePrimary])
-              }
-              .width(28)
-              .height(28)
+  private Photo(index: number) {
+    Stack() {
+      Stack() {
+        Image(this.images[index])
+          .width('100%')
+          .height('100%')
+          .objectFit(ImageFit.Contain)
+          .draggable(false)
+          .onComplete((event) => {
+            if (!event || event.width <= 0 || event.height <= 0) return
+            const ratio = event.contentWidth > 0 && event.contentHeight > 0 ?
+              event.contentWidth / event.contentHeight : event.width / event.height
+            this.ratios.set(index, ratio)
+            if (index === this.displayIndex) {
+              this.aspect = ratio
+              if (this.imageScale > 1) this.setPan(this.offsetX, this.offsetY)
             }
-
-            Text($r('app.string.save'))
-              .fontSize(14)
-              .fontColor(this.themePrimary)
-              .fontWeight(FontWeight.Medium)
-          }
-          .width(this.saveButtonWidthVp)
-          .height(this.saveButtonHeightVp)
-          .padding({ left: 12, right: 14 })
-          .justifyContent(FlexAlign.Center)
-          .alignItems(VerticalAlign.Center)
-        }
-        .width(this.saveButtonWidthVp)
-        .height(this.saveButtonHeightVp)
-        .padding(0)
-        .backgroundColor(Color.Transparent)
-        .borderRadius(this.saveButtonHeightVp / 2)
-        .onClick(() => {
-          if (!this.isSaving) {
-            this.saveCurrentImage()
-          }
-        })
+          })
+          .scale({ x: index === this.displayIndex ? this.imageScale * this.dragScale : 1,
+            y: index === this.displayIndex ? this.imageScale * this.dragScale : 1 })
       }
-    }
-    .width(this.saveButtonWidthVp)
-    .height(this.saveButtonHeightVp)
-    .clip(false)
-  }
-
-  @Builder
-  private CloseActionButtonBuilder() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      ImmersiveButtonSurface({
-        materialFactory: () => (this.getOverlayControlMaterial(true)),
-        cornerRadius: undefined
-      }) {
-        Button({ type: ButtonType.Circle, stateEffect: false }) {
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(20)
-            .fontColor([this.themePrimary])
-        }
-        .width(40)
-        .height(40)
-        .padding(0)
-        .backgroundColor(Color.Transparent)
-        .onClick(() => {
-          this.dismiss()
-        })
-      }
-    }
-    .width(40)
-    .height(40)
-    .clip(false)
-  }
-
-  build() {
-    Stack({ alignContent: Alignment.Center }) {
-      // 黑色背景
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor(Color.Black)
-        .opacity(this.backgroundOpacity)
-
-      // Swiper 多图切换
-      Swiper() {
-        ForEach(this.images, (image: string, index: number) => {
-          Image(image)
-            .objectFit(ImageFit.Contain)
-            .width('100%')
-            .height('100%')
-            .draggable(false)
-        }, (image: string, index: number): string => index.toString())
-      }
-      .index(this.displayIndex)
-      .loop(false)
-      .disableSwipe(this.imageScale > 1)
-      .indicator(false)
-      .duration(300)
-      .curve(Curve.EaseOut)
-      .onChange((index: number) => {
-        this.displayIndex = index
-        this.resetGestureState()
-      })
       .width('100%')
       .height('100%')
-      .scale({ x: this.imageScale * this.dragScale, y: this.imageScale * this.dragScale })
-      .translate({ x: this.offsetX, y: this.offsetY })
-
-      // 底部圆点指示器
-      if (this.images.length > 1) {
-        Row({ space: 6 }) {
-          ForEach(this.images, (item: string, index: number) => {
-            Column()
-              .width(index === this.displayIndex ? 16 : 6)
-              .height(6)
-              .borderRadius(3)
-              .backgroundColor(index === this.displayIndex ? '#FFFFFF' : 'rgba(255, 255, 255, 0.5)')
-              .animation({ duration: 200, curve: Curve.EaseOut })
-          }, (item: string, index: number): string => index.toString())
-        }
-        .justifyContent(FlexAlign.Center)
-        .width('100%')
-        .position({ x: 0, y: '100%' })
-        .translate({ y: this.getIndicatorTranslateY() })
-      }
-
-      // 右下角保存按钮
-      Stack() {
-        this.SaveActionButtonBuilder()
-      }
-        .position({ x: '100%', y: '100%' })
-        .translate({ x: this.getSaveButtonTranslateX(), y: this.getSaveButtonTranslateY() })
-
-      // 顶部关闭按钮 + 页码
-      Row() {
-        this.CloseActionButtonBuilder()
-
-        Blank()
-
-        if (this.images.length > 1) {
-          Text(`${this.displayIndex + 1} / ${this.images.length}`)
-            .fontSize(16)
-            .fontColor(this.themePrimary)
-            .fontWeight(FontWeight.Medium)
-            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-            .backgroundColor(Color.Transparent)
-            .borderRadius(999)
-            .backdropBlur(24)
-            .shadow(getBlurBottomShadow())
-        }
-      }
-      .width('100%')
-      .padding({
-        left: this.overlayHorizontalMarginVp,
-        right: this.overlayHorizontalMarginVp,
-        top: this.topSafeAreaVp + this.overlayTopMarginVp
-      })
-      .position({ x: 0, y: 0 })
+      .translate({ x: index === this.displayIndex ? this.offsetX : 0, y: index === this.displayIndex ? this.offsetY : 0 })
     }
     .width('100%')
     .height('100%')
-    // 双指缩放：parallelGesture 使其与其他手势并行，互不干扰
+    .clip(true)
+  }
+
+  @Builder
+  private ImageStage() {
+    Stack() {
+      Swiper(this.pager) {
+        LazyForEach(this.pages, (index: number) => {
+          this.Photo(index)
+        }, (index: number): string => index.toString())
+      }
+      .width('100%')
+      .height('100%')
+      .index(this.displayIndex)
+      .cachedCount(1)
+      .loop(false)
+      .disableSwipe(this.pinching || this.zoomed)
+      .indicator(this.images.length > 1 ? this.pageIndicator : false)
+      .indicatorInteractive(false)
+      .duration(PAGE_ANIMATION_MS)
+      .curve(Curve.EaseOut)
+      .onGestureSwipe((_index: number, info: SwiperAnimationEvent) => {
+        if (Math.abs(info.currentOffset ?? 0) > TAP_TRAVEL_VP) {
+          this.requestedPage = undefined
+          this.notePageSwipe()
+        }
+      })
+      .onChange((index: number) => this.changePage(index))
+    }
+    .width('100%')
+    .height('100%')
+    .onAreaChange((_old: Area, area: Area) => {
+      this.viewWidth = Number(area.width)
+      this.viewHeight = Number(area.height)
+      if (this.imageScale > 1) this.setPan(this.offsetX, this.offsetY)
+    })
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Down) {
+        this.tapEligible = event.touches.length === 1
+        if (this.tapEligible) this.pageSwiped = false
+      } else if (event.type === TouchType.Cancel) {
+        this.tapEligible = false
+      }
+    })
+    // At fit size the Swiper owns horizontal gestures. The stationary stage handles zoom and pull-to-close.
     .parallelGesture(
-      PinchGesture({ fingers: 2 })
-        .onActionStart(() => {
-          this.lastImageScale = this.imageScale
-        })
-        .onActionUpdate((event: GestureEvent) => {
-          let newScale = this.lastImageScale * event.scale
-          if (newScale < 0.5) {
-            newScale = 0.5
-          } else if (newScale > 4) {
-            newScale = 4
-          }
-          this.imageScale = newScale
-        })
-        .onActionEnd(() => {
-          if (this.imageScale < 1) {
-            this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
-              this.imageScale = 1
-              this.lastImageScale = 1
-              this.offsetX = 0
-              this.offsetY = 0
-            })
-          }
-          this.lastImageScale = this.imageScale
-        })
-    )
-    // 拖动和点击互斥：手指动了就是拖动，没动就是点击，不会同时触发
-    .gesture(
-      GestureGroup(GestureMode.Exclusive,
-        // PanGesture 在前：手指移动超过阈值时胜出，TapGesture 被取消
-        PanGesture({ fingers: 1, distance: 12 })
-          .onActionStart(() => {
-            this.lastOffsetX = this.offsetX
-            this.lastOffsetY = this.offsetY
-            this.panDirection = 'none'
-          })
-          .onActionUpdate((event: GestureEvent) => {
-            if (this.imageScale > 1) {
-              this.offsetX = this.lastOffsetX + event.offsetX
-              this.offsetY = this.lastOffsetY + event.offsetY
-            } else {
-              // 方向锁定
-              if (this.panDirection === 'none') {
-                if (Math.abs(event.offsetX) > 10 || Math.abs(event.offsetY) > 10) {
-                  if (Math.abs(event.offsetX) > Math.abs(event.offsetY)) {
-                    this.panDirection = 'horizontal'
-                  } else {
-                    this.panDirection = 'vertical'
-                  }
-                }
-              }
-
-              if (this.panDirection === 'vertical' && event.offsetY > 0) {
-                const rawY = event.offsetY
-                // 橡皮筋阻尼：阻力随距离递增，自然减速
-                this.offsetY = rawY * 0.55 / (1 + rawY / 500)
-                // 同步缩小图片，营造"抽离"效果
-                this.dragScale = 1 - Math.min(rawY / 600, 0.2)
-                // 背景同步淡出
-                this.backgroundOpacity = Math.max(0.15, 1 - rawY / 450)
-              }
-            }
-          })
-          .onActionEnd((event: GestureEvent) => {
-            if (this.imageScale > 1) {
-              // 放大状态：保持当前拖动位置，不回弹
-              this.lastOffsetX = this.offsetX
-              this.lastOffsetY = this.offsetY
-              return
-            }
-
-            // 未放大：下拉关闭
-            if (this.panDirection === 'vertical' && this.offsetY > 70) {
-              this.isDismissing = true
-              this.getUIContext().animateTo({ duration: 280, curve: Curve.FastOutLinearIn }, () => {
-                this.offsetY = 2000
-                this.dragScale = 0.6
-                this.backgroundOpacity = 0
-              })
-              setTimeout(() => this.onClose(), 300)
-              return
-            }
-
-            // 回弹归位
-            this.getUIContext().animateTo({ duration: 300, curve: Curve.FastOutSlowIn }, () => {
-              this.offsetX = 0
-              this.offsetY = 0
-              this.dragScale = 1
-              this.backgroundOpacity = 1
-            })
-          }),
-        // TapGesture 组：手指没移动时才会触发（PanGesture 未识别）
+      GestureGroup(GestureMode.Parallel,
+        PinchGesture()
+          .onActionStart((event: GestureEvent) => this.pinchStart(event))
+          .onActionUpdate((event: GestureEvent) => this.pinchUpdate(event))
+          .onActionEnd(() => this.pinchEnd())
+          .onActionCancel(() => this.pinchEnd()),
         GestureGroup(GestureMode.Exclusive,
-          TapGesture({ count: 2 })
-            .onAction(() => {
-              this.getUIContext().animateTo({ duration: 250, curve: Curve.EaseOut }, () => {
-                if (this.imageScale > 1) {
-                  this.imageScale = 1
-                  this.lastImageScale = 1
-                  this.offsetX = 0
-                  this.offsetY = 0
-                } else {
-                  this.imageScale = 2
-                  this.lastImageScale = 2
-                }
-              })
-            }),
-          TapGesture({ count: 1 })
-            .onAction(() => {
-              if (this.imageScale <= 1) {
-                this.dismiss()
+          PanGesture({ fingers: 1, distance: 12 })
+            .onActionStart(() => {
+              this.tapEligible = false
+              if (!this.pinching) {
+                this.panning = true
+                this.verticalDrag = false
+                this.startX = this.offsetX
+                this.startY = this.offsetY
               }
             })
+            .onActionUpdate((event: GestureEvent) => this.panUpdate(event))
+            .onActionEnd((event: GestureEvent) => this.panEnd(event))
+            .onActionCancel(() => this.panEnd()),
+          TapGesture({ count: 2, distanceThreshold: TAP_TRAVEL_VP }).onAction((event: GestureEvent) => {
+            if (this.tapEligible && !this.pageSwiped) this.doubleTap(event)
+          }),
+          TapGesture({ count: 1, distanceThreshold: TAP_TRAVEL_VP }).onAction(() => {
+            if (this.tapEligible && !this.pageSwiped && !this.zoomed) this.dismiss()
+          })
         )
       )
     )
   }
 
-  private async saveCurrentImage(): Promise<void> {
-    if (this.isSaving) {
-      return
-    }
+  @Builder
+  private ViewportStroke(width: Length, height: Length) {
+    Image($r('app.media.title_foreground_fill'))
+      .width(width)
+      .height(height)
+      .objectFit(ImageFit.Fill)
+      .fillColor(this.controlInk)
+      .draggable(false)
+  }
 
-    const imageUri = this.images[this.displayIndex]
-    if (!imageUri) {
-      this.showImageToast($r('app.string.image_not_found'))
-      return
+  @Builder
+  private OverviewContents() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Image(this.images[this.displayIndex])
+        .width(this.overviewWidth)
+        .height(this.overviewHeight)
+        .objectFit(ImageFit.Contain)
+        .renderMode(ImageRenderMode.Original)
+        .draggable(false)
+      // Image.fillColor participates in native inversion. Layout keeps the four strokes equally thick.
+      Stack() {
+        Column() {
+          this.ViewportStroke('100%', 1.5)
+          this.ViewportStroke('100%', 1.5)
+        }.width('100%').height('100%').justifyContent(FlexAlign.SpaceBetween)
+        Row() {
+          this.ViewportStroke(1.5, '100%')
+          this.ViewportStroke(1.5, '100%')
+        }.width('100%').height('100%').justifyContent(FlexAlign.SpaceBetween)
+      }
+      .width(this.overviewWidth * this.visibleRect.width)
+      .height(this.overviewHeight * this.visibleRect.height)
+      .position({ x: this.overviewWidth * this.visibleRect.left, y: this.overviewHeight * this.visibleRect.top })
     }
+    .width(this.overviewWidth)
+    .height(this.overviewHeight)
+    .borderRadius(5)
+    .clip(true)
+  }
 
-    this.isSaving = true
-    try {
-      if (imageUri.startsWith('data:')) {
-        await this.saveFromBase64(imageUri)
+  @Builder
+  private Overview() {
+    Stack() {
+      InteractiveMaterialRow({
+        surfaceWidth: this.overviewWidth + 2 * OVERVIEW_INSET_VP, surfaceHeight: this.overviewHeight + 2 * OVERVIEW_INSET_VP,
+        cornerRadius: 10, horizontalPadding: OVERVIEW_INSET_VP, interactive: false, colorInvert: this.invertColors,
+        content: (): void => this.OverviewContents()
+      })
+        .accessibilityLevel('no-hide-descendants')
+      // This stationary hit target owns the gesture even when the viewport moves under the finger.
+      Stack() {}
+        .width('100%')
+        .height('100%')
+        .hitTestBehavior(HitTestMode.Block)
+        .accessibilityText($r('app.string.preview_image_navigator'))
+        .accessibilityLevel('yes')
+        .gesture(GestureGroup(GestureMode.Exclusive,
+          PanGesture({ fingers: 1, distance: 4 })
+            .onActionStart((event: GestureEvent) => this.beginOverviewDrag(event))
+            .onActionUpdate((event: GestureEvent) => this.updateOverviewDrag(event))
+            .onActionEnd((event: GestureEvent) => this.updateOverviewDrag(event)),
+          TapGesture({ distanceThreshold: 4 }).onAction((event: GestureEvent) => this.overviewTap(event))
+        ))
+    }
+    .width(this.overviewWidth + 2 * OVERVIEW_INSET_VP)
+    .height(this.overviewHeight + 2 * OVERVIEW_INSET_VP)
+    .position({ x: '100%', y: '100%' })
+    .translate({ x: -(this.overviewWidth + 2 * OVERVIEW_INSET_VP + this.horizontalInset),
+      y: -(this.overviewHeight + 2 * OVERVIEW_INSET_VP + this.actionsBottom + this.actionsHeight + 12 +
+        (this.images.length > 1 ? DOT_TOUCH_HEIGHT + DOT_BAR_GAP : 0)) })
+  }
+
+  @Builder
+  private IndicatorInk() {
+    MaterialForegroundInk({ colorInvert: this.invertColors })
+  }
+
+  @Builder
+  private PageDots() {
+    Stack() {
+      Stack() {
+        // The window overlay needs a bottom TabBar for ArkUI's system foreground inversion.
+        if (this.invertColors) {
+          Tabs({ barPosition: BarPosition.End }) {
+            TabContent() {}.tabBar(this.IndicatorInk())
+          }
+          .width('100%').height('100%').barHeight(DOT_TOUCH_HEIGHT)
+          .scrollable(false).fadingEdge(false).divider(null)
+          .backgroundColor(Color.Transparent).barBackgroundColor(Color.Transparent).barBackgroundBlurStyle(BlurStyle.NONE)
+        } else {
+          this.IndicatorInk()
+        }
+        Stack() {
+          IndicatorComponent(this.pageIndicator)
+            .style(this.pageDotStyle)
+        }
+        .width('100%').height('100%')
+        .systemMaterial(uiMaterial.Material.empty)
+        .blendMode(BlendMode.DST_IN, BlendApplyType.OFFSCREEN)
+      }
+      .width(this.dotBarWidth).height(DOT_TOUCH_HEIGHT)
+      .clip(true).blendMode(BlendMode.SRC_OVER, BlendApplyType.OFFSCREEN)
+      .hitTestBehavior(HitTestMode.BLOCK_DESCENDANTS).accessibilityLevel('no-hide-descendants')
+
+      // A single native input owns the whole strip, including the gaps between dots.
+      Slider({ value: this.displayIndex, min: 0, max: this.images.length - 1, step: 1, style: SliderStyle.NONE })
+        .width(this.dotBarWidth).height(DOT_TOUCH_HEIGHT)
+        .padding({ left: DOT_INSET, right: DOT_INSET })
+        .systemMaterial(uiMaterial.Material.empty)
+        .trackColor(Color.Transparent).selectedColor(Color.Transparent).blockColor(Color.Transparent).trackThickness(1)
+        .opacity(0)
+        .showSteps(false).showTips(false)
+        .sliderInteractionMode(SliderInteraction.SLIDE_AND_CLICK_UP).minResponsiveDistance(0)
+        .hitTestBehavior(HitTestMode.Block)
+        .accessibilityText($r('app.string.preview_image_position', this.displayIndex + 1, this.images.length))
+        .onTouch((event: TouchEvent): void => this.trackIndicatorTap(event))
+        .onChange((value: number, mode: SliderChangeMode): void => this.selectFromIndicator(value, mode))
+    }
+    .width(this.dotBarWidth)
+    .height(DOT_TOUCH_HEIGHT)
+    .zIndex(1)
+    .hitTestBehavior(HitTestMode.BLOCK_HIERARCHY)
+  }
+
+  @Builder
+  private PageCounter() {
+    Flex({ justifyContent: FlexAlign.Center, alignItems: ItemAlign.Baseline }) {
+      Text((this.displayIndex + 1).toString())
+        .fontSize(CURRENT_PAGE_SIZE)
+        .fontWeight(FontWeight.Bold)
+        .fontFeature('tnum')
+        .fontColor(shouldUseWrappedMaterial() ? $r('sys.color.font_primary') : Color.White)
+      Text(' / ' + this.images.length.toString())
+        .fontSize(TOTAL_PAGES_SIZE)
+        .fontFeature('tnum')
+        .fontColor(this.invertColors ? $r('sys.color.font_tertiary') : getAppUiState().themeTextTertiary)
+    }
+    .width(this.counterWidth)
+    .height(LayoutPolicy.wrapContent)
+    .accessibilityGroup(true)
+    .accessibilityText($r('app.string.preview_image_position', this.displayIndex + 1, this.images.length))
+  }
+
+  @Builder
+  private CloseButton() {
+    Stack() {
+      InteractiveMaterialButton({
+        surfaceWidth: 40, surfaceHeight: 40, buttonType: ButtonType.Circle, colorInvert: this.invertColors,
+        accessibilityLabel: $r('app.string.action_close'), onActivate: (): void => this.dismiss()
+      }) {
+        SymbolGlyph($r('sys.symbol.xmark')).fontSize(20).fontColor([this.controlInk])
+      }
+    }
+    .width(40)
+    .height(40)
+    .hitTestBehavior(HitTestMode.BLOCK_HIERARCHY)
+    .position({ x: this.horizontalInset, y: this.topSafeAreaVp + 22 })
+  }
+
+  @Builder
+  private ActionButton(action: ImageAction, symbol: Resource, label: Resource) {
+    Button({ type: ButtonType.Capsule, stateEffect: true }) {
+      if (this.fileAction === action) {
+        LoadingProgress().width(18).height(18).color(this.controlInk)
       } else {
-        await this.saveFromFileUri(imageUri)
+        SymbolGlyph(symbol).fontSize(20).fontColor([this.controlInk])
       }
-      this.showImageToast($r('app.string.image_saved_to_album'))
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : String(err)
-      hilog.error(0x0000, 'ImagePreview', 'Save image failed: %{public}s', errorMessage)
-      this.showImageToast($r('app.string.image_save_failed'))
-    } finally {
-      this.isSaving = false
     }
+    .width(48)
+    .height(40)
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .accessibilityText(label)
+    .enabled(this.fileAction === undefined)
+    .onClick(() => { this.runFileAction(action) })
   }
 
-  private async saveFromFileUri(imageUri: string): Promise<void> {
-    const hostContext = this.getUIContext().getHostContext()
-    if (!hostContext) {
-      throw new Error('UI context is unavailable')
+  build() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column().width('100%').height('100%').backgroundColor(Color.Black).opacity(this.backgroundOpacity)
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+        .hitTestBehavior(HitTestMode.None)
+      this.ImageStage()
+      if (this.imageScale > 1 && this.aspect > 0 && this.overviewWidth > 0) {
+        this.Overview()
+      }
+      this.CloseButton()
+      Column({ space: DOT_BAR_GAP }) {
+        if (this.images.length > 1 && this.dotBarWidth > 2 * DOT_INSET) {
+          this.PageDots()
+        }
+        Stack() {
+          InteractiveMaterialRow({
+            surfaceWidth: this.actionsWidth, surfaceHeight: this.actionsHeight, horizontalPadding: 4,
+            spacing: 0, colorInvert: this.invertColors
+          }) {
+            this.PageCounter()
+            Image($r('app.media.title_foreground_fill'))
+              .objectFit(ImageFit.Fill)
+              .width(1)
+              .height(17)
+              .fillColor(this.controlInk)
+              .opacity(0.25)
+              .draggable(false)
+              .accessibilityLevel('no')
+            this.ActionButton(ImageAction.SHARE, $r('sys.symbol.share'), $r('app.string.share_button'))
+            this.ActionButton(ImageAction.SAVE, $r('sys.symbol.square_and_arrow_down'), $r('app.string.save'))
+          }
+        }
+        .width(this.actionsWidth).height(this.actionsHeight)
+        .hitTestBehavior(HitTestMode.BLOCK_HIERARCHY)
+      }
+      .alignItems(HorizontalAlign.Center)
+      .margin({ bottom: this.actionsBottom })
+      .hitTestBehavior(HitTestMode.Transparent)
     }
-    const context = hostContext as common.UIAbilityContext
+    .width('100%')
+    .height('100%')
+    .hitTestBehavior(HitTestMode.BLOCK_HIERARCHY)
+  }
+
+  private cancelFileAction(): void {
+    this.fileRequest?.cancelAll()
+    this.fileRequest = undefined
+    this.fileAction = undefined
+  }
+
+  private async runFileAction(action: ImageAction): Promise<void> {
+    if (this.fileRequest || this.isDismissing) return
+    const src = this.images[this.displayIndex]
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext
+    if (!src || !context) return
+    const request = new HttpRequestController()
+    this.fileRequest = request
+    this.fileAction = action
+    let file: PreviewImageFile | undefined
+    let shared = false
     try {
-      // 将 file:// URI 转换为规范格式
-      let filePath = imageUri
-      if (filePath.startsWith('file://')) {
-        filePath = filePath.replace('file://', '')
+      file = await preparePreviewImage(context, src, request)
+      if (request.isCancelled()) return
+      if (action === ImageAction.SHARE) {
+        const service = getShareService()
+        service.init(context)
+        const title = context.resourceManager.getStringSync($r('app.string.share_mode_image').id)
+        const result = await service.shareImage(file.uri, title, file.typeId)
+        if (!result.success) throw new Error(result.errorMessage)
+        shared = true
+      } else if (await savePreviewImageToAlbum(context, file) && !request.isCancelled()) {
+        showToast(this.getUIContext(), $r('app.string.image_saved_to_album'))
       }
-      const srcUri = fileUri.getUriFromPath(filePath)
-
-      const ext = this.getExtensionFromUri(imageUri)
-      const config: photoAccessHelper.PhotoCreationConfig = {
-        title: `IMG_${Date.now()}`,
-        fileNameExtension: ext,
-        photoType: photoAccessHelper.PhotoType.IMAGE,
-        subtype: photoAccessHelper.PhotoSubtype.DEFAULT
-      }
-
-      const phAccessHelper = photoAccessHelper.getPhotoAccessHelper(context)
-      const desFileUris = await phAccessHelper.showAssetsCreationDialog([srcUri], [config])
-      if (desFileUris.length === 0) {
-        throw new Error('No target file uri selected')
-      }
-
-      const srcFile = fileIo.openSync(srcUri, fileIo.OpenMode.READ_ONLY)
-      const desFile = fileIo.openSync(desFileUris[0], fileIo.OpenMode.WRITE_ONLY)
-      fileIo.copyFileSync(srcFile.fd, desFile.fd)
-      fileIo.closeSync(srcFile)
-      fileIo.closeSync(desFile)
     } catch (error) {
-      throw new Error(`Save from file uri failed: ${JSON.stringify(error)}`)
-    }
-  }
-
-  private async saveFromBase64(dataUri: string): Promise<void> {
-    const hostContext = this.getUIContext().getHostContext()
-    if (!hostContext) {
-      throw new Error('UI context is unavailable')
-    }
-    const context = hostContext as common.UIAbilityContext
-
-    // 解析 data URI: data:image/png;base64,xxxxx
-    const commaIndex = dataUri.indexOf(',')
-    const base64Data = dataUri.substring(commaIndex + 1)
-    const mimeSection = dataUri.substring(0, commaIndex)
-
-    let ext = 'png'
-    if (mimeSection.includes('jpeg') || mimeSection.includes('jpg')) {
-      ext = 'jpg'
-    } else if (mimeSection.includes('gif')) {
-      ext = 'gif'
-    } else if (mimeSection.includes('webp')) {
-      ext = 'webp'
-    }
-
-    // 解码 base64 并写入临时文件
-    const decodedBuffer = buffer.from(base64Data, 'base64')
-    const tempFileName = `temp_save_${Date.now()}.${ext}`
-    const tempFilePath = `${context.cacheDir}/${tempFileName}`
-    try {
-      const tempFile = fileIo.openSync(tempFilePath, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY)
-      fileIo.writeSync(tempFile.fd, decodedBuffer.buffer)
-      fileIo.closeSync(tempFile)
-
-      const tempFileUriStr = fileUri.getUriFromPath(tempFilePath)
-      await this.saveFromFileUri(tempFileUriStr)
-    } catch (error) {
-      throw new Error(`Save from base64 failed: ${JSON.stringify(error)}`)
+      if (!request.isCancelled()) {
+        console.error('ImagePreview', `Image action failed: ${error}`)
+        showToast(this.getUIContext(), action === ImageAction.SHARE ? $r('app.string.share_failed') : $r('app.string.image_save_failed'))
+      }
     } finally {
-      // 清理临时文件
-      try {
-        fileIo.unlinkSync(tempFilePath)
-      } catch (cleanupError) {
-        hilog.error(0x0000, 'ImagePreview', 'Cleanup temp file failed: %{public}s', JSON.stringify(cleanupError))
+      // A receiving app can open the URI after the share panel returns. Its copy lives in the app's temporary directory.
+      if (!shared) await removePreviewTempFile(file?.temporaryPath)
+      if (this.fileRequest === request) {
+        this.fileRequest = undefined
+        this.fileAction = undefined
       }
     }
-  }
-
-  private getExtensionFromUri(uri: string): string {
-    const dotIndex = uri.lastIndexOf('.')
-    if (dotIndex >= 0) {
-      let ext = uri.substring(dotIndex + 1).toLowerCase()
-      const queryIndex = ext.indexOf('?')
-      if (queryIndex >= 0) {
-        ext = ext.substring(0, queryIndex)
-      }
-      return ext
-    }
-    return 'jpg'
-  }
-
-  private resetGestureState(): void {
-    this.imageScale = 1
-    this.lastImageScale = 1
-    this.offsetX = 0
-    this.offsetY = 0
-    this.lastOffsetX = 0
-    this.lastOffsetY = 0
-    this.backgroundOpacity = 1
-    this.dragScale = 1
-    this.panDirection = 'none'
   }
 }

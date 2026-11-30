@@ -164,19 +164,18 @@ export class ShareService {
   }
 
   // 分享图片
-  async shareImage(imagePath: string, title: string = '分享对话'): Promise<ShareResult> {
+  async shareImage(imagePath: string, title: string = '分享对话',
+    typeId: string = utd.UniformDataType.PNG): Promise<ShareResult> {
     if (this.context === null) {
       console.error('ShareService', '[shareImage] 服务未初始化')
       return { success: false, errorMessage: '服务未初始化' }
     }
 
     try {
-      console.info('ShareService', `[shareImage] 开始分享图片: ${imagePath}`)
-      const uri = fileUri.getUriFromPath(imagePath)
-      console.info('ShareService', `[shareImage] 文件URI: ${uri}`)
+      const uri = imagePath.startsWith('file://') ? imagePath : fileUri.getUriFromPath(imagePath)
 
       const shareData = new systemShare.SharedData({
-        utd: utd.UniformDataType.PNG,
+        utd: typeId,
         uri: uri,
         title: title
       })

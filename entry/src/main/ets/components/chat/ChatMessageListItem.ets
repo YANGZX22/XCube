@@ -31,8 +31,7 @@ export struct ChatMessageListItem {
   @Event onEdit: () => void = () => {}
   @Event onCancelEdit: () => void = () => {}
   @Event onShareMessage: () => void = () => {}
-  @Event onImageClick: (images: Array<string>, imageIndex: number) => void =
-    (_images: Array<string>, _imageIndex: number): void => {}
+  @Event onImageClick: (src: string) => void = () => {}
   @Event onFileAttachmentClick: (attachment: MessageAttachment) => void =
     (_attachment: MessageAttachment): void => {}
   @Event onAnnotateSelection: (quote: string) => void = () => {}
@@ -95,9 +94,7 @@ export struct ChatMessageListItem {
           onShareMessage: () => {
             this.onShareMessage()
           },
-          onImageClick: (images: Array<string>, imageIndex: number): void => {
-            this.onImageClick(images, imageIndex)
-          },
+          onImageClick: this.onImageClick,
           onFileAttachmentClick: (attachment: MessageAttachment): void => {
             this.onFileAttachmentClick(attachment)
           },

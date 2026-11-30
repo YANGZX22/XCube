@@ -1749,6 +1749,14 @@
       "value": "Image not found"
     },
     {
+      "name": "preview_image_position",
+      "value": "Image %1$d of %2$d"
+    },
+    {
+      "name": "preview_image_navigator",
+      "value": "Tap or drag the thumbnail to move around the image"
+    },
+    {
       "name": "image_saved_to_album",
       "value": "Saved to gallery"
     },
