@@ -26,6 +26,8 @@ export class RegisteredDocumentAttachment {
   filePath: string = ''
   mimeType: string = ''
   size: number = 0
+  imageWidth: number = 0
+  imageHeight: number = 0
 
   constructor(sessionId: string, attachment: MessageAttachment) {
     this.sessionId = sessionId
@@ -34,6 +36,8 @@ export class RegisteredDocumentAttachment {
     this.filePath = attachment.filePath
     this.mimeType = attachment.mimeType
     this.size = attachment.size
+    this.imageWidth = attachment.imageWidth
+    this.imageHeight = attachment.imageHeight
   }
 }
 

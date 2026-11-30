@@ -745,7 +745,9 @@ class PdfToolkitExecutor implements ToolExecutor {
           pageImage.mimeType,
           0,
           pageImage.base64Data,
-          ''
+          '',
+          pageImage.width,
+          pageImage.height
         )
         output.nativeInput = true
       } else if (pageImage.text.trim() !== '') {

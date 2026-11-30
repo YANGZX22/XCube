@@ -1,5 +1,6 @@
 import { getAnnotatedDisplayText, getAnnotatedRequestText, getAppPromptLanguage } from '../utils/LocalizedTextUtils'
 import { PromptLanguage, pickPromptText } from '../utils/PromptLanguageUtils'
+import { RequestCompactionPlan, takeSummaryBatch } from '../utils/RequestCompactionPlan'
 import { selectToolRound, ToolRoundOptions } from '../utils/ToolRoundPolicy'
 import { getToolProgressStop, isToolProgressStop } from '../utils/ToolProgressGuard'
 import { getDatabaseService, DatabaseService } from '../services/DatabaseService'
@@ -80,10 +81,12 @@ import { buildToolUsagePrompt, ToolPromptOptions, getTaskExecutionPrompt, getCol
 import { COMPACT_TOOL_ID } from '../config/CompactTool'
 import {
   COMPACT_SUMMARY_PROMPT_MARKER,
+  CompactionSavingsEstimate,
   ContextCompactionResult,
   ContextCompactionRuntime,
   ContextCompactionService,
   ContextCompactionStatus,
+  MIN_COMPACT_SUMMARY_LENGTH,
   DEFAULT_COMPACT_KEEP_RECENT_TURNS,
   getContextCompactionService
 } from '../services/ContextCompactionService'
@@ -252,6 +255,18 @@ interface ActiveRequestInfo {
   cancelCallback: () => void
 }
 
+interface RequestContextProjection {
+  usage: ContextUsage
+  estimateSavings: CompactionSavingsEstimate
+}
+
+interface LiveRequestContext {
+  sessionId: string
+  providerId: string
+  modelId: string
+  usage: ContextUsage
+}
+
 interface ImageDownloadResult {
   base64Data: string
   mimeType: string
@@ -267,20 +282,11 @@ type CompactionSummaryUsageSink = (
   cacheWriteTokens: number
 ) => void
 
-class CompactedHistoryPlan {
-  startIndex: number = 0
-  summaryPrompt: string = ''
-
-  constructor(startIndex: number, summaryPrompt: string = '') {
-    this.startIndex = startIndex
-    this.summaryPrompt = summaryPrompt
-  }
-}
-
-// 每次用户提问最多自动压缩一次。发送前、工具续轮和流式生成中途共享这份状态，
-// 避免压缩后因摘要本身仍接近阈值而进入重复中断循环。
+// Only retry after the model has completed more work. Resuming the same stream must
+// never start another summary for the same input.
 class AutomaticCompactionState {
-  attempted: boolean = false
+  roundSequence: number = 0
+  lastAttemptedToolCount: number = -1
   applied: boolean = false
   mergeNextContentSegment: boolean = false
 }
@@ -305,12 +311,12 @@ export class ChatViewModel {
   private activeRequests: Map<string, ActiveRequestInfo> = new Map()
   // 待持久化 AI 消息 Map（key = messageId，支持多个并发请求）
   private pendingAIMessages: Map<string, PendingAIMessageInfo> = new Map()
+  private liveContexts: Map<string, LiveRequestContext> = new Map()
+  private contextListeners: Set<(sessionId: string) => void> = new Set()
   // 用户在回答过程中追加的引导。只有模型的下一次请求边界才会消费，绝不销毁当前流。
   private pendingSteeringMessages: Map<string, ChatInFlightMessage[]> = new Map()
   // 标题生成回调
   private titleCallbacks: TitleGenerationCallbacks | null = null
-  // 上下文压缩完成回调：压缩在一轮回答中途发生，UI 需要立刻重算上下文用量
-  private contextCompactedCallback: (() => void) | null = null
   // 标题是轻量请求：失败后只快速重试一次，避免 UI 长时间停在生成状态。
   private readonly MAX_TITLE_RETRY = 1
   // 取消令牌：用于停止”尚未开始发送的请求”（例如退出页面时）
@@ -489,6 +495,8 @@ export class ChatViewModel {
         attachments[i].mimeType,
         attachments[i].size
       )
+      attachment.imageWidth = attachments[i].imageWidth
+      attachment.imageHeight = attachments[i].imageHeight
       attachment.base64Data = attachments[i].base64Data
       cloned.push(attachment)
     }
@@ -506,6 +514,8 @@ export class ChatViewModel {
         attachments[i].mimeType,
         attachments[i].size
       )
+      attachment.imageWidth = attachments[i].imageWidth
+      attachment.imageHeight = attachments[i].imageHeight
       attachment.base64Data = attachments[i].base64Data
       cloned.push(attachment)
     }
@@ -521,7 +531,7 @@ export class ChatViewModel {
       return false
     }
     try {
-      const base64Data = await this.attachmentStorageService.readAsBase64(attachment.filePath)
+      const base64Data = await this.attachmentStorageService.readAsBase64(attachment.filePath, attachment)
       if (base64Data === '') {
         console.warn('ChatViewModel', `Attachment base64 empty after read: ${attachment.id}`)
         return false
@@ -886,6 +896,7 @@ export class ChatViewModel {
         buildRequiredSkillPrompt(pending[i].requiredSkillId, getAppPromptLanguage()) : ''
       if (skillPrompt !== '') guidance += '\n\n' + skillPrompt
       const message = new RequestMessage('user', guidance, preparedAttachments)
+      message.skillPromptTokens = estimateTextTokens(skillPrompt)
       requestMessages.push(message)
     }
     return requestMessages
@@ -923,42 +934,18 @@ export class ChatViewModel {
     }
   }
 
-  // 解析当前会话的压缩状态：锚点仍在本次历史中时，锚点之前的消息由摘要替代
-  private resolveCompactedHistoryPlan(messages: ChatMessage[], contextStartIndex: number): CompactedHistoryPlan {
-    const session = this.currentSession
-    if (session === null || session.contextSummary === '' || session.contextSummaryAnchorId === '') {
-      return new CompactedHistoryPlan(contextStartIndex)
-    }
-    for (let i = 0; i < messages.length; i++) {
-      if (messages[i].id !== session.contextSummaryAnchorId) {
-        continue
-      }
-      // 锚点之后已无消息时摘要没有意义（例如刚压缩完又切回旧分支）
-      if (i + 1 > messages.length) {
-        break
-      }
-      return new CompactedHistoryPlan(
-        Math.max(contextStartIndex, i + 1),
-        ContextCompactionService.buildSummaryRequestPrompt(session.contextSummary, getAppPromptLanguage())
-      )
-    }
-    // 锚点已失效（消息被删除或切换到其他版本分支）：本次按未压缩发送
-    console.info('ChatViewModel', 'Context compaction anchor not found in current path, sending full history')
-    return new CompactedHistoryPlan(contextStartIndex)
-  }
-
   private buildConversationRequestHistory(
     messages: ChatMessage[],
     contextStartIndex: number,
     preserveToolProtocol: boolean = false
   ): RequestMessage[] {
     const historyMessages: RequestMessage[] = []
-    const plan = this.resolveCompactedHistoryPlan(messages, contextStartIndex)
-    if (plan.summaryPrompt !== '') {
-      historyMessages.push(new RequestMessage('system', plan.summaryPrompt))
+    const session = this.currentSession
+    if (session !== null && ContextCompactionService.isCompactionValidForMessages(session, messages)) {
+      historyMessages.push(new RequestMessage('system',
+        ContextCompactionService.buildSummaryRequestPrompt(session.contextSummary, getAppPromptLanguage())))
     }
-    for (let i = plan.startIndex; i < messages.length; i++) {
-      const msg = messages[i]
+    for (const msg of ContextCompactionService.getEffectiveMessages(session, messages, contextStartIndex)) {
       if (msg.role === MessageRole.SYSTEM) {
         continue
       }
@@ -1011,6 +998,7 @@ export class ChatViewModel {
       const requestMessage = new RequestMessage(msg.role, getAnnotatedRequestText(
         msg.role === MessageRole.USER ? skillReferenceText(msg.content, getSkillService().referenceCommands) : msg.content, msg.replyAnnotations),
         this.cloneAttachments(msg.attachments))
+      if (msg.role === MessageRole.USER) requestMessage.conversationUserId = msg.id
       requestMessage.reasoningContent = msg.reasoningContent
       historyMessages.push(requestMessage)
     }
@@ -1029,6 +1017,56 @@ export class ChatViewModel {
   }
 
   // ============ 上下文长度窗口与 compact 工具 ============
+
+  subscribeLiveContextUsage(listener: (sessionId: string) => void): () => void {
+    this.contextListeners.add(listener)
+    return (): void => { this.contextListeners.delete(listener) }
+  }
+
+  getLiveContextUsage(sessionId: string, providerId: string, modelId: string): ContextUsage | null {
+    let current: ContextUsage | null = null
+    this.liveContexts.forEach((entry: LiveRequestContext): void => {
+      if (entry.sessionId === sessionId && entry.providerId === providerId && entry.modelId === modelId) {
+        current = entry.usage
+      }
+    })
+    return current
+  }
+
+  private clearLiveContext(requestId: string): void {
+    const entry = this.liveContexts.get(requestId)
+    if (entry !== undefined) {
+      this.liveContexts.delete(requestId)
+      this.contextListeners.forEach(listener => listener(entry.sessionId))
+    }
+  }
+
+  // Each HTTP round owns one input snapshot. Ignore late usage from a replaced, cancelled or finished round.
+  private beginLiveContextRound(
+    requestId: string, sessionId: string, providerId: string, modelId: string,
+    usage: ContextUsage
+  ): (reportedInput: number) => void {
+    const entry: LiveRequestContext = { sessionId: sessionId, providerId: providerId, modelId: modelId, usage: usage }
+    this.liveContexts.set(requestId, entry)
+    const runtime = getContextCompactionService().getRuntime(requestId)
+    if (runtime !== null) {
+      runtime.requestInputTokens = usage.usedTokens
+      runtime.contextWindowTokens = usage.limitTokens
+    }
+    this.contextListeners.forEach(listener => listener(sessionId))
+    let previousReport = -1
+    return (reportedInput: number): void => {
+      if (!Number.isFinite(reportedInput) || reportedInput <= 0 || reportedInput <= previousReport ||
+        this.liveContexts.get(requestId) !== entry) {
+        return
+      }
+      previousReport = reportedInput
+      const reported = usage.withReportedInput(reportedInput)
+      entry.usage = reported
+      if (runtime !== null) runtime.requestInputTokens = reported.usedTokens
+      this.contextListeners.forEach(listener => listener(sessionId))
+    }
+  }
 
   // 返回 0 表示供应商未加载完成或模型未找到。
   // 模型存在但未配置 contextLength 时，resolveContextWindowTokens 会按默认 256K 计入预算。
@@ -1063,32 +1101,36 @@ export class ChatViewModel {
     modelId: string,
     reasoningLevel: string,
     tools?: ToolDefinition[],
-    includeUnloadedAttachments: boolean = false
+    includeUnloadedAttachments: boolean = false,
+    toolChoice?: string
   ): ContextUsage {
     const compactionService = getContextCompactionService()
-    const usedTokens = this.aiApiService.estimateRequestInputTokens(
+    const breakdown = this.aiApiService.estimateRequestInputBreakdown(
       apiConfig,
       requestMessages,
       modelId,
       reasoningLevel,
       tools,
-      tools !== undefined && tools.length > 0,
-      includeUnloadedAttachments
+      includeUnloadedAttachments,
+      toolChoice
     )
-    let compacted = false
-    for (let i = 0; i < requestMessages.length; i++) {
-      if (requestMessages[i].content.indexOf(COMPACT_SUMMARY_PROMPT_MARKER) >= 0) {
-        compacted = true
-        break
-      }
-    }
-    return buildContextUsageFromRequestTokens(
-      usedTokens,
+    const compacted = requestMessages.some(message => message.role === 'system' &&
+      message.content.startsWith(COMPACT_SUMMARY_PROMPT_MARKER))
+    const usage = buildContextUsageFromRequestTokens(
+      breakdown.total,
       this.getCurrentModelContextWindow(providerId, modelId),
       this.getConfiguredMaxOutputTokens(providerId, modelId),
       compactionService.getThresholdPercent(),
       compacted
     )
+    usage.breakdown = breakdown
+    for (const message of requestMessages) {
+      if (message.sourceToolCallId !== '') {
+        usage.browserSnapshotCount += message.attachments.filter(attachment =>
+          attachment.base64Data !== '' && RequestMessage.isBrowserSnapshot(attachment)).length
+      }
+    }
+    return usage
   }
 
   private isCompactFunction(functionName: string): boolean {
@@ -1108,80 +1150,66 @@ export class ChatViewModel {
     return false
   }
 
-  // compact 执行成功后，把本次请求的历史就地替换为 [系统提示, 摘要, 最近保留部分]。
-  // 必须在 assistant(tool_calls) 与 tool result 追加进去之前调用，避免破坏配对顺序。
-  private applyCompactionToRequestMessages(
-    requestMessages: RequestMessage[],
-    result: ContextCompactionResult,
-    snapshotSession: ChatSession | null,
-    snapshotSessionId: string
-  ): void {
-    const leadingSystemMessages: RequestMessage[] = []
-    for (let i = 0; i < requestMessages.length; i++) {
-      if (requestMessages[i].role !== 'system') {
-        break
-      }
-      // 旧的摘要 system 消息会被本次摘要取代
-      if (requestMessages[i].content.indexOf(COMPACT_SUMMARY_PROMPT_MARKER) >= 0) {
-        continue
-      }
-      leadingSystemMessages.push(requestMessages[i])
-    }
+  private compactedRequestMessages(messages: RequestMessage[], firstRetainedId: string,
+    summary: string): RequestMessage[] | null {
+    const cut = RequestCompactionPlan.beforeUser(messages, firstRetainedId)
+    return cut === null ? null : cut.withSummary(summary, getAppPromptLanguage())
+  }
 
-    // 保留最近若干轮原文：从末尾回退 (keptRecentTurns + 1) 条 user 消息，
-    // 其中最后一条是本轮用户提问，必须原样保留
-    let keepFromIndex = requestMessages.length
-    let remainingUserMessages = result.keptRecentTurns + 1
-    for (let i = requestMessages.length - 1; i >= 0; i--) {
-      if (requestMessages[i].role !== 'user') {
-        continue
-      }
-      keepFromIndex = i
-      remainingUserMessages -= 1
-      if (remainingUserMessages <= 0) {
-        break
-      }
+  private async persistContextCompaction(session: ChatSession, result: ContextCompactionResult): Promise<void> {
+    const updatedAt = Date.now()
+    const count = session.contextCompactCount + 1
+    await this.databaseService.updateSessionContextCompaction(session.id, result.summary,
+      result.anchorMessageId, updatedAt, count, result.throughToolCallId)
+    const update = (target: ChatSession): void => {
+      target.contextSummary = result.summary
+      target.contextSummaryAnchorId = result.anchorMessageId
+      target.contextSummaryThroughToolCallId = result.throughToolCallId
+      target.contextSummaryUpdatedAt = updatedAt
+      target.contextCompactCount = count
     }
-    if (keepFromIndex >= requestMessages.length) {
-      console.warn('ChatViewModel', 'Compaction skipped: no user message found in request history')
-      return
-    }
+    update(session)
+    const visible = this.sessionStore.getCurrentSession()
+    if (visible !== null && visible !== session && visible.id === session.id) update(visible)
+  }
 
-    const rebuilt: RequestMessage[] = [...leadingSystemMessages]
-    rebuilt.push(new RequestMessage('system', ContextCompactionService.buildSummaryRequestPrompt(result.summary, getAppPromptLanguage())))
-    for (let i = keepFromIndex; i < requestMessages.length; i++) {
-      rebuilt.push(requestMessages[i])
-    }
-    // 就地替换：后续轮次仍持有同一个数组引用
-    requestMessages.splice(0, requestMessages.length)
-    for (let i = 0; i < rebuilt.length; i++) {
-      requestMessages.push(rebuilt[i])
-    }
-
-    if (snapshotSession !== null) {
-      snapshotSession.contextSummary = result.summary
-      snapshotSession.contextSummaryAnchorId = result.anchorMessageId
-      snapshotSession.contextSummaryUpdatedAt = Date.now()
-      snapshotSession.contextCompactCount = snapshotSession.contextCompactCount + 1
-      this.databaseService.updateSessionContextCompaction(
-        snapshotSessionId,
-        snapshotSession.contextSummary,
-        snapshotSession.contextSummaryAnchorId,
-        snapshotSession.contextSummaryUpdatedAt,
-        snapshotSession.contextCompactCount
-      ).catch((error: Object): void => {
-        console.error('ChatViewModel', `Failed to persist context compaction: ${JSON.stringify(error)}`)
-      })
-    }
-    console.info(
-      'ChatViewModel',
-      `Applied context compaction to live request: kept ${requestMessages.length} request messages`
+  private async getToolPromptOptions(tools: ToolDefinition[]): Promise<ToolPromptOptions> {
+    const options = new ToolPromptOptions()
+    options.language = getAppPromptLanguage()
+    options.currentTime = this.getCurrentTimeContext()
+    options.webSearch = tools.some(tool => tool.function.name === 'web_search')
+    options.askUser = tools.some(tool => tool.function.name === 'ask_user')
+    options.subAgent = tools.some(tool => tool.function.name === SUB_AGENT_TOOL_ID)
+    options.knowledgeSearch = tools.some(tool => tool.function.name === KNOWLEDGE_SEARCH_TOOL_ID)
+    options.webSearchCallLimit = normalizeRetrievalCallLimit(
+      await getPreferencesService().getNumber(
+        PreferenceKeys.WEB_SEARCH_CALL_LIMIT_PER_TURN,
+        UNLIMITED_RETRIEVAL_CALL_LIMIT
+      )
     )
-    // 压缩发生在一轮回答的中途，此时 isSending 仍为 true，
-    // 必须主动通知 UI 重算，否则上下文进度要等整轮结束才会变化
-    if (this.contextCompactedCallback !== null) {
-      this.contextCompactedCallback()
+    options.knowledgeSearchCallLimit = normalizeRetrievalCallLimit(
+      await getPreferencesService().getNumber(
+        PreferenceKeys.KNOWLEDGE_SEARCH_CALL_LIMIT_PER_TURN,
+        UNLIMITED_RETRIEVAL_CALL_LIMIT
+      )
+    )
+
+    return options
+  }
+
+  private async buildToolSystemMessage(tools: ToolDefinition[], options: ToolPromptOptions,
+    requiredSkillId: string, conversationGoal?: string): Promise<RequestMessage> {
+    let skillPrompt = ''
+    if (tools.some(tool => tool.function.name === 'use_skill')) {
+      skillPrompt = await this.buildEnabledSkillSystemContext()
+      if (requiredSkillId !== '') {
+        skillPrompt += '\n\n' + buildRequiredSkillPrompt(requiredSkillId, options.language)
+      }
     }
+    const prompt = await this.buildRequestSystemPrompt(buildToolUsagePrompt(options) + skillPrompt, conversationGoal)
+    const message = new RequestMessage('system', prompt)
+    message.skillPromptTokens = estimateTextTokens(skillPrompt.trim())
+    return message
   }
 
   // 供 UI 与发送前判定读取。可传入待发送内容/附件/工具，压缩判定因此包含本轮输入。
@@ -1191,28 +1219,60 @@ export class ChatViewModel {
     messages: ChatMessage[],
     pendingContent: string = '',
     pendingAttachments: MessageAttachment[] = [],
-    tools: ToolDefinition[] = []
+    tools: ToolDefinition[] = [],
+    reasoningLevel: string = ReasoningLevel.OFF,
+    requiredSkillId: string = ''
   ): Promise<ContextUsage> {
+    const projection = await this.prepareContextProjection(providerId, modelId, messages, pendingContent,
+      pendingAttachments, tools, reasoningLevel, requiredSkillId)
+    return projection?.usage ?? new ContextUsage()
+  }
+
+  private async prepareContextProjection(
+    providerId: string,
+    modelId: string,
+    messages: ChatMessage[],
+    pendingContent: string = '',
+    pendingAttachments: MessageAttachment[] = [],
+    tools: ToolDefinition[] = [],
+    reasoningLevel: string = ReasoningLevel.OFF,
+    requiredSkillId: string = ''
+  ): Promise<RequestContextProjection | null> {
     const provider = this.providerViewModel.getProviderById(providerId)
     if (provider === null) {
-      return new ContextUsage()
+      return null
     }
     const requestMessages: RequestMessage[] = []
-    const systemPrompt = await this.buildRequestSystemPrompt()
-    if (systemPrompt !== '') {
-      requestMessages.push(new RequestMessage('system', systemPrompt))
+    await getContextCompactionService().ensurePreferencesLoaded()
+    let requestTools = tools
+    let systemMessage: RequestMessage
+    if (tools.length > 0) {
+      const options = await this.getToolPromptOptions(tools)
+      requestTools = options.subAgent ? appendSubAgentResultTool(tools) : tools
+      systemMessage = await this.buildToolSystemMessage(tools, options, requiredSkillId)
+    } else {
+      systemMessage = new RequestMessage('system', await this.buildRequestSystemPrompt())
+    }
+    if (systemMessage.content !== '') {
+      requestMessages.push(systemMessage)
     }
     // 必须与真正发送时的判定完全一致（sendMessageWithTools 同款），
     // 否则进度条算的历史结构和实际请求不是同一份，用量会忽高忽低
     const preserveToolProtocol = provider.apiStyle === ApiStyle.OPENAI &&
-      this.getOpenAITransportForProvider(provider.id) !== OpenAITransport.RESPONSES
+      (tools.length > 0 || this.getOpenAITransportForProvider(provider.id) !== OpenAITransport.RESPONSES)
     const history = this.buildConversationRequestHistory(messages, 0, preserveToolProtocol)
     for (let i = 0; i < history.length; i++) {
       requestMessages.push(history[i])
     }
+    let pendingMessage: RequestMessage | null = null
     if (pendingContent !== '' || pendingAttachments.length > 0) {
-      requestMessages.push(new RequestMessage('user', pendingContent, this.cloneAttachments(pendingAttachments)))
+      pendingMessage = new RequestMessage('user', pendingContent, this.cloneAttachments(pendingAttachments))
+      requestMessages.push(pendingMessage)
     }
+    if (tools.length > 0) {
+      requestMessages.push(new RequestMessage('system', getResponseLanguageContinuationReminder(getAppPromptLanguage())))
+    }
+    await this.prepareHistoryAttachments(requestMessages, true, pendingMessage)
     // 与真正发送链路保持一致：不支持原生附件的模型会先移除文件/图片，随后只接收
     // fallback 提示、工具 schema 和工具返回文本，不能再把本地文件大小计入上下文。
     this.filterNativeUnsupportedAttachmentsInMessages(
@@ -1231,15 +1291,13 @@ export class ChatViewModel {
       customHeadersJson: provider.customHeadersJson !== '' ? provider.customHeadersJson : undefined
     }
     applyModelRequestSettings(apiConfig, this.getConfiguredModel(providerId, modelId))
-    return this.computeRequestContextUsage(
-      apiConfig,
-      requestMessages,
-      providerId,
-      modelId,
-      ReasoningLevel.OFF,
-      tools.length > 0 ? tools : undefined,
-      true
-    )
+    const estimate = (input: RequestMessage[]): ContextUsage => this.computeRequestContextUsage(
+      apiConfig, input, providerId, modelId, reasoningLevel, requestTools.length > 0 ? requestTools : undefined, true)
+    const usage = estimate(requestMessages)
+    return { usage: usage, estimateSavings: (id: string, summary: string): number => {
+      const kept = this.compactedRequestMessages(requestMessages, id, summary)
+      return kept === null ? 0 : usage.usedTokens - estimate(kept).usedTokens
+    } }
   }
 
   // 用户在输入框执行 /compact：单独向当前模型请求一段摘要，
@@ -1302,7 +1360,9 @@ export class ChatViewModel {
     tools: ToolDefinition[]
   ): Promise<ContextCompactionResult> {
     const compactionService = getContextCompactionService()
-    const currentUsage = await this.getContextUsage(providerId, modelId, messages, '', [], tools)
+    const projection = await this.prepareContextProjection(providerId, modelId, messages, '', [], tools)
+    if (projection === null) return this.buildManualCompactionFailure(ContextCompactionStatus.UNAVAILABLE, '无法估算当前请求')
+    const currentUsage = projection.usage
 
     const summary = await this.requestCompactionSummary(
       provider,
@@ -1324,31 +1384,16 @@ export class ChatViewModel {
       currentUsage.limitTokens,
       DEFAULT_COMPACT_KEEP_RECENT_TURNS,
       currentUsage.usedTokens,
-      session.contextSummary
+      session.contextSummary,
+      projection.estimateSavings
     )
     if (!result.applied) {
       console.warn('ChatViewModel', `Manual compaction not applied: ${result.status} ${result.message}`)
       return result
     }
 
-    session.contextSummary = result.summary
-    session.contextSummaryAnchorId = result.anchorMessageId
-    session.contextSummaryUpdatedAt = Date.now()
-    session.contextCompactCount = session.contextCompactCount + 1
-    try {
-      await this.databaseService.updateSessionContextCompaction(
-        session.id,
-        session.contextSummary,
-        session.contextSummaryAnchorId,
-        session.contextSummaryUpdatedAt,
-        session.contextCompactCount
-      )
-    } catch (error) {
-      console.error('ChatViewModel', `Failed to persist manual compaction: ${JSON.stringify(error)}`)
-    }
-    if (this.contextCompactedCallback !== null) {
-      this.contextCompactedCallback()
-    }
+    await this.persistContextCompaction(session, result)
+    this.contextListeners.forEach(listener => listener(session.id))
     return result
   }
 
@@ -1356,7 +1401,7 @@ export class ChatViewModel {
     const result = new ContextCompactionResult()
     result.status = status
     result.message = message
-    console.warn('ChatViewModel', `Manual compaction failed: ${status} ${message}`)
+    console.warn('ChatViewModel', `Compaction: ${status} ${message}`)
     return result
   }
 
@@ -1368,7 +1413,10 @@ export class ChatViewModel {
     session: ChatSession,
     messages: ChatMessage[],
     automatic: boolean,
-    onSummaryUsage: CompactionSummaryUsageSink | null = null
+    onSummaryUsage: CompactionSummaryUsageSink | null = null,
+    cut?: RequestCompactionPlan,
+    summaryOutputBudget?: number,
+    isCancelled?: () => boolean
   ): Promise<string> {
     const requestMessages: RequestMessage[] = [
       new RequestMessage(
@@ -1381,29 +1429,46 @@ export class ChatViewModel {
     if (goalSummaryPrompt !== '') {
       requestMessages.push(new RequestMessage('system', goalSummaryPrompt))
     }
-    // 已压缩过的会话：先带上旧摘要，保证新摘要仍然自包含
-    if (ContextCompactionService.isCompactionValidForMessages(session, messages)) {
-      requestMessages.push(
-        new RequestMessage('system', ContextCompactionService.buildSummaryRequestPrompt(session.contextSummary, getAppPromptLanguage()))
-      )
-    }
-    const effectiveMessages = ContextCompactionService.getEffectiveMessages(session, messages)
-    for (let i = 0; i < effectiveMessages.length; i++) {
-      const message = effectiveMessages[i]
-      if (message.role === MessageRole.SYSTEM) {
-        continue
+    const prefixLength = requestMessages.length
+    if (cut !== undefined) {
+      const question = messages.find(message => message.id === cut.firstRetainedId)
+      if (cut.throughToolCallId !== '' && question !== undefined) {
+        requestMessages.push(new RequestMessage('user', this.buildManualCompactionHistoryText(question)))
       }
-      const summaryText = this.buildManualCompactionHistoryText(message)
-      if (summaryText === '' && message.attachments.length === 0) {
-        continue
+      for (const message of cut.removed) {
+        // This isolated request has no tools. Supply calls and paired results as a transcript.
+        const lines: string[] = []
+        if (message.content !== '') lines.push(message.content)
+        for (const call of message.toolCalls) lines.push(`Tool ${call.id} · ${call.functionName}: ${call.arguments}`)
+        if (message.role === 'tool') lines.unshift(`Tool result ${message.toolCallId}`)
+        requestMessages.push(new RequestMessage(message.role === 'tool' ? 'user' : message.role,
+          lines.join('\n'), this.cloneAttachments(message.attachments)))
       }
-      // 原生附件交给供应商的文件/视觉管线重新读取；非原生附件会在下方过滤，
-      // 其真实读取内容来自已持久化的工具结果文本。
-      requestMessages.push(new RequestMessage(
-        message.role,
-        summaryText,
-        this.cloneAttachments(message.attachments)
-      ))
+    } else {
+      // 已压缩过的会话：先带上旧摘要，保证新摘要仍然自包含
+      if (ContextCompactionService.isCompactionValidForMessages(session, messages)) {
+        requestMessages.push(
+          new RequestMessage('system', ContextCompactionService.buildSummaryRequestPrompt(session.contextSummary, getAppPromptLanguage()))
+        )
+      }
+      const effectiveMessages = ContextCompactionService.getEffectiveMessages(session, messages)
+      for (let i = 0; i < effectiveMessages.length; i++) {
+        const message = effectiveMessages[i]
+        if (message.role === MessageRole.SYSTEM) {
+          continue
+        }
+        const summaryText = this.buildManualCompactionHistoryText(message)
+        if (summaryText === '' && message.attachments.length === 0) {
+          continue
+        }
+        // 原生附件交给供应商的文件/视觉管线重新读取；非原生附件会在下方过滤，
+        // 其真实读取内容来自已持久化的工具结果文本。
+        requestMessages.push(new RequestMessage(
+          message.role,
+          summaryText,
+          this.cloneAttachments(message.attachments)
+        ))
+      }
     }
     requestMessages.push(new RequestMessage('user', ContextCompactionService.buildManualSummaryUserPrompt(getAppPromptLanguage())))
 
@@ -1432,151 +1497,167 @@ export class ChatViewModel {
       )
       await this.prepareHistoryAttachments(requestMessages)
       await isolatedApiService.prepareProviderDocumentMessages(apiConfig, requestMessages)
-      const estimatedInputTokens = isolatedApiService.estimateRequestInputTokens(
-        apiConfig,
-        requestMessages,
-        modelId,
-        ReasoningLevel.OFF
-      )
-      const safeMaxOutputTokens = resolveRequestMaxOutputTokens(
-        this.getConfiguredMaxOutputTokens(provider.id, modelId),
-        this.getCurrentModelContextWindow(provider.id, modelId),
-        estimatedInputTokens
-      )
-      const apiResult = await isolatedApiService.sendChatRequest(
-        apiConfig,
-        requestMessages,
-        modelId,
-        0.3,
-        safeMaxOutputTokens
-      )
-      if (!apiResult.success) {
-        console.error('ChatViewModel', `Manual compaction summary failed: ${apiResult.errorMessage}`)
-        return ''
+      const window = this.getCurrentModelContextWindow(provider.id, modelId)
+      const maximum = this.getConfiguredMaxOutputTokens(provider.id, modelId)
+      const output = Math.min(summaryOutputBudget ?? maximum, maximum,
+        window > 0 ? Math.max(1, Math.floor(window / 4)) : maximum)
+      const estimate = (input: RequestMessage[]): number =>
+        isolatedApiService.estimateRequestInputTokens(apiConfig, input, modelId, ReasoningLevel.OFF)
+      const instructions = requestMessages.slice(0, prefixLength)
+      const prompt = requestMessages[requestMessages.length - 1]
+      const pending = requestMessages.slice(prefixLength, -1)
+      let summary = ''
+      while (pending.length > 0) {
+        if (isCancelled?.()) return ''
+        const prefix = instructions.slice()
+        if (summary !== '') prefix.push(new RequestMessage('system',
+          ContextCompactionService.buildSummaryRequestPrompt(summary, getAppPromptLanguage())))
+        const batch = takeSummaryBatch(pending, (data: RequestMessage[]): boolean =>
+          window <= 0 || estimate(prefix.concat(data, [prompt])) + output <= window)
+        if (batch.length === 0) return ''
+        const input = prefix.concat(batch, [prompt])
+        const estimatedInput = estimate(input)
+        const response = await isolatedApiService.sendChatRequest(apiConfig, input, modelId, 0.3,
+          resolveRequestMaxOutputTokens(output, window, estimatedInput))
+        if (!response.success) {
+          console.error('ChatViewModel', `Compaction summary failed: ${response.errorMessage}`)
+          return ''
+        }
+        const reported = response.usage
+        if (onSummaryUsage !== null) {
+          onSummaryUsage(
+            reported !== null && reported.prompt_tokens >= 0 ? reported.prompt_tokens : estimatedInput,
+            reported !== null && reported.completion_tokens >= 0 ? reported.completion_tokens : estimateTextTokens(response.content),
+            reported !== null && reported.prompt_tokens >= 0 && reported.completion_tokens >= 0,
+            reported?.cache_read_tokens ?? 0, reported?.cache_write_tokens ?? 0
+          )
+        }
+        summary = this.stripReasoningTags(response.content).trim()
+        if (summary.length < MIN_COMPACT_SUMMARY_LENGTH) return ''
       }
-      // 摘要请求是一次真实的模型调用，不能白跑在账单之外。自动压缩发生在某一轮
-      // 回答里，直接计入该轮的用量统计。
-      if (onSummaryUsage !== null) {
-        const summaryUsage = apiResult.usage
-        onSummaryUsage(
-          summaryUsage !== null ? summaryUsage.prompt_tokens : estimatedInputTokens,
-          summaryUsage !== null ? summaryUsage.completion_tokens : estimateTextTokens(apiResult.content),
-          summaryUsage !== null,
-          summaryUsage !== null ? (summaryUsage.cache_read_tokens ?? 0) : 0,
-          summaryUsage !== null ? (summaryUsage.cache_write_tokens ?? 0) : 0
-        )
-      }
-      return this.stripReasoningTags(apiResult.content).trim()
+      return summary
     } catch (error) {
       console.error('ChatViewModel', `Manual compaction summary error: ${JSON.stringify(error)}`)
       return ''
     }
   }
 
-  // 阈值触发后由应用直接完成摘要、锚点计算、请求历史替换和持久化。
-  // 摘要请求使用隔离的 API service，不会出现在聊天记录或当前 AI 气泡中。
-  private async compactContextAutomaticallyForRequest(
-    apiConfig: AIApiConfig,
-    modelId: string,
-    snapshotSession: ChatSession | null,
-    sourceMessages: ChatMessage[],
-    requestMessages: RequestMessage[],
-    usage: ContextUsage,
-    isCancelledFn: () => boolean,
-    requestId: string,
-    onSummaryUsage: CompactionSummaryUsageSink | null = null
-  ): Promise<ContextCompactionResult> {
-    if (snapshotSession === null || snapshotSession.id === '') {
-      return this.buildManualCompactionFailure(
-        ContextCompactionStatus.UNAVAILABLE,
-        '当前没有可自动压缩的会话上下文'
-      )
+  private automaticRequestCut(session: ChatSession | null, source: ChatMessage[], messages: RequestMessage[],
+    assistant: ChatMessage, estimate: (input: RequestMessage[]) => ContextUsage, before: number): RequestCompactionPlan | null {
+    if (session === null) return null
+    const language = getAppPromptLanguage()
+    let best: RequestCompactionPlan | null = null
+    let smallest = before
+    const active = RequestCompactionPlan.forActiveTools(messages, assistant.parentId, assistant.id)
+    if (active !== null) {
+      const projected = estimate(active.withSummary('', language))
+      if (projected.usedTokens < before) {
+        if (!projected.overThreshold) return active
+        best = active
+        smallest = projected.usedTokens
+      }
+      const latest = RequestCompactionPlan.forActiveTools(messages, assistant.parentId, assistant.id, false)
+      if (latest !== null && latest.throughToolCallId !== active.throughToolCallId &&
+        estimate(latest.withSummary('', language)).usedTokens < smallest) return latest
+      if (best !== null) return best
     }
-    const provider = this.providerViewModel.getProviderById(apiConfig.providerId)
-    if (provider === null) {
-      return this.buildManualCompactionFailure(
-        ContextCompactionStatus.UNAVAILABLE,
-        `未找到供应商 ${apiConfig.providerId}`
-      )
+    const history = ContextCompactionService.getEffectiveMessages(session, source)
+    let previousAnchor = -1
+    for (let turns = DEFAULT_COMPACT_KEEP_RECENT_TURNS; turns >= 0; turns--) {
+      const index = getContextCompactionService().automaticHistoryAnchor(history, turns)
+      if (index < 0 || index === previousAnchor || index + 1 >= history.length) continue
+      previousAnchor = index
+      const cut = RequestCompactionPlan.beforeUser(messages, history[index + 1].id, history[index].id)
+      if (cut === null || !cut.removed.some(message => message.role !== 'system')) continue
+      const projected = estimate(cut.withSummary('', language))
+      if (projected.usedTokens >= smallest) continue
+      if (!projected.overThreshold) return cut
+      smallest = projected.usedTokens
+      best = cut
     }
+    return best
+  }
 
-    // 闸门：同一会话已经在压缩时直接放弃，绝不并行跑第二次摘要请求
-    const compactionService = getContextCompactionService()
-    if (!compactionService.beginCompaction(snapshotSession.id, requestId)) {
-      return this.buildManualCompactionFailure(
-        ContextCompactionStatus.UNAVAILABLE,
-        '当前会话已有一次上下文压缩在进行中'
-      )
-    }
-    try {
-      return await this.runAutomaticCompaction(
-        apiConfig,
-        modelId,
-        snapshotSession,
-        sourceMessages,
-        requestMessages,
-        usage,
-        isCancelledFn,
-        onSummaryUsage
-      )
-    } finally {
-      compactionService.endCompaction(snapshotSession.id, requestId)
+  private async applyCompactionToRequestMessages(session: ChatSession, result: ContextCompactionResult,
+    requestMessages: RequestMessage[], rebuilt: RequestMessage[], requestId: string, providerId: string,
+    modelId: string, usage: ContextUsage): Promise<void> {
+    await this.persistContextCompaction(session, result)
+    requestMessages.splice(0, requestMessages.length)
+    for (const message of rebuilt) requestMessages.push(message)
+    // Publishing a new round also invalidates late input reports from the discarded HTTP stream.
+    if (this.liveContexts.has(requestId) || this.activeRequests.has(requestId)) {
+      this.beginLiveContextRound(requestId, session.id, providerId, modelId, usage)
     }
   }
 
-  private async runAutomaticCompaction(
-    apiConfig: AIApiConfig,
-    modelId: string,
-    snapshotSession: ChatSession,
-    sourceMessages: ChatMessage[],
-    requestMessages: RequestMessage[],
-    usage: ContextUsage,
-    isCancelledFn: () => boolean,
-    onSummaryUsage: CompactionSummaryUsageSink | null = null
-  ): Promise<ContextCompactionResult> {
+  private async compactContextAutomaticallyForRequest(apiConfig: AIApiConfig, modelId: string, session: ChatSession,
+    source: ChatMessage[], messages: RequestMessage[], cut: RequestCompactionPlan, continuation: RequestMessage[],
+    estimate: (input: RequestMessage[]) => ContextUsage, isCancelled: () => boolean, requestId: string,
+    onSummaryUsage: CompactionSummaryUsageSink): Promise<ContextCompactionResult> {
+    const service = getContextCompactionService()
     const provider = this.providerViewModel.getProviderById(apiConfig.providerId)
-    if (provider === null) {
-      return this.buildManualCompactionFailure(
-        ContextCompactionStatus.UNAVAILABLE,
-        `未找到供应商 ${apiConfig.providerId}`
-      )
+    if (provider === null || !service.beginCompaction(session.id, requestId)) {
+      return this.buildManualCompactionFailure(ContextCompactionStatus.UNAVAILABLE, '当前无法开始自动压缩')
     }
-    const summary = await this.requestCompactionSummary(
-      provider,
-      apiConfig.apiKey,
-      modelId,
-      snapshotSession,
-      sourceMessages,
-      true,
-      onSummaryUsage
-    )
-    if (isCancelledFn()) {
-      return this.buildManualCompactionFailure(ContextCompactionStatus.UNAVAILABLE, '自动压缩已取消')
-    }
-    if (summary === '') {
-      return this.buildManualCompactionFailure(ContextCompactionStatus.INVALID, '模型未返回有效摘要')
-    }
-
-    const result = getContextCompactionService().buildAutomaticCompaction(
-      snapshotSession.id,
-      ContextCompactionService.getEffectiveMessages(snapshotSession, sourceMessages),
-      summary,
-      usage.limitTokens,
-      DEFAULT_COMPACT_KEEP_RECENT_TURNS,
-      usage.usedTokens,
-      snapshotSession.contextSummary
-    )
-    if (!result.applied) {
-      console.warn('ChatViewModel', `Automatic compaction not applied: ${result.status} ${result.message}`)
+    try {
+      const language = getAppPromptLanguage()
+      const before = estimate(messages).usedTokens
+      const available = before - estimate(cut.withSummary('', language).concat(continuation)).usedTokens
+      if (available <= 0) return this.buildManualCompactionFailure(ContextCompactionStatus.SKIPPED, '没有可释放的输入空间')
+      const summary = await this.requestCompactionSummary(provider, apiConfig.apiKey, modelId, session,
+        source, true, onSummaryUsage, cut, Math.max(1, Math.floor(available / 2)), isCancelled)
+      if (isCancelled()) return this.buildManualCompactionFailure(ContextCompactionStatus.UNAVAILABLE, '自动压缩已取消')
+      if (summary.length < MIN_COMPACT_SUMMARY_LENGTH) {
+        return this.buildManualCompactionFailure(ContextCompactionStatus.INVALID, '模型未返回有效摘要')
+      }
+      const rebuilt = cut.withSummary(summary, language).concat(continuation)
+      const after = estimate(rebuilt)
+      if (after.usedTokens >= before) return this.buildManualCompactionFailure(ContextCompactionStatus.SKIPPED, '摘要无法减少本轮输入')
+      const result = new ContextCompactionResult()
+      result.sessionId = session.id
+      result.summary = summary
+      result.anchorMessageId = cut.anchorMessageId
+      result.firstRetainedId = cut.firstRetainedId
+      result.throughToolCallId = cut.throughToolCallId
+      result.beforeTokens = before
+      result.afterTokens = after.usedTokens
+      await this.applyCompactionToRequestMessages(session, result, messages, rebuilt, requestId, provider.id, modelId, after)
+      result.status = ContextCompactionStatus.APPLIED
       return result
+    } catch (error) {
+      console.error('ChatViewModel', `Could not apply automatic compaction: ${String(error)}`)
+      return this.buildManualCompactionFailure(ContextCompactionStatus.UNAVAILABLE, '未能保存压缩后的上下文')
+    } finally {
+      service.endCompaction(session.id, requestId)
     }
-    this.applyCompactionToRequestMessages(
-      requestMessages,
-      result,
-      snapshotSession,
-      snapshotSession.id
-    )
-    return result
+  }
+
+  private async prepareDirectRoundInput(apiConfig: AIApiConfig, modelId: string, reasoningLevel: string,
+    requestMessages: RequestMessage[], history: ChatMessage[], session: ChatSession | null, assistant: ChatMessage,
+    requestId: string, tracker: RequestTokenUsageTracker, update: (message: ChatMessage) => void,
+    isCancelled: () => boolean): Promise<ContextUsage> {
+    const service = getContextCompactionService()
+    await service.ensurePreferencesLoaded()
+    const estimate = (input: RequestMessage[]): ContextUsage => this.computeRequestContextUsage(apiConfig, input,
+      apiConfig.providerId, modelId, reasoningLevel)
+    const before = estimate(requestMessages)
+    if (session === null || isCancelled() || !service.isEnabled() || !before.overThreshold) return before
+    const question = session.messages.find(message => message.id === assistant.parentId)
+    if (question === undefined) return before
+    const source = history.concat([question])
+    const cut = this.automaticRequestCut(session, source, requestMessages, assistant, estimate, before.usedTokens)
+    if (cut === null) return before
+    this.beginLiveContextRound(requestId, session.id, apiConfig.providerId, modelId, before)
+    this.beginContextCompactionUi(assistant)
+    update(assistant)
+    const result = await this.compactContextAutomaticallyForRequest(apiConfig, modelId, session, source, requestMessages,
+      cut, [], estimate, isCancelled, requestId, (input: number, output: number, exact: boolean, read: number, write: number): void => {
+        tracker.addCompletedUsage(input, output, exact, read, write)
+        tracker.applyToMessage()
+      })
+    this.finishContextCompactionUi(assistant, result.applied)
+    update(assistant)
+    return result.applied ? (this.liveContexts.get(requestId)?.usage ?? estimate(requestMessages)) : before
   }
 
   // 手动摘要必须看到工具真正读取到的内容。ChatMessage 会把多轮工具过程折叠到一条
@@ -1604,6 +1685,7 @@ export class ChatViewModel {
     }
     for (let i = 0; i < message.toolCalls.length; i++) {
       const toolCall = message.toolCalls[i]
+      if (toolCall.sourceLabel.startsWith(SUB_AGENT_SOURCE_LABEL_PREFIX)) continue
       sections.push(`工具调用 ${toolCall.functionName} 参数：${toolCall.arguments}`)
       for (let j = 0; j < message.toolResults.length; j++) {
         if (message.toolResults[j].toolCallId === toolCall.id) {
@@ -1708,9 +1790,21 @@ export class ChatViewModel {
     } as ActiveRequestInfo)
   }
 
+  private startTrackedStream(requestId: string, start: () => http.HttpRequest): http.HttpRequest {
+    try {
+      return start()
+    } catch (error) {
+      this.unregisterActiveRequest(requestId)
+      if (error instanceof Error) throw error
+      throw new Error(String(error))
+    }
+  }
+
   private unregisterActiveRequest(requestId: string): void {
     this.toolExecutionService.endToolRequest(requestId)
     this.activeRequests.delete(requestId)
+    getContextCompactionService().endRequest(requestId)
+    this.clearLiveContext(requestId)
   }
 
   private async prepareProviderDocumentsForRequest(
@@ -1911,7 +2005,7 @@ export class ChatViewModel {
     // 解析对话树父子关系（分叉模式下不创建新用户消息）
     const parentage = this.resolveSendParentage(messages)
     // 分叉模式下 messages 末条是被重发的用户消息，构建历史时需排除它（其内容作为本轮 user 消息）
-    const historySource = this.buildForkAwareHistorySource(messages, parentage.forkContext)
+    const historySource = this.buildForkAwareHistorySource(messages, parentage.forkContext).slice()
     const preserveToolProtocol = apiStyle === ApiStyle.OPENAI &&
       this.getOpenAITransportForProvider(providerId) !== OpenAITransport.RESPONSES
     const historyMessages = this.buildConversationRequestHistory(historySource, contextStartIndex, preserveToolProtocol)
@@ -1989,13 +2083,13 @@ export class ChatViewModel {
     for (let i = 0; i < historyMessages.length; i++) {
       requestMessages.push(historyMessages[i])
     }
-    requestMessages.push(new RequestMessage('user', effectiveRequestContent, requestAttachments))
+    const question = new RequestMessage('user', effectiveRequestContent, requestAttachments)
+    question.conversationUserId = aiMessage.parentId
+    requestMessages.push(question)
 
     // 懒加载历史附件
     await this.prepareHistoryAttachments(requestMessages)
-    if (!modelSupportsDocuments || !modelSupportsVision) {
-      this.filterNativeUnsupportedAttachmentsInMessages(requestMessages, modelSupportsDocuments, modelSupportsVision)
-    }
+    this.filterNativeUnsupportedAttachmentsInMessages(requestMessages, modelSupportsDocuments, modelSupportsVision)
     if (this.isCancelled(cancelSnapshot)) {
       return
     }
@@ -2099,22 +2193,22 @@ export class ChatViewModel {
         localFirstChunkThrottle.flush(appendRoundContent)
       }
 
-      const estimatedRequestInput = this.aiApiService.estimateRequestInputTokens(
-        apiConfig,
-        requestMessages,
-        modelId,
-        reasoningLevel
-      )
+      const requestUsage = await this.prepareDirectRoundInput(apiConfig, modelId, reasoningLevel,
+        requestMessages, historySource, snapshotSession, aiMessage, requestId, usageTracker, onAIMessageUpdated,
+        (): boolean => cancelled || this.isCancelled(cancelSnapshot))
+      if (cancelled || this.isCancelled(cancelSnapshot)) return
       const requestMaxOutputTokens = resolveRequestMaxOutputTokens(
         this.getConfiguredMaxOutputTokens(providerId, modelId),
         this.getCurrentModelContextWindow(providerId, modelId),
-        estimatedRequestInput
+        requestUsage.usedTokens
       )
 
-      usageTracker.beginRound(estimatedRequestInput)
+      const updateLiveInput = this.beginLiveContextRound(requestId, snapshotSessionId, apiConfig.providerId, modelId,
+        requestUsage)
+      usageTracker.beginRound(requestUsage.usedTokens)
       usageTracker.applyToMessage()
       onAIMessageUpdated(aiMessage)
-      const httpRequest = this.aiApiService.streamChatRequest(
+      const httpRequest = this.startTrackedStream(requestId, () => this.aiApiService.streamChatRequest(
         apiConfig,
         requestMessages,
         modelId,
@@ -2222,6 +2316,7 @@ export class ChatViewModel {
         },
         reasoningLevel,
         (usage: UsageInfo): void => {
+          updateLiveInput(usage.prompt_tokens)
           usageTracker.updateCurrentRoundUsage(
             usage.prompt_tokens,
             usage.completion_tokens,
@@ -2231,7 +2326,7 @@ export class ChatViewModel {
           usageTracker.applyToMessage()
           onAIMessageUpdated(aiMessage)
         }
-      )
+      ))
 
       const existingInfo = this.activeRequests.get(requestId)
       if (existingInfo !== undefined) {
@@ -2291,7 +2386,7 @@ export class ChatViewModel {
     // 解析对话树父子关系（分叉模式下不创建新用户消息）
     const parentage = this.resolveSendParentage(messages)
     // 分叉模式下 messages 末条是被重发的用户消息，构建历史时需排除它
-    const historySource = this.buildForkAwareHistorySource(messages, parentage.forkContext)
+    const historySource = this.buildForkAwareHistorySource(messages, parentage.forkContext).slice()
     const preserveToolProtocol = apiStyle === ApiStyle.OPENAI &&
       this.getOpenAITransportForProvider(providerId) !== OpenAITransport.RESPONSES
     const historyMessages = this.buildConversationRequestHistory(historySource, contextStartIndex, preserveToolProtocol)
@@ -2363,7 +2458,9 @@ Answer the user's question from this material. State any material gaps or unavai
     for (let i = 0; i < historyMessages.length; i++) {
       requestMessages.push(historyMessages[i])
     }
-    requestMessages.push(new RequestMessage('user', content, requestAttachments))
+    const question = new RequestMessage('user', content, requestAttachments)
+    question.conversationUserId = aiMessage.parentId
+    requestMessages.push(question)
 
     await this.prepareHistoryAttachments(requestMessages)
     if (this.isCancelled(cancelSnapshot)) {
@@ -2388,16 +2485,15 @@ Answer the user's question from this material. State any material gaps or unavai
     }
 
     const usageTracker = new RequestTokenUsageTracker(aiMessage)
-    const estimatedRequestInput = this.aiApiService.estimateRequestInputTokens(
-      apiConfig,
-      requestMessages,
-      modelId,
-      ReasoningLevel.OFF
-    )
+    const requestId = this.generateId()
+    const requestUsage = await this.prepareDirectRoundInput(apiConfig, modelId, ReasoningLevel.OFF,
+      requestMessages, historySource, snapshotSession, aiMessage, requestId, usageTracker, onAIMessageUpdated,
+      (): boolean => this.isCancelled(cancelSnapshot))
+    if (this.isCancelled(cancelSnapshot)) return
     const requestMaxOutputTokens = resolveRequestMaxOutputTokens(
       this.getConfiguredMaxOutputTokens(providerId, modelId),
       this.getCurrentModelContextWindow(providerId, modelId),
-      estimatedRequestInput
+      requestUsage.usedTokens
     )
 
     // 每请求独立的状态（通过闭包隔离）
@@ -2407,17 +2503,18 @@ Answer the user's question from this material. State any material gaps or unavai
     const localFirstChunkThrottle = createThrottle(50)
     const localContentThrottle = createThrottle(150)
     const localReasoningThrottle = createThrottle(150)
-    const requestId = this.generateId()
 
     const requestTemperature = await this.getRequestTemperature(apiConfig)
     if (this.isCancelled(cancelSnapshot)) {
       return
     }
 
-    usageTracker.beginRound(estimatedRequestInput)
+    const updateLiveInput = this.beginLiveContextRound(requestId, snapshotSessionId, apiConfig.providerId, modelId,
+      requestUsage)
+    usageTracker.beginRound(requestUsage.usedTokens)
     usageTracker.applyToMessage()
     onAIMessageUpdated(aiMessage)
-    const httpRequest = this.aiApiService.streamChatRequest(
+    const httpRequest = this.startTrackedStream(requestId, () => this.aiApiService.streamChatRequest(
       apiConfig,
       requestMessages,
       modelId,
@@ -2567,6 +2664,7 @@ Answer the user's question from this material. State any material gaps or unavai
       },
       ReasoningLevel.OFF,
       (usage: UsageInfo): void => {
+        updateLiveInput(usage.prompt_tokens)
         usageTracker.updateCurrentRoundUsage(
           usage.prompt_tokens,
           usage.completion_tokens,
@@ -2576,7 +2674,7 @@ Answer the user's question from this material. State any material gaps or unavai
         usageTracker.applyToMessage()
         onAIMessageUpdated(aiMessage)
       }
-    )
+    ))
 
     // 注册到活跃请求 Map
     this.registerActiveRequest(requestId, httpRequest, () => {
@@ -2634,7 +2732,7 @@ Answer the user's question from this material. State any material gaps or unavai
     // 解析对话树父子关系（分叉模式下不创建新用户消息）
     const parentage = this.resolveSendParentage(messages)
     // 分叉模式下 messages 末条是被重发的用户消息，构建历史时需排除它
-    const historySource = this.buildForkAwareHistorySource(messages, parentage.forkContext)
+    const historySource = this.buildForkAwareHistorySource(messages, parentage.forkContext).slice()
     const preserveToolProtocol = apiStyle === ApiStyle.OPENAI &&
       this.getOpenAITransportForProvider(providerId) !== OpenAITransport.RESPONSES
     const historyMessages = this.buildConversationRequestHistory(historySource, contextStartIndex, preserveToolProtocol)
@@ -2733,9 +2831,10 @@ Use relevant facts already present in these results to answer directly. Report m
     for (let i = 0; i < historyMessages.length; i++) {
       requestMessages.push(historyMessages[i])
     }
-    requestMessages.push(new RequestMessage('user',
-      getAnnotatedRequestText(this.buildSearchResultRequestContent(content, searchResult), annotations),
-      requestAttachments))
+    const question = new RequestMessage('user',
+      getAnnotatedRequestText(this.buildSearchResultRequestContent(content, searchResult), annotations), requestAttachments)
+    question.conversationUserId = aiMessage.parentId
+    requestMessages.push(question)
 
     await this.prepareHistoryAttachments(requestMessages)
     if (this.isCancelled(cancelSnapshot)) {
@@ -2760,16 +2859,15 @@ Use relevant facts already present in these results to answer directly. Report m
     }
 
     const usageTracker = new RequestTokenUsageTracker(aiMessage)
-    const estimatedRequestInput = this.aiApiService.estimateRequestInputTokens(
-      apiConfig,
-      requestMessages,
-      modelId,
-      ReasoningLevel.OFF
-    )
+    const requestId = this.generateId()
+    const requestUsage = await this.prepareDirectRoundInput(apiConfig, modelId, reasoningLevel,
+      requestMessages, historySource, snapshotSession, aiMessage, requestId, usageTracker, onAIMessageUpdated,
+      (): boolean => this.isCancelled(cancelSnapshot))
+    if (this.isCancelled(cancelSnapshot)) return
     const requestMaxOutputTokens = resolveRequestMaxOutputTokens(
       this.getConfiguredMaxOutputTokens(providerId, modelId),
       this.getCurrentModelContextWindow(providerId, modelId),
-      estimatedRequestInput
+      requestUsage.usedTokens
     )
 
     // 每请求独立的状态（通过闭包隔离）
@@ -2779,17 +2877,18 @@ Use relevant facts already present in these results to answer directly. Report m
     const localFirstChunkThrottle = createThrottle(50)
     const localContentThrottle = createThrottle(150)
     const localReasoningThrottle = createThrottle(150)
-    const requestId = this.generateId()
 
     const requestTemperature = await this.getRequestTemperature(apiConfig)
     if (this.isCancelled(cancelSnapshot)) {
       return
     }
 
-    usageTracker.beginRound(estimatedRequestInput)
+    const updateLiveInput = this.beginLiveContextRound(requestId, snapshotSessionId, apiConfig.providerId, modelId,
+      requestUsage)
+    usageTracker.beginRound(requestUsage.usedTokens)
     usageTracker.applyToMessage()
     onAIMessageUpdated(aiMessage)
-    const httpRequest = this.aiApiService.streamChatRequest(
+    const httpRequest = this.startTrackedStream(requestId, () => this.aiApiService.streamChatRequest(
       apiConfig,
       requestMessages,
       modelId,
@@ -2939,6 +3038,7 @@ Use relevant facts already present in these results to answer directly. Report m
       },
       reasoningLevel,
       (usage: UsageInfo): void => {
+        updateLiveInput(usage.prompt_tokens)
         usageTracker.updateCurrentRoundUsage(
           usage.prompt_tokens,
           usage.completion_tokens,
@@ -2948,7 +3048,7 @@ Use relevant facts already present in these results to answer directly. Report m
         usageTracker.applyToMessage()
         onAIMessageUpdated(aiMessage)
       }
-    )
+    ))
 
     // 注册到活跃请求 Map
     this.registerActiveRequest(requestId, httpRequest, () => {
@@ -3016,8 +3116,8 @@ Use relevant facts already present in these results to answer directly. Report m
     const shouldAutoGenerateTitle = this.isFirstRoundSession(snapshotSession)
     // 解析对话树父子关系（分叉模式下不创建新用户消息）
     const parentage = this.resolveSendParentage(messages)
-    // 分叉模式下 messages 末条是被重发的用户消息，构建历史时需排除它（其内容作为本轮 user 消息）
-    const historySource = this.buildForkAwareHistorySource(messages, parentage.forkContext)
+    // Snapshot the exact path before the UI appends this turn's user/assistant placeholders.
+    const historySource = this.buildForkAwareHistorySource(messages, parentage.forkContext).slice()
     const historyMessages = this.buildConversationRequestHistory(
       historySource,
       contextStartIndex,
@@ -3066,45 +3166,11 @@ Use relevant facts already present in these results to answer directly. Report m
     aiMessage.parentId = parentage.forkContext !== null ? parentage.forkContext.aiParentId : (userMessage !== null ? userMessage.id : '')
     aiMessage.startGeneration()
 
-    // 检测启用了哪些工具（用于构建 system prompt）
-    let hasWebSearchTool = false
-    let hasAskUserTool = false
-    let hasSkillTool = false
-    let hasSubAgentTool = false
-    let hasKnowledgeSearchTool = false
-    for (let i = 0; i < tools.length; i++) {
-      if (tools[i].function.name === 'web_search') {
-        hasWebSearchTool = true
-      }
-      if (tools[i].function.name === 'ask_user') {
-        hasAskUserTool = true
-      }
-      if (tools[i].function.name === 'use_skill') {
-        hasSkillTool = true
-      }
-      if (tools[i].function.name === SUB_AGENT_TOOL_ID) {
-        hasSubAgentTool = true
-      }
-      if (tools[i].function.name === KNOWLEDGE_SEARCH_TOOL_ID) {
-        hasKnowledgeSearchTool = true
-      }
-    }
-    const webSearchCallLimit = normalizeRetrievalCallLimit(
-      await getPreferencesService().getNumber(
-        PreferenceKeys.WEB_SEARCH_CALL_LIMIT_PER_TURN,
-        UNLIMITED_RETRIEVAL_CALL_LIMIT
-      )
-    )
-    const knowledgeSearchCallLimit = normalizeRetrievalCallLimit(
-      await getPreferencesService().getNumber(
-        PreferenceKeys.KNOWLEDGE_SEARCH_CALL_LIMIT_PER_TURN,
-        UNLIMITED_RETRIEVAL_CALL_LIMIT
-      )
-    )
-
-    // sub_agent 派发后立即返回；sub_agent_result 负责收取当前轮回复，
-    // sub_agent_message 负责向持久会话续发指令。二者始终随 sub_agent 一起曝光。
-    let requestTools: ToolDefinition[] = hasSubAgentTool ? appendSubAgentResultTool(tools) : tools
+    const promptOptions = await this.getToolPromptOptions(tools)
+    const webSearchCallLimit = promptOptions.webSearchCallLimit
+    const knowledgeSearchCallLimit = promptOptions.knowledgeSearchCallLimit
+    const requestTools = promptOptions.subAgent ? appendSubAgentResultTool(tools) : tools
+    const hasSkillTool = tools.some(tool => tool.function.name === 'use_skill')
 
     onAIMessageAdded(aiMessage)
     this.addPendingAIMessage(aiMessage, snapshotSessionId, onAIMessageUpdated, true, hasSkillTool)
@@ -3127,26 +3193,6 @@ Use relevant facts already present in these results to answer directly. Report m
 
     // 构建请求消息列表
     const requestMessages: RequestMessage[] = []
-    const currentTime = this.getCurrentTimeContext()
-    const promptOptions = new ToolPromptOptions()
-    promptOptions.language = getAppPromptLanguage()
-    promptOptions.currentTime = currentTime
-    promptOptions.webSearch = hasWebSearchTool
-    promptOptions.askUser = hasAskUserTool
-    promptOptions.subAgent = hasSubAgentTool
-    promptOptions.knowledgeSearch = hasKnowledgeSearchTool
-    promptOptions.webSearchCallLimit = webSearchCallLimit
-    promptOptions.knowledgeSearchCallLimit = knowledgeSearchCallLimit
-    let toolUsageSystemPrompt = buildToolUsagePrompt(promptOptions)
-    if (hasSkillTool) {
-      const skillContext = await this.buildEnabledSkillSystemContext()
-      if (skillContext !== '') {
-        toolUsageSystemPrompt += skillContext
-      }
-      if (requiredSkillId) {
-        toolUsageSystemPrompt += '\n\n' + buildRequiredSkillPrompt(requiredSkillId, promptOptions.language)
-      }
-    }
     const apiConfig: AIApiConfig = {
       providerId: providerId,
       providerType: providerType,
@@ -3164,53 +3210,18 @@ Use relevant facts already present in these results to answer directly. Report m
     // 上下文检查使用“最终系统提示 + 摘要后的历史 + 本轮用户输入 + 工具 schema”。
     const compactionService = getContextCompactionService()
     await compactionService.ensurePreferencesLoaded()
-    const previewRequestMessages: RequestMessage[] = []
-    const previewSystemPrompt = await this.buildRequestSystemPrompt(
-      toolUsageSystemPrompt,
-      snapshotSession !== null ? snapshotSession.conversationGoal : ''
-    )
-    previewRequestMessages.push(new RequestMessage('system', previewSystemPrompt))
-    for (let i = 0; i < historyMessages.length; i++) {
-      previewRequestMessages.push(historyMessages[i])
-    }
-    previewRequestMessages.push(new RequestMessage('user', effectiveRequestContent, requestAttachments))
-    this.filterNativeUnsupportedAttachmentsInMessages(
-      previewRequestMessages,
-      modelSupportsDocuments,
-      modelSupportsVision
-    )
-    const contextUsage = this.computeRequestContextUsage(
-      apiConfig,
-      previewRequestMessages,
-      providerId,
-      modelId,
-      reasoningLevel,
-      requestTools,
-      true
-    )
-    if (compactionService.isEnabled() && contextUsage.overThreshold) {
-      console.info(
-        'ChatViewModel',
-        `Context over threshold: ${contextUsage.usedTokens}/${contextUsage.limitTokens} ` +
-          `(${contextUsage.percent}% >= ${contextUsage.thresholdPercent}%), scheduling app-side compaction`
-      )
-    }
-
-    const finalToolUsageSystemPrompt = await this.buildRequestSystemPrompt(
-      toolUsageSystemPrompt,
-      snapshotSession !== null ? snapshotSession.conversationGoal : ''
-    )
-    requestMessages.push(new RequestMessage('system', finalToolUsageSystemPrompt))
+    requestMessages.push(await this.buildToolSystemMessage(tools, promptOptions, requiredSkillId,
+      snapshotSession !== null ? snapshotSession.conversationGoal : ''))
     for (let i = 0; i < historyMessages.length; i++) {
       requestMessages.push(historyMessages[i])
     }
-    requestMessages.push(new RequestMessage('user', effectiveRequestContent, requestAttachments))
+    const requestUser = new RequestMessage('user', effectiveRequestContent, requestAttachments)
+    requestUser.conversationUserId = userMessage?.id ?? parentage.forkContext?.aiParentId ?? ''
+    requestMessages.push(requestUser)
 
     // 懒加载历史附件
     await this.prepareHistoryAttachments(requestMessages)
-    if (!modelSupportsDocuments || !modelSupportsVision) {
-      this.filterNativeUnsupportedAttachmentsInMessages(requestMessages, modelSupportsDocuments, modelSupportsVision)
-    }
+    this.filterNativeUnsupportedAttachmentsInMessages(requestMessages, modelSupportsDocuments, modelSupportsVision)
     if (this.isCancelled(cancelSnapshot)) {
       return
     }
@@ -3222,15 +3233,6 @@ Use relevant facts already present in these results to answer directly. Report m
     }
 
     const usageTracker = new RequestTokenUsageTracker(aiMessage)
-    let initialContextUsage = this.computeRequestContextUsage(
-      apiConfig,
-      requestMessages,
-      providerId,
-      modelId,
-      reasoningLevel,
-      requestTools
-    )
-
     // 每请求独立的状态（通过闭包隔离）
     let cancelled = false
     let userCancelled = false
@@ -3279,59 +3281,8 @@ Use relevant facts already present in these results to answer directly. Report m
     }
 
     const automaticCompactionState = new AutomaticCompactionState()
-    if (compactionService.isEnabled() && initialContextUsage.overThreshold) {
-      automaticCompactionState.attempted = true
-      this.beginContextCompactionUi(aiMessage)
-      onAIMessageUpdated(aiMessage)
-      const automaticResult = await this.compactContextAutomaticallyForRequest(
-        apiConfig,
-        modelId,
-        snapshotSession,
-        compactionSourceMessages,
-        requestMessages,
-        initialContextUsage,
-        (): boolean => cancelled || this.isCancelled(cancelSnapshot),
-        requestId,
-        (inputTokens: number, outputTokens: number, exact: boolean,
-          cacheReadTokens: number, cacheWriteTokens: number): void => {
-          usageTracker.addCompletedUsage(inputTokens, outputTokens, exact, cacheReadTokens, cacheWriteTokens)
-          usageTracker.applyToMessage()
-          onAIMessageUpdated(aiMessage)
-        }
-      )
-      if (cancelled || this.isCancelled(cancelSnapshot)) {
-        return
-      }
-      this.finishContextCompactionUi(aiMessage, automaticResult.applied)
-      onAIMessageUpdated(aiMessage)
-      if (automaticResult.applied) {
-        automaticCompactionState.applied = true
-        requestMessages.push(new RequestMessage(
-          'system',
-          ContextCompactionService.buildAutomaticContinuationPrompt(false, getAppPromptLanguage())
-        ))
-        initialContextUsage = this.computeRequestContextUsage(
-          apiConfig,
-          requestMessages,
-          providerId,
-          modelId,
-          reasoningLevel,
-          requestTools
-        )
-        console.info(
-          'ChatViewModel',
-          `App-side compaction completed before streaming: ` +
-            `${automaticResult.beforeTokens}->${automaticResult.afterTokens}`
-        )
-      }
-    }
     compactionService.beginRequest(new ContextCompactionRuntime(
-      requestId,
-      snapshotSessionId,
-      compactionSourceMessages,
-      initialContextUsage.limitTokens,
-      initialContextUsage.usedTokens,
-      snapshotSession !== null ? snapshotSession.contextSummary : ''
+      requestId, snapshotSessionId, compactionSourceMessages, 0
     ))
 
     // 每个子智能体拥有独立的联网搜索/知识库预算记录，
@@ -3346,7 +3297,7 @@ Use relevant facts already present in these results to answer directly. Report m
       this.getConfiguredMaxOutputTokens(providerId, modelId),
       reasoningLevel,
       requestTools,
-      currentTime,
+      promptOptions.currentTime,
       new ToolExecutionContext(snapshotSessionId, requestId, 'main',
         apiConfig.modelSupportsVision === true, apiConfig.modelSupportsDocuments === true,
         apiConfig.providerId, modelId),
@@ -3629,7 +3580,6 @@ Use relevant facts already present in these results to answer directly. Report m
       }
     }
     this.unregisterActiveRequest(requestId)
-    getContextCompactionService().endRequest(requestId)
     // 清空子智能体运行时：递增代号会让任何还在后台跑的子智能体在下一个检查点退出
     getSubAgentService().clearRuntime()
     onComplete()
@@ -3991,6 +3941,7 @@ Use relevant facts already present in these results to answer directly. Report m
     }
 
     // 已经发出的 HTTP 流不可变更；在每个工具/续答请求边界消费用户引导，当前流不会被销毁。
+    const roundSequence = ++automaticCompactionState.roundSequence
     const steeringAtRequestBoundary = await this.consumePendingSteeringRequestMessages(
       snapshotSessionId,
       apiConfig.providerId,
@@ -4009,59 +3960,13 @@ Use relevant facts already present in these results to answer directly. Report m
     // 工具结果可能让同一气泡的下一轮请求突然越过阈值。此时不再让模型调用 compact，
     // 而是在发起下一轮流式请求前由应用直接压缩，并继续复用当前 aiMessage。
     const compactionService = getContextCompactionService()
-    // 本会话另有一次压缩在进行（手动 /compact 或并行请求）：等它结束再判断阈值，
-    // 否则这一轮会按压缩前的旧上下文去算，并白白占掉本轮唯一的一次压缩机会。
+    // 等待同一会话正在进行的摘要请求。
     if (compactionService.isSessionCompacting(snapshotSessionId)) {
       await compactionService.awaitSessionCompaction(snapshotSessionId)
       if (isCancelledFn()) {
         return
       }
     }
-    if (!automaticCompactionState.attempted && compactionService.isEnabled()) {
-      const roundContextUsage = this.computeRequestContextUsage(
-        apiConfig,
-        requestMessages,
-        apiConfig.providerId,
-        modelId,
-        reasoningLevel,
-        tools.length > 0 ? tools : undefined
-      )
-      if (roundContextUsage.overThreshold) {
-        automaticCompactionState.attempted = true
-        this.beginContextCompactionUi(aiMessage)
-        onAIMessageUpdated(aiMessage)
-        const automaticResult = await this.compactContextAutomaticallyForRequest(
-          apiConfig,
-          modelId,
-          snapshotSession,
-          compactionSourceMessages,
-          requestMessages,
-          roundContextUsage,
-          isCancelledFn,
-          requestId,
-          (inputTokens: number, outputTokens: number, exact: boolean,
-            cacheReadTokens: number, cacheWriteTokens: number): void => {
-            usageTracker.addCompletedUsage(inputTokens, outputTokens, exact, cacheReadTokens, cacheWriteTokens)
-            usageTracker.applyToMessage()
-            onAIMessageUpdated(aiMessage)
-          }
-        )
-        if (isCancelledFn()) {
-          return
-        }
-        this.finishContextCompactionUi(aiMessage, automaticResult.applied)
-        onAIMessageUpdated(aiMessage)
-        if (automaticResult.applied) {
-          automaticCompactionState.applied = true
-          requestMessages.push(new RequestMessage(
-            'system',
-            ContextCompactionService.buildAutomaticContinuationPrompt(false, getAppPromptLanguage())
-          ))
-          console.info('ChatViewModel', `App-side compaction completed before tool loop ${iteration + 1}`)
-        }
-      }
-    }
-
     const roundOptions = new ToolRoundOptions()
     roundOptions.webSearchCount = this.countCompletedWebSearchCalls(aiMessage)
     roundOptions.knowledgeSearchCount = this.countCompletedKnowledgeSearchCalls(aiMessage)
@@ -4069,9 +3974,7 @@ Use relevant facts already present in these results to answer directly. Report m
     roundOptions.knowledgeSearchLimit = knowledgeSearchCallLimit
     roundOptions.compactCompleted = automaticCompactionState.applied || this.hasCompletedCompactCall(aiMessage)
     roundOptions.stopForNoProgress = this.toolExecutionService.shouldStopToolLoop(requestId)
-    const roundSelection = selectToolRound(tools, roundOptions)
-    const toolsForThisRound = roundSelection.tools
-    const toolChoiceForThisRound = roundSelection.toolChoice
+    let roundSelection = selectToolRound(tools, roundOptions)
     // 停止通知反映当前状态；新的用户引导重置计数后，不保留过期的系统指令。
     for (let i = requestMessages.length - 1; i >= 0; i--) {
       if (requestMessages[i].role === 'system' && isToolProgressStop(requestMessages[i].content)) {
@@ -4089,6 +3992,52 @@ Use relevant facts already present in these results to answer directly. Report m
       }
     }
     requestMessages.push(new RequestMessage('system', getResponseLanguageContinuationReminder(getAppPromptLanguage())))
+    const estimateRound = (input: RequestMessage[]): ContextUsage => this.computeRequestContextUsage(
+      apiConfig, input, apiConfig.providerId, modelId, reasoningLevel,
+      roundSelection.tools, false, roundSelection.toolChoice)
+    let roundContextUsage = estimateRound(requestMessages)
+    const runtime = compactionService.getRuntime(requestId)
+    if (runtime !== null) {
+      runtime.messages = ContextCompactionService.getEffectiveMessages(snapshotSession, compactionSourceMessages)
+      runtime.previousSummary = snapshotSession?.contextSummary ?? ''
+      runtime.estimateSavings = (id: string, summary: string): number => {
+        const kept = this.compactedRequestMessages(requestMessages, id, summary)
+        return kept === null ? 0 : roundContextUsage.usedTokens - estimateRound(kept).usedTokens
+      }
+    }
+    const completedToolCount = aiMessage.toolResults.length
+    const nextCut = (): RequestCompactionPlan | null => {
+      if (automaticCompactionState.lastAttemptedToolCount === completedToolCount || !compactionService.isEnabled()) return null
+      automaticCompactionState.lastAttemptedToolCount = completedToolCount
+      return this.automaticRequestCut(snapshotSession, compactionSourceMessages, requestMessages, aiMessage,
+        estimateRound, roundContextUsage.usedTokens)
+    }
+    const recordSummaryUsage: CompactionSummaryUsageSink = (input: number, output: number, exact: boolean,
+      cacheRead: number, cacheWrite: number): void => {
+      usageTracker.addCompletedUsage(input, output, exact, cacheRead, cacheWrite)
+      usageTracker.applyToMessage()
+      onAIMessageUpdated(aiMessage)
+    }
+    const boundaryCut = roundContextUsage.overThreshold ? nextCut() : null
+    if (boundaryCut !== null && snapshotSession !== null) {
+      this.beginLiveContextRound(requestId, snapshotSessionId, apiConfig.providerId, modelId, roundContextUsage)
+      this.beginContextCompactionUi(aiMessage)
+      onAIMessageUpdated(aiMessage)
+      const result = await this.compactContextAutomaticallyForRequest(apiConfig, modelId, snapshotSession,
+        compactionSourceMessages, requestMessages, boundaryCut, [], estimateRound, isCancelledFn, requestId, recordSummaryUsage)
+      if (isCancelledFn()) return
+      this.finishContextCompactionUi(aiMessage, result.applied)
+      onAIMessageUpdated(aiMessage)
+      if (result.applied) {
+        automaticCompactionState.applied = true
+        roundOptions.compactCompleted = true
+        roundSelection = selectToolRound(tools, roundOptions)
+        roundContextUsage = estimateRound(requestMessages)
+      }
+    }
+
+    const toolsForThisRound = roundSelection.tools
+    const toolChoiceForThisRound = roundSelection.toolChoice
     const toolsEnabledInThisRound = toolsForThisRound.length > 0
     console.info('ChatViewModel', `Tool call loop iteration ${iteration + 1}`)
     let roundContentBuffer = ''
@@ -4105,7 +4054,7 @@ Use relevant facts already present in these results to answer directly. Report m
     let roundGeneratedContentTokens = 0
     let roundGeneratedReasoningTokens = 0
     let roundGeneratedToolCallTokens = 0
-    let observedPromptTokens = 0
+    let observedPromptTokens = -1
     let observedCompletionTokens = 0
     const roundResponseSegmentStartIndex = aiMessage.responseSegments.length
     let roundReasoningSegmentIndex = -1
@@ -4130,7 +4079,8 @@ Use relevant facts already present in these results to answer directly. Report m
     let roundCompactionResumeStarted = false
     let roundHttpRequest: http.HttpRequest | null = null
     let maybeInterruptForAutomaticCompaction = (): void => {}
-    const isRoundInactive = (): boolean => isCancelledFn() || roundInterruptedForCompaction
+    const isRoundInactive = (): boolean => isCancelledFn() || roundInterruptedForCompaction ||
+      automaticCompactionState.roundSequence !== roundSequence
 
     const appendResponseTextSegment = (type: AssistantResponseSegmentType, content: string): void => {
       if (content === '') {
@@ -4281,6 +4231,7 @@ Use relevant facts already present in these results to answer directly. Report m
 
     // 检查是否已取消
     if (isToolCancelledFn()) {
+      this.unregisterActiveRequest(requestId)
       console.info('ChatViewModel', 'Tool execution cancelled by user')
       aiMessage.finishGeneration()
       onAIMessageUpdated(aiMessage)
@@ -4291,14 +4242,7 @@ Use relevant facts already present in these results to answer directly. Report m
     // 设置取消检查回调
     this.toolExecutionService.setCancelCheckCallback(isToolCancelledFn)
 
-    const estimatedRoundInput = this.aiApiService.estimateRequestInputTokens(
-      apiConfig,
-      requestMessages,
-      modelId,
-      reasoningLevel,
-      toolsEnabledInThisRound ? toolsForThisRound : undefined,
-      true
-    )
+    const estimatedRoundInput = roundContextUsage.usedTokens
     const roundMaxOutputTokens = resolveRequestMaxOutputTokens(
       this.getConfiguredMaxOutputTokens(apiConfig.providerId, modelId),
       this.getCurrentModelContextWindow(apiConfig.providerId, modelId),
@@ -4307,8 +4251,7 @@ Use relevant facts already present in these results to answer directly. Report m
 
     maybeInterruptForAutomaticCompaction = (): void => {
       if (roundCompactionResumeStarted || roundInterruptedForCompaction || isCancelledFn() ||
-        automaticCompactionState.attempted || !compactionService.isEnabled() ||
-        compactionSourceMessages.length < 2) {
+        automaticCompactionState.lastAttemptedToolCount === completedToolCount || snapshotSession === null || !compactionService.isEnabled()) {
         return
       }
       // 工具已经在跑，或本会话已有一次压缩在进行：都不再从这里抢一次压缩
@@ -4320,22 +4263,27 @@ Use relevant facts already present in these results to answer directly. Report m
       // 部分供应商会在流中持续返回 usage。可用时取真实值，否则使用本地增量估算；
       // 每次正文、思考、工具参数和 usage 更新都会重新检查，而不是等下一次用户发送。
       const generatedTokens = Math.max(locallyGeneratedTokens, observedCompletionTokens)
-      const promptTokens = Math.max(estimatedRoundInput, observedPromptTokens)
-      const liveUsage = buildContextUsageFromRequestTokens(
-        promptTokens + generatedTokens,
-        this.getCurrentModelContextWindow(apiConfig.providerId, modelId),
-        this.getConfiguredMaxOutputTokens(apiConfig.providerId, modelId),
-        compactionService.getThresholdPercent()
-      )
-      if (!liveUsage.overThreshold) {
+      const promptTokens = observedPromptTokens >= 0 ? observedPromptTokens : estimatedRoundInput
+      const window = roundContextUsage.modelWindowTokens
+      const threshold = roundContextUsage.thresholdPercent
+      if (!roundContextUsage.resolved || (promptTokens * 100 < roundContextUsage.limitTokens * threshold &&
+        (promptTokens + generatedTokens) * 100 < window * threshold)) {
         return
       }
-
+      const cut = nextCut()
+      if (cut === null) return
       // 当前流已经把部分内容写进 aiMessage。先冻结本轮回调并销毁连接，再用隔离请求
       // 生成摘要；续轮仍向同一个 aiMessage 追加内容，因此 UI 不会拆成第二个气泡。
       const interruptedStructuredToolCall = roundHasToolCallDelta
-      let partialContent = streamedContentLength > 0 && aiMessage.content.length >= streamedContentLength ?
+      const partialContent = !interruptedStructuredToolCall && streamedContentLength > 0 && aiMessage.content.length >= streamedContentLength ?
         aiMessage.content.substring(aiMessage.content.length - streamedContentLength) : ''
+      const continuation: RequestMessage[] = []
+      if (partialContent !== '') {
+        continuation.push(new RequestMessage('assistant', partialContent))
+        continuation.push(new RequestMessage('system',
+          ContextCompactionService.buildAutomaticContinuationPrompt(true, getAppPromptLanguage())))
+        if (estimateRound(cut.withSummary('', getAppPromptLanguage()).concat(continuation)).usedTokens >= estimatedRoundInput) return
+      }
       if (interruptedStructuredToolCall) {
         // 不完整的 function call 不能作为 assistant 历史回灌。丢弃这一轮尚未闭合的结构化调用，
         // 压缩完成后从相同 requestMessages 重新启动本轮，仍复用同一个 UI 气泡。
@@ -4343,10 +4291,8 @@ Use relevant facts already present in these results to answer directly. Report m
         discardCurrentRoundResponseSegments()
         roundContentBuffer = ''
         roundReasoningBuffer = ''
-        partialContent = ''
       }
 
-      automaticCompactionState.attempted = true
       roundCompactionResumeStarted = true
       roundInterruptedForCompaction = true
       this.beginContextCompactionUi(aiMessage)
@@ -4364,22 +4310,8 @@ Use relevant facts already present in these results to answer directly. Report m
       }
 
       const resumeAfterCompaction = async (): Promise<void> => {
-        const automaticResult = await this.compactContextAutomaticallyForRequest(
-          apiConfig,
-          modelId,
-          snapshotSession,
-          compactionSourceMessages,
-          requestMessages,
-          liveUsage,
-          isCancelledFn,
-          requestId,
-          (inputTokens: number, outputTokens: number, exact: boolean,
-            cacheReadTokens: number, cacheWriteTokens: number): void => {
-            usageTracker.addCompletedUsage(inputTokens, outputTokens, exact, cacheReadTokens, cacheWriteTokens)
-            usageTracker.applyToMessage()
-            onAIMessageUpdated(aiMessage)
-          }
-        )
+        const automaticResult = await this.compactContextAutomaticallyForRequest(apiConfig, modelId, snapshotSession,
+          compactionSourceMessages, requestMessages, cut, continuation, estimateRound, isCancelledFn, requestId, recordSummaryUsage)
         if (isCancelledFn()) {
           return
         }
@@ -4388,20 +4320,12 @@ Use relevant facts already present in these results to answer directly. Report m
         }
         this.finishContextCompactionUi(aiMessage, automaticResult.applied)
         onAIMessageUpdated(aiMessage)
-        if (partialContent !== '') {
+        if (!automaticResult.applied && partialContent !== '') {
           requestMessages.push(new RequestMessage('assistant', partialContent))
+          requestMessages.push(new RequestMessage('system', pickPromptText(getAppPromptLanguage(),
+            '请从上一段回答的断点继续，无需重复已输出的内容。',
+            'Continue from the end of the previous assistant output without repetition.')))
         }
-        requestMessages.push(new RequestMessage(
-          'system',
-          automaticResult.applied ? ContextCompactionService.buildAutomaticContinuationPrompt(partialContent !== '', getAppPromptLanguage()) :
-            pickPromptText(getAppPromptLanguage(),
-              partialContent !== '' ?
-                '[应用续答通知]\n上一段生成刚刚被中断。请从断点继续，不重复已输出内容，不解释中断过程。' :
-                '[应用续答通知]\n请继续处理当前用户问题，不解释中断过程。',
-              partialContent !== '' ?
-                '[Application continuation notice] Continue from the end of the previous assistant output without repetition. Do not explain the interruption.' :
-                '[Application continuation notice] Continue the current user request. Do not explain the interruption.')
-        ))
         console.info(
           'ChatViewModel',
           automaticResult.applied ? 'Streaming interrupted; app-side compaction completed, resuming same bubble' :
@@ -4457,17 +4381,18 @@ Use relevant facts already present in these results to answer directly. Report m
         onAIMessageUpdated(aiMessage)
         this.clearPendingAIMessageIfMatches(aiMessage.id)
         this.unregisterActiveRequest(requestId)
-        getContextCompactionService().endRequest(requestId)
         getSubAgentService().clearRuntime()
         onError(message)
       })
     }
 
     // 发送流式请求（带工具）
+    const updateLiveInput = this.beginLiveContextRound(requestId, snapshotSessionId, apiConfig.providerId, modelId,
+      roundContextUsage)
     usageTracker.beginRound(estimatedRoundInput)
     usageTracker.applyToMessage()
     onAIMessageUpdated(aiMessage)
-    const httpRequest = this.aiApiService.streamChatRequestWithTools(
+    const httpRequest = this.startTrackedStream(requestId, () => this.aiApiService.streamChatRequestWithTools(
       apiConfig,
       requestMessages,
       modelId,
@@ -4708,13 +4633,13 @@ Use relevant facts already present in these results to answer directly. Report m
           // compact 成功后，先把本次请求历史就地压缩，再追加本轮 assistant/tool 消息，
           // 保证 tool_calls 与 tool result 的配对不被裁剪破坏
           const compactionResult = getContextCompactionService().consumeResult(requestId)
-          if (compactionResult !== null && compactionResult.applied) {
-            this.applyCompactionToRequestMessages(
-              requestMessages,
-              compactionResult,
-              snapshotSession,
-              snapshotSessionId
-            )
+          if (compactionResult !== null && compactionResult.applied && snapshotSession !== null) {
+            const rebuilt = this.compactedRequestMessages(requestMessages, compactionResult.firstRetainedId, compactionResult.summary)
+            if (rebuilt !== null) {
+              await this.applyCompactionToRequestMessages(snapshotSession, compactionResult, requestMessages, rebuilt,
+                requestId, apiConfig.providerId, modelId, estimateRound(rebuilt))
+              if (isCancelledFn()) return
+            }
           }
 
           // 构建下一轮请求消息
@@ -4946,7 +4871,6 @@ Use relevant facts already present in these results to answer directly. Report m
           }
           this.clearPendingAIMessageIfMatches(aiMessage.id)
           this.unregisterActiveRequest(requestId)
-          getContextCompactionService().endRequest(requestId)
           getSubAgentService().clearRuntime()
         }
 
@@ -5062,8 +4986,13 @@ Use relevant facts already present in these results to answer directly. Report m
         if (isRoundInactive()) {
           return
         }
-        observedPromptTokens = Math.max(observedPromptTokens, usage.prompt_tokens)
-        observedCompletionTokens = Math.max(observedCompletionTokens, usage.completion_tokens)
+        if (Number.isFinite(usage.prompt_tokens) && usage.prompt_tokens > 0) {
+          observedPromptTokens = Math.max(observedPromptTokens, usage.prompt_tokens)
+        }
+        if (Number.isFinite(usage.completion_tokens)) {
+          observedCompletionTokens = Math.max(observedCompletionTokens, usage.completion_tokens)
+        }
+        updateLiveInput(usage.prompt_tokens)
         usageTracker.updateCurrentRoundUsage(
           usage.prompt_tokens,
           usage.completion_tokens,
@@ -5074,7 +5003,7 @@ Use relevant facts already present in these results to answer directly. Report m
         onAIMessageUpdated(aiMessage)
         maybeInterruptForAutomaticCompaction()
       }
-    )
+    ))
     roundHttpRequest = httpRequest
     if (roundInterruptedForCompaction) {
       try {
@@ -5362,15 +5291,16 @@ Use relevant facts already present in these results to answer directly. Report m
     this.persistPendingAIMessageIfNeeded()
 
     // 遍历所有活跃请求，调用取消回调并销毁 HTTP 请求
-    this.activeRequests.forEach((info: ActiveRequestInfo) => {
+    this.activeRequests.forEach((info: ActiveRequestInfo, requestId: string) => {
       info.cancelCallback()
       try {
         info.httpRequest.destroy()
       } catch (e) {
         // ignore destroy errors
       }
+      this.unregisterActiveRequest(requestId)
     })
-    this.activeRequests.clear()
+    this.liveContexts.forEach((_entry: LiveRequestContext, requestId: string) => this.clearLiveContext(requestId))
 
     // 重置 AIApiService 的解析状态（MiniMax 缓冲区等）
     this.aiApiService.resetThinkingState()
@@ -5772,10 +5702,6 @@ ${context !== '' ? context : '(无历史对话)'}
   }
 
   // 设置标题生成回调
-  setContextCompactedCallback(callback: (() => void) | null): void {
-    this.contextCompactedCallback = callback
-  }
-
   setTitleCallbacks(callbacks: TitleGenerationCallbacks | null): void {
     this.titleCallbacks = callbacks
   }
@@ -5996,41 +5922,41 @@ ${context !== '' ? context : '(无历史对话)'}
       normalized.includes('file_id') || normalized.includes('file_data')
   }
 
-  // 懒加载历史附件（从后向前扫描，只加载最后 N 条用户消息的附件）
-  private async prepareHistoryAttachments(messages: RequestMessage[]): Promise<void> {
-    let loadedCount = 0
+  // The composer projects the same lazy-load policy without opening files. New uploads are
+  // prepared before the history scan and are not charged to the historical byte limit.
+  private async prepareHistoryAttachments(
+    messages: RequestMessage[], preview: boolean = false, pending: RequestMessage | null = null
+  ): Promise<void> {
+    let userAttachmentMessages = 0
     let totalSize = 0
-
-    // 从后向前扫描，只加载最后 N 条用户消息的附件
     for (let i = messages.length - 1; i >= 0; i--) {
-      const msg = messages[i]
-      if (msg.role === 'user' && msg.attachments.length > 0) {
-        if (loadedCount >= this.MAX_HISTORY_ATTACHMENTS) {
-          break
-        }
-
-        for (let j = 0; j < msg.attachments.length; j++) {
-          const att = msg.attachments[j]
-          if (att.base64Data !== '') {
-            continue
-          }
-
-          const estimatedSize = att.size > 0 ? att.size : (1024 * 1024)
-          if (totalSize + estimatedSize > this.MAX_HISTORY_ATTACHMENT_SIZE) {
-            console.warn('ChatViewModel', `Attachment size limit reached, skipping ${att.id}`)
-            continue
-          }
-
-          if (await this.ensureAttachmentBase64Data(att)) {
-            totalSize += estimatedSize
-          }
-        }
-        loadedCount++
+      const message = messages[i]
+      if (message.attachments.length === 0) {
+        continue
       }
+      const canLoadHistory = message.role === 'user' && userAttachmentMessages < this.MAX_HISTORY_ATTACHMENTS
+      if (message.role === 'user') {
+        userAttachmentMessages++
+      }
+      const projected: MessageAttachment[] = []
+      for (const attachment of message.attachments) {
+        if (attachment.base64Data !== '' || (preview && message === pending && attachment.filePath !== '')) {
+          if (preview) projected.push(attachment)
+          continue
+        }
+        const size = attachment.size > 0 ? attachment.size : 1024 * 1024
+        if (!canLoadHistory || attachment.filePath === '' || totalSize + size > this.MAX_HISTORY_ATTACHMENT_SIZE) {
+          continue
+        }
+        if (preview || await this.ensureAttachmentBase64Data(attachment)) {
+          totalSize += size
+          if (preview) projected.push(attachment)
+        }
+      }
+      if (preview) message.attachments = projected
     }
-
-    console.info('ChatViewModel', `Prepared history attachments: ${loadedCount} messages, ${totalSize} bytes`)
   }
+
 }
 
 // 与各读取工具的文本结果同构：模型分不出这段文本是工具直接返回的，还是原生输入被拒后补的。

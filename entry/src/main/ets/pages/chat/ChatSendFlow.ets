@@ -7,6 +7,7 @@ import {
   ModelProvider,
   ReasoningLevel,
   ToolCall,
+  ToolDefinition,
   ToolResult
 } from '../../models/ChatModels'
 import { ChatViewModel, ToolCallCallbacks } from '../../viewmodels/ChatViewModel'
@@ -321,6 +322,13 @@ export class ChatSendFlow {
     }
 
     return new ChatExecutionPlan(ChatExecutionPlanKind.UNSUPPORTED_TOOLS, enabledToolIds)
+  }
+
+  getRequestToolDefinitions(content: string, provider: ModelProvider, searchEnabled: boolean,
+    selected: string[], forced: string[], modelId: string): ToolDefinition[] {
+    const plan = this.buildExecutionPlan(content, provider, searchEnabled, selected, forced, modelId)
+    return plan.kind === ChatExecutionPlanKind.TOOLS ?
+      this.deps.toolRegistry.getEnabledToolDefinitions(plan.enabledToolIds) : []
   }
 
   private isPureUrlInput(messageContent: string): boolean {

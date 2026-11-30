@@ -1,6 +1,7 @@
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { MAX_REPLY_ANNOTATIONS, ReplyAnnotation } from '../models/ReplyAnnotation'
 import { ReplyAnnotationEditor } from '../components/chat/ReplyAnnotationEditor'
+import { ContextWindowDialog } from '../components/chat/ContextWindowDialog'
 import { ChatSessionSidebar } from '../components/chat/ChatSessionSidebar'
 import { OPEN_TAB_FROM_CHAT_SIDEBAR } from './index/IndexNavigationTabs'
 import { NewChatWelcome } from '../components/chat/NewChatWelcome'
@@ -12,7 +13,7 @@ import { BUILTIN_BROWSER_TOOL_ID } from '../services/BuiltinBrowserPolicy'
 import { sortToolsForDisplay } from '../utils/ToolDisplayOrderUtils'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
 import { getBlurBottomShadow } from '../utils/BlurShadowUtils'
-import { KeyboardAvoidMode, promptAction, SymbolGlyphModifier, uiMaterial } from '@kit.ArkUI'
+import { KeyboardAvoidMode, promptAction, SymbolGlyphModifier } from '@kit.ArkUI'
 import { getPopupMaterial, getStaticSheetMaterial, shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { common } from '@kit.AbilityKit'
 import {
@@ -128,7 +129,7 @@ import { getAppUiState, observeAppUiState, setAppUiStateValue } from '../state/A
 import { applyModelDraft } from '../utils/ModelDraftUtils'
 import { ToolPreviewEntry, buildToolArgumentsPreview } from '../utils/ToolPayloadSummaryUtils'
 import { DEFAULT_PRIMARY_COLOR } from '../config/ThemeDefaults'
-import { getAnnotatedDisplayText, pickLocalizedText } from '../utils/LocalizedTextUtils'
+import { getAnnotatedDisplayText, getAnnotatedRequestText, pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { normalizeAssistantAvatarValue } from '../components/AssistantAvatar'
 import { CanvasDocumentService } from '../services/CanvasDocumentService'
 import {
@@ -148,6 +149,7 @@ import { getImageTextRecognitionService } from '../services/ImageTextRecognition
 import { resolveKnowledgeToolExposure } from './chat/KnowledgeToolExposurePolicy'
 import {
   ContextUsage,
+  ContextWindowState,
   formatTokenCount,
   isContextHeavyEnoughToCompact,
   MIN_COMPACTABLE_MESSAGE_COUNT,
@@ -330,9 +332,9 @@ export struct ChatPage {
   @Local isTitleGenerating: boolean = false
   @Local titleGenerateFailed: boolean = false
   private isManualTitleRegeneration: boolean = false
-  // 上下文长度窗口用量。估算需要遍历全部历史文本，只在消息列表或模型变化时刷新，
-  // 不随流式输出的每一帧重算。
-  @Local contextUsage: ContextUsage = new ContextUsage()
+  private readonly contextWindow: ContextWindowState = new ContextWindowState()
+  private contextUsageIsLive: boolean = false
+  private releaseLiveContextUsage?: () => void
   // /compact 正在执行：一次只允许一个手动压缩请求
   private isCompactingContext: boolean = false
   // 本会话的上下文压缩闸门状态（手动与自动压缩共用）。压缩期间暂停模型输出、
@@ -691,8 +693,15 @@ export struct ChatPage {
       }
     }
     this.chatViewModel.setTitleCallbacks(titleCallbacks)
-    this.chatViewModel.setContextCompactedCallback((): void => {
-      this.scheduleContextUsageRefresh()
+    this.releaseLiveContextUsage = this.chatViewModel.subscribeLiveContextUsage((sessionId: string): void => {
+      if (sessionId !== this.sessionId) return
+      this.contextUsageRefreshSequence++
+      const live = this.chatViewModel.getLiveContextUsage(sessionId, this.currentProvider?.id ?? '', this.currentModelId)
+      if (live !== null) {
+        this.applyLiveContextUsage(live)
+      } else {
+        this.scheduleContextUsageRefresh()
+      }
     })
 
     // 初始化TTS服务
@@ -804,6 +813,9 @@ export struct ChatPage {
       this.clearTTSMessageState()
     }
     this.clearContextUsageRefreshTimer()
+    this.contextUsageRefreshSequence++
+    this.releaseLiveContextUsage?.()
+    this.releaseLiveContextUsage = undefined
     this.clearInitialBottomAlignmentRetries()
     this.clearRuntimeStateWatchdog()
     this.clearHistoryPreviewCollapseTimer()
@@ -1248,59 +1260,12 @@ export struct ChatPage {
     return this.getMessageListTopSpacerHeight() + offset
   }
 
-  // 点击标题栏上下文按钮后弹出的用量对话框
   @Builder
-  private ContextUsageDialogBuilder() {
-    Column({ space: 16 }) {
-      Text(pickLocalizedText('有效上下文预算', 'Effective context budget'))
-        .width('100%')
-        .textAlign(TextAlign.Center)
-        .fontSize(18)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.text_primary'))
-
-      Stack({ alignContent: Alignment.Center }) {
-        Progress({
-          value: Math.min(100, this.contextUsage.percent),
-          total: 100,
-          type: ProgressType.Eclipse
-        })
-          .color(this.getContextUsageColor())
-          .width(100)
-          .height(100)
-      }
-      .width(100)
-      .height(100)
-
-      Text(`${this.contextUsage.percent}%`)
-        .fontSize(28)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(this.getContextUsageColor())
-
-      Column({ space: 6 }) {
-        Text(pickLocalizedText(
-          `输入约 ${formatTokenCount(this.contextUsage.usedTokens)} / ${formatTokenCount(this.contextUsage.limitTokens)} tokens`,
-          `Input about ${formatTokenCount(this.contextUsage.usedTokens)} / ${formatTokenCount(this.contextUsage.limitTokens)} tokens`
-        ))
-          .fontSize(13)
-          .fontColor($r('app.color.text_secondary'))
-
-        if (this.contextUsage.outputReserveTokens > 0) {
-          Text(pickLocalizedText(
-            `总窗口 ${formatTokenCount(this.contextUsage.modelWindowTokens)}，已为输出预留 ${formatTokenCount(this.contextUsage.outputReserveTokens)}`,
-            `Total window ${formatTokenCount(this.contextUsage.modelWindowTokens)}; ${formatTokenCount(this.contextUsage.outputReserveTokens)} reserved for output`
-          ))
-            .fontSize(11)
-            .fontColor($r('app.color.text_tertiary'))
-            .textAlign(TextAlign.Center)
-        }
-
-      }
-      .width('100%')
-    }
-    .width(280)
-    .padding({ left: 20, right: 20, top: 24, bottom: 20 })
-    .alignItems(HorizontalAlign.Center)
+  private ContextUsageDialogBuilder(dialog: promptAction.DialogController) {
+    ContextWindowDialog({
+      state: this.contextWindow,
+      onClose: (): void => dialog.close()
+    })
   }
 
   // ---------------- 计划模式（plan_mode 工具 + /plan） ----------------
@@ -2455,6 +2420,8 @@ export struct ChatPage {
   // 序列化全部工具 schema——连着跑几遍就是肉眼可见的卡顿。
   private scheduleContextUsageRefresh(): void {
     if (this.contextUsageRefreshTimerId >= 0) {
+      // 工具与流事件可能连续到达。保留已安排的刷新，避免等到整个请求结束才更新。
+      if (this.isSending || this.contextUsageIsLive) return
       clearTimeout(this.contextUsageRefreshTimerId)
     }
     this.contextUsageRefreshTimerId = setTimeout((): void => {
@@ -2471,73 +2438,118 @@ export struct ChatPage {
     this.contextUsageRefreshTimerId = -1
   }
 
-  // 重新估算当前会话的上下文长度窗口用量（消息列表、模型或压缩状态变化后调用）
+  private applyLiveContextUsage(live: ContextUsage): void {
+    this.contextUsageIsLive = true
+    this.contextWindow.usage = live
+  }
+
   private async refreshContextUsage(): Promise<void> {
     const sequence = ++this.contextUsageRefreshSequence
-    const providerId = this.currentProvider !== null ? this.currentProvider.id : ''
+    const sessionId = this.sessionId
+    const provider = this.currentProvider
+    if (provider === null) {
+      this.contextUsageIsLive = false
+      this.contextWindow.usage = new ContextUsage()
+      return
+    }
+    const providerId = provider.id
+    const modelId = this.currentModelId
+    const live = this.chatViewModel.getLiveContextUsage(sessionId, providerId, modelId)
+    if (live !== null) {
+      this.applyLiveContextUsage(live)
+      return
+    }
+    const includeDraft = !this.isSending && !this.isSendDispatching && (!this.isEditingMessage || this.editingMessageIsUser)
+    const editIndex = includeDraft && this.isEditingMessage ? findMessageIndexById(this.messages, this.editingMessageId) : -1
+    const history = editIndex >= 0 ? this.messages.slice(0, editIndex) : this.messages.slice()
+    const content = includeDraft ? this.inputText.trim() : ''
+    const skillId = resolveSlashSkillId(content, this.skillSlashCommands) ?? ''
+    const draft = skillId ? skillReferenceText(content, this.skillSlashCommands) : content
+    const attachments = includeDraft ? this.pendingAttachments.slice() : []
+    const annotations = includeDraft ? this.pendingAnnotations.slice() : []
+    const supportsTools = this.getSendFlow().isCurrentModelSupportsTools(provider, modelId)
+    const selected = this.getSelectedRequestToolIds(provider, supportsTools)
+    const forced = this.getForcedRequestToolIds(skillId, supportsTools)
+    const reasoning = this.getActiveComposerReasoningLevel()
+    // 本地 OCR / 文档抽取在发送时执行。草稿预览只准备已知文本和附件读取工具。
+    const prepared = attachments.length > 0 && supportsTools ?
+      await this.prepareAttachmentRequestInput(draft, provider, attachments, selected, forced) :
+      new DocumentFallbackSendResult(this.appendNativeReaderHintForSend(draft, attachments, selected, forced), '')
     const usage = await this.chatViewModel.getContextUsage(
       providerId,
-      this.currentModelId,
-      this.messages,
-      '',
-      [],
-      this.buildContextUsageToolDefinitions()
+      modelId,
+      history,
+      getAnnotatedRequestText(prepared.requestContent, annotations),
+      attachments,
+      this.getSendFlow().getRequestToolDefinitions(content, provider, this.isRequestSearchEnabled(selected, forced),
+        selected, forced, modelId),
+      reasoning,
+      skillId
     )
-    if (sequence === this.contextUsageRefreshSequence) {
-      this.contextUsage = usage
+    if (sequence === this.contextUsageRefreshSequence && sessionId === this.sessionId &&
+      providerId === (this.currentProvider?.id ?? '') && modelId === this.currentModelId) {
+      const active = this.chatViewModel.getLiveContextUsage(sessionId, providerId, modelId)
+      if (active !== null) {
+        this.applyLiveContextUsage(active)
+      } else {
+        this.contextUsageIsLive = false
+        this.contextWindow.usage = usage
+      }
     }
   }
 
   // 工具 schema 会实打实地占用输入窗口，触发自动压缩的判定里一直算着它。
   // 显示用的估算必须用同一份工具列表，否则进度条和压缩触发点对不上。
-  private buildContextUsageToolDefinitions(): ToolDefinition[] {
-    const provider = this.currentProvider
-    if (provider === null) {
-      return []
-    }
-    const modelSupportsTools = this.getSendFlow().isCurrentModelSupportsTools(provider, this.currentModelId)
-    const toolIds = resolveKnowledgeToolExposure({
+  private getSelectedRequestToolIds(provider: ModelProvider, modelSupportsTools: boolean): string[] {
+    return resolveKnowledgeToolExposure({
       currentApiStyle: provider.apiStyle,
       modelSupportsTools: modelSupportsTools,
       knowledgeReady: ServiceRegistry.knowledgeDocuments().isRetrievalReady(),
       userEnabled: this.knowledgeConversationEnabled,
       baseToolIds: this.selectedToolIds.slice()
     })
-    if (toolIds.length === 0) {
-      return []
-    }
-    return this.toolRegistry.getEnabledToolDefinitions(toolIds)
   }
 
-  private getContextUsageColor(): ResourceColor {
-    if (this.contextUsage.percent >= 100) {
-      return $r('app.color.status_error')
-    }
-    if (this.contextUsage.overThreshold) {
-      return $r('app.color.status_warning')
-    }
-    return this.themePrimary
+  private isRequestSearchEnabled(selected: string[], forced: string[]): boolean {
+    return this.webSearchAvailable && (selected.includes('web_search') || forced.includes('web_search'))
+  }
+
+  private buildContextUsageToolDefinitions(): ToolDefinition[] {
+    const provider = this.currentProvider
+    if (provider === null) return []
+    const supportsTools = this.getSendFlow().isCurrentModelSupportsTools(provider, this.currentModelId)
+    const selected = this.getSelectedRequestToolIds(provider, supportsTools)
+    const forced = this.getForcedRequestToolIds('', supportsTools)
+    return this.getSendFlow().getRequestToolDefinitions('', provider, this.isRequestSearchEnabled(selected, forced),
+      selected, forced, this.currentModelId)
   }
 
   private openContextUsageDialog(): void {
-    this.refreshContextUsage()
-    this.getUIContext().getPromptAction().openCustomDialog({
-      builder: (): void => {
-        this.ContextUsageDialogBuilder()
-      },
-      autoCancel: true,
-      alignment: DialogAlignment.Center,
-      cornerRadius: 24,
-      // 材质由 systemMaterial 提供，背景必须透明且关闭额外模糊
-      backgroundColor: Color.Transparent,
-      backgroundBlurStyle: BlurStyle.NONE,
-      systemMaterial: new uiMaterial.ImmersiveMaterial({
-        style: uiMaterial.ImmersiveStyle.THICK
-      })
+    this.refreshContextUsage().catch((error: Error): void => {
+      console.error('ChatPage', `Failed to refresh context usage: ${error.message}`)
     })
-      .catch((error: Object): void => {
-        console.error('ChatPage', `Failed to open context usage dialog: ${JSON.stringify(error)}`)
-      })
+    const dialog = new promptAction.DialogController()
+    this.getUIContext().getPromptAction().presentCustomDialog(
+      (): void => this.ContextUsageDialogBuilder(dialog), dialog, {
+        autoCancel: true,
+        alignment: DialogAlignment.Center,
+        cornerRadius: 24,
+        backgroundColor: Color.Transparent,
+        backgroundBlurStyle: shouldUseWrappedMaterial() ? BlurStyle.NONE : BlurStyle.COMPONENT_THICK,
+        systemMaterial: getPopupMaterial()
+      }
+    ).catch((error: Error): void => {
+      console.error('ChatPage', `Failed to open context usage dialog: ${error.message}`)
+    })
+  }
+
+  private async prepareAttachmentRequestInput(content: string, provider: ModelProvider, attachments: MessageAttachment[],
+    selected: string[], forced: string[]): Promise<DocumentFallbackSendResult> {
+    const document = await this.prepareDocumentFallbackForSend(content, provider, attachments, selected, forced)
+    const image = await this.prepareImageFallbackForSend(document.requestContent, provider, attachments, selected, forced)
+    const text = this.appendNativeReaderHintForSend(image.requestContent, attachments, selected, forced)
+    const hints = [document.userHintText, image.userHintText].filter((hint: string): boolean => hint !== '')
+    return new DocumentFallbackSendResult(text, hints.join('\n'))
   }
 
   private async prepareDocumentFallbackForSend(
@@ -2557,10 +2569,6 @@ export struct ChatPage {
       return new DocumentFallbackSendResult(messageContent, '')
     }
 
-    this.documentAttachmentRegistry.registerAttachments(
-      this.sessionId,
-      [...pdfAttachments, ...docxAttachments, ...xlsxAttachments]
-    )
     if (this.getSendFlow().isCurrentModelSupportsTools(currentProvider, this.currentModelId)) {
       const instructions: string[] = []
       const hints: string[] = []
@@ -2668,7 +2676,6 @@ export struct ChatPage {
       return new DocumentFallbackSendResult(messageContent, '')
     }
 
-    this.documentAttachmentRegistry.registerAttachments(this.sessionId, imageAttachments)
     if (this.getSendFlow().isCurrentModelSupportsTools(currentProvider, this.currentModelId)) {
       const useModLens = selectedToolIds.includes(MODLENS_READ_IMAGE_TOOL_ID) &&
         await ServiceRegistry.modLensVision().isConfigured()
@@ -4033,9 +4040,9 @@ export struct ChatPage {
       isSending: this.isSending,
       titleEndInset: this.getTitleBarMenuEndInset(),
       // 窗口未知时不显示进度，避免用默认值算出误导性的 100%
-      showContextProgress: this.messages.length > 0 && this.contextUsage.resolved,
-      contextPercent: this.contextUsage.percent,
-      contextOverThreshold: this.contextUsage.overThreshold,
+      showContextProgress: (this.messages.length > 0 || this.hasDraftContent()) && this.contextWindow.usage.resolved,
+      contextPercent: this.contextWindow.usage.percent,
+      contextOverThreshold: this.contextWindow.usage.overThreshold,
       onNewChat: (): void => {
         this.switchChat({})
       },
@@ -5821,7 +5828,8 @@ export struct ChatPage {
   }
 
   // 切换模型会改变上下文窗口大小；一次发送结束后历史也已落库，都需要重算用量
-  @Monitor('currentModelId', 'isSending')
+  @Monitor('currentModelId', 'currentProvider', 'isSending', 'inputText', 'pendingAttachments', 'pendingAnnotations',
+    'selectedToolIds', 'knowledgeConversationEnabled', 'reasoningLevel', 'editingReasoningLevel', 'isEditingMessage')
   onContextUsageInputsChanged(): void {
     this.scheduleContextUsageRefresh()
   }
@@ -6276,14 +6284,15 @@ export struct ChatPage {
   // 是否值得压缩：模型窗口已知时只看用量——单条消息也可能很重（例如子智能体带回巨量结果），
   // 窗口未知时退回按消息条数判断
   private canCompactCurrentContext(): boolean {
-    if (this.contextUsage.resolved) {
-      return isContextHeavyEnoughToCompact(this.contextUsage.usedTokens, this.contextUsage.limitTokens)
+    const usage = this.contextWindow.usage
+    if (usage.resolved) {
+      return isContextHeavyEnoughToCompact(usage.usedTokens, usage.limitTokens)
     }
     return this.messages.length >= MIN_COMPACTABLE_MESSAGE_COUNT
   }
 
   private getCompactionUnavailableText(): string {
-    if (this.contextUsage.resolved) {
+    if (this.contextWindow.usage.resolved) {
       return pickLocalizedText(
         `上下文用量不到 ${MIN_COMPACT_USAGE_PERCENT}%，可暂不必压缩`,
         `Context usage is under ${MIN_COMPACT_USAGE_PERCENT}%; compacting would not help`
@@ -6496,8 +6505,7 @@ export struct ChatPage {
       const requiredSkillId = this.getRequestedSkillId(content, options?.queuedSkillId)
       if (requiredSkillId === '') return
       const messageContent = requiredSkillId ? bindSkillReference(content, requiredSkillId, this.skillSlashCommands) : content
-      let userDocumentToolHint = ''
-      let requestMessageContent = requiredSkillId ? skillReferenceText(messageContent, this.skillSlashCommands) : messageContent
+      const requestMessageContent = requiredSkillId ? skillReferenceText(messageContent, this.skillSlashCommands) : messageContent
       const requestedToolIds = [
         ...this.selectedToolIds,
         ...this.forcedToolIdsOnce
@@ -6525,58 +6533,12 @@ export struct ChatPage {
         ))
         return
       }
-      const selectedToolIds = resolveKnowledgeToolExposure({
-        currentApiStyle: currentProvider.apiStyle,
-        modelSupportsTools: modelSupportsTools,
-        knowledgeReady: knowledgeDocumentService.isRetrievalReady(),
-        userEnabled: knowledgeEnabledForRequest,
-        // 读取类工具对已有原生能力的模型也有用：它们现在直接回传原文件，
-        // 用来重新取回历史里被裁掉的图片/文档，而不是把文件降级成文本。
-        baseToolIds: this.selectedToolIds.slice()
-      })
-      const forcedToolIds = this.forcedToolIdsOnce
-        .filter((toolId: string): boolean => toolId !== KNOWLEDGE_SEARCH_TOOL_ID && toolId !== COMPACT_TOOL_ID)
-      if (requiredSkillId && !selectedToolIds.includes(USE_SKILL_TOOL_ID) && !forcedToolIds.includes(USE_SKILL_TOOL_ID)) {
-        forcedToolIds.push(USE_SKILL_TOOL_ID)
-      }
-      // 读取类工具按 attachmentId 定位文件，注册与是否走降级路径无关。
+      const selectedToolIds = this.getSelectedRequestToolIds(currentProvider, modelSupportsTools)
+      const forcedToolIds = this.getForcedRequestToolIds(requiredSkillId, modelSupportsTools)
       this.documentAttachmentRegistry.registerAttachments(this.sessionId, attachmentsToSend)
-      const fallbackHintTexts: string[] = []
-      if (!modelSupportsDocuments) {
-        const documentFallback = await this.prepareDocumentFallbackForSend(
-          messageContent,
-          currentProvider,
-          attachmentsToSend,
-          selectedToolIds,
-          forcedToolIds
-        )
-        requestMessageContent = documentFallback.requestContent
-        if (documentFallback.userHintText !== '') {
-          fallbackHintTexts.push(documentFallback.userHintText)
-        }
-      }
-      if (!modelSupportsVision) {
-        const imageFallback = await this.prepareImageFallbackForSend(
-          requestMessageContent,
-          currentProvider,
-          attachmentsToSend,
-          selectedToolIds,
-          forcedToolIds
-        )
-        requestMessageContent = imageFallback.requestContent
-        if (imageFallback.userHintText !== '') {
-          fallbackHintTexts.push(imageFallback.userHintText)
-        }
-      }
-      requestMessageContent = this.appendNativeReaderHintForSend(
-        requestMessageContent,
-        attachmentsToSend,
-        selectedToolIds,
-        forcedToolIds
-      )
-      userDocumentToolHint = fallbackHintTexts.join('\n')
-      const searchEnabled = this.webSearchAvailable &&
-        (selectedToolIds.includes('web_search') || forcedToolIds.includes('web_search'))
+      const prepared = await this.prepareAttachmentRequestInput(requestMessageContent, currentProvider, attachmentsToSend,
+        selectedToolIds, forcedToolIds)
+      const searchEnabled = this.isRequestSearchEnabled(selectedToolIds, forcedToolIds)
       if (options?.regenerateFromId) {
         const index = this.messages.findIndex((message: ChatMessage): boolean => message.id === options.regenerateFromId)
         if (index < 0) return
@@ -6596,8 +6558,8 @@ export struct ChatPage {
         this.currentModelId,
         modelSupportsDocuments,
         modelSupportsVision,
-        requestMessageContent,
-        userDocumentToolHint,
+        prepared.requestContent,
+        prepared.userHintText,
         requiredSkillId,
         annotations
       )

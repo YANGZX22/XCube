@@ -782,6 +782,7 @@ export class DatabaseService {
 	    const columns: string[] = [
 	      `context_summary TEXT DEFAULT ''`,
 	      `context_summary_anchor_id TEXT DEFAULT ''`,
+	      `context_summary_through_tool_call_id TEXT DEFAULT ''`,
 	      'context_summary_updated_at INTEGER DEFAULT 0',
 	      'context_compact_count INTEGER DEFAULT 0'
 	    ]
@@ -1586,24 +1587,24 @@ export class DatabaseService {
     contextSummary: string,
     contextSummaryAnchorId: string,
     contextSummaryUpdatedAt: number,
-    contextCompactCount: number
+    contextCompactCount: number,
+    throughToolCallId: string = ''
   ): Promise<void> {
     await this.waitForInitialization()
     if (this.rdbStore === null || sessionId === '') {
-      return
+      throw new Error('Cannot save compaction without a session database')
     }
     const valueBucket: relationalStore.ValuesBucket = {
       context_summary: contextSummary,
       context_summary_anchor_id: contextSummaryAnchorId,
+      context_summary_through_tool_call_id: throughToolCallId,
       context_summary_updated_at: contextSummaryUpdatedAt,
       context_compact_count: contextCompactCount
     }
     const predicates = new relationalStore.RdbPredicates(TableNames.SESSIONS)
     predicates.equalTo('id', sessionId)
-    try {
-      await this.rdbStore.update(valueBucket, predicates)
-    } catch (error) {
-      console.error('DatabaseService', `Failed to update session context compaction: ${JSON.stringify(error)}`)
+    if (await this.rdbStore.update(valueBucket, predicates) === 0) {
+      throw new Error('Compaction session no longer exists')
     }
   }
 
@@ -2233,6 +2234,7 @@ export class DatabaseService {
         // 压缩摘要只在打开会话时读取；会话列表不需要它，避免首屏多读长文本
         session.contextSummary = this.safeGetString(resultSet, 'context_summary')
         session.contextSummaryAnchorId = this.safeGetString(resultSet, 'context_summary_anchor_id')
+        session.contextSummaryThroughToolCallId = this.safeGetString(resultSet, 'context_summary_through_tool_call_id')
         session.contextSummaryUpdatedAt = this.safeGetLong(resultSet, 'context_summary_updated_at', 0)
         session.contextCompactCount = this.safeGetLong(resultSet, 'context_compact_count', 0)
         resultSet.close()

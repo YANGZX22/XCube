@@ -41,6 +41,7 @@ import {
 } from './ProviderCompatibilityRegistry'
 import { normalizeCustomHeaderName, parseCustomHeadersMap } from '../utils/CustomHeaderUtils'
 import { estimateProviderManagedAttachmentTokens, estimateTextTokens } from '../utils/ModelBillingUtils'
+import { COMPACT_SUMMARY_PROMPT_MARKER, ContextTokenBreakdown } from '../utils/ContextWindowUtils'
 import { mergeToolArgumentDelta } from '../utils/ToolArgumentStreamUtils'
 import {
   extractSseDataPayload,
@@ -106,7 +107,9 @@ export class RequestMessage {
   // Function Calling 相关字段
   toolCallId: string = ''      // 用于 tool 角色消息
   toolCalls: ToolCall[] = []   // 用于 assistant 消息中的工具调用
+  conversationUserId: string = '' // Persistent user message that starts a conversation turn.
   sourceToolCallId: string = '' // Provenance for a tool-returned native file input.
+  skillPromptTokens: number = 0 // Local attribution for skill instructions embedded in this message.
 
   constructor(role: string, content: string, attachments: MessageAttachment[] = []) {
     this.role = role
@@ -172,6 +175,10 @@ export class RequestMessage {
 
   // A browser loop can run for many steps. Keep only its two newest visual frames in memory/context;
   // preserve every paired tool result and all ordinary user/file-tool attachments.
+  static isBrowserSnapshot(attachment: MessageAttachment): boolean {
+    return /^browser-\d+(?:-\d+){1,3}$/.test(attachment.id)
+  }
+
   static trimBrowserSnapshots(messages: RequestMessage[]): void {
     let retained = 0
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -181,7 +188,7 @@ export class RequestMessage {
       }
       message.attachments = message.attachments.filter((attachment: MessageAttachment): boolean => {
         // Include the runtime/instance-scoped format and older two-part frame IDs.
-        if (!/^browser-\d+(?:-\d+){1,3}$/.test(attachment.id)) {
+        if (!RequestMessage.isBrowserSnapshot(attachment)) {
           return true
         }
         retained++
@@ -441,15 +448,22 @@ export interface PromptTokensDetails {
   cached_tokens?: number
 }
 
-export interface UsageInfo {
-  prompt_tokens: number
-  completion_tokens: number
-  total_tokens: number
+interface OpenAIChatUsageInfo {
+  prompt_tokens?: number
+  completion_tokens?: number
+  total_tokens?: number
   cache_read_tokens?: number
   cache_write_tokens?: number
   prompt_cache_hit_tokens?: number
   prompt_cache_miss_tokens?: number
   prompt_tokens_details?: PromptTokensDetails
+}
+
+// A negative count means the provider did not report that dimension (e.g. an output-only stream delta).
+export interface UsageInfo extends OpenAIChatUsageInfo {
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
 }
 
 // 聊天完成响应
@@ -459,7 +473,7 @@ export interface ChatCompletionResponse {
   created: number
   model: string
   choices: Choice[]
-  usage: UsageInfo
+  usage: OpenAIChatUsageInfo
 }
 
 // API 错误响应
@@ -684,6 +698,8 @@ interface GoogleCandidate {
 interface GoogleUsageMetadata {
   promptTokenCount?: number
   candidatesTokenCount?: number
+  thoughtsTokenCount?: number
+  toolUsePromptTokenCount?: number
   totalTokenCount?: number
   cachedContentTokenCount?: number
 }
@@ -719,6 +735,76 @@ interface OpenAIResponsesUsageInfo {
   output_tokens?: number
   total_tokens?: number
   input_tokens_details?: OpenAIResponsesInputTokensDetails
+}
+
+function reportedTokenCount(value?: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : -1
+}
+
+function providerUsage(input: number | undefined, output: number | undefined, total: number | undefined,
+  cacheRead: number = 0, cacheWrite: number = 0): UsageInfo | null {
+  let promptTokens = reportedTokenCount(input)
+  let completionTokens = reportedTokenCount(output)
+  if (promptTokens < 0 && completionTokens < 0) {
+    return null
+  }
+  const totalTokens = reportedTokenCount(total)
+  if (promptTokens < 0 && totalTokens >= completionTokens) {
+    promptTokens = totalTokens - completionTokens
+  } else if (completionTokens < 0 && totalTokens >= promptTokens) {
+    completionTokens = totalTokens - promptTokens
+  }
+  return {
+    prompt_tokens: promptTokens,
+    completion_tokens: completionTokens,
+    total_tokens: totalTokens >= 0 ? totalTokens :
+      (promptTokens >= 0 && completionTokens >= 0 ? promptTokens + completionTokens : -1),
+    cache_read_tokens: Math.max(0, reportedTokenCount(cacheRead)),
+    cache_write_tokens: Math.max(0, reportedTokenCount(cacheWrite))
+  }
+}
+
+export function buildResponsesUsageInfo(usage?: OpenAIResponsesUsageInfo): UsageInfo | null {
+  if (!usage) {
+    return null
+  }
+  return providerUsage(usage.input_tokens, usage.output_tokens, usage.total_tokens,
+    usage.input_tokens_details?.cached_tokens)
+}
+
+export function buildOpenAIUsageInfo(usage?: OpenAIChatUsageInfo): UsageInfo | null {
+  if (!usage) {
+    return null
+  }
+  const cacheRead = usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens ?? usage.cache_read_tokens
+  let promptTokens = usage.prompt_tokens
+  if (promptTokens === undefined && usage.prompt_cache_hit_tokens !== undefined &&
+    usage.prompt_cache_miss_tokens !== undefined) {
+    promptTokens = usage.prompt_cache_hit_tokens + usage.prompt_cache_miss_tokens
+  }
+  return providerUsage(promptTokens, usage.completion_tokens, usage.total_tokens, cacheRead, usage.cache_write_tokens)
+}
+
+export function buildAnthropicUsageInfo(usage?: AnthropicUsageInfo): UsageInfo | null {
+  if (!usage) {
+    return null
+  }
+  const cacheRead = usage.cache_read_input_tokens ?? 0
+  const cacheWrite = usage.cache_creation_input_tokens ?? 0
+  const promptTokens = usage.input_tokens !== undefined ? usage.input_tokens + cacheRead + cacheWrite : undefined
+  return providerUsage(promptTokens, usage.output_tokens, undefined, cacheRead, cacheWrite)
+}
+
+export function buildGoogleUsageInfo(usage?: GoogleUsageMetadata): UsageInfo | null {
+  if (!usage) {
+    return null
+  }
+  // Gemini promptTokenCount includes cached content, but tool-use prompts and thoughts are separate.
+  const input = usage.promptTokenCount !== undefined ?
+    usage.promptTokenCount + (usage.toolUsePromptTokenCount ?? 0) : undefined
+  const output = usage.candidatesTokenCount !== undefined || usage.thoughtsTokenCount !== undefined ?
+    (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0) : undefined
+  return providerUsage(input, output, usage.totalTokenCount, usage.cachedContentTokenCount)
 }
 
 interface OpenAIResponsesResponse {
@@ -788,7 +874,7 @@ interface OpenAIStreamChoice {
 // OpenAI 流式响应块
 interface OpenAIStreamChunk {
   choices: OpenAIStreamChoice[]
-  usage?: UsageInfo
+  usage?: OpenAIChatUsageInfo
 }
 
 // Anthropic 流式响应块增量
@@ -1539,72 +1625,6 @@ export class AIApiService {
       `请把它视为本轮对话中的原始文档内容：\n\n${extractedText}`
   }
 
-  private buildResponsesUsageInfo(usage?: OpenAIResponsesUsageInfo): UsageInfo | null {
-    if (usage === undefined || usage === null) {
-      return null
-    }
-    const inputTokens = usage.input_tokens !== undefined ? usage.input_tokens : 0
-    const outputTokens = usage.output_tokens !== undefined ? usage.output_tokens : 0
-    const cacheReadTokens = usage.input_tokens_details?.cached_tokens !== undefined ?
-      usage.input_tokens_details.cached_tokens : 0
-    return {
-      prompt_tokens: inputTokens,
-      completion_tokens: outputTokens,
-      total_tokens: usage.total_tokens !== undefined ? usage.total_tokens : inputTokens + outputTokens,
-      cache_read_tokens: cacheReadTokens,
-      cache_write_tokens: 0
-    }
-  }
-
-  private buildOpenAIUsageInfo(usage?: UsageInfo): UsageInfo | null {
-    if (usage === undefined || usage === null) {
-      return null
-    }
-    const cacheReadTokens = usage.prompt_tokens_details?.cached_tokens ??
-      usage.prompt_cache_hit_tokens ?? usage.cache_read_tokens ?? 0
-    return {
-      prompt_tokens: usage.prompt_tokens,
-      completion_tokens: usage.completion_tokens,
-      total_tokens: usage.total_tokens,
-      cache_read_tokens: cacheReadTokens,
-      cache_write_tokens: usage.cache_write_tokens !== undefined ? usage.cache_write_tokens : 0
-    }
-  }
-
-  private buildAnthropicUsageInfo(usage?: AnthropicUsageInfo): UsageInfo | null {
-    if (usage === undefined || usage === null) {
-      return null
-    }
-    const inputTokens = usage.input_tokens !== undefined ? usage.input_tokens : 0
-    const outputTokens = usage.output_tokens !== undefined ? usage.output_tokens : 0
-    const cacheReadTokens = usage.cache_read_input_tokens !== undefined ? usage.cache_read_input_tokens : 0
-    const cacheWriteTokens = usage.cache_creation_input_tokens !== undefined ? usage.cache_creation_input_tokens : 0
-    const promptTokens = inputTokens + cacheReadTokens + cacheWriteTokens
-    return {
-      prompt_tokens: promptTokens,
-      completion_tokens: outputTokens,
-      total_tokens: promptTokens + outputTokens,
-      cache_read_tokens: cacheReadTokens,
-      cache_write_tokens: cacheWriteTokens
-    }
-  }
-
-  private buildGoogleUsageInfo(usage?: GoogleUsageMetadata): UsageInfo | null {
-    if (usage === undefined || usage === null) {
-      return null
-    }
-    const inputTokens = usage.promptTokenCount !== undefined ? usage.promptTokenCount : 0
-    const outputTokens = usage.candidatesTokenCount !== undefined ? usage.candidatesTokenCount : 0
-    const cacheReadTokens = usage.cachedContentTokenCount !== undefined ? usage.cachedContentTokenCount : 0
-    return {
-      prompt_tokens: inputTokens,
-      completion_tokens: outputTokens,
-      total_tokens: usage.totalTokenCount !== undefined ? usage.totalTokenCount : inputTokens + outputTokens,
-      cache_read_tokens: cacheReadTokens,
-      cache_write_tokens: 0
-    }
-  }
-
   private extractStreamUsage(
     apiStyle: ApiStyle,
     useOpenAIResponses: boolean,
@@ -1613,20 +1633,20 @@ export class AIApiService {
     if (apiStyle === ApiStyle.OPENAI) {
       if (useOpenAIResponses) {
         const event = json as OpenAIResponsesStreamEvent
-        return event.response !== undefined ? this.buildResponsesUsageInfo(event.response.usage) : null
+        return event.response !== undefined ? buildResponsesUsageInfo(event.response.usage) : null
       }
       const chunk = json as OpenAIStreamChunk
-      return this.buildOpenAIUsageInfo(chunk.usage)
+      return buildOpenAIUsageInfo(chunk.usage)
     }
     if (apiStyle === ApiStyle.ANTHROPIC) {
       const chunk = json as AnthropicStreamChunk
       if (chunk.message !== undefined && chunk.message.usage !== undefined) {
-        return this.buildAnthropicUsageInfo(chunk.message.usage)
+        return buildAnthropicUsageInfo(chunk.message.usage)
       }
-      return this.buildAnthropicUsageInfo(chunk.usage)
+      return buildAnthropicUsageInfo(chunk.usage)
     }
     const googleChunk = json as GoogleStreamChunk
-    return this.buildGoogleUsageInfo(googleChunk.usageMetadata)
+    return buildGoogleUsageInfo(googleChunk.usageMetadata)
   }
 
   private emitStreamUsage(
@@ -2193,59 +2213,118 @@ export class AIApiService {
     model: string,
     reasoningLevel: string = ReasoningLevel.OFF,
     tools?: ToolDefinition[],
-    forceChatCompletions: boolean = false,
-    includeUnloadedAttachments: boolean = false
+    includeUnloadedAttachments: boolean = false,
+    toolChoice?: string
   ): number {
-    let tokens = 3 + estimateTextTokens(model)
-    const useOpenAIResponses = this.shouldUseOpenAIResponses(config, forceChatCompletions)
-    const reasoningStrategy = this.getReasoningRequestStrategy(config, model)
-    const preserveReasoning = config.apiStyle === ApiStyle.OPENAI && !useOpenAIResponses &&
-      (this.shouldPreserveReasoningContentForToolMessages(reasoningStrategy) ||
-        this.getCompatibilityProfile(config).preserveAssistantReasoningDetails)
+    return this.estimateRequestInputBreakdown(config, messages, model, reasoningLevel, tools,
+      includeUnloadedAttachments, toolChoice).total
+  }
 
-    for (let i = 0; i < messages.length; i++) {
-      const message = messages[i]
-      tokens += 4 + estimateTextTokens(message.role) + estimateTextTokens(message.content)
-      if (message.role === 'assistant' && preserveReasoning) {
-        tokens += estimateTextTokens(message.reasoningContent)
-      }
-      if (message.toolCallId !== '') {
-        tokens += estimateTextTokens(message.toolCallId)
-      }
-      for (let j = 0; j < message.toolCalls.length; j++) {
-        tokens += 4 + estimateTextTokens(message.toolCalls[j].id)
-        tokens += estimateTextTokens(message.toolCalls[j].functionName)
-        tokens += estimateTextTokens(message.toolCalls[j].arguments)
-      }
-      for (let j = 0; j < message.attachments.length; j++) {
-        const attachment = message.attachments[j]
-        if (attachment.base64Data === '' && !includeUnloadedAttachments) {
-          continue
+  estimateRequestInputBreakdown(
+    config: AIApiConfig,
+    messages: RequestMessage[],
+    model: string,
+    reasoningLevel: string = ReasoningLevel.OFF,
+    tools?: ToolDefinition[],
+    includeUnloadedAttachments: boolean = false,
+    toolChoice?: string
+  ): ContextTokenBreakdown {
+    const openAI = config.apiStyle === ApiStyle.OPENAI
+    const responses = this.shouldUseOpenAIResponses(config)
+    const chat = openAI && !responses
+    const reasoningStrategy = this.getReasoningRequestStrategy(config, model)
+    const sendReasoning = chat && this.shouldPreserveReasoningContentForToolMessages(reasoningStrategy)
+    const sendReasoningDetails = chat && this.getCompatibilityProfile(config).preserveAssistantReasoningDetails
+    // Responses instructions, Claude system, and Gemini systemInstruction all join the nonempty system prompts.
+    const counts = new ContextTokenBreakdown()
+    counts.systemPrompt = chat ? 0 : estimateTextTokens(this.collectSystemPrompt(messages))
+    const skillCalls = new Set<string>()
+    for (const message of messages) {
+      const system = message.role === 'system'
+      const summary = system && message.content.startsWith(COMPACT_SUMMARY_PROMPT_MARKER)
+      if (!chat && system) {
+        // These transports send one joined system field. Attribute its contents without counting them twice.
+        if (summary) {
+          const tokens = Math.min(counts.systemPrompt, estimateTextTokens(message.content.trim()))
+          counts.messages += tokens
+          counts.systemPrompt -= tokens
+        } else {
+          const tokens = Math.min(counts.systemPrompt, message.skillPromptTokens)
+          counts.skills += tokens
+          counts.systemPrompt -= tokens
         }
-        if (config.apiStyle === ApiStyle.OPENAI) {
-          const textContent = this.buildTextAttachmentContent(attachment)
-          if (textContent !== '') {
-            tokens += estimateTextTokens(textContent)
+        continue
+      }
+      const toolResult = openAI && message.isToolResultMessage()
+      const toolCalls = openAI && message.hasToolCalls() && !toolResult
+      const attachments: MessageAttachment[] = toolResult || toolCalls ? [] : message.attachments.filter((item: MessageAttachment): boolean =>
+        item.base64Data !== '' || (includeUnloadedAttachments && item.filePath !== ''))
+      if (responses && !toolResult && !toolCalls && message.content === '' && attachments.length === 0) {
+        continue
+      }
+      const role = config.apiStyle === ApiStyle.GOOGLE ? (message.role === 'assistant' ? 'model' : 'user') : message.role
+      const contentTokens = estimateTextTokens(message.content)
+      const skillTokens = toolResult && skillCalls.delete(message.toolCallId) ? contentTokens :
+        Math.min(contentTokens, message.skillPromptTokens)
+      counts.skills += skillTokens
+      const messageTokens = 4 + estimateTextTokens(role) + contentTokens - skillTokens
+      if (system && !summary) counts.systemPrompt += messageTokens
+      else counts.messages += messageTokens
+      if (toolResult) {
+        counts.messages += estimateTextTokens(message.toolCallId)
+        continue
+      }
+      if (message.role === 'assistant' && sendReasoning) {
+        counts.messages += estimateTextTokens(message.reasoningContent)
+      }
+      if (toolCalls) {
+        for (const call of message.toolCalls) {
+          if (call.functionName === 'use_skill') skillCalls.add(call.id)
+          counts.messages += 4 + estimateTextTokens(call.id) + estimateTextTokens(call.functionName) +
+            estimateTextTokens(call.arguments)
+        }
+        continue
+      }
+      if (message.role === 'assistant' && sendReasoningDetails && attachments.length === 0) {
+        counts.messages += estimateTextTokens(message.reasoningContent)
+      }
+      for (const attachment of attachments) {
+        if (attachment.type === AttachmentType.FILE && this.isTextFileAttachment(attachment)) {
+          if (attachment.base64Data === '' && attachment.size > 0) {
+            // The draft preview can estimate UTF-8 text volume before loading the file.
+            counts.messages += Math.ceil(attachment.size / 3) + estimateTextTokens(attachment.name) + 8
+            continue
+          }
+          const text = this.buildTextAttachmentContent(attachment)
+          if (text !== '') {
+            counts.messages += estimateTextTokens(text)
             continue
           }
         }
-        tokens += estimateProviderManagedAttachmentTokens(attachment)
+        counts.messages += estimateProviderManagedAttachmentTokens(attachment, model)
       }
     }
 
-    if (tools !== undefined) {
-      for (let i = 0; i < tools.length; i++) {
-        const tool = tools[i]
-        tokens += 8 + estimateTextTokens(tool.function.name)
-        tokens += estimateTextTokens(tool.function.description)
-        tokens += estimateTextTokens(JSON.stringify(tool.function.parameters.toJsonObject()))
+    if (counts.systemPrompt > 0) counts.systemPrompt += 3
+    else counts.messages += 3
+
+    // Only OpenAI-compatible transports serialize tool definitions in buildRequestBody.
+    if (openAI && tools !== undefined && tools.length > 0) {
+      if (chat && toolChoice === 'none' && reasoningStrategy === ReasoningRequestStrategy.DEEPSEEK_THINKING) {
+        const options = resolveReasoningLevelOptions(this.toCompatibilityInfo(config), model, true,
+          config.modelReasoningStrategyOverride, config.modelReasoningEfforts)
+        if (normalizeReasoningOption(reasoningLevel, options) !== ReasoningLevel.OFF) {
+          return counts
+        }
+      }
+      for (const tool of tools) {
+        const tokens = 8 + estimateTextTokens(tool.function.name) + estimateTextTokens(tool.function.description) +
+          estimateTextTokens(JSON.stringify(tool.function.parameters.toJsonObject()))
+        if (tool.function.name.startsWith('mcp__')) counts.mcpTools += tokens
+        else counts.systemTools += tokens
       }
     }
-    // 推理控制字段本身很小，但仍属于输入请求。
-    if (reasoningLevel !== ReasoningLevel.OFF) {
-      tokens += 4
-    }
-    return Math.max(1, tokens)
+    return counts
   }
 
   // 构建请求体
@@ -2862,7 +2941,7 @@ export class AIApiService {
       success: hasOutput,
       content: content,
       errorMessage: hasOutput ? '' : (response.error?.message || 'No output in response'),
-      usage: this.buildResponsesUsageInfo(response.usage),
+      usage: buildResponsesUsageInfo(response.usage),
       reasoningContent: reasoningContent,
       toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
       finishReason: toolCalls.length > 0 ? 'tool_calls' : 'stop'
@@ -2880,7 +2959,7 @@ export class AIApiService {
         success: true,
         content: choice.message.content || '',
         errorMessage: '',
-        usage: this.buildOpenAIUsageInfo(response.usage),
+        usage: buildOpenAIUsageInfo(response.usage),
         reasoningContent: choice.message.reasoning_content || choice.message.reasoning || '',
         finishReason: choice.finish_reason
       }
@@ -2959,7 +3038,7 @@ export class AIApiService {
         success: true,
         content: content,
         errorMessage: '',
-        usage: this.buildAnthropicUsageInfo(response.usage),
+        usage: buildAnthropicUsageInfo(response.usage),
         reasoningContent: reasoningContent
       }
 
@@ -3008,7 +3087,7 @@ export class AIApiService {
           success: true,
           content: content,
           errorMessage: '',
-          usage: this.buildGoogleUsageInfo(response.usageMetadata),
+          usage: buildGoogleUsageInfo(response.usageMetadata),
           reasoningContent: reasoningContent,
           finishReason: candidate.finishReason
         }
@@ -3153,7 +3232,7 @@ export class AIApiService {
     return tokenLimit > 0 ? tokenLimit : 16000
   }
 
-  private collectGoogleSystemPrompt(messages: RequestMessage[]): string {
+  private collectSystemPrompt(messages: RequestMessage[]): string {
     const parts: string[] = []
     for (let i = 0; i < messages.length; i++) {
       const msg = messages[i]
@@ -3165,7 +3244,7 @@ export class AIApiService {
   }
 
   private buildGoogleSystemInstruction(messages: RequestMessage[]): GoogleSystemInstruction | undefined {
-    const systemPrompt = this.collectGoogleSystemPrompt(messages)
+    const systemPrompt = this.collectSystemPrompt(messages)
     if (systemPrompt === '') {
       return undefined
     }

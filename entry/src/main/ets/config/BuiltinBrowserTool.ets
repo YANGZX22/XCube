@@ -24,7 +24,8 @@ export class BuiltinBrowserExecutor implements ToolExecutor {
     if (execution.capture !== null) {
       const capture = execution.capture
       const id = execution.result.snapshot_id
-      if (!pushNativeFileInput(context, id, `${id}.jpg`, 'image/jpeg', capture.bytes, capture.base64, '')) {
+      if (!pushNativeFileInput(context, id, `${id}.jpg`, 'image/jpeg', capture.bytes, capture.base64, '',
+        capture.width, capture.height)) {
         throw new Error('网页截图无法传给当前模型；操作可能已执行，请勿盲目重试')
       }
     }

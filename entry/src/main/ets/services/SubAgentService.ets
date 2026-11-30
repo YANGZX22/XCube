@@ -1026,6 +1026,7 @@ export class SubAgentService {
       for (let i = 0; i < nativeToolInputs.length; i++) {
         session.messages.push(nativeToolInputs[i])
       }
+      RequestMessage.trimBrowserSnapshots(session.messages)
       // 工具轮次之间用空行分隔流式正文，预览里更易读
       if (live.liveContent !== '' && !live.liveContent.endsWith('\n\n')) {
         live.liveContent += '\n\n'
@@ -1306,9 +1307,9 @@ ${knowledgeSearchRule}
       // 走和子智能体正常轮次一样的 onUsage 回调，汇总到主消息的用量统计里。
       const usage = result.usage
       runtime.onUsage(
-        usage !== null ? usage.prompt_tokens : estimatedInput,
-        usage !== null ? usage.completion_tokens : estimateTextTokens(result.content),
-        usage !== null,
+        usage !== null && usage.prompt_tokens >= 0 ? usage.prompt_tokens : estimatedInput,
+        usage !== null && usage.completion_tokens >= 0 ? usage.completion_tokens : estimateTextTokens(result.content),
+        usage !== null && usage.prompt_tokens >= 0 && usage.completion_tokens >= 0,
         usage !== null ? (usage.cache_read_tokens ?? 0) : 0,
         usage !== null ? (usage.cache_write_tokens ?? 0) : 0
       )
@@ -1342,8 +1343,7 @@ ${knowledgeSearchRule}
       session.messages,
       runtime.modelId,
       runtime.reasoningLevel,
-      session.tools.length > 0 ? session.tools : undefined,
-      true
+      session.tools.length > 0 ? session.tools : undefined
     )
     const usage = buildContextUsageFromRequestTokens(
       estimatedInput,
@@ -1454,8 +1454,7 @@ ${knowledgeSearchRule}
         messages,
         runtime.modelId,
         runtime.reasoningLevel,
-        tools.length > 0 ? tools : undefined,
-        true
+        tools.length > 0 ? tools : undefined
       )
       const safeMaxOutputTokens = resolveRequestMaxOutputTokens(
         runtime.maxTokens,

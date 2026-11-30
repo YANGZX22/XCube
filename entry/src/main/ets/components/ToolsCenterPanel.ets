@@ -3419,6 +3419,11 @@ struct ContextCompactCardItem {
                 .font(getSettingsTypography().fieldLabel)
                 .fontColor($r('app.color.text_secondary'))
                 .layoutWeight(1)
+
+              Text(`${this.getDisplayThresholdPercent()}%`)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.text_caption'))
             }
             .width('100%')
 
@@ -3443,15 +3448,6 @@ struct ContextCompactCardItem {
                   this.onThresholdChange(value)
                 }
               })
-
-            Text(pickLocalizedText(
-              `可选 ${MIN_COMPACT_THRESHOLD_PERCENT}% ~ ${MAX_COMPACT_THRESHOLD_PERCENT}%，默认 ${DEFAULT_COMPACT_THRESHOLD_PERCENT}%。`,
-              `Range ${MIN_COMPACT_THRESHOLD_PERCENT}%–${MAX_COMPACT_THRESHOLD_PERCENT}%, default ${DEFAULT_COMPACT_THRESHOLD_PERCENT}%.`
-            ))
-              .font(getSettingsTypography().subtitle)
-              .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-              .fontColor($r('app.color.text_caption'))
-              .width('100%')
           }
           .width('100%')
         }

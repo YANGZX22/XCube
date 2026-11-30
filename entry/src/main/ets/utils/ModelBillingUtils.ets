@@ -1,4 +1,4 @@
-import { BillingTimePeriod, ChatMessage, MessageAttachment, ModelInfo } from '../models/ChatModels'
+import { AttachmentType, BillingTimePeriod, ChatMessage, MessageAttachment, ModelInfo } from '../models/ChatModels'
 
 export class ModelBillingSnapshot {
   enabled: boolean = false
@@ -159,14 +159,13 @@ export function resolveModelBillingPrices(model: ModelInfo, date: Date = new Dat
 }
 
 export function estimateTextTokens(text: string): number {
-  const normalized = text.trim()
-  if (normalized === '') {
+  if (text.length === 0) {
     return 0
   }
   let cjkCount = 0
   let otherCharacterCount = 0
-  for (let i = 0; i < normalized.length; i++) {
-    const code = normalized.charCodeAt(i)
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
     const isCjk =
       (code >= 0x3400 && code <= 0x9FFF) ||
       (code >= 0x3040 && code <= 0x30FF) ||
@@ -181,13 +180,27 @@ export function estimateTextTokens(text: string): number {
   return Math.max(1, Math.ceil(cjkCount + otherCharacterCount / 4))
 }
 
-// 二进制附件由供应商的文件/视觉管线或本地读取工具解析，原始字节数不是模型输入
-// Token。发送前只估算消息封装与附件元数据；供应商返回 usage 后由真实值覆盖。
-export function estimateProviderManagedAttachmentTokens(attachment: MessageAttachment): number {
+// auto detail 的实际缩放、分块及预算取决于模型。常见 tile 模型按基础费和切块估算，
+// 其他模型用有上限的 32px 视觉块作跨供应商近似；历史记录缺少尺寸时按 1024×768 估算。
+function estimateVisualInputTokens(attachment: MessageAttachment, model: string): number {
+  const hasSize = Number.isFinite(attachment.imageWidth) && attachment.imageWidth > 0 &&
+    Number.isFinite(attachment.imageHeight) && attachment.imageHeight > 0
+  const width = hasSize ? attachment.imageWidth : 1024
+  const height = hasSize ? attachment.imageHeight : 768
+  const modelName = model.toLowerCase().split('/').pop() ?? ''
+  const miniTiles = /^gpt-4o-mini(?:$|-\d)/.test(modelName)
+  if (miniTiles || /^(?:gpt-4o|gpt-4\.1)(?:$|-\d)/.test(modelName)) {
+    const scale = Math.min(1, 2048 / Math.max(width, height), 768 / Math.min(width, height))
+    const tiles = Math.ceil(width * scale / 512) * Math.ceil(height * scale / 512)
+    return miniTiles ? 2833 + 5667 * tiles : 85 + 170 * tiles
+  }
+  return Math.min(4096, Math.ceil(width / 32) * Math.ceil(height / 32))
+}
+
+export function estimateProviderManagedAttachmentTokens(attachment: MessageAttachment, model: string = ''): number {
   const metadataTokens = estimateTextTokens(attachment.name) + estimateTextTokens(attachment.mimeType) + 8
-  if (attachment.mimeType.toLowerCase().startsWith('image/')) {
-    // 对 auto detail 无法在客户端预知图像切片数，仅保留常见的基础图像预算。
-    return metadataTokens + 85
+  if (attachment.type === AttachmentType.IMAGE || attachment.mimeType.toLowerCase().startsWith('image/')) {
+    return metadataTokens + estimateVisualInputTokens(attachment, model)
   }
   return metadataTokens + 32
 }
@@ -406,32 +419,28 @@ export class RequestTokenUsageTracker {
   }
 }
 
-function estimateMessagePayloadTokens(message: ChatMessage): number {
-  let tokens = estimateTextTokens(message.content) + estimateTextTokens(message.reasoningContent) + 4
-  for (let i = 0; i < message.attachments.length; i++) {
-    tokens += estimateProviderManagedAttachmentTokens(message.attachments[i])
-  }
+export function estimateAssistantOutputTokens(message: ChatMessage): number {
+  let tokens = estimateTextTokens(message.content) + estimateTextTokens(message.reasoningContent)
   for (let i = 0; i < message.toolCalls.length; i++) {
     const toolCall = message.toolCalls[i]
     tokens += estimateTextTokens(toolCall.functionName)
     tokens += estimateTextTokens(toolCall.arguments)
-  }
-  for (let i = 0; i < message.toolResults.length; i++) {
-    tokens += estimateTextTokens(message.toolResults[i].content)
   }
   return tokens
 }
 
 export function estimateConversationInputTokens(messages: ChatMessage[]): number {
   let tokens = 3
-  for (let i = 0; i < messages.length; i++) {
-    tokens += estimateMessagePayloadTokens(messages[i])
+  for (const message of messages) {
+    tokens += estimateAssistantOutputTokens(message) + 4
+    for (const attachment of message.attachments) {
+      tokens += estimateProviderManagedAttachmentTokens(attachment)
+    }
+    for (const result of message.toolResults) {
+      tokens += estimateTextTokens(result.content)
+    }
   }
   return tokens
-}
-
-export function estimateAssistantOutputTokens(message: ChatMessage): number {
-  return Math.max(0, estimateMessagePayloadTokens(message) - 4)
 }
 
 export function calculateEstimatedCost(

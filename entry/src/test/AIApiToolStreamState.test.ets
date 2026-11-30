@@ -1,10 +1,72 @@
 import { describe, it, expect } from '@ohos/hypium'
-import { ToolCallStreamState } from '../main/ets/services/AIApiService'
+import {
+  buildAnthropicUsageInfo, buildGoogleUsageInfo, buildOpenAIUsageInfo, buildResponsesUsageInfo,
+  RequestMessage, ToolCallStreamState
+} from '../main/ets/services/AIApiService'
+import { AttachmentType, MessageAttachment, ToolResult } from '../main/ets/models/ChatModels'
 import { isPossibleToolArgumentsJsonPrefix, mergeToolArgumentDelta } from '../main/ets/utils/ToolArgumentStreamUtils'
 import { parseAskUserQuestions } from '../main/ets/utils/AskUserQuestionUtils'
 
 export default function aiApiToolStreamStateTest() {
   describe('aiApiToolStreamStateTest', () => {
+    it('counts_provider_thoughts_and_tool_prompts_and_counts_cached_input_once', 0, () => {
+      const gemini = buildGoogleUsageInfo({
+        promptTokenCount: 100, cachedContentTokenCount: 60, toolUsePromptTokenCount: 10,
+        thoughtsTokenCount: 20, candidatesTokenCount: 5, totalTokenCount: 135
+      })
+      expect(gemini?.prompt_tokens).assertEqual(110)
+      expect(gemini?.completion_tokens).assertEqual(25)
+      expect(gemini?.cache_read_tokens).assertEqual(60)
+      const claude = buildAnthropicUsageInfo({
+        input_tokens: 40, cache_read_input_tokens: 60, cache_creation_input_tokens: 10, output_tokens: 25
+      })
+      expect(claude?.prompt_tokens).assertEqual(110)
+      expect(claude?.total_tokens).assertEqual(135)
+      const chat = buildOpenAIUsageInfo({
+        prompt_tokens: 110, completion_tokens: 25, total_tokens: 135, prompt_tokens_details: { cached_tokens: 70 }
+      })
+      expect(chat?.prompt_tokens).assertEqual(110)
+      expect(chat?.cache_read_tokens).assertEqual(70)
+      const responses = buildResponsesUsageInfo({
+        input_tokens: 110, output_tokens: 25, total_tokens: 135, input_tokens_details: { cached_tokens: 70 }
+      })
+      expect(responses?.prompt_tokens).assertEqual(110)
+      expect(responses?.cache_read_tokens).assertEqual(70)
+    })
+
+    it('keeps_missing_usage_dimensions_unknown_until_the_provider_reports_them', 0, () => {
+      expect(buildAnthropicUsageInfo({ output_tokens: 34 })?.prompt_tokens).assertEqual(-1)
+      expect(buildAnthropicUsageInfo({ input_tokens: 0 })?.prompt_tokens).assertEqual(0)
+      expect(buildAnthropicUsageInfo({ input_tokens: 100 })?.completion_tokens).assertEqual(-1)
+      expect(buildResponsesUsageInfo({ input_tokens: 110, total_tokens: 135 })?.completion_tokens).assertEqual(25)
+      expect(buildGoogleUsageInfo({ promptTokenCount: 110 })?.completion_tokens).assertEqual(-1)
+      expect(buildResponsesUsageInfo({}) === null).assertTrue()
+      expect(buildOpenAIUsageInfo({
+        prompt_cache_hit_tokens: 100, prompt_cache_miss_tokens: 10, completion_tokens: 5
+      })?.prompt_tokens).assertEqual(110)
+    })
+
+    it('keeps_two_browser_frames_with_all_result_text_and_ordinary_images', 0, () => {
+      const photo = new MessageAttachment('user-photo', AttachmentType.IMAGE, 'photo.jpg', '', 'image/jpeg')
+      const history = [new RequestMessage('user', 'Look at this photo', [photo])]
+      for (let i = 1; i <= 4; i++) {
+        const toolId = 'call_' + i
+        const result = new ToolResult(toolId, 'snapshot ' + i)
+        result.inputAttachments = [
+          new MessageAttachment('browser-1000-1-0-' + i, AttachmentType.IMAGE, 'snapshot.jpg', '', 'image/jpeg')
+        ]
+        history.push(RequestMessage.createToolResultMessage(toolId, result.content))
+        history.push(...RequestMessage.consumeToolInputMessages([result]))
+        RequestMessage.trimBrowserSnapshots(history)
+      }
+      expect(history[0].attachments[0].id).assertEqual('user-photo')
+      expect(history.filter((m: RequestMessage) => m.isToolResultMessage()).length).assertEqual(4)
+      expect(history[2].attachments.length).assertEqual(0)
+      expect(history[4].attachments.length).assertEqual(0)
+      expect(history[6].attachments[0].id).assertEqual('browser-1000-1-0-3')
+      expect(history[8].attachments[0].id).assertEqual('browser-1000-1-0-4')
+    })
+
     it('preserves_nested_object_opening_in_ask_user_deltas', 0, () => {
       const stream = new ToolCallStreamState()
       const chunks = ['{"questions":[', '{"', 'id":"q1","question":"想测试什么？","selection_type":"text"', '}]}']

@@ -591,6 +591,8 @@ export class MessageAttachment {
   filePath: string       // 应用沙箱中的文件路径
   mimeType: string       // MIME 类型
   size: number           // 文件大小（字节）
+  imageWidth: number = 0
+  imageHeight: number = 0
   // 临时字段：用于发送 API 前加载
   base64Data: string = ''
 
@@ -1181,6 +1183,7 @@ export class ChatSession {
   // 摘要只影响发送给模型的上下文，不改变界面上展示的聊天记录。
   @Trace contextSummary: string
   @Trace contextSummaryAnchorId: string
+  @Trace contextSummaryThroughToolCallId: string = ''
   @Trace contextSummaryUpdatedAt: number
   @Trace contextCompactCount: number
   // 独立于聊天历史保存的持久目标；每次模型请求都会重新注入。

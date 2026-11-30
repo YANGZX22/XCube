@@ -1,8 +1,9 @@
 import { PromptLanguage, pickPromptText } from '../utils/PromptLanguageUtils'
 import { getResponseLanguageContinuationReminder } from '../utils/SystemPromptTemplateUtils'
-import { ChatMessage, ChatSession, MessageRole } from '../models/ChatModels'
+import { AssistantResponseSegmentType, ChatMessage, ChatSession, MessageRole } from '../models/ChatModels'
 import { getPreferencesService, PreferenceKeys, PreferencesService } from './PreferencesService'
 import {
+  COMPACT_SUMMARY_PROMPT_MARKER,
   DEFAULT_COMPACT_THRESHOLD_PERCENT,
   DEFAULT_CONTEXT_LIMIT_TOKENS,
   MIN_COMPACTABLE_MESSAGE_COUNT,
@@ -11,8 +12,7 @@ import {
   estimateExtraPromptTokens,
   isContextHeavyEnoughToCompact,
   normalizeCompactThresholdPercent,
-  normalizeContextLimitTokens,
-  sliceMessagesAfterAnchor
+  normalizeContextLimitTokens
 } from '../utils/ContextWindowUtils'
 
 // compact 工具默认保留的最近完整轮次（一轮 = 一条用户消息 + 一条助手消息）
@@ -20,8 +20,7 @@ export const DEFAULT_COMPACT_KEEP_RECENT_TURNS: number = 2
 export const MAX_COMPACT_KEEP_RECENT_TURNS: number = 8
 // 摘要过短说明模型没有真正总结，拒绝执行以免丢失上下文
 export const MIN_COMPACT_SUMMARY_LENGTH: number = 40
-// 摘要 system 消息的固定前缀，用于在重建请求历史时识别并替换旧摘要
-export const COMPACT_SUMMARY_PROMPT_MARKER: string = '[对话历史压缩摘要]'
+export { COMPACT_SUMMARY_PROMPT_MARKER } from '../utils/ContextWindowUtils'
 
 // 压缩闸门状态变化回调：UI 据此暂停输出提示、禁用发送
 export type CompactionStateListener = (sessionId: string, compacting: boolean) => void
@@ -38,12 +37,16 @@ export enum ContextCompactionStatus {
 
 // 一次压缩的结果。摘要覆盖到 anchorMessageId（含）为止，
 // 该消息之后的历史继续逐条发送。
+export type CompactionSavingsEstimate = (firstRetainedId: string, summary: string) => number
+
 export class ContextCompactionResult {
   status: string = ContextCompactionStatus.UNAVAILABLE
   message: string = ''
   sessionId: string = ''
   summary: string = ''
   anchorMessageId: string = ''
+  throughToolCallId: string = ''
+  firstRetainedId: string = ''
   keptRecentTurns: number = 0
   compactedMessageCount: number = 0
   keptMessageCount: number = 0
@@ -68,6 +71,7 @@ export class ContextCompactionRuntime {
   messages: ChatMessage[] = []
   contextWindowTokens: number = 0
   requestInputTokens: number = 0
+  estimateSavings?: CompactionSavingsEstimate
   // 本次请求发出时会话已有的摘要：compact 工具产出的新摘要会顶替它
   previousSummary: string = ''
 
@@ -389,7 +393,8 @@ export class ContextCompactionService {
       runtime.contextWindowTokens,
       true,
       runtime.requestInputTokens,
-      runtime.previousSummary
+      runtime.previousSummary,
+      runtime.estimateSavings
     )
     if (computed.applied) {
       this.pendingResults.set(runtime.requestId, computed)
@@ -406,7 +411,8 @@ export class ContextCompactionService {
     contextWindowTokens: number,
     keepRecentTurns: number = DEFAULT_COMPACT_KEEP_RECENT_TURNS,
     requestInputTokens: number = 0,
-    previousSummary: string = ''
+    previousSummary: string = '',
+    estimateSavings?: CompactionSavingsEstimate
   ): ContextCompactionResult {
     const result = new ContextCompactionResult()
     result.sessionId = sessionId
@@ -430,7 +436,8 @@ export class ContextCompactionService {
       contextWindowTokens,
       false,
       requestInputTokens,
-      previousSummary
+      previousSummary,
+      estimateSavings
     )
   }
 
@@ -443,7 +450,8 @@ export class ContextCompactionService {
     contextWindowTokens: number,
     keepRecentTurns: number = DEFAULT_COMPACT_KEEP_RECENT_TURNS,
     requestInputTokens: number = 0,
-    previousSummary: string = ''
+    previousSummary: string = '',
+    estimateSavings?: CompactionSavingsEstimate
   ): ContextCompactionResult {
     const result = new ContextCompactionResult()
     result.sessionId = sessionId
@@ -466,7 +474,8 @@ export class ContextCompactionService {
       contextWindowTokens,
       true,
       requestInputTokens,
-      previousSummary
+      previousSummary,
+      estimateSavings
     )
   }
 
@@ -480,13 +489,13 @@ export class ContextCompactionService {
     contextWindowTokens: number,
     reserveTrailingTurn: boolean,
     requestInputTokens: number = 0,
-    previousSummary: string = ''
+    previousSummary: string = '',
+    estimateSavings?: CompactionSavingsEstimate
   ): ContextCompactionResult {
     const result = new ContextCompactionResult()
     result.sessionId = sessionId
 
-    const historyTokens = estimateMessagesTokens(messages)
-    const usedTokens = requestInputTokens > 0 ? requestInputTokens : historyTokens
+    const usedTokens = requestInputTokens > 0 ? requestInputTokens : estimateMessagesTokens(messages)
     // 窗口已知时用量说了算：低于下限一律不压，高于下限即使只有一两条消息也放行
     const windowKnown = contextWindowTokens > 0
     const heavyEnough = isContextHeavyEnoughToCompact(usedTokens, contextWindowTokens)
@@ -505,16 +514,18 @@ export class ContextCompactionService {
     }
 
     const keptMessages = messages.slice(anchorIndex + 1)
-    const summaryPromptTokens = estimateExtraPromptTokens([
-      ContextCompactionService.buildSummaryRequestPrompt(summary)
-    ])
-    // 二次压缩时被顶替掉的不只是原文，还有上一份摘要——它在 usedTokens 里属于
-    // “非历史”开销。不把它算进收益，重复压缩会被误判成没有净收益而一直拒绝执行。
-    const supersededSummaryTokens = previousSummary !== '' ? estimateExtraPromptTokens([
-      ContextCompactionService.buildSummaryRequestPrompt(previousSummary)
-    ]) : 0
-    const nonHistoryTokens = Math.max(0, usedTokens - historyTokens - supersededSummaryTokens)
-    const afterTokens = nonHistoryTokens + estimateMessagesTokens(keptMessages) + summaryPromptTokens
+    const firstRetainedId = keptMessages.length > 0 ? keptMessages[0].id : ''
+    // The request projection includes precisely the replayed text, tools and loaded attachments.
+    let afterTokens: number
+    if (estimateSavings !== undefined) {
+      afterTokens = Math.max(0, usedTokens - estimateSavings(firstRetainedId, summary))
+    } else {
+      const oldSummary = previousSummary === '' ? 0 :
+        estimateExtraPromptTokens([ContextCompactionService.buildSummaryRequestPrompt(previousSummary)])
+      const fixedTokens = Math.max(0, usedTokens - estimateMessagesTokens(messages) - oldSummary)
+      const summaryTokens = estimateExtraPromptTokens([ContextCompactionService.buildSummaryRequestPrompt(summary)])
+      afterTokens = fixedTokens + estimateMessagesTokens(keptMessages) + summaryTokens
+    }
     if (afterTokens >= usedTokens) {
       // 压完反而更大：原文丢了、窗口没省下来，之后还会只剩“没有可压缩的更早历史”。
       result.status = ContextCompactionStatus.SKIPPED
@@ -525,6 +536,7 @@ export class ContextCompactionService {
     result.summary = summary
     result.anchorMessageId = messages[anchorIndex].id
     result.keptRecentTurns = anchor.keepRecentTurns
+    result.firstRetainedId = firstRetainedId
     result.compactedMessageCount = anchorIndex + 1
     result.keptMessageCount = keptMessages.length
     result.beforeTokens = usedTokens
@@ -634,24 +646,57 @@ export class ContextCompactionService {
 
   // ============ 会话状态 ============
 
+  automaticHistoryAnchor(messages: ChatMessage[], keepRecentTurns: number): number {
+    return this.resolveAnchor(messages, keepRecentTurns, true, true).anchorIndex
+  }
+
   // 会话历史发生结构性变化（删除消息、切换版本分支）后，锚点可能失效
   static isCompactionValidForMessages(session: ChatSession, messages: ChatMessage[]): boolean {
     if (session.contextSummary === '' || session.contextSummaryAnchorId === '') {
       return false
     }
-    for (let i = 0; i < messages.length; i++) {
-      if (messages[i].id === session.contextSummaryAnchorId) {
-        return true
-      }
-    }
-    return false
+    const anchor = messages.find(message => message.id === session.contextSummaryAnchorId)
+    if (anchor === undefined) return false
+    const through = session.contextSummaryThroughToolCallId
+    return !through || (anchor.role === MessageRole.ASSISTANT && anchor.toolCalls.some(call => call.id === through) &&
+      anchor.toolResults.some(result => result.toolCallId === through))
   }
 
-  static getEffectiveMessages(session: ChatSession | null, messages: ChatMessage[]): ChatMessage[] {
-    if (session === null || session.contextSummary === '') {
-      return messages
+  static getEffectiveMessages(session: ChatSession | null, messages: ChatMessage[], startIndex: number = 0): ChatMessage[] {
+    if (session === null || !ContextCompactionService.isCompactionValidForMessages(session, messages)) {
+      return messages.slice(startIndex)
     }
-    return sliceMessagesAfterAnchor(messages, session.contextSummaryAnchorId)
+    const index = messages.findIndex(message => message.id === session.contextSummaryAnchorId)
+    const through = session.contextSummaryThroughToolCallId
+    if (!through || startIndex > index) return messages.slice(Math.max(startIndex, index + 1))
+
+    // The UI keeps the full assistant turn. Only replay the paired calls beyond the saved boundary.
+    const anchor = messages[index]
+    const remaining = new ChatMessage(anchor.id, anchor.role, anchor.content, anchor.modelName, anchor.modelId)
+    remaining.parentId = anchor.parentId
+    remaining.attachments = anchor.attachments
+    remaining.replyAnnotations = anchor.replyAnnotations
+    const lastBatch = anchor.responseSegments.findIndex(segment => segment.type === AssistantResponseSegmentType.TOOL_CALLS &&
+      segment.toolCallIds.includes(through))
+    if (lastBatch >= 0) {
+      // Parallel tool events can be read from the database in completion order.
+      const covered = new Set<string>()
+      for (const segment of anchor.responseSegments.slice(0, lastBatch + 1)) {
+        for (const id of segment.toolCallIds) covered.add(id)
+      }
+      remaining.toolCalls = anchor.toolCalls.filter(call => !covered.has(call.id))
+    } else {
+      remaining.toolCalls = anchor.toolCalls.slice(anchor.toolCalls.findIndex(call => call.id === through) + 1)
+    }
+    const remainingIds = new Set<string>(remaining.toolCalls.map(call => call.id))
+    remaining.toolResults = anchor.toolResults.filter(result => remainingIds.has(result.toolCallId))
+    remaining.responseSegments = anchor.responseSegments
+    // Only final-answer reasoning is replayed. Intermediate reasoning lives in the UI timeline.
+    remaining.reasoningContent = anchor.reasoningContent
+    const replay = messages.slice(index + 1)
+    replay.unshift(remaining)
+    if (index > startIndex && messages[index - 1].role === MessageRole.USER) replay.unshift(messages[index - 1])
+    return replay
   }
 
   // 独立摘要请求只用来产出摘要，模型不需要回答用户问题，

@@ -283,7 +283,8 @@ export struct ChatNavigationTitleContent {
         .backgroundColor(Color.Transparent)
         .borderRadius(this.isManuscriptMode ? 0 : this.getActionButtonSize() / 2)
         .clip(!this.isManuscriptMode)
-        .accessibilityText(`${this.contextPercent}%`)
+        .accessibilityText(pickLocalizedText(`上下文窗口，已用 ${this.contextPercent}%`,
+          `Context window, ${this.contextPercent}% used`))
         .onClick(() => {
           this.onContextProgressClick()
         })

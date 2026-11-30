@@ -122,7 +122,9 @@ export function pushNativeFileInput(
   mimeType: string,
   size: number,
   base64Data: string,
-  filePath: string
+  filePath: string,
+  imageWidth: number = 0,
+  imageHeight: number = 0
 ): boolean {
   if (base64Data === '' || base64Data.length > MAX_NATIVE_FILE_INPUT_BASE64_LENGTH) {
     return false
@@ -143,6 +145,8 @@ export function pushNativeFileInput(
     size
   )
   attachment.base64Data = base64Data
+  attachment.imageWidth = imageWidth
+  attachment.imageHeight = imageHeight
   context.inputAttachments.push(attachment)
   return true
 }
@@ -170,7 +174,7 @@ export async function offerNativeFileInput(
   const mimeType = resolveNativeInputMimeType(attachment.name, attachment.mimeType)
   const base64Data = await getAttachmentStorageService().readAsBase64(attachment.filePath)
   if (!pushNativeFileInput(context, attachment.attachmentId, attachment.name, mimeType,
-    attachment.size, base64Data, attachment.filePath)) {
+    attachment.size, base64Data, attachment.filePath, attachment.imageWidth, attachment.imageHeight)) {
     return null
   }
   const output = new NativeFileInputOutput()

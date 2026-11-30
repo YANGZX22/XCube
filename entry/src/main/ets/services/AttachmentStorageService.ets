@@ -6,6 +6,7 @@
 import { fileIo } from '@kit.CoreFileKit'
 import { util } from '@kit.ArkTS'
 import { Context } from '@kit.AbilityKit'
+import { image } from '@kit.ImageKit'
 import { MessageAttachment, AttachmentType } from '../models/ChatModels'
 
 // 附件存储目录名
@@ -104,6 +105,25 @@ export class AttachmentStorageService {
     }
   }
 
+  // 复用附件读写时已有的字节，只读图像元数据，不解码 PixelMap。
+  private async readImageDimensions(attachment: MessageAttachment, data: ArrayBuffer): Promise<void> {
+    if (attachment.type !== AttachmentType.IMAGE || (attachment.imageWidth > 0 && attachment.imageHeight > 0)) {
+      return
+    }
+    try {
+      const source = image.createImageSource(data)
+      try {
+        const info = await source.getImageInfo()
+        attachment.imageWidth = info.size.width
+        attachment.imageHeight = info.size.height
+      } finally {
+        await source.release()
+      }
+    } catch (_) {
+      // 不支持的格式仍交给服务商处理；本地视觉预算使用缺省尺寸。
+    }
+  }
+
   // 保存附件到文件系统
   async saveAttachment(attachment: MessageAttachment): Promise<string> {
     if (!this.isInitialized || this.baseDir === '') {
@@ -119,6 +139,7 @@ export class AttachmentStorageService {
       if (attachment.base64Data !== '') {
         const base64Helper = new util.Base64Helper()
         const data = base64Helper.decodeSync(attachment.base64Data)
+        await this.readImageDimensions(attachment, data.buffer as ArrayBuffer)
         console.info('AttachmentStorageService', `Decoded data size: ${data.byteLength}`)
         const file = fileIo.openSync(filePath, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY)
         fileIo.writeSync(file.fd, data.buffer)
@@ -152,7 +173,7 @@ export class AttachmentStorageService {
   }
 
   // 从文件路径读取 base64 数据（用于发送 API）
-  async readAsBase64(filePath: string): Promise<string> {
+  async readAsBase64(filePath: string, attachment?: MessageAttachment): Promise<string> {
     try {
       const file = fileIo.openSync(filePath, fileIo.OpenMode.READ_ONLY)
       const stat = fileIo.statSync(file.fd)
@@ -160,6 +181,9 @@ export class AttachmentStorageService {
       fileIo.readSync(file.fd, buffer)
       fileIo.closeSync(file)
 
+      if (attachment !== undefined) {
+        await this.readImageDimensions(attachment, buffer)
+      }
       const base64Helper = new util.Base64Helper()
       const uint8Array = new Uint8Array(buffer)
       return base64Helper.encodeToStringSync(uint8Array)

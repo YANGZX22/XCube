@@ -16,6 +16,7 @@ export const CONTEXT_LIMIT_TOKENS_STEP: number = 50000
 
 // 触发压缩提醒的默认阈值与可配置范围（百分比）
 export const DEFAULT_COMPACT_THRESHOLD_PERCENT: number = 80
+export const COMPACT_SUMMARY_PROMPT_MARKER: string = '[对话历史压缩摘要]'
 export const MIN_COMPACT_THRESHOLD_PERCENT: number = 50
 export const MAX_COMPACT_THRESHOLD_PERCENT: number = 95
 export const COMPACT_THRESHOLD_PERCENT_STEP: number = 5
@@ -39,6 +40,55 @@ export function isContextHeavyEnoughToCompact(usedTokens: number, contextWindowT
   return usedTokens * 100 >= contextWindowTokens * MIN_COMPACT_USAGE_PERCENT
 }
 
+export enum ContextTokenCategory {
+  MESSAGES = 'messages',
+  SYSTEM_TOOLS = 'systemTools',
+  MCP_TOOLS = 'mcpTools',
+  SYSTEM_PROMPT = 'systemPrompt',
+  SKILLS = 'skills',
+  OTHER = 'other'
+}
+
+export interface ContextTokenSegment {
+  category: ContextTokenCategory
+  tokens: number
+}
+
+export class ContextTokenBreakdown {
+  messages: number = 0
+  systemTools: number = 0
+  mcpTools: number = 0
+  systemPrompt: number = 0
+  skills: number = 0
+
+  get total(): number {
+    return this.messages + this.systemTools + this.mcpTools + this.systemPrompt + this.skills
+  }
+
+  segmentsFor(usedTokens: number): ContextTokenSegment[] {
+    if (usedTokens <= 0) return []
+    const total = this.total
+    if (total === 0) return [{ category: ContextTokenCategory.OTHER, tokens: usedTokens }]
+    const parts: ContextTokenSegment[] = [
+      { category: ContextTokenCategory.MESSAGES, tokens: this.messages },
+      { category: ContextTokenCategory.SYSTEM_TOOLS, tokens: this.systemTools },
+      { category: ContextTokenCategory.MCP_TOOLS, tokens: this.mcpTools },
+      { category: ContextTokenCategory.SYSTEM_PROMPT, tokens: this.systemPrompt },
+      { category: ContextTokenCategory.SKILLS, tokens: this.skills }
+    ]
+    // Providers report one input total. Round cumulative boundaries so the integer shares add up exactly.
+    let cumulative = 0
+    let allocated = 0
+    for (const part of parts) {
+      cumulative += part.tokens
+      const boundary = Math.round(cumulative / total * usedTokens)
+      part.tokens = boundary - allocated
+      allocated = boundary
+    }
+    return parts.filter(part => part.tokens > 0)
+  }
+}
+
 // 上下文用量快照。ratio 以 usedTokens / limitTokens 计算；limitTokens 是扣除
 // 最大输出预算后的安全输入预算，modelWindowTokens 才是模型/用户上限决定的总窗口。
 // limitTokens 为 0 表示当前模型的窗口还没解析出来（例如供应商尚未加载完成），
@@ -51,6 +101,10 @@ export class ContextUsage {
   @Trace compacted: boolean = false
   @Trace modelWindowTokens: number = 0
   @Trace outputReserveTokens: number = 0
+  @Trace dynamicOutputBudget: boolean = false
+  @Trace browserSnapshotCount: number = 0
+  @Trace inputReported: boolean = false
+  @Trace breakdown: ContextTokenBreakdown = new ContextTokenBreakdown()
 
   constructor(
     usedTokens: number = 0,
@@ -60,7 +114,7 @@ export class ContextUsage {
     modelWindowTokens: number = 0,
     outputReserveTokens: number = 0
   ) {
-    this.usedTokens = Math.max(0, Math.round(usedTokens))
+    this.usedTokens = Number.isFinite(usedTokens) ? Math.max(0, Math.round(usedTokens)) : 0
     this.limitTokens = Number.isFinite(limitTokens) && limitTokens > 0 ? Math.floor(limitTokens) : 0
     this.thresholdPercent = normalizeCompactThresholdPercent(thresholdPercent)
     this.compacted = compacted
@@ -80,9 +134,9 @@ export class ContextUsage {
     return this.resolved ? this.usedTokens / this.limitTokens : 0
   }
 
-  // 展示用整数百分比，不做上限截断，超窗时应如实显示
+  // 大窗口中单轮的增量可能不足一个百分点。
   get percent(): number {
-    return Math.round(this.ratio * 100)
+    return this.resolved ? Math.floor(this.usedTokens * 1000 / this.limitTokens) / 10 : 0
   }
 
   get remainingTokens(): number {
@@ -90,8 +144,24 @@ export class ContextUsage {
   }
 
   get overThreshold(): boolean {
-    return this.resolved && this.percent >= this.thresholdPercent
+    return this.resolved && this.usedTokens * 100 >= this.limitTokens * this.thresholdPercent
   }
+
+  withReportedInput(inputTokens: number): ContextUsage {
+    const usage = new ContextUsage(inputTokens, this.limitTokens, this.thresholdPercent, this.compacted,
+      this.modelWindowTokens, this.outputReserveTokens)
+    usage.breakdown = this.breakdown
+    usage.dynamicOutputBudget = this.dynamicOutputBudget
+    usage.browserSnapshotCount = this.browserSnapshotCount
+    usage.inputReported = true
+    return usage
+  }
+}
+
+// The navigation button and an already-open dialog observe the same replacement snapshot.
+@ObservedV2
+export class ContextWindowState {
+  @Trace usage: ContextUsage = new ContextUsage()
 }
 
 // 解析模型实际可用的上下文长度窗口。未填写 contextLength 时按 256K 处理，
@@ -109,7 +179,8 @@ export function resolveContextInputBudgetTokens(contextWindowTokens: number, max
   }
   const windowTokens = Math.floor(contextWindowTokens)
   const requestedReserve = Number.isFinite(maxOutputTokens) ? Math.max(0, Math.floor(maxOutputTokens)) : 0
-  const reserve = Math.min(requestedReserve, Math.max(0, windowTokens - 1))
+  // 配置值覆盖整个窗口时，它只能作为输出上限，实际输出由请求按剩余空间收紧。
+  const reserve = requestedReserve >= windowTokens ? 1 : requestedReserve
   return Math.max(1, windowTokens - reserve)
 }
 
@@ -200,18 +271,12 @@ export function computeContextUsage(
 ): ContextUsage {
   const effectiveMessages = sliceMessagesAfterAnchor(messages, anchorMessageId)
   const compacted = summary !== '' && effectiveMessages.length !== messages.length
-  const promptTexts: string[] = compacted ? [summary, ...extraPrompts] : extraPrompts
-  const usedTokens = estimateMessagesTokens(effectiveMessages) + estimateExtraPromptTokens(promptTexts)
-  const inputBudget = resolveContextInputBudgetTokens(contextWindowTokens, maxOutputTokens)
-  const reserve = contextWindowTokens > 0 ? Math.max(0, contextWindowTokens - inputBudget) : 0
-  return new ContextUsage(
-    usedTokens,
-    inputBudget,
-    thresholdPercent,
-    compacted,
-    contextWindowTokens,
-    reserve
-  )
+  const breakdown = new ContextTokenBreakdown()
+  breakdown.messages = estimateMessagesTokens(effectiveMessages) + (compacted ? estimateExtraPromptTokens([summary]) : 0)
+  breakdown.systemPrompt = estimateExtraPromptTokens(extraPrompts)
+  const usage = buildContextUsageFromRequestTokens(breakdown.total, contextWindowTokens, maxOutputTokens, thresholdPercent, compacted)
+  usage.breakdown = breakdown
+  return usage
 }
 
 // 已按最终 RequestMessage 估算出输入时，直接生成上下文快照，避免再次从 ChatMessage 猜测。
@@ -224,7 +289,7 @@ export function buildContextUsageFromRequestTokens(
 ): ContextUsage {
   const inputBudget = resolveContextInputBudgetTokens(contextWindowTokens, maxOutputTokens)
   const reserve = contextWindowTokens > 0 ? Math.max(0, contextWindowTokens - inputBudget) : 0
-  return new ContextUsage(
+  const usage = new ContextUsage(
     usedTokens,
     inputBudget,
     thresholdPercent,
@@ -232,6 +297,8 @@ export function buildContextUsageFromRequestTokens(
     contextWindowTokens,
     reserve
   )
+  usage.dynamicOutputBudget = usage.resolved && Number.isFinite(maxOutputTokens) && maxOutputTokens >= contextWindowTokens
+  return usage
 }
 
 export function formatTokenCount(tokens: number): string {
