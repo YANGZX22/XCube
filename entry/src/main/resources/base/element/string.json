@@ -834,15 +834,15 @@
     },
     {
       "name": "usage_stats_range_all",
-      "value": "ALL"
+      "value": "All time"
     },
     {
-      "name": "usage_stats_range_7d",
-      "value": "7 DAYS"
+      "name": "usage_stats_range_week",
+      "value": "Past week"
     },
     {
-      "name": "usage_stats_range_30d",
-      "value": "30 DAYS"
+      "name": "usage_stats_range_month",
+      "value": "Past month"
     },
     {
       "name": "usage_stats_overview_title",
@@ -870,15 +870,15 @@
     },
     {
       "name": "usage_stats_ranking_subtitle",
-      "value": "Top 10 · counted by AI replies"
+      "value": "Ranked by number of AI replies"
     },
     {
       "name": "usage_stats_billing_title",
-      "value": "Estimated Billing"
+      "value": "Estimated cost"
     },
     {
       "name": "usage_stats_billing_subtitle",
-      "value": "Grouped by currency · calculated from configured model prices"
+      "value": "Based on model pricing, grouped by currency"
     },
     {
       "name": "usage_stats_billing_empty",

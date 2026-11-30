@@ -37,6 +37,7 @@ import subAgentArgumentParserTest from './SubAgentArgumentParser.test';
 import openAIStreamCompatibilityTest from './OpenAIStreamCompatibility.test';
 import askUserQuestionUtilsTest from './AskUserQuestionUtils.test';
 import usageActivityTest from './UsageActivity.test';
+import usageTrendsTest from './UsageTrends.test';
 import workspaceFileCodecTest from './WorkspaceFileCodec.test';
 import nativeFileInputTest from './NativeFileInput.test';
 import pdfPageSelectionTest from './PdfPageSelection.test';
@@ -82,6 +83,7 @@ export default function testsuite() {
   openAIStreamCompatibilityTest();
   askUserQuestionUtilsTest();
   usageActivityTest();
+  usageTrendsTest();
   workspaceFileCodecTest();
   nativeFileInputTest();
   pdfPageSelectionTest();

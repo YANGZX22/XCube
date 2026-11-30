@@ -163,25 +163,15 @@ struct ReplyStatisticsDialog {
   }
 
   @Builder
-  private TotalLine(label: string, icon: Resource, value: () => string) {
-    Row({ space: 8 }) {
-      Image(icon)
-        .width(20)
-        .height(20)
-        .supportSvg2(true)
-        .colorFilter(getAppUiState().themePrimary)
-        .draggable(false)
-        .accessibilityLevel('no')
-      Text(label)
-        .font(getSettingsTypography().sectionTitle)
-        .fontColor(getAppUiState().themeTextPrimary)
-        .layoutWeight(1)
-      Text(value())
-        .fontSize(22)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(getAppUiState().themeTextPrimary)
-    }
-    .width('100%')
+  private TotalValues(label: string, value: () => string) {
+    Text(label)
+      .font(getSettingsTypography().sectionTitle)
+      .fontColor(getAppUiState().themeTextPrimary)
+      .layoutWeight(1)
+    Text(value())
+      .fontSize(22)
+      .fontWeight(FontWeight.Bold)
+      .fontColor(getAppUiState().themeTextPrimary)
   }
 
   build() {
@@ -195,9 +185,14 @@ struct ReplyStatisticsDialog {
       Scroll() {
         Column({ space: 20 }) {
           Column({ space: 12 }) {
-            this.TotalLine(pickLocalizedText('Token 总计', 'Total tokens'), $r('app.media.lucide_square_sparkles'),
-              (): string => formatReplyUsage(this.message,
-                (this.message.estimatedInputTokens + this.message.estimatedOutputTokens).toLocaleString()))
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.opticaldisc'))
+                .fontSize(20)
+                .fontColor([getAppUiState().themePrimary])
+                .accessibilityLevel('no')
+              this.TotalValues(pickLocalizedText('Token 总计', 'Total tokens'), (): string => formatReplyUsage(
+                this.message, (this.message.estimatedInputTokens + this.message.estimatedOutputTokens).toLocaleString()))
+            }.width('100%')
             Row({ space: 12 }) {
               ReplyStatCell({
                 label: pickLocalizedText('累计输入', 'Input tokens'),
@@ -230,8 +225,15 @@ struct ReplyStatisticsDialog {
           .width('100%')
           ReplyTiming({ message: this.message, showRate: true })
           Column({ space: 12 }) {
-            this.TotalLine(pickLocalizedText('总步数', 'Total steps'), $r('app.media.lucide_footprints'),
-              (): string => this.steps.total.toString())
+            Row({ space: 8 }) {
+              Image($r('app.media.lucide_footprints'))
+                .width(20).height(20)
+                .supportSvg2(true)
+                .colorFilter(getAppUiState().themePrimary)
+                .draggable(false)
+                .accessibilityLevel('no')
+              this.TotalValues(pickLocalizedText('总步数', 'Total steps'), (): string => this.steps.total.toString())
+            }.width('100%')
             Row({ space: 8 }) {
               ReplyStatCell({ label: pickLocalizedText('思考', 'Reasoning'),
                 symbol: $r('sys.symbol.lightbulb'), value: this.steps.reasoning.toString() }).layoutWeight(1)

@@ -1,73 +1,67 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
-import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
+import { UsageDayDetails } from './UsageDayDetails'
 import { uiMaterial } from '@kit.ArkUI'
 import { getAppUiState } from '../state/AppUiState'
 import { getBlurBottomShadow } from '../utils/BlurShadowUtils'
-import { isWrappedMaterialApiAvailable, shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
+import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
-import { formatBillingAmount } from '../utils/ModelBillingUtils'
-import { pickLocalizedText } from '../utils/LocalizedTextUtils'
+import { formatLocalizedCount, pickLocalizedText } from '../utils/LocalizedTextUtils'
 import {
   buildUsageActivityCalendar,
   DailyUsageActivity,
-  getUsageActivityDayKey,
   UsageActivityCalendar,
   UsageActivityCell,
   UsageActivityMonth,
-  UsageActivityWeek
+  UsageActivityWeek,
+  UsageRange
 } from '../utils/UsageActivityUtils'
 
 const ACTIVITY_CELL_PITCH: number = 22
 const ACTIVITY_CELL_SIZE: number = 18
+const ACTIVITY_DAY_RADIUS: number = 7
 const ACTIVITY_MONTH_HEIGHT: number = 24
+const HEATMAP_LEVEL_ALPHA: string[] = ['30', '68', 'AA', 'FF']
 
 @ComponentV2
 export struct UsageActivityCard {
   @Param days: DailyUsageActivity[] = []
   @Param startMs: number = 0
   @Param endMs: number = 0
-  @Param loading: boolean = true
-  @Param loadFailed: boolean = false
+  @Param range: UsageRange = UsageRange.ALL
   @Param active: boolean = true
-  @Event onRetry: () => void = (): void => {}
   @Event onHeatmapTouchChanged: (touching: boolean) => void = (_touching: boolean): void => {}
   @Local selectedDayKey: string = ''
+  @Local private yearVisible: boolean = false
   private scroller: Scroller = new Scroller()
   private positionedAtToday: boolean = false
   private readonly weekdays: number[] = [0, 1, 2, 3, 4, 5, 6]
   private readonly levels: number[] = [0, 1, 2, 3, 4]
 
+  private get isYearView(): boolean {
+    return this.range === UsageRange.ALL
+  }
+
   @Computed
   private get calendar(): UsageActivityCalendar {
-    return buildUsageActivityCalendar(this.days, this.startMs, this.endMs)
+    return buildUsageActivityCalendar(this.days, this.startMs, this.endMs, this.range)
   }
 
   @Computed
   private get popupSystemMaterial(): uiMaterial.Material | undefined {
-    if (!isWrappedMaterialApiAvailable()) {
-      return undefined
-    }
-    if (!shouldUseWrappedMaterial()) {
-      return uiMaterial.Material.empty
-    }
-    return new uiMaterial.ImmersiveMaterial({
-      style: uiMaterial.ImmersiveStyle.THIN
-    })
+    return createAppImmersiveMaterial()
   }
 
-  @Monitor('active', 'loading')
+  @Monitor('active')
   private onVisibilityChanged(): void {
     this.selectedDayKey = ''
-    if (this.loading) {
-      this.positionedAtToday = false
-    }
   }
 
   private getLevelColor(level: number): string {
-    const alpha = level === 0 ? (getAppUiState().isDarkMode ? '16' : '0F') :
-      (level === 1 ? '30' : (level === 2 ? '68' : (level === 3 ? 'AA' : 'FF')))
-    return withColorAlpha(getAppUiState().themePrimary, alpha)
+    const app = getAppUiState()
+    const alpha = level === 0 ? (app.isDarkMode ? '16' : '0F') : HEATMAP_LEVEL_ALPHA[level - 1]
+    return withColorAlpha(app.themePrimary, alpha)
   }
 
   private getMonthLabel(month: number): string {
@@ -76,6 +70,9 @@ export struct UsageActivityCard {
   }
 
   private getWeekdayLabel(weekday: number): string {
+    if (!this.isYearView) {
+      return pickLocalizedText('一二三四五六日'.charAt(weekday), ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'][weekday])
+    }
     if (weekday === 0) {
       return pickLocalizedText('一', 'M')
     }
@@ -85,33 +82,11 @@ export struct UsageActivityCard {
     return weekday === 4 ? pickLocalizedText('五', 'F') : ''
   }
 
-  private formatTokens(tokens: number): string {
-    return tokens.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-  }
-
-  private getDayDetails(day: DailyUsageActivity): string {
-    let text = `${day.dayKey}\n${this.formatTokens(day.totalTokens)} Token`
-    text += pickLocalizedText(`\n输入 ${this.formatTokens(day.inputTokens)} · 输出 ${this.formatTokens(day.outputTokens)}`,
-      `\nInput ${this.formatTokens(day.inputTokens)} · Output ${this.formatTokens(day.outputTokens)}`)
-    if (day.messageCount === 0) {
-      return text + pickLocalizedText('\n预估费用：0（无使用记录）', '\nEstimated cost: 0 (no usage recorded)')
-    }
-    if (day.totalTokens === 0) {
-      text += pickLocalizedText('\n这些消息未记录 Token 用量', '\nNo token usage was saved for these messages')
-    }
-    if (day.costs.length === 0) {
-      text += pickLocalizedText('\n预估费用：暂无计费记录', '\nEstimated cost: no billing data')
-    } else {
-      text += pickLocalizedText('\n预估费用：', '\nEstimated cost:')
-      for (const cost of day.costs) {
-        text += `\n${cost.currency} ${formatBillingAmount(cost.currency, cost.estimatedCost)}`
-      }
-    }
-    if (day.unpricedMessageCount > 0) {
-      text += pickLocalizedText(`\n${day.unpricedMessageCount} 条回复未配置计费或缺少费用记录`,
-        `\n${day.unpricedMessageCount} replies have no pricing or cost data`)
-    }
-    return text
+  private getDayAccessibilityText(day: DailyUsageActivity): string {
+    const replies = formatLocalizedCount(day.messageCount, '条 AI 回复', 'AI reply', 'AI replies')
+    const tokens = day.messageCount > 0 && day.totalTokens === 0 ? pickLocalizedText('未记录 Token', 'Token usage not recorded') :
+      `${day.totalTokens.toLocaleString('en-US')} Token`
+    return `${day.dayKey} · ${replies} · ${tokens}`
   }
 
   private handleHeatmapTouch(event: TouchEvent): void {
@@ -136,86 +111,97 @@ export struct UsageActivityCard {
     }
   }
 
-  private getDayPopupOptions(day: DailyUsageActivity): PopupOptions | CustomPopupOptions {
-    if (shouldUseWrappedMaterial()) {
-      // Use the native text Popup and its own material scope, as in the SDK example.
-      // Leave its background, shadow and content rendering to the system.
-      const options: PopupOptions = {
-        message: this.getDayDetails(day),
-        placement: Placement.Top,
-        systemMaterial: this.popupSystemMaterial,
-        onStateChange: (event) => {
-          this.handleDayPopupStateChange(day.dayKey, event.isVisible)
-        }
-      }
-      return options
-    }
-
+  private getDayPopupOptions(day: DailyUsageActivity): CustomPopupOptions {
+    const width = getAppUiState().windowWidthVp
     const options: CustomPopupOptions = {
-      builder: (): void => { this.BlurDayPopupContent(day) },
+      builder: (): void => { this.DayPopupContent(day) },
       placement: Placement.Top,
-      width: 300,
+      width: width > 0 ? Math.min(320, Math.max(1, width - 24)) : 300,
       radius: 20,
-      enableArrow: false,
-      // Only the fallback content supplies a transparent Gaussian blur. Remove the
-      // host's default opaque mask so it does not cover the sampled background.
-      popupColor: Color.Transparent,
-      backgroundBlurStyle: BlurStyle.NONE,
-      shadow: getBlurBottomShadow(),
+      targetSpace: 6,
+      enableArrow: true,
+      autoCancel: true,
+      focusable: true,
+      systemMaterial: this.popupSystemMaterial,
       onStateChange: (event) => {
         this.handleDayPopupStateChange(day.dayKey, event.isVisible)
       }
     }
-    const material = this.popupSystemMaterial
-    if (material !== undefined) {
-      options.systemMaterial = material
+    if (!shouldUseWrappedMaterial()) {
+      options.popupColor = Color.Transparent
+      options.backgroundBlurStyle = BlurStyle.COMPONENT_THICK
+      options.shadow = getBlurBottomShadow()
     }
     return options
   }
 
   @Builder
-  private BlurDayPopupContent(day: DailyUsageActivity) {
-    Row() {
-      Text(this.getDayDetails(day))
-        .width('100%')
-        .fontSize(14)
-        .fontColor($r('app.color.text_primary'))
-        .lineHeight(23)
-    }
-    .width('100%')
-    .padding(16)
-    .borderRadius(20)
-    .backgroundColor(Color.Transparent)
-    .backdropBlur(24)
-    .clip(true)
+  private DayPopupContent(day: DailyUsageActivity) {
+    UsageDayDetails({ day })
   }
 
   @Builder
   private DayCell(cell: UsageActivityCell) {
     if (cell.inRange) {
-      Button({ type: ButtonType.Normal, stateEffect: false }) {
-        Row()
-          .width(ACTIVITY_CELL_SIZE)
-          .height(ACTIVITY_CELL_SIZE)
-          .borderRadius(4)
-          .backgroundColor(this.getLevelColor(cell.level))
-          .hitTestBehavior(HitTestMode.None)
+      Button({ type: ButtonType.ROUNDED_RECTANGLE, stateEffect: false }) {
+        Stack() {
+          if (!this.isYearView) {
+            Column({ space: 4 }) {
+              Text(new Date(cell.usage.timestamp).getDate().toString())
+                .fontSize(13)
+                .maxLines(1)
+                .fontFeature('tnum')
+                .fontColor(getAppUiState().themeTextPrimary)
+              Row().width('60%').height(4).borderRadius(2).backgroundColor(this.getLevelColor(cell.level))
+            }.width('100%')
+          }
+        }
+        .width(this.isYearView ? ACTIVITY_CELL_SIZE : '100%')
+        .height(this.isYearView ? ACTIVITY_CELL_SIZE : '100%')
+        .borderRadius(ACTIVITY_DAY_RADIUS)
+        .backgroundColor(this.isYearView ? this.getLevelColor(cell.level) :
+          (this.selectedDayKey === cell.usage.dayKey ?
+            withColorAlpha(getAppUiState().themePrimary, getAppUiState().isDarkMode ? '36' : '24') : Color.Transparent))
+        .hitTestBehavior(HitTestMode.None)
       }
-      .width(ACTIVITY_CELL_PITCH)
-      .height(ACTIVITY_CELL_PITCH)
-      .padding(1)
+      .width(this.isYearView ? ACTIVITY_CELL_PITCH : '100%')
+      .height(this.isYearView ? ACTIVITY_CELL_PITCH : 40)
+      .padding(this.isYearView ? 0 : 2)
       .backgroundColor(Color.Transparent)
-      .borderRadius(6)
-      // Keep border and padding geometry identical before/after selection.
-      .border({ width: 1, color: this.selectedDayKey === cell.usage.dayKey ? getAppUiState().themePrimary : Color.Transparent })
-      .accessibilityText(this.getDayDetails(cell.usage))
+      .border({ width: this.isYearView ? 1 : 0,
+        color: this.isYearView && this.selectedDayKey === cell.usage.dayKey ? getAppUiState().themePrimary : Color.Transparent })
+      // Button.border resets the native corner radius, so apply the shared radius last.
+      .borderRadius(ACTIVITY_DAY_RADIUS)
+      .accessibilitySelected(this.selectedDayKey === cell.usage.dayKey)
+      .accessibilityText(this.getDayAccessibilityText(cell.usage))
       .onClick(() => {
         this.selectedDayKey = this.selectedDayKey === cell.usage.dayKey ? '' : cell.usage.dayKey
       })
       .bindPopup(this.active && this.selectedDayKey === cell.usage.dayKey, this.getDayPopupOptions(cell.usage))
     } else {
-      Blank().width(ACTIVITY_CELL_PITCH).height(ACTIVITY_CELL_PITCH).accessibilityLevel('no')
+      Row().width(this.isYearView ? ACTIVITY_CELL_PITCH : '100%')
+        .height(this.isYearView ? ACTIVITY_CELL_PITCH : 40).accessibilityLevel('no')
     }
+  }
+
+  @Builder
+  private DateGrid() {
+    Row() {
+      ForEach(this.calendar.weeks[0]?.cells ?? [], (cell: UsageActivityCell) => {
+        Text(this.getWeekdayLabel((new Date(cell.usage.timestamp).getDay() + 6) % 7))
+          .layoutWeight(1)
+          .fontSize(12)
+          .fontColor(getAppUiState().themeTextSecondary)
+          .textAlign(TextAlign.Center)
+      }, (cell: UsageActivityCell): string => cell.usage.dayKey)
+    }.width('100%')
+    ForEach(this.calendar.weeks, (week: UsageActivityWeek) => {
+      Row() {
+        ForEach(week.cells, (cell: UsageActivityCell) => {
+          Column() { this.DayCell(cell) }.layoutWeight(1)
+        }, (cell: UsageActivityCell): string => cell.usage.dayKey)
+      }.width('100%')
+    }, (week: UsageActivityWeek): string => week.key)
   }
 
   @Builder
@@ -264,6 +250,7 @@ export struct UsageActivityCard {
       .layoutWeight(1)
       .height(ACTIVITY_MONTH_HEIGHT + ACTIVITY_CELL_PITCH * 7)
       .scrollable(ScrollDirection.Horizontal)
+      .nestedScroll({ scrollForward: NestedScrollMode.SELF_ONLY, scrollBackward: NestedScrollMode.SELF_ONLY })
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.None)
       .onAreaChange(() => {
@@ -280,7 +267,10 @@ export struct UsageActivityCard {
     }
     .width('100%')
     .onTouch((event: TouchEvent) => this.handleHeatmapTouch(event))
+  }
 
+  @Builder
+  private Legend() {
     Row({ space: 4 }) {
       Text(pickLocalizedText('少', 'Less'))
         .fontSize(10)
@@ -296,8 +286,9 @@ export struct UsageActivityCard {
     .justifyContent(FlexAlign.End)
     .margin({ top: 10 })
 
-    Text(pickLocalizedText('左右滑动查看，点击方块查看当日 Token 与预估费用。',
-      'Swipe to browse. Tap a day for tokens and estimated cost.'))
+    Text(this.isYearView ? pickLocalizedText('左右滑动浏览，点按日期查看 Token 用量和预估费用。',
+      'Swipe to browse. Tap a day for tokens and estimated cost.') :
+      pickLocalizedText('点按日期查看 Token 用量和预估费用。', 'Tap a date for tokens and estimated cost.'))
       .width('100%')
       .font(getSettingsTypography().subtitle)
       .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
@@ -308,77 +299,34 @@ export struct UsageActivityCard {
   build() {
     ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
       Column() {
-        Row() {
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.opticaldisc'))
+            .fontSize(17)
+            .fontColor([getAppUiState().themePrimary])
+            .accessibilityLevel('no')
           Text(pickLocalizedText('Token 活动', 'Token activity'))
             .font(getSettingsTypography().sectionTitle)
             .fontColor(getAppUiState().themeTextPrimary)
-            .layoutWeight(1)
-          Text(pickLocalizedText('最近一年', 'Past year'))
-            .fontSize(12)
-            .fontColor($r('app.color.text_secondary'))
         }
         .width('100%')
+        .margin({ bottom: SETTINGS_HEADING_CONTENT_GAP })
 
-        Text(this.startMs > 0 ? `${getUsageActivityDayKey(this.startMs)} — ${getUsageActivityDayKey(this.endMs - 1)}` : '')
-          .width('100%')
-          .font(getSettingsTypography().subtitle)
-          .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-          .fontColor($r('app.color.text_caption'))
-          .margin({ top: 6, bottom: SETTINGS_HEADING_CONTENT_GAP })
-
-        if (this.loading) {
-          Row({ space: 8 }) {
-            LoadingProgress().width(20).height(20).color(getAppUiState().themePrimary)
-            Text(pickLocalizedText('正在读取活动记录…', 'Loading activity…'))
-              .fontSize(13)
-              .fontColor($r('app.color.text_secondary'))
-          }
-          .width('100%')
-          .height(190)
-          .justifyContent(FlexAlign.Center)
-        } else if (this.loadFailed) {
-          Column({ space: 12 }) {
-            Text(pickLocalizedText('活动记录读取失败', 'Could not load activity'))
-              .fontSize(13)
-              .fontColor($r('app.color.text_secondary'))
-            ImmersiveButtonSurface({
-              materialFactory: () => new uiMaterial.ImmersiveMaterial({
-                style: uiMaterial.ImmersiveStyle.THIN,
-                materialColor: withColorAlpha(getAppUiState().themePrimary, '26'),
-                applyShadow: true,
-                interactive: true,
-                lightEffect: {}
-              }),
-              cornerRadius: 16
-            }) {
-              Button(pickLocalizedText('重试', 'Retry'))
-                .height(32)
-                .borderRadius(16)
-                .fontSize(13)
-                .fontColor(getAppUiState().themePrimary)
-                .backgroundColor(Color.Transparent)
-                .onClick(() => this.onRetry())
-            }
-          }
-          .width('100%')
-          .height(190)
-          .justifyContent(FlexAlign.Center)
-        } else {
+        if (!this.isYearView) {
+          this.DateGrid()
+        } else if (this.yearVisible) {
           this.Heatmap()
+        } else {
+          Row().width('100%').height(ACTIVITY_MONTH_HEIGHT + ACTIVITY_CELL_PITCH * 7)
         }
-
-        Text(pickLocalizedText('按本机已保存消息统计；不同币种分别计费。',
-          'Based on locally saved messages; currencies are kept separate.'))
-          .width('100%')
-          .font(getSettingsTypography().subtitle)
-          .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-          .fontColor($r('app.color.text_caption'))
-          .margin({ top: 6 })
+        this.Legend()
       }
       .width('100%')
       .padding(16)
       .backgroundColor(Color.Transparent)
       .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+      .onVisibleAreaChange([0.01], (visible: boolean): void => {
+        if (visible && this.isYearView) this.yearVisible = true
+      })
     }
   }
 }

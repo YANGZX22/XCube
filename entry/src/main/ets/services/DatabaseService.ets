@@ -29,6 +29,7 @@ import { getAttachmentStorageService } from './AttachmentStorageService'
 import { getDocumentAttachmentRegistryService } from './DocumentAttachmentRegistryService'
 import { getPythonWorkspaceService, PythonWorkspaceService } from './PythonWorkspaceService'
 import { aggregateDailyUsageActivity, DailyUsageActivity, UsageActivityRecord } from '../utils/UsageActivityUtils'
+import { buildReplyTrends, countToolUsage, ReplyTrendRecord, ReplyTrends, UsageTrend, UsageTrendCounter } from '../utils/UsageTrendUtils'
 
 // 数据库配置
 const DB_CONFIG: relationalStore.StoreConfig = {
@@ -3271,35 +3272,26 @@ export class DatabaseService {
 
   // ==================== 使用统计聚合查询 ====================
 
-  private applyUsageRange(
-    predicates: relationalStore.RdbPredicates,
-    field: string,
-    rangeStartMs: number
-  ): void {
-    if (rangeStartMs > 0) {
-      predicates.greaterThanOrEqualTo(field, rangeStartMs)
-    }
-  }
-
-  private async countRows(
-    tableName: string,
-    rangeField: string,
-    rangeStartMs: number
-  ): Promise<number> {
+  private async countUsageSessions(rangeStartMs: number, rangeEndMs: number = 0): Promise<number> {
     if (this.rdbStore === null) {
       return 0
     }
-    const predicates = new relationalStore.RdbPredicates(tableName)
-    this.applyUsageRange(predicates, rangeField, rangeStartMs)
-    const resultSet = await this.rdbStore.query(predicates, ['id'])
+    const conditions: string[] = []
+    const args: relationalStore.ValueType[] = []
+    if (rangeStartMs > 0) {
+      conditions.push('updated_at >= ?')
+      args.push(rangeStartMs)
+    }
+    if (rangeEndMs > 0) {
+      conditions.push('updated_at < ?')
+      args.push(rangeEndMs)
+    }
+    const where = conditions.length > 0 ? ' WHERE ' + conditions.join(' AND ') : ''
+    const result = await this.rdbStore.querySql(`SELECT COUNT(*) FROM ${TableNames.SESSIONS}${where}`, args)
     try {
-      let count = 0
-      while (resultSet.goToNextRow()) {
-        count += 1
-      }
-      return count
+      return result.goToFirstRow() ? result.getLong(0) : 0
     } finally {
-      resultSet.close()
+      result.close()
     }
   }
 
@@ -3322,26 +3314,32 @@ export class DatabaseService {
       return rows
     }
     // All usage views share this scope: orphan messages are not active history.
-    let conditions = `EXISTS (SELECT 1 FROM ${TableNames.SESSIONS} s WHERE s.id = m.session_id)`
+    const conditions: string[] = []
     const args: relationalStore.ValueType[] = []
     if (rangeStartMs > 0) {
-      conditions += ' AND m.timestamp >= ?'
+      conditions.push('m.timestamp >= ?')
       args.push(rangeStartMs)
     }
     if (rangeEndMs > 0) {
-      conditions += ' AND m.timestamp < ?'
+      conditions.push('m.timestamp < ?')
       args.push(rangeEndMs)
     }
     const resultSet = await this.rdbStore.querySql(
       `SELECT m.role, m.model_name, m.model_id, m.timestamp, m.billing_enabled,
-              m.billing_currency, m.estimated_input_tokens, m.estimated_output_tokens, m.estimated_cost
-       FROM ${TableNames.MESSAGES} m WHERE ${conditions}`, args)
+              m.billing_currency, m.estimated_input_tokens, m.estimated_output_tokens, m.estimated_cost,
+              COALESCE(NULLIF(s.assistant_id, ''), '${DEFAULT_ASSISTANT_ID}') AS assistant_id,
+              COALESCE(a.name, '') AS assistant_name
+       FROM ${TableNames.MESSAGES} m JOIN ${TableNames.SESSIONS} s ON s.id = m.session_id
+       LEFT JOIN ${TableNames.ASSISTANTS} a ON a.id = COALESCE(NULLIF(s.assistant_id, ''), '${DEFAULT_ASSISTANT_ID}')
+       ${conditions.length ? 'WHERE ' + conditions.join(' AND ') : ''}`, args)
     try {
       while (resultSet.goToNextRow()) {
         rows.push({
           role: this.safeGetString(resultSet, 'role'),
           modelName: this.safeGetString(resultSet, 'model_name'),
           modelId: this.safeGetString(resultSet, 'model_id'),
+          assistantId: this.safeGetString(resultSet, 'assistant_id'),
+          assistantName: this.safeGetString(resultSet, 'assistant_name'),
           timestamp: resultSet.getLong(resultSet.getColumnIndex('timestamp')),
           billingEnabled: this.safeGetLong(resultSet, 'billing_enabled') === 1,
           billingCurrency: this.safeGetString(resultSet, 'billing_currency'),
@@ -3399,11 +3397,21 @@ export class DatabaseService {
     return aggregateDailyUsageActivity(rows, rangeStartMs, rangeEndMs)
   }
 
-  // 获取总览统计数据(总会话/总消息/独立模型数/活跃天数)
-  // rangeStartMs: 0 表示全部时间;>0 表示从该时间戳开始统计
+  private buildUsageOverview(rows: UsageMessageRow[], sessionCount: number): UsageOverviewStats {
+    const modelNames = new Set<string>()
+    const activeDays = new Set<string>()
+    for (const row of rows) {
+      if (row.role === MessageRole.ASSISTANT && this.isValidUsageModelName(row.modelName)) {
+        modelNames.add(row.modelName.trim())
+      }
+      if (row.timestamp > 0) activeDays.add(this.buildLocalDayKey(row.timestamp))
+    }
+    return { sessionCount, messageCount: rows.length, distinctModelCount: modelNames.size, activeDayCount: activeDays.size }
+  }
+
   async getUsageOverview(rangeStartMs: number = 0): Promise<UsageOverviewStats> {
     await this.waitForInitialization()
-    const result: UsageOverviewStats = {
+    let result: UsageOverviewStats = {
       sessionCount: 0,
       messageCount: 0,
       distinctModelCount: 0,
@@ -3413,26 +3421,12 @@ export class DatabaseService {
       return result
     }
     try {
-      const rows = await this.collectMessageUsageRows(rangeStartMs)
-      const modelNames = new Map<string, boolean>()
-      const activeDays = new Map<string, boolean>()
-      result.messageCount = rows.length
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i]
-        if (row.role === MessageRole.ASSISTANT && this.isValidUsageModelName(row.modelName)) {
-          modelNames.set(row.modelName.trim(), true)
-        }
-        if (row.timestamp > 0) {
-          activeDays.set(this.buildLocalDayKey(row.timestamp), true)
-        }
-      }
-      result.distinctModelCount = modelNames.size
-      result.activeDayCount = activeDays.size
+      result = this.buildUsageOverview(await this.collectMessageUsageRows(rangeStartMs), 0)
     } catch (error) {
       console.error('DatabaseService', `Failed to get usage overview: ${JSON.stringify(error)}`)
     }
     try {
-      result.sessionCount = await this.countRows(TableNames.SESSIONS, 'updated_at', rangeStartMs)
+      result.sessionCount = await this.countUsageSessions(rangeStartMs)
     } catch (error) {
       console.error('DatabaseService', `Failed to count usage sessions: ${JSON.stringify(error)}`)
     }
@@ -3459,44 +3453,89 @@ export class DatabaseService {
     return items
   }
 
-  // 获取按币种分组的预估计费统计
-  async getUsageBillingSummary(rangeStartMs: number = 0): Promise<UsageBillingSummary[]> {
-    await this.waitForInitialization()
+  private buildUsageBillingSummary(rows: UsageMessageRow[]): UsageBillingSummary[] {
     const summaries = new Map<string, UsageBillingSummary>()
-    if (this.rdbStore === null) {
-      return []
-    }
-    try {
-      const rows = await this.collectMessageUsageRows(rangeStartMs)
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i]
-        const currency = row.billingCurrency.trim().toUpperCase()
-        if (row.role !== MessageRole.ASSISTANT || !row.billingEnabled || currency === '') {
-          continue
-        }
-        const existing = summaries.get(currency)
-        if (existing !== undefined) {
-          existing.estimatedCost += Math.max(0, row.estimatedCost)
-          existing.inputTokens += Math.max(0, row.estimatedInputTokens)
-          existing.outputTokens += Math.max(0, row.estimatedOutputTokens)
-          existing.messageCount += 1
-        } else {
-          summaries.set(currency, {
-            currency: currency,
-            estimatedCost: Math.max(0, row.estimatedCost),
-            inputTokens: Math.max(0, row.estimatedInputTokens),
-            outputTokens: Math.max(0, row.estimatedOutputTokens),
-            messageCount: 1
-          })
-        }
+    for (const row of rows) {
+      const currency = row.billingCurrency.trim().toUpperCase()
+      if (row.role !== MessageRole.ASSISTANT || !row.billingEnabled || currency === '') continue
+      let summary = summaries.get(currency)
+      if (summary === undefined) {
+        summary = { currency, estimatedCost: 0, inputTokens: 0, outputTokens: 0, messageCount: 0 }
+        summaries.set(currency, summary)
       }
-    } catch (error) {
-      console.error('DatabaseService', `Failed to get usage billing summary: ${JSON.stringify(error)}`)
+      summary.estimatedCost += Math.max(0, row.estimatedCost)
+      summary.inputTokens += Math.max(0, row.estimatedInputTokens)
+      summary.outputTokens += Math.max(0, row.estimatedOutputTokens)
+      summary.messageCount++
     }
     const result = Array.from(summaries.values())
     result.sort((a: UsageBillingSummary, b: UsageBillingSummary): number => a.currency.localeCompare(b.currency))
     return result
   }
+
+  async getUsageBillingSummary(rangeStartMs: number = 0): Promise<UsageBillingSummary[]> {
+    await this.waitForInitialization()
+    try {
+      return this.buildUsageBillingSummary(await this.collectMessageUsageRows(rangeStartMs))
+    } catch (error) {
+      console.error('DatabaseService', `Failed to get usage billing summary: ${JSON.stringify(error)}`)
+      return []
+    }
+  }
+
+  private async getToolUsageTrend(startMs: number, endMs: number): Promise<UsageTrend> {
+    if (this.rdbStore === null) throw new Error('Usage database is unavailable')
+    const counter = new UsageTrendCounter(startMs, endMs)
+    // A call can have multiple saved events. Its first timestamp determines which period owns it.
+    // SQLite returns the id from the row supplying the single MIN. Read arguments only for skills.
+    const result = await this.rdbStore.querySql(
+      `SELECT calls.called_at, e.tool_name, e.tool_display_name, e.source_type, e.source_label,
+              CASE WHEN e.tool_name = 'use_skill' THEN e.tool_arguments ELSE '' END AS skill_args
+       FROM (
+         SELECT id, MIN(created_at) AS called_at FROM ${TableNames.TOOL_EVENTS}
+         WHERE created_at < ?
+         GROUP BY session_id, message_id, COALESCE(NULLIF(tool_call_id, ''), id)
+         HAVING MIN(created_at) >= ?
+       ) calls JOIN ${TableNames.TOOL_EVENTS} e ON e.id = calls.id
+       JOIN ${TableNames.SESSIONS} s ON s.id = e.session_id
+       WHERE COALESCE(e.message_id, '') = '' OR EXISTS (
+         SELECT 1 FROM ${TableNames.MESSAGES} m WHERE m.id = e.message_id AND m.session_id = e.session_id
+       )`, [endMs, startMs])
+    try {
+      while (result.goToNextRow()) {
+        countToolUsage(counter, this.safeGetLong(result, 'called_at'), this.safeGetString(result, 'tool_name'),
+          this.safeGetString(result, 'tool_display_name'), this.safeGetString(result, 'source_type'),
+          this.safeGetString(result, 'source_label'), this.safeGetString(result, 'skill_args'))
+      }
+    } finally {
+      result.close()
+    }
+    return counter.build()
+  }
+
+  async getUsageRangeReport(startMs: number, endMs: number, activityStartMs: number): Promise<UsageRangeReport> {
+    await this.waitForInitialization()
+    if (this.rdbStore === null) throw new Error('Usage database is unavailable')
+    const rows = await this.collectMessageUsageRows(startMs, endMs)
+    const sessions = await this.countUsageSessions(startMs, endMs)
+    return {
+      overview: this.buildUsageOverview(rows, sessions),
+      ranking: this.buildModelUsageRankingFromRows(rows, 10),
+      billing: this.buildUsageBillingSummary(rows),
+      activity: aggregateDailyUsageActivity(rows, activityStartMs, endMs),
+      tools: await this.getToolUsageTrend(startMs, endMs),
+      replies: buildReplyTrends(rows, startMs, endMs)
+    }
+  }
+}
+
+export interface UsageRangeReport {
+  overview: UsageOverviewStats
+  ranking: ModelUsageRankingItem[]
+  billing: UsageBillingSummary[]
+  activity: DailyUsageActivity[]
+  tools: UsageTrend
+  replies: ReplyTrends
 }
 
 // 使用统计 - 总览数据
@@ -3523,10 +3562,7 @@ export interface UsageBillingSummary {
   messageCount: number
 }
 
-interface UsageMessageRow extends UsageActivityRecord {
-  modelName: string
-  modelId: string
-}
+interface UsageMessageRow extends UsageActivityRecord, ReplyTrendRecord {}
 
 // 工具事件数据接口
 export interface ToolEventData {

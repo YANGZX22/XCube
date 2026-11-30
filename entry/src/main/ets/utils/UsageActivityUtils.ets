@@ -25,6 +25,12 @@ export interface DailyUsageActivity {
   costs: UsageActivityCost[]
 }
 
+export enum UsageRange {
+  WEEK = 'week',
+  MONTH = 'month',
+  ALL = 'all'
+}
+
 export interface UsageActivityPeriod {
   startMs: number
   endMs: number // Exclusive: the next local midnight, not a fixed 24-hour offset.
@@ -57,13 +63,23 @@ export function getUsageActivityDayKey(timestamp: number): string {
   return `${date.getFullYear()}-${(date.getMonth() + 1).toString().padStart(2, '0')}-${date.getDate().toString().padStart(2, '0')}`
 }
 
-export function getUsageActivityPeriod(now: number = Date.now()): UsageActivityPeriod {
+export function getUsageActivityPeriod(now: number = Date.now(), range: UsageRange = UsageRange.ALL): UsageActivityPeriod {
   const today = new Date(now)
-  today.setHours(0, 0, 0, 0)
-  const start = new Date(today.getTime())
-  start.setDate(start.getDate() - 364)
-  const end = new Date(today.getTime())
-  end.setDate(end.getDate() + 1)
+  const year = today.getFullYear()
+  const month = today.getMonth()
+  const day = today.getDate()
+  const end = new Date(year, month, day + 1)
+  let start: Date
+  if (range === UsageRange.MONTH) {
+    // Subtract one calendar month from the exclusive end, clamping to the last valid date.
+    const endYear = end.getFullYear()
+    const endMonth = end.getMonth()
+    const lastDayOfPreviousMonth = new Date(endYear, endMonth, 0).getDate()
+    start = new Date(endYear, endMonth - 1, Math.min(end.getDate(), lastDayOfPreviousMonth))
+  } else {
+    const dayCount = range === UsageRange.WEEK ? 7 : 365
+    start = new Date(year, month, day - dayCount + 1)
+  }
   return { startMs: start.getTime(), endMs: end.getTime() }
 }
 
@@ -143,7 +159,7 @@ export function getUsageActivityLevel(tokens: number): number {
 }
 
 export function buildUsageActivityCalendar(
-  days: DailyUsageActivity[], startMs: number, endMs: number
+  days: DailyUsageActivity[], startMs: number, endMs: number, range: UsageRange = UsageRange.ALL
 ): UsageActivityCalendar {
   const calendar: UsageActivityCalendar = { weeks: [], months: [] }
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
@@ -157,8 +173,10 @@ export function buildUsageActivityCalendar(
   }
   const cursor = new Date(startMs)
   cursor.setHours(0, 0, 0, 0)
-  // Monday at the top, with blank padding before the first date and after today.
-  cursor.setDate(cursor.getDate() - (cursor.getDay() + 6) % 7)
+  // A rolling week starts with its oldest date. The month grid and year heatmap align to Monday.
+  if (range !== UsageRange.WEEK) {
+    cursor.setDate(cursor.getDate() - (cursor.getDay() + 6) % 7)
+  }
   while (cursor.getTime() < endMs) {
     const week: UsageActivityWeek = { key: getUsageActivityDayKey(cursor.getTime()), cells: [] }
     let month = -1

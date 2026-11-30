@@ -5,7 +5,8 @@ import {
   getUsageActivityDayKey,
   getUsageActivityLevel,
   getUsageActivityPeriod,
-  UsageActivityRecord
+  UsageActivityRecord,
+  UsageRange
 } from '../main/ets/utils/UsageActivityUtils'
 
 function usageRecord(timestamp: number, input: number = 100, output: number = 20): UsageActivityRecord {
@@ -15,8 +16,57 @@ function usageRecord(timestamp: number, input: number = 100, output: number = 20
   }
 }
 
+function expectCalendarRange(now: Date, range: UsageRange, firstDay: Date, dayCount: number): void {
+  const period = getUsageActivityPeriod(now.getTime(), range)
+  expect(period.startMs).assertEqual(firstDay.getTime())
+  expect(period.endMs).assertEqual(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime())
+  const dates: string[] = []
+  for (const week of buildUsageActivityCalendar([], period.startMs, period.endMs, range).weeks) {
+    for (const cell of week.cells) {
+      if (cell.inRange) dates.push(cell.usage.dayKey)
+    }
+  }
+  expect(dates.length).assertEqual(dayCount)
+  expect(dates[0]).assertEqual(getUsageActivityDayKey(firstDay.getTime()))
+  expect(dates[dates.length - 1]).assertEqual(getUsageActivityDayKey(now.getTime()))
+}
+
 export default function usageActivityTest() {
   describe('usageActivityTest', () => {
+    it('shows_seven_local_dates_including_today_regardless_of_weekday_or_time', 0, () => {
+      expectCalendarRange(new Date(2026, 10, 30, 0, 0), UsageRange.WEEK, new Date(2026, 10, 24), 7)
+      expectCalendarRange(new Date(2026, 10, 30, 23, 59), UsageRange.WEEK, new Date(2026, 10, 24), 7)
+      expectCalendarRange(new Date(2026, 0, 2, 12), UsageRange.WEEK, new Date(2025, 11, 27), 7)
+    })
+
+    it('keeps_all_seven_weekdays_in_one_row_across_the_month_boundary', 0, () => {
+      for (let offset = 0; offset < 7; offset++) {
+        const period = getUsageActivityPeriod(new Date(2024, 2, 1 + offset, 12).getTime(), UsageRange.WEEK)
+        const calendar = buildUsageActivityCalendar([], period.startMs, period.endMs, UsageRange.WEEK)
+        expect(calendar.weeks.length).assertEqual(1)
+        const cells = calendar.weeks[0].cells
+        expect(cells.length).assertEqual(7)
+        for (let column = 0; column < 7; column++) {
+          expect(cells[column].inRange).assertTrue()
+          expect(cells[column].usage.timestamp).assertEqual(new Date(2024, 1, 24 + offset + column).getTime())
+        }
+      }
+    })
+
+    it('rolls_one_gregorian_month_including_common_and_leap_february', 0, () => {
+      expectCalendarRange(new Date(2025, 2, 15, 12), UsageRange.MONTH, new Date(2025, 1, 16), 28)
+      expectCalendarRange(new Date(2024, 2, 15, 12), UsageRange.MONTH, new Date(2024, 1, 16), 29)
+      expectCalendarRange(new Date(2026, 4, 15, 12), UsageRange.MONTH, new Date(2026, 3, 16), 30)
+      expectCalendarRange(new Date(2026, 0, 15, 12), UsageRange.MONTH, new Date(2025, 11, 16), 31)
+    })
+
+    it('clamps_a_missing_day_in_the_previous_month_and_handles_month_end', 0, () => {
+      expectCalendarRange(new Date(2025, 2, 30), UsageRange.MONTH, new Date(2025, 1, 28), 31)
+      expectCalendarRange(new Date(2024, 2, 30), UsageRange.MONTH, new Date(2024, 1, 29), 31)
+      expectCalendarRange(new Date(2026, 10, 30), UsageRange.MONTH, new Date(2026, 10, 1), 30)
+      expectCalendarRange(new Date(2024, 1, 29), UsageRange.MONTH, new Date(2024, 1, 1), 29)
+    })
+
     it('uses_local_midnights_and_includes_today', 0, () => {
       const period = getUsageActivityPeriod(new Date(2026, 8, 11, 23, 59).getTime())
       expect(getUsageActivityDayKey(period.startMs)).assertEqual('2025-09-12')
