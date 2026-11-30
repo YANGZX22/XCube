@@ -11,7 +11,7 @@ import { LengthMetrics, RectShape, uiMaterial } from '@kit.ArkUI'
 import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
 import { VisualEffectsMode } from '../models/ThemeColors'
 import { MANUSCRIPT_BODY_FONT, MANUSCRIPT_COMPOSER_TOOLBAR_HEIGHT } from '../utils/ManuscriptVisualUtils'
-import { isChineseAppLanguage } from '../utils/LocalizedTextUtils'
+import { pickLocalizedText, isChineseAppLanguage } from '../utils/LocalizedTextUtils'
 import { InteractiveMaterialButton } from './InteractiveMaterialButton'
 import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { getLocalizedBuiltinToolName } from '../utils/ToolDisplayTextUtils'
@@ -157,13 +157,18 @@ export struct ChatToolbar {
       uiContext.fp2px(16) + uiContext.fp2px(12))) + 24
   }
 
-  private getKnowledgeChipWidth(): number {
-    return isChineseAppLanguage() ? 96 : 128
+  private get knowledgeWorkspaceChipWidth(): number {
+    return isChineseAppLanguage() ? 84 : 112
+  }
+
+  private get knowledgeAccessibilityLabel(): string {
+    return this.knowledgeEnabled ? pickLocalizedText('知识库，已开启', 'Knowledge, on') :
+      pickLocalizedText('知识库，已关闭', 'Knowledge, off')
   }
 
   private getPageChipWidth(page: ToolbarPage): number {
     if (page === ToolbarPage.WORKSPACE) {
-      return isChineseAppLanguage() ? 84 : 112
+      return this.knowledgeWorkspaceChipWidth
     }
     const uiContext = this.getUIContext()
     const titleSize = uiContext.getMeasureUtils().measureTextSize({
@@ -487,20 +492,21 @@ export struct ChatToolbar {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           this.KnowledgeChipContent()
         }
-        .width(this.getKnowledgeChipWidth())
+        .width(this.knowledgeWorkspaceChipWidth)
         .height(this.getToolbarChipBarHeight())
         .padding(0)
         .backgroundColor(Color.Transparent)
         .borderRadius(0)
         .border({ width: 0, color: Color.Transparent })
         .enabled(this.knowledgeAvailable)
+        .accessibilityText(this.knowledgeAccessibilityLabel)
         .onClick(() => {
           if (this.knowledgeAvailable) {
             this.onKnowledgeToggle(!this.knowledgeEnabled)
           }
         })
       }
-      .width(this.getKnowledgeChipWidth())
+      .width(this.knowledgeWorkspaceChipWidth)
       .height(this.getToolbarChipBarHeight())
       .backgroundColor(Color.Transparent)
       .borderRadius(this.getToolbarChipBarHeight() / 2)
@@ -512,10 +518,12 @@ export struct ChatToolbar {
     } else {
       Stack() {
         InteractiveMaterialButton({
-          surfaceWidth: this.getKnowledgeChipWidth(),
+          surfaceWidth: this.knowledgeWorkspaceChipWidth,
           surfaceHeight: this.getToolbarChipBarHeight(),
+          colorInvert: this.invertToolbarColors,
           isEnabled: this.knowledgeAvailable,
-          applyShadow: !shouldUseWrappedMaterial(),
+          accessibilityLabel: this.knowledgeAccessibilityLabel,
+          applyShadow: false,
           onActivate: () => {
             if (this.knowledgeAvailable) {
               this.onKnowledgeToggle(!this.knowledgeEnabled)
@@ -525,7 +533,7 @@ export struct ChatToolbar {
           this.KnowledgeChipContent()
         }
       }
-      .width(this.getKnowledgeChipWidth())
+      .width(this.knowledgeWorkspaceChipWidth)
       .height(this.getToolbarChipBarHeight())
       .clip(false)
       .opacity(this.knowledgeAvailable ? 1 : 0.45)
@@ -534,10 +542,10 @@ export struct ChatToolbar {
 
   @Builder
   private KnowledgeChipContent() {
-    Row() {
+    Row({ space: 4 }) {
       SymbolGlyph($r('sys.symbol.externaldrive'))
         .fontSize(16)
-        .fontColor([this.getChipForegroundColor(this.knowledgeEnabled)])
+        .fontColor([this.getChipForegroundColor(this.knowledgeEnabled, true)])
 
       Text($r('app.string.tab_knowledge'))
         .fontFamily(this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : '')
@@ -547,16 +555,8 @@ export struct ChatToolbar {
         .fontWeight(this.knowledgeEnabled ? FontWeight.Medium : FontWeight.Regular)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .margin({ left: 4 })
-
-      SymbolGlyph(this.knowledgeEnabled
-        ? $r('sys.symbol.checkmark_circle_fill')
-        : $r('sys.symbol.xmark_circle_fill'))
-        .fontSize(14)
-        .fontColor([this.getChipForegroundColor(this.knowledgeEnabled)])
-        .margin({ left: 4 })
     }
-    .width(this.getKnowledgeChipWidth())
+    .width('100%')
     .height(this.getToolbarChipBarHeight())
     .padding({ left: 8, right: 8 })
     .alignItems(VerticalAlign.Center)

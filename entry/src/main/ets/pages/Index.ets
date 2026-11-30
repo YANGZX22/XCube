@@ -196,6 +196,9 @@ struct Index {
   private taskAlertTimerId: number = -1
   @Local knowledgeUploadRequestTick: number = 0
   @Local knowledgeRefreshRequestTick: number = 0
+  @Local private knowledgeUpdateIconX: number = -1
+  @Local private knowledgeUsageIconX: number = -1
+  @Local private knowledgeActionCenterY: number = -1
   @Local showKnowledgeEmbeddingSheet: boolean = false
   @Local knowledgeEmbeddingProviders: ModelProvider[] = []
   @Local knowledgeEmbeddingSelection: KnowledgeEmbeddingSelection =
@@ -3754,9 +3757,25 @@ struct Index {
   }
 
   private getKnowledgeContentTopPadding(): number {
-    const topAvoidHeightVp = this.px2vp(this.topAvoidHeight)
-    return getHdsTopNavigationContentTopPadding(topAvoidHeightVp, this.windowWidthVp, this.windowHeightVp,
-      Index.TAB_TITLE_BAR_HEIGHT)
+    return this.px2vp(this.topAvoidHeight) + Index.TAB_TITLE_BAR_HEIGHT
+  }
+
+  private knowledgeTrailingActionIcon(symbol: Resource, isLast: boolean): SymbolGlyphModifier {
+    const icon = this.buildCompactChatTitleBarMenuIcon(symbol, $r('app.color.text_primary'))
+    icon.onAreaChange((_previous: Area, area: Area): void => {
+      const width = Number(area.width)
+      const height = Number(area.height)
+      const x = Number(area.globalPosition.x) + width / 2
+      const y = Number(area.globalPosition.y) + height / 2
+      if (width <= 0 || height <= 0 || !Number.isFinite(x) || !Number.isFinite(y)) return
+      if (isLast) {
+        this.knowledgeUsageIconX = x
+        this.knowledgeActionCenterY = y
+      } else {
+        this.knowledgeUpdateIconX = x
+      }
+    })
+    return icon
   }
 
   @Builder
@@ -3847,7 +3866,7 @@ struct Index {
     options.materialLevel = this.materialLevel
     options.windowWidthVp = this.windowWidthVp
     options.windowHeightVp = this.windowHeightVp
-    options.maskExtraHeightVp = getHdsTopNavigationMaskExtraHeight(this.windowWidthVp, this.windowHeightVp)
+    options.maskExtraHeightVp = 0
     options.blurEffectiveEndOffsetVp = getHdsTopNavigationBlurEffectiveEndOffset(this.windowWidthVp,
       this.windowHeightVp)
     // 向量模型与重排序模型是一对配置入口，和更新/用量一起平铺展示，
@@ -3890,10 +3909,7 @@ struct Index {
         {
           content: {
             label: pickLocalizedText('更新知识库', 'Update knowledge base'),
-            icon: this.buildCompactChatTitleBarMenuIcon(
-              $r('sys.symbol.doc_text_badge_leaf'),
-              $r('app.color.text_primary')
-            ),
+            icon: this.knowledgeTrailingActionIcon($r('sys.symbol.doc_text_badge_leaf'), false),
             action: () => {
               this.requestKnowledgeRefresh()
             }
@@ -3902,10 +3918,7 @@ struct Index {
         {
           content: {
             label: $r('app.string.knowledge_usage_label'),
-            icon: this.buildCompactChatTitleBarMenuIcon(
-              $r('sys.symbol.info_circle'),
-              $r('app.color.text_primary')
-            ),
+            icon: this.knowledgeTrailingActionIcon($r('sys.symbol.info_circle'), true),
             action: () => {
               this.showKnowledgeUsageInfo()
             }
@@ -3924,6 +3937,9 @@ struct Index {
       refreshRequestTick: this.knowledgeRefreshRequestTick,
       listScroller: this.knowledgeScroller,
       topSpacerHeight: this.getKnowledgeContentTopPadding(),
+      titleActionCenterY: this.knowledgeActionCenterY,
+      titleActionPitch: this.knowledgeUsageIconX >= 0 && this.knowledgeUpdateIconX >= 0 ?
+        Math.abs(this.knowledgeUsageIconX - this.knowledgeUpdateIconX) : 0,
       bottomSpacerHeight: this.getKnowledgeTabBottomSpacerHeight(),
       splitPreviewMode: this.isExpandedLayout(),
       splitListPaneWidth: this.getExpandedKnowledgeListPaneWidth()

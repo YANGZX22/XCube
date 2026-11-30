@@ -85,8 +85,96 @@
       "value": "Tap + to upload DOCX, XLSX, PDF, TXT, Markdown, or image files."
     },
     {
+      "name": "knowledge_search_files",
+      "value": "Search filenames"
+    },
+    {
+      "name": "knowledge_import_email",
+      "value": "Import email"
+    },
+    {
+      "name": "knowledge_spreadsheets",
+      "value": "Spreadsheets"
+    },
+    {
+      "name": "knowledge_text_files",
+      "value": "Text"
+    },
+    {
+      "name": "knowledge_images",
+      "value": "Images"
+    },
+    {
+      "name": "knowledge_email_files",
+      "value": "Email"
+    },
+    {
+      "name": "knowledge_other_files",
+      "value": "Other"
+    },
+    {
+      "name": "knowledge_sort_recent",
+      "value": "Newest first"
+    },
+    {
+      "name": "knowledge_sort_name",
+      "value": "Name A–Z"
+    },
+    {
+      "name": "knowledge_sort_size",
+      "value": "Largest first"
+    },
+    {
+      "name": "knowledge_sort_type",
+      "value": "By type"
+    },
+    {
+      "name": "knowledge_sort_recent_short",
+      "value": "Newest"
+    },
+    {
+      "name": "knowledge_sort_size_short",
+      "value": "Largest"
+    },
+    {
+      "name": "knowledge_no_files_in_category",
+      "value": "No files in this category"
+    },
+    {
+      "name": "knowledge_view_all",
+      "value": "View all files"
+    },
+    {
+      "name": "knowledge_rebuild_index",
+      "value": "Rebuild index"
+    },
+    {
+      "name": "knowledge_file_actions",
+      "value": "Actions for %1$s"
+    },
+    {
+      "name": "knowledge_indexing",
+      "value": "Indexing"
+    },
+    {
+      "name": "knowledge_deleting",
+      "value": "Deleting"
+    },
+    {
+      "name": "knowledge_index_failed",
+      "value": "Index failed"
+    },
+    {
+      "name": "knowledge_single_chunk",
+      "value": "1 chunk"
+    },
+    {
+      "name": "knowledge_chunks",
+      "value": "%1$d chunks"
+    },
+    {
       "name": "knowledge_usage_message",
-      "value": "The knowledge base lets the AI answer questions using your own files, such as lecture notes, documents, or manuals.\n\n1. Add files: tap + in the corner to upload DOCX, XLSX, PDF, TXT, Markdown, or image files. The app parses Office files locally, builds a searchable index on this device, and recognizes text in images or scanned PDFs automatically.\n\n2. Manage files: tap a file to preview it; swipe right to rebuild its index after the file changes, or swipe left to delete it.\n\n3. Start using it: turn on the knowledge-base switch on the chat page and ask questions as usual. When the AI thinks your files can help, it searches them by keywords and by meaning, so related passages are found even if your wording differs from the original text (the selected model must support tool calling).\n\nYour files are read only when the AI actually runs a search, and only the few most relevant snippets are shared with it — never the whole file."
+      "value": "The knowledge base lets the AI answer questions using your own files, such as lecture notes, documents, or manuals.\n\n1. Add files: tap + in the corner to upload DOCX, XLSX, PDF, TXT, Markdown, or image files. The app parses Office files locally, builds a searchable index on this device, and recognizes text in images or scanned PDFs automatically.\n\n2. Manage files. Search by filename or filter by type, then tap a file to preview it. Open its menu to rebuild the index or delete the file. You can also swipe right to update or left to delete. Use Import email to add messages from a linked mailbox.\n\n3. Start using it: turn on the knowledge-base switch on the chat page and ask questions as usual. When the AI thinks your files can help, it searches them by keywords and by meaning, so related passages are found even if your wording differs from the original text (the selected model must support tool calling).\n\nYour files are read only when the AI actually runs a search, and only the few most relevant snippets are shared with it — never the whole file."
     },
     {
       "name": "knowledge_usage_label",

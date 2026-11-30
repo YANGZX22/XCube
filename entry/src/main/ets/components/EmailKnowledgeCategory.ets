@@ -1,12 +1,11 @@
-import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { createAppImmersiveMaterial, createInteractiveControlMaterial } from '../utils/AppMaterial'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
 import { FileIcon } from './FileIcon'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
-import { KnowledgeCategoryToggleButton } from './KnowledgeCategoryToggleButton'
-import { ChatFloatingImmersiveButton } from './ChatFloatingImmersiveButton'
 import { getBlurBottomShadow } from '../utils/BlurShadowUtils'
-import { curves, LengthMetrics, uiMaterial } from '@kit.ArkUI'
+import { uiMaterial } from '@kit.ArkUI'
+import { WrappedMaterialModifier } from '../utils/WrappedMaterialSupport'
 import {
   EmailAccountConfig,
   EmailAttachmentPart,
@@ -18,103 +17,38 @@ import {
 import { EmailService } from '../services/EmailService'
 import { ServiceRegistry } from '../services/ServiceRegistry'
 import { getAppUiState } from '../state/AppUiState'
-import { VisualEffectsMode } from '../models/ThemeColors'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { showSnackBar, SnackBarDisplayOptions, SnackBarTone } from '../utils/ToastUtil'
-import { withColorAlpha } from '../utils/ColorAlphaUtils'
-import {
-  MANUSCRIPT_BODY_FONT,
-  MANUSCRIPT_HEADING_FONT,
-  toRomanNumeral
-} from '../utils/ManuscriptVisualUtils'
-import { KnowledgeDocument, KnowledgeDocumentStatus } from '../services/KnowledgeDocumentService'
 import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
 
-const EMAIL_CATEGORY_COLLAPSED_VISIBLE_COUNT: number = 1
-const EMAIL_CATEGORY_STACK_LIMIT: number = 2
-const EMAIL_CATEGORY_STACK_STEP: number = 14
-const EMAIL_DOCUMENT_CARD_HEIGHT: number = 58
-const EMAIL_DOCUMENT_CARD_GAP: number = 8
-
-interface EmailCardMeasurement {
-  documentId: string
-  height: number
-}
-
-/** Email is presented as one knowledge-source category beside PDF, Word, spreadsheets, and images. */
 @ComponentV2
 export struct EmailKnowledgeCategory {
-  @Param importedDocuments: KnowledgeDocument[] = []
-  @Param processingDocumentId: string = ''
+  @Require @Param buttonWidth: number = 0
   @Param knowledgeWorking: boolean = false
-  @Param listScroller: ListScroller = new ListScroller()
   @Event onImported: () => void = (): void => {}
-  @Event onOpenDocument: (document: KnowledgeDocument) => void = (_document: KnowledgeDocument): void => {}
-  @Event onRebuildDocument: (document: KnowledgeDocument) => void = (_document: KnowledgeDocument): void => {}
-  @Event onDeleteDocument: (document: KnowledgeDocument) => void = (_document: KnowledgeDocument): void => {}
   @Local account: EmailAccountConfig = new EmailAccountConfig()
   @Local messages: EmailMessageSummary[] = []
   @Local selectedUids: string[] = []
   @Local searchQuery: string = ''
-  @Local isLoading: boolean = true
   @Local isWorking: boolean = false
   @Local showSearchSheet: boolean = false
   @Local showPreviewSheet: boolean = false
   @Local previewLoading: boolean = false
   @Local previewMessage: EmailMessageDetail = new EmailMessageDetail()
   @Local previewError: string = ''
-  @Local importStatusMessage: string = ''
-  @Local importStatusError: boolean = false
-  @Local isCategoryExpanded: boolean = false
-  @Local cardMeasurements: EmailCardMeasurement[] = []
-
   private service: EmailService = ServiceRegistry.email()
-  private deckScrollers: Map<string, ListScroller> = new Map<string, ListScroller>()
 
   private get themePrimary(): string {
     return getAppUiState().themePrimary
   }
 
-  private get isDarkMode(): boolean {
-    return getAppUiState().isDarkMode
-  }
-
-  private get isManuscriptMode(): boolean {
-    return getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT
-  }
-
-  private get listHorizontalPadding(): number {
-    return this.isManuscriptMode ? 32 : 16
-  }
-
-  private get knowledgeListImmersiveMaterial(): boolean {
-    return !this.isManuscriptMode
-  }
-
-  private getSearchSheetMaterial(interactive: boolean = false): uiMaterial.Material {
-    return new uiMaterial.ImmersiveMaterial({
-      style: uiMaterial.ImmersiveStyle.REGULAR,
+  private getSearchSheetMaterial(interactive: boolean = false): uiMaterial.Material | undefined {
+    return createAppImmersiveMaterial({
       materialColor: Color.Transparent,
       applyShadow: false,
       interactive: interactive,
       lightEffect: { color: undefined }
     })
-  }
-
-  aboutToAppear(): void {
-    this.loadAccount()
-  }
-
-  private loadAccount(): void {
-    this.service.loadConfig()
-      .then((config: EmailAccountConfig): void => {
-        this.account = config
-        this.isLoading = false
-      })
-      .catch((error: Object): void => {
-        this.isLoading = false
-        this.showMailSnack(this.errorMessage(error), SnackBarTone.ERROR)
-      })
   }
 
   private refreshInbox(): void {
@@ -142,9 +76,10 @@ export struct EmailKnowledgeCategory {
   }
 
   private openSearchSheet(): void {
-    if (this.isWorking) {
+    if (this.isWorking || this.knowledgeWorking) {
       return
     }
+    this.isWorking = true
     this.service.loadConfig()
       .then((config: EmailAccountConfig): void => {
         this.account = config
@@ -160,12 +95,11 @@ export struct EmailKnowledgeCategory {
       .catch((error: Object): void => {
         this.showMailSnack(this.errorMessage(error), SnackBarTone.ERROR)
       })
+      .finally((): void => { this.isWorking = false })
   }
 
   private async performRefreshInbox(): Promise<void> {
     this.isWorking = true
-    this.importStatusMessage = ''
-    this.importStatusError = false
     try {
       const request = new EmailListRequest()
       request.query = this.searchQuery
@@ -227,8 +161,6 @@ export struct EmailKnowledgeCategory {
       }
       const tone = result.failedParts > 0 ? SnackBarTone.ERROR :
         (result.ok ? SnackBarTone.SUCCESS : SnackBarTone.ERROR)
-      this.importStatusMessage = result.message
-      this.importStatusError = tone === SnackBarTone.ERROR
       this.showMailSnack(result.message, tone, 5200)
     } finally {
       this.isWorking = false
@@ -295,184 +227,6 @@ export struct EmailKnowledgeCategory {
     options.duration = duration
     options.tone = tone
     showSnackBar(this.getUIContext(), options)
-  }
-
-  private getVisibleImportedDocuments(): KnowledgeDocument[] {
-    if (this.isCategoryExpanded ||
-      this.importedDocuments.length <= EMAIL_CATEGORY_COLLAPSED_VISIBLE_COUNT) {
-      return this.importedDocuments
-    }
-    return this.importedDocuments.slice(0, EMAIL_CATEGORY_COLLAPSED_VISIBLE_COUNT)
-  }
-
-  private isDocumentStacked(): boolean {
-    return !this.isManuscriptMode && !this.isCategoryExpanded && this.importedDocuments.length > 1
-  }
-
-  private getDocumentCardHeight(document: KnowledgeDocument): number {
-    const measurement = this.cardMeasurements.find((item: EmailCardMeasurement): boolean => {
-      return item.documentId === document.id
-    })
-    return measurement?.height ?? EMAIL_DOCUMENT_CARD_HEIGHT
-  }
-
-  private measureDocumentCard(document: KnowledgeDocument, size: SizeOptions): void {
-    const height = Number(size.height)
-    if (!Number.isFinite(height) || height <= 0 ||
-      Math.abs(height - this.getDocumentCardHeight(document)) < 0.5) {
-      return
-    }
-    this.cardMeasurements = this.cardMeasurements.filter((item: EmailCardMeasurement): boolean => {
-      return item.documentId !== document.id
-    }).concat([{ documentId: document.id, height: height }])
-  }
-
-  private getDeckCardOffset(index: number): number {
-    if (!this.isCategoryExpanded) {
-      return Math.min(index, EMAIL_CATEGORY_STACK_LIMIT) * EMAIL_CATEGORY_STACK_STEP
-    }
-    const documents = this.importedDocuments
-    let offset = 0
-    for (let i = 0; i < index; i++) {
-      offset += this.getDocumentCardHeight(documents[i]) + EMAIL_DOCUMENT_CARD_GAP
-    }
-    return offset
-  }
-
-  private getDeckHeight(): number {
-    const documents = this.importedDocuments
-    const expanded = this.isCategoryExpanded
-    let height = 0
-    for (let index = 0; index < documents.length; index++) {
-      if (expanded) {
-        height += this.getDocumentCardHeight(documents[index]) + EMAIL_DOCUMENT_CARD_GAP
-      } else if (index <= EMAIL_CATEGORY_STACK_LIMIT) {
-        height = Math.max(height, index * EMAIL_CATEGORY_STACK_STEP +
-          this.getDocumentCardHeight(documents[index]) + EMAIL_DOCUMENT_CARD_GAP)
-      } else {
-        break
-      }
-    }
-    return height
-  }
-
-  private getCategoryColor(): string {
-    return '#C97936'
-  }
-
-  private toggleCategoryExpanded(): void {
-    if (this.importedDocuments.length <= EMAIL_CATEGORY_COLLAPSED_VISIBLE_COUNT) {
-      return
-    }
-    this.closeAllSwipeActions()
-    this.getUIContext().animateTo({ duration: 460, curve: curves.springMotion(0.42, 0.9) }, (): void => {
-      this.isCategoryExpanded = !this.isCategoryExpanded
-    })
-  }
-
-  private getCategorySummary(): string {
-    if (!this.account.configured) {
-      return pickLocalizedText('在设置 → 工具中配置', 'Configure under Settings → Tools')
-    }
-    const count = this.importedDocuments.length
-    if (count === 0) {
-      return pickLocalizedText(
-        `已授权 ${this.account.emailAddress}`,
-        `Authorized ${this.account.emailAddress}`
-      )
-    }
-    return pickLocalizedText(`${count} 封邮件`, `${count} email${count === 1 ? '' : 's'}`)
-  }
-
-  @Builder
-  private AddEmailButtonContent() {
-    Stack({ alignContent: Alignment.Center }) {
-      if (this.isWorking) {
-        LoadingProgress().width(18).height(18).color(this.getCategoryColor())
-      } else {
-        SymbolGlyph($r('sys.symbol.doc_plaintext_and_envelope_open'))
-          .fontSize(17)
-          .fontColor([this.getCategoryColor()])
-      }
-    }
-    .width(36)
-    .height(36)
-  }
-
-  @Builder
-  private CategoryHeader() {
-    // 与其他知识库分类一致，只保留标题内容和操作，不绘制整条背板。
-    Flex({ direction: FlexDirection.Row, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(10) } }) {
-      Column() {
-        SymbolGlyph($r('sys.symbol.envelope'))
-          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-          .fontSize(18)
-          .fontColor([this.getCategoryColor()])
-      }
-      .width(36)
-      .height(36)
-      .flexShrink(0)
-      .borderRadius(this.isManuscriptMode ? 0 : LIST_MATERIAL_CARD_RADIUS)
-      .backgroundColor(this.isManuscriptMode ? Color.Transparent : withColorAlpha('#C97936',
-        this.isDarkMode ? '26' : '14'))
-      .justifyContent(FlexAlign.Center)
-
-      Column({ space: 2 }) {
-        Text(pickLocalizedText('邮件', 'Email'))
-          .fontFamily(this.isManuscriptMode ? MANUSCRIPT_HEADING_FONT : undefined)
-          .fontSize(this.isManuscriptMode ? 18 : 14)
-          .fontWeight(this.isManuscriptMode ? 600 : FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'))
-        Text(this.getCategorySummary())
-          .fontFamily(this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : undefined)
-          .fontSize(this.isManuscriptMode ? 11.5 : 10.5)
-          .fontColor($r('app.color.text_tertiary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .flexGrow(1)
-      .flexShrink(1)
-      .flexBasis(0)
-      .alignItems(HorizontalAlign.Start)
-
-      if (this.importedDocuments.length > EMAIL_CATEGORY_COLLAPSED_VISIBLE_COUNT) {
-        KnowledgeCategoryToggleButton({
-          expanded: this.isCategoryExpanded,
-          accentColor: this.getCategoryColor(),
-          onToggle: (): void => {
-            this.toggleCategoryExpanded()
-          }
-        })
-      }
-
-      Stack() {
-        ChatFloatingImmersiveButton({
-          barWidth: 36,
-          barHeight: 36,
-          responsePadding: 0,
-          enableMaterialInteraction: true,
-          enableShadow: true,
-          contentBuilder: (): void => this.AddEmailButtonContent(),
-          onButtonClick: (): void => {
-            if (!this.isWorking) {
-              this.openSearchSheet()
-            }
-          }
-        })
-      }
-      .width(36)
-      .height(36)
-      .flexShrink(0)
-      .enabled(!this.isWorking)
-      .clip(false)
-    }
-    .width('100%')
-    .height(this.isManuscriptMode ? 64 : 60)
-    .padding({
-      left: this.listHorizontalPadding + (this.isManuscriptMode ? 4 : 12),
-      right: this.listHorizontalPadding + (this.isManuscriptMode ? 4 : 10)
-    })
-    .margin({ bottom: this.isManuscriptMode ? 0 : 8 })
   }
 
   @Builder
@@ -566,36 +320,39 @@ export struct EmailKnowledgeCategory {
   }
 
   @Builder
-  private MessageRow(message: EmailMessageSummary, isLast: boolean) {
+  private MessageRow(row: RepeatItem<EmailMessageSummary>) {
     Column() {
       Row({ space: 8 }) {
         Button({ type: ButtonType.Circle, stateEffect: false }) {
-          SymbolGlyph(this.isSelected(message.uid)
-            ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.circle'))
+          SymbolGlyph(this.isSelected(row.item.uid)
+            ? $r('sys.symbol.checkmark_circle_fill')
+            : (row.item.unread ? $r('sys.symbol.envelope') : $r('sys.symbol.envelope_open')))
             .fontSize(21)
-            .fontColor([this.isSelected(message.uid) ? this.themePrimary : $r('app.color.text_tertiary')])
+            .fontColor([this.isSelected(row.item.uid) ? this.themePrimary : $r('app.color.text_tertiary')])
         }
         .width(32).height(32).padding(0).backgroundColor(Color.Transparent)
-        .onClick(() => this.toggleSelected(message.uid))
+        .accessibilityText(row.item.subject)
+        .accessibilityChecked(this.isSelected(row.item.uid))
+        .onClick(() => this.toggleSelected(row.item.uid))
 
         Column({ space: 4 }) {
           Row({ space: 8 }) {
-            if (message.unread) {
+            if (row.item.unread) {
               Circle().width(6).height(6).fill(this.themePrimary)
             }
-            Text(message.from).fontSize(12).fontWeight(message.unread ? FontWeight.Bold : FontWeight.Medium)
+            Text(row.item.from).fontSize(12).fontWeight(row.item.unread ? FontWeight.Bold : FontWeight.Medium)
               .fontColor($r('app.color.text_primary')).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-            Text(this.formatDate(message)).fontSize(10.5).fontColor($r('app.color.text_tertiary'))
+            Text(this.formatDate(row.item)).fontSize(10.5).fontColor($r('app.color.text_tertiary'))
           }.width('100%')
-          Text(message.subject).fontSize(13.5).lineHeight(18)
-            .fontWeight(message.unread ? FontWeight.Bold : FontWeight.Normal)
+          Text(row.item.subject).fontSize(13.5).lineHeight(18)
+            .fontWeight(row.item.unread ? FontWeight.Bold : FontWeight.Normal)
             .fontColor($r('app.color.text_primary')).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
           Row({ space: 7 }) {
             SymbolGlyph($r('sys.symbol.envelope_open')).fontSize(11)
               .fontColor([$r('app.color.text_tertiary')])
-            Text(this.formatSize(message.size)).fontSize(10).fontColor($r('app.color.text_tertiary'))
+            Text(this.formatSize(row.item.size)).fontSize(10).fontColor($r('app.color.text_tertiary'))
             Blank()
             Text(pickLocalizedText('查看详情', 'Preview'))
               .fontSize(10)
@@ -604,12 +361,12 @@ export struct EmailKnowledgeCategory {
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
-        .onClick(() => this.openPreview(message))
+        .onClick(() => this.openPreview(row.item))
       }
       .width('100%')
       .padding({ left: 10, right: 12, top: 9, bottom: 9 })
 
-      if (!isLast) {
+      if (row.index < this.messages.length - 1) {
         Divider()
           .color(getAppUiState().themePrimaryLight)
           .margin({ left: 50, right: 12 })
@@ -617,339 +374,6 @@ export struct EmailKnowledgeCategory {
     }
     .width('100%')
     .backgroundColor(Color.Transparent)
-  }
-
-  private getKnowledgeStatusText(document: KnowledgeDocument): string {
-    if (document.status === KnowledgeDocumentStatus.READY) {
-      return pickLocalizedText(`${document.chunkCount} 个片段`, `${document.chunkCount} chunks`)
-    }
-    if (document.status === KnowledgeDocumentStatus.INDEXING) {
-      return pickLocalizedText('正在建立索引', 'Indexing')
-    }
-    return document.errorMessage !== '' ? document.errorMessage : pickLocalizedText('索引失败', 'Index failed')
-  }
-
-  private getKnowledgeStatusColor(document: KnowledgeDocument): string {
-    if (document.status === KnowledgeDocumentStatus.READY) {
-      return '#2E8B57'
-    }
-    if (document.status === KnowledgeDocumentStatus.FAILED) {
-      return '#D9485F'
-    }
-    return this.themePrimary
-  }
-
-  @Builder
-  private DocumentIcon(document: KnowledgeDocument, size: number) {
-    FileIcon({
-      fileName: document.originalName,
-      mimeType: document.mimeType,
-      iconSize: size,
-      tintColor: this.getCategoryColor()
-    })
-  }
-
-  @Builder
-  private DocumentCardContent(document: KnowledgeDocument) {
-    Column() {
-      this.DocumentIcon(document, 18)
-    }
-    .width(38)
-    .height(38)
-    .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-    .backgroundColor(withColorAlpha(this.getCategoryColor(), this.isDarkMode ? '2E' : '1A'))
-    .justifyContent(FlexAlign.Center)
-
-    Column({ space: 4 }) {
-      Text(document.originalName)
-        .fontSize(13)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.text_primary'))
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .width('100%')
-
-      Row({ space: 6 }) {
-        Text(this.formatSize(document.size)).fontSize(10).fontColor($r('app.color.text_tertiary'))
-        Text('·').fontSize(10).fontColor($r('app.color.text_tertiary'))
-        Text(this.getKnowledgeStatusText(document))
-          .fontSize(10)
-          .fontColor(this.getKnowledgeStatusColor(document))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }.width('100%')
-    }
-    .layoutWeight(1)
-    .alignItems(HorizontalAlign.Start)
-
-    if (this.processingDocumentId === document.id) {
-      LoadingProgress().width(20).height(20).color(this.themePrimary)
-    } else {
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-        .fontSize(14)
-        .fontColor([$r('app.color.text_tertiary')])
-    }
-  }
-
-  private getDeckScroller(documentId: string): ListScroller {
-    let scroller = this.deckScrollers.get(documentId)
-    if (scroller === undefined) {
-      scroller = new ListScroller()
-      this.deckScrollers.set(documentId, scroller)
-    }
-    return scroller
-  }
-
-  private closeAllSwipeActions(): void {
-    try {
-      this.listScroller.closeAllSwipeActions()
-    } catch (_error) {
-    }
-    this.deckScrollers.forEach((scroller: ListScroller, documentId: string): void => {
-      try {
-        scroller.closeAllSwipeActions()
-      } catch (_error) {
-      }
-      if (!this.importedDocuments.some((document: KnowledgeDocument): boolean => document.id === documentId)) {
-        this.deckScrollers.delete(documentId)
-      }
-    })
-  }
-
-  private handleDocumentTap(document: KnowledgeDocument): void {
-    this.closeAllSwipeActions()
-    this.onOpenDocument(document)
-  }
-
-  @Builder
-  private StandardDocumentCard(document: KnowledgeDocument) {
-    Row({ space: 10 }) { this.DocumentCardContent(document) }
-      .width('100%')
-      .constraintSize({ minHeight: EMAIL_DOCUMENT_CARD_HEIGHT, maxHeight: 4096 })
-      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-      .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-      .border({ width: 0.5, color: getAppUiState().themeDivider })
-      .backgroundColor(Color.Transparent)
-      .backdropBlur(this.knowledgeListImmersiveMaterial ? 0 : 24)
-      .shadow(getBlurBottomShadow(!this.knowledgeListImmersiveMaterial))
-      .onSizeChange((_oldSize: SizeOptions, size: SizeOptions): void => {
-        this.measureDocumentCard(document, size)
-      })
-      .onClick(() => this.handleDocumentTap(document))
-  }
-
-  @Builder
-  private ManuscriptDocumentRow(document: KnowledgeDocument) {
-    Column({ space: 5 }) {
-      Row({ space: 8 }) {
-        Text(toRomanNumeral(this.importedDocuments.indexOf(document) + 1))
-          .width(26)
-          .fontFamily(MANUSCRIPT_HEADING_FONT)
-          .fontSize(15)
-          .fontWeight(600)
-          .fontColor(this.isDarkMode ? '#D9B274' : '#8A6228')
-          .fontFeature('tnum')
-        Text(document.originalName)
-          .fontFamily(MANUSCRIPT_HEADING_FONT)
-          .fontSize(18)
-          .fontWeight(600)
-          .fontColor(getAppUiState().themeTextPrimary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: '56%' })
-        Column().height(1).border({
-          width: { top: 1 },
-          color: this.isDarkMode ? '#4A463F' : '#C9C4BB',
-          style: BorderStyle.Dotted
-        }).layoutWeight(1).constraintSize({ minWidth: 18 })
-        if (this.processingDocumentId === document.id) {
-          LoadingProgress().width(16).height(16).color(this.themePrimary)
-        } else {
-          Text(this.formatSize(document.size))
-            .fontFamily(MANUSCRIPT_BODY_FONT)
-            .fontSize(11.5)
-            .fontColor(getAppUiState().themeTextTertiary)
-            .fontFeature('tnum')
-            .maxLines(1)
-        }
-      }.width('100%').alignItems(VerticalAlign.Center)
-      Row({ space: 7 }) {
-        this.DocumentIcon(document, 12)
-        Text(this.getKnowledgeStatusText(document))
-          .fontFamily(MANUSCRIPT_BODY_FONT)
-          .fontSize(12.5)
-          .fontStyle(FontStyle.Italic)
-          .fontColor(getAppUiState().themeTextSecondary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }.width('100%').padding({ left: 34 })
-    }
-    .width('100%')
-    .padding({ left: 4, right: 4, top: 14, bottom: 12 })
-    .backgroundColor(Color.Transparent)
-    .border({ width: { bottom: 0.5 }, color: getAppUiState().themeDivider })
-    .onClick(() => this.handleDocumentTap(document))
-  }
-
-  @Builder
-  private ImportedDocumentRow(document: KnowledgeDocument) {
-    Column() {
-      if (this.isManuscriptMode) {
-        this.ManuscriptDocumentRow(document)
-      } else {
-        ImmersiveListSurface({ isImmersive: this.knowledgeListImmersiveMaterial, receivePointLight: true }) {
-          this.StandardDocumentCard(document)
-        }
-      }
-    }
-    .width('100%')
-    // 与对话列表一致：留白随卡片侧滑，气泡仍相对完整列表宽度定位。
-    .padding({ left: this.listHorizontalPadding, right: this.listHorizontalPadding })
-    .clip(false)
-  }
-
-  @Builder
-  private DeckDocumentCard(document: KnowledgeDocument, index: number, count: number) {
-    // 每张卡片保留完整高度的原生侧滑行；层叠由外面的同一个 Stack 统一绘制。
-    // 内层列表只承载水平侧滑，纵向滚动交给知识库的外层列表。
-    Column() {
-      List({ scroller: this.getDeckScroller(document.id) }) {
-        ListItem({ style: ListItemStyle.NONE }) {
-          this.ImportedDocumentRow(document)
-        }
-        .swipeAction({
-          start: this.RebuildSwipePanel(document),
-          end: this.DeleteSwipePanel(document)
-        })
-        .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-        .clip(false)
-      }
-      .width('100%')
-      .height(this.getDocumentCardHeight(document))
-      .backgroundColor(Color.Transparent)
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.None)
-      .enableScrollInteraction(false)
-      .nestedScroll({ scrollForward: NestedScrollMode.PARENT_FIRST, scrollBackward: NestedScrollMode.PARENT_FIRST })
-      .clip(false)
-      .hitTestBehavior(this.isDocumentStacked() && index > 0
-        ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
-    }
-    .width('100%')
-    .height(this.getDocumentCardHeight(document))
-    .position({ x: 0, y: 0 })
-    .translate({ y: this.getDeckCardOffset(index) })
-    .scale({
-      x: this.isDocumentStacked() ? 1 - Math.min(index, EMAIL_CATEGORY_STACK_LIMIT) * 0.04 : 1,
-      y: 1,
-      centerX: '50%',
-      centerY: '0%'
-    })
-    .zIndex(count - index)
-    .opacity(this.isDocumentStacked() && index > EMAIL_CATEGORY_STACK_LIMIT ? 0 : 1)
-    .hitTestBehavior(this.isDocumentStacked() && index > EMAIL_CATEGORY_STACK_LIMIT
-      ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
-    .accessibilityLevel(this.isDocumentStacked() && index > 0 ? 'no-hide-descendants' : 'auto')
-    .clip(false)
-    .onClick((): void => {
-      if (this.isDocumentStacked() && index > 0) {
-        this.toggleCategoryExpanded()
-      }
-    })
-  }
-
-  @Builder
-  private DocumentCategoryDeck() {
-    ListItem({ style: ListItemStyle.NONE }) {
-      Stack({ alignContent: Alignment.TopStart }) {
-        ForEach(this.importedDocuments, (document: KnowledgeDocument, index: number) => {
-          this.DeckDocumentCard(document, index, this.importedDocuments.length)
-        }, (document: KnowledgeDocument): string => document.id)
-      }
-      .width('100%')
-      .height(this.getDeckHeight())
-      .clip(false)
-    }
-    .clip(false)
-  }
-
-  @Builder
-  private RebuildSwipePanel(document: KnowledgeDocument) {
-    Row() {
-      Stack({ alignContent: Alignment.TopStart }) {
-        ImmersiveButtonSurface({
-          materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR,
-            interactive: true,
-            lightEffect: { color: undefined }
-          })),
-          cornerRadius: undefined
-        }) {
-          Button({ type: ButtonType.Circle, stateEffect: false }) {
-            Column({ space: 2 }) {
-              SymbolGlyph($r('sys.symbol.doc_text_badge_leaf')).fontSize(18).fontColor([this.themePrimary])
-              Text(pickLocalizedText('更新', 'Update')).fontSize(11).fontColor(this.themePrimary)
-            }.width('100%').height(56).justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
-          }
-          .width(56).height(56).padding(0).backgroundColor(Color.Transparent)
-          .enabled(!this.knowledgeWorking)
-          .onClick(() => {
-            this.closeAllSwipeActions()
-            this.onRebuildDocument(document)
-          })
-        }
-      }
-      .width(56)
-      .height(56)
-      .enabled(!this.knowledgeWorking)
-      .clip(false)
-    }
-    .width(56 + this.listHorizontalPadding)
-    .height('100%')
-    .padding({ left: this.listHorizontalPadding })
-    .justifyContent(FlexAlign.Start)
-    .alignItems(VerticalAlign.Center)
-    .clip(false)
-  }
-
-  @Builder
-  private DeleteSwipePanel(document: KnowledgeDocument) {
-    Row() {
-      Stack({ alignContent: Alignment.TopStart }) {
-        ImmersiveButtonSurface({
-          materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR,
-            interactive: true,
-            lightEffect: { color: undefined }
-          })),
-          cornerRadius: undefined
-        }) {
-          Button({ type: ButtonType.Circle, stateEffect: false }) {
-            Column({ space: 2 }) {
-              SymbolGlyph($r('sys.symbol.trash')).fontSize(18).fontColor([$r('app.color.status_error')])
-              Text(pickLocalizedText('删除', 'Delete')).fontSize(11).fontColor($r('app.color.status_error'))
-            }.width('100%').height(56).justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
-          }
-          .width(56).height(56).padding(0).backgroundColor(Color.Transparent)
-          .enabled(!this.knowledgeWorking)
-          .onClick(() => {
-            this.closeAllSwipeActions()
-            this.onDeleteDocument(document)
-          })
-        }
-      }
-      .width(56)
-      .height(56)
-      .enabled(!this.knowledgeWorking)
-      .clip(false)
-    }
-    .width(56 + this.listHorizontalPadding)
-    .height('100%')
-    .padding({ right: this.listHorizontalPadding })
-    .justifyContent(FlexAlign.End)
-    .alignItems(VerticalAlign.Center)
-    .clip(false)
   }
 
   @Builder
@@ -1017,7 +441,7 @@ export struct EmailKnowledgeCategory {
                           fileName: item.name,
                           mimeType: item.mimeType,
                           iconSize: 18,
-                          tintColor: this.getCategoryColor()
+                          tintColor: '#C97936'
                         })
                         Column({ space: 2 }) {
                           Text(item.name).fontSize(13).fontColor($r('app.color.text_primary')).maxLines(1)
@@ -1102,11 +526,12 @@ export struct EmailKnowledgeCategory {
           }
         } else {
           ListItemGroup() {
-            ForEach(this.messages, (message: EmailMessageSummary, index: number) => {
-              ListItem({ style: ListItemStyle.NONE }) {
-                this.MessageRow(message, index === this.messages.length - 1)
-              }
-            }, (message: EmailMessageSummary): string => `email_search_${message.uid}`)
+            Repeat<EmailMessageSummary>(this.messages)
+              .each((row: RepeatItem<EmailMessageSummary>) => {
+                ListItem({ style: ListItemStyle.NONE }) { this.MessageRow(row) }
+              })
+              .key((message: EmailMessageSummary): string => message.uid)
+              .virtualScroll()
           }
           .divider(null)
           .margin({ left: 16, right: 16, top: 4, bottom: 8 })
@@ -1142,32 +567,34 @@ export struct EmailKnowledgeCategory {
   }
 
   build() {
-    ListItemGroup({ header: this.CategoryHeader() }) {
-      if (this.isLoading) {
-        ListItem() {
-          Row() { LoadingProgress().width(24).height(24).color(this.themePrimary) }
-            .width('100%').height(90).justifyContent(FlexAlign.Center)
-        }
-      }
-      if (this.importedDocuments.length > 0) {
-        if (this.isManuscriptMode) {
-          ForEach(this.getVisibleImportedDocuments(), (document: KnowledgeDocument) => {
-            ListItem({ style: ListItemStyle.NONE }) { this.ImportedDocumentRow(document) }
-              .swipeAction({
-                start: this.RebuildSwipePanel(document),
-                end: this.DeleteSwipePanel(document)
-              })
-              .transition(TransitionEffect.OPACITY)
-          }, (document: KnowledgeDocument): string => `email_document_${document.id}`)
+    Button({ type: ButtonType.Capsule }) {
+      Row({ space: 4 }) {
+        if (this.isWorking) {
+          LoadingProgress().width(16).height(16).color(this.themePrimary)
         } else {
-          this.DocumentCategoryDeck()
+          SymbolGlyph($r('sys.symbol.envelope')).fontSize(16).fontColor([this.themePrimary])
         }
+        Text($r('app.string.knowledge_import_email'))
+          .fontSize(13)
+          .minFontSize(10)
+          .maxFontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.themePrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .flexShrink(1)
       }
+      .width('100%')
+      .justifyContent(FlexAlign.Center)
     }
-    .divider(null)
-    .margin({
-      top: this.isManuscriptMode ? 12 : 10
-    })
+    .width(this.buttonWidth)
+    .height('100%')
+    .padding({ left: 4, right: 4 })
+    .accessibilityText($r('app.string.knowledge_import_email'))
+    .backgroundColor(Color.Transparent)
+    .attributeModifier(new WrappedMaterialModifier(createInteractiveControlMaterial(), true))
+    .enabled(!this.isWorking && !this.knowledgeWorking)
+    .onClick((): void => this.openSearchSheet())
     .bindSheet($$this.showSearchSheet, this.SearchSheetContent(), {
       height: SheetSize.LARGE,
       detents: [SheetSize.LARGE],
@@ -1180,8 +607,6 @@ export struct EmailKnowledgeCategory {
         this.showPreviewSheet = false
         this.previewLoading = false
         this.previewError = ''
-        this.importStatusMessage = ''
-        this.importStatusError = false
       }
     })
   }

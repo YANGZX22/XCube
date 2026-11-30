@@ -16,7 +16,6 @@ import { readPickedSkill } from '../services/SkillPackageStorage'
 import { SkillDocumentsEditor, SkillDraftDocument } from './SkillDocumentsEditor'
 import { openSkillDeleteDialog, SkillDeleteDialog } from './SkillDeleteDialog'
 import { SettingsActionButton } from './settings/SettingsActionButton'
-import { KnowledgeCategoryToggleButton } from './KnowledgeCategoryToggleButton'
 import { editSkillEntry, readSkillMetadata, readStoredSkillMetadata, isSkillMarkdown, SKILL_ENTRY, SkillFile, skillFileText,
   skillTextFile } from '../utils/SkillPackage'
 import { SkillConfig, SkillService } from '../services/SkillService'

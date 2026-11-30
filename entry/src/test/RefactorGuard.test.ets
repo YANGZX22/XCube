@@ -80,6 +80,9 @@ import {
   ChatMessageRowData
 } from '../main/ets/components/chat/ChatMessageListDataSource'
 import { SessionListItemData } from '../main/ets/pages/index/IndexSessionListDataSource'
+import { KnowledgeDocument, KnowledgeDocumentStatus } from '../main/ets/services/KnowledgeDocumentService'
+import { KnowledgeFileCatalog, KnowledgeFileEntry, KnowledgeFileSort, KnowledgeFileType } from
+  '../main/ets/utils/KnowledgeFileCatalog'
 import {
   buildCustomHeadersJson,
   isSensitiveCustomHeaderName,
@@ -283,6 +286,51 @@ function createScrollUiFlow(state: TestScrollFlowState): ChatScrollUiFlow {
 
 export default function refactorGuardTest() {
   describe('refactorGuardTest', () => {
+    it('knowledge_files_keep_mail_source_separate_from_preview_format', 0, () => {
+      const email = new KnowledgeFileEntry(new KnowledgeDocument('mail', '', '邮件-报告.PDF'))
+      const image = new KnowledgeFileEntry(new KnowledgeDocument('photo', '', 'scan', '', 'Image/PNG; version=1'))
+      const catalog = new KnowledgeFileCatalog([email, image], KnowledgeFileSort.Recent)
+      expect(catalog.files(KnowledgeFileType.Email, '报告')[0].fileType).assertEqual(KnowledgeFileType.PDF)
+      expect(catalog.files(KnowledgeFileType.PDF, '').length).assertEqual(0)
+      expect(catalog.files(KnowledgeFileType.Image, ' SCAN ')[0].document.id).assertEqual('photo')
+      expect(catalog.files(KnowledgeFileType.All, '').length).assertEqual(2)
+
+      const pdf = new KnowledgeFileEntry(new KnowledgeDocument('pdf', '', '报告.pdf'))
+      const olderMail = new KnowledgeFileEntry(new KnowledgeDocument('older', '', '邮件-旧报告.txt'))
+      email.document.createdAt = 200
+      olderMail.document.createdAt = 100
+      const byType = new KnowledgeFileCatalog([olderMail, email, pdf, image], KnowledgeFileSort.Type)
+      const matches = byType.files(KnowledgeFileType.All, '报告')
+      expect(matches.map((file: KnowledgeFileEntry): string => file.document.id).join(',')).assertEqual('pdf,mail,older')
+    })
+
+    it('knowledge_files_sort_filter_and_update_the_same_file_entries', 0, () => {
+      const first = new KnowledgeDocument('two', '', 'Draft 2.txt', '', 'text/plain', 20)
+      const second = new KnowledgeDocument('ten', '', 'Draft 10.txt', '', 'text/plain', 100)
+      first.createdAt = 200
+      second.createdAt = 100
+      const files = [new KnowledgeFileEntry(second), new KnowledgeFileEntry(first)]
+      const names = new KnowledgeFileCatalog(files, KnowledgeFileSort.Name)
+      const recent = new KnowledgeFileCatalog(files, KnowledgeFileSort.Recent)
+      const sizes = new KnowledgeFileCatalog(files, KnowledgeFileSort.Size)
+      expect(files[0].document.id).assertEqual('ten')
+      expect(names.files(KnowledgeFileType.Text, 'DRAFT')[0].document.id).assertEqual('two')
+      expect(recent.files(KnowledgeFileType.All, '')[0].document.id).assertEqual('two')
+      expect(sizes.files(KnowledgeFileType.All, '')[0].document.id).assertEqual('ten')
+      expect(names.files(KnowledgeFileType.Text, 'missing').length).assertEqual(0)
+      const updated = new KnowledgeDocument('two')
+      updated.status = KnowledgeDocumentStatus.READY
+      updated.chunkCount = 9
+      files[1].updateIndex(updated)
+      expect(sizes.files(KnowledgeFileType.Text, 'draft 2')[0].chunkCount).assertEqual(9)
+    })
+
+    it('immersive_styles_follow_the_three_card_presets', 0, () => {
+      expect(getCardMaterialStyle(MaterialEffectPreset.STRONG)).assertEqual(uiMaterial.ImmersiveStyle.ULTRA_THIN)
+      expect(getCardMaterialStyle(MaterialEffectPreset.BALANCED)).assertEqual(uiMaterial.ImmersiveStyle.THIN)
+      expect(getCardMaterialStyle(MaterialEffectPreset.WEAK)).assertEqual(uiMaterial.ImmersiveStyle.THICK)
+    })
+
     it('search_query_utils_should_keep_definition_subject_instead_of_single_character_fragment', 0, () => {
       expect(cleanSearchQuery('什么是忆张师')).assertEqual('忆张师')
       expect(cleanSearchQuery('忆张师是什么意思')).assertEqual('忆张师')

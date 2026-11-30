@@ -85,8 +85,96 @@
       "value": "点击 + 上传 DOCX、XLSX、PDF、TXT、Markdown 或图片文件。"
     },
     {
+      "name": "knowledge_search_files",
+      "value": "搜索文件名"
+    },
+    {
+      "name": "knowledge_import_email",
+      "value": "导入邮件"
+    },
+    {
+      "name": "knowledge_spreadsheets",
+      "value": "表格"
+    },
+    {
+      "name": "knowledge_text_files",
+      "value": "文本"
+    },
+    {
+      "name": "knowledge_images",
+      "value": "图片"
+    },
+    {
+      "name": "knowledge_email_files",
+      "value": "邮件"
+    },
+    {
+      "name": "knowledge_other_files",
+      "value": "其他"
+    },
+    {
+      "name": "knowledge_sort_recent",
+      "value": "最近添加"
+    },
+    {
+      "name": "knowledge_sort_name",
+      "value": "文件名"
+    },
+    {
+      "name": "knowledge_sort_size",
+      "value": "从大到小"
+    },
+    {
+      "name": "knowledge_sort_type",
+      "value": "按类型"
+    },
+    {
+      "name": "knowledge_sort_recent_short",
+      "value": "最近添加"
+    },
+    {
+      "name": "knowledge_sort_size_short",
+      "value": "从大到小"
+    },
+    {
+      "name": "knowledge_no_files_in_category",
+      "value": "此分类暂无文件"
+    },
+    {
+      "name": "knowledge_view_all",
+      "value": "查看全部文件"
+    },
+    {
+      "name": "knowledge_rebuild_index",
+      "value": "重建索引"
+    },
+    {
+      "name": "knowledge_file_actions",
+      "value": "%1$s 的操作"
+    },
+    {
+      "name": "knowledge_indexing",
+      "value": "正在建立索引"
+    },
+    {
+      "name": "knowledge_deleting",
+      "value": "正在删除"
+    },
+    {
+      "name": "knowledge_index_failed",
+      "value": "索引失败"
+    },
+    {
+      "name": "knowledge_single_chunk",
+      "value": "1 个片段"
+    },
+    {
+      "name": "knowledge_chunks",
+      "value": "%1$d 个片段"
+    },
+    {
       "name": "knowledge_usage_message",
-      "value": "知识库可以让 AI 参考文件来回答问题，例如课程资料、笔记或产品说明。\n\n① 添加文件：点击右下角的加号，上传 DOCX、XLSX、PDF、TXT、Markdown 或图片。应用会在本机解析 Office 文档并建立可检索的索引；图片和扫描版 PDF 中的文字会自动识别。\n\n② 管理文件：点击文件可预览内容；文件有更新时向右滑动可重建索引，向左滑动可删除。\n\n③ 开始使用：在聊天页打开“知识库”开关，像平常一样提问即可。AI 认为有帮助时，会自动在你的文件里查找——既按关键词匹配，也按含义匹配，所以就算你的用词和原文不完全一样，也能找到相关段落（需所选模型支持工具调用）。\n\n只有 AI 实际发起查找时才会读取文件内容，并且每次只把最相关的少量片段提供给 AI，不会发送整份文件。"
+      "value": "知识库可以让 AI 参考文件来回答问题，例如课程资料、笔记或产品说明。\n\n① 添加文件：点击右下角的加号，上传 DOCX、XLSX、PDF、TXT、Markdown 或图片。应用会在本机解析 Office 文档并建立可检索的索引；图片和扫描版 PDF 中的文字会自动识别。\n\n② 管理文件：按文件名搜索或按类型筛选，点文件名可预览。点文件右侧的更多按钮可重建索引或删除文件，也可以右滑更新、左滑删除。已授权的邮箱可通过“导入邮件”添加内容。\n\n③ 开始使用：在聊天页打开“知识库”开关，像平常一样提问即可。AI 认为有帮助时，会自动在你的文件里查找——既按关键词匹配，也按含义匹配，所以就算你的用词和原文不完全一样，也能找到相关段落（需所选模型支持工具调用）。\n\n只有 AI 实际发起查找时才会读取文件内容，并且每次只把最相关的少量片段提供给 AI，不会发送整份文件。"
     },
     {
       "name": "knowledge_usage_label",
