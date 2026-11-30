@@ -1,4 +1,5 @@
 import { ToolCall, ToolResult } from '../models/ChatModels'
+import { BROWSER_INSPECTION_ACTIONS, BUILTIN_BROWSER_TOOL_ID, parseBrowserRequest } from '../services/BuiltinBrowserPolicy'
 import { getAppUiState } from '../state/AppUiState'
 import { buildToolArgumentsPreview, buildToolResultPreview, ToolPayloadPreview } from '../utils/ToolPayloadSummaryUtils'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
@@ -509,7 +510,7 @@ export struct ToolCallCard {
       }
       .width('100%')
 
-      if (entry.toolResult !== null) {
+      if (entry.toolResult !== null && !this.isBrowserInspectionEntry(entry)) {
         Row() {
           Blank()
           Text(this.isRawResultShown(index)
@@ -524,7 +525,7 @@ export struct ToolCallCard {
         .width('100%')
       }
 
-      if (this.isRawResultShown(index) && entry.toolResult !== null) {
+      if (this.isRawResultShown(index) && entry.toolResult !== null && !this.isBrowserInspectionEntry(entry)) {
         Scroll() {
           Text(this.getEntryResultPreview(entry).rawPreview)
             .width('100%')
@@ -576,10 +577,25 @@ export struct ToolCallCard {
     return buildToolArgumentsPreview(entry.toolCall.arguments, 3, 600)
   }
 
+  private isBrowserInspectionEntry(entry: ToolCallCardEntry): boolean {
+    if (normalizeToolIconId(entry.toolCall.functionName || entry.toolCall.toolId) !== BUILTIN_BROWSER_TOOL_ID) return false
+    try {
+      return BROWSER_INSPECTION_ACTIONS.includes(parseBrowserRequest(entry.toolCall.arguments).action)
+    } catch (_error) { return false }
+  }
+
   private getEntryResultPreview(entry: ToolCallCardEntry): ToolPayloadPreview {
     if (entry.toolResult === null) {
       const executingText = pickLocalizedText('执行中...', 'Running...')
       return new ToolPayloadPreview(executingText, [], executingText, false)
+    }
+    if (this.isBrowserInspectionEntry(entry) && !entry.toolResult.isError) {
+      try {
+        const result = JSON.parse(entry.toolResult.content) as Record<string, Object>
+        if (result['inspection'] !== undefined) {
+          return new ToolPayloadPreview(pickLocalizedText('已读取网页', 'Page inspected'), [], '', false)
+        }
+      } catch (_error) {}
     }
     return buildToolResultPreview(entry.toolResult.content, 3, 900)
   }

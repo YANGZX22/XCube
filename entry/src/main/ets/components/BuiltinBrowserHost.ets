@@ -15,9 +15,10 @@ import { InteractiveMaterialRow } from './InteractiveMaterialRow'
 import {
   BROWSER_VIEWPORT_CORNER_RADIUS, BROWSER_VIEWPORT_FLOW_WIDTH, BROWSER_VIEWPORT_FLOW_DURATION, BrowserEdgeFlowLight
 } from './BrowserEdgeFlowLight'
-import { assertBrowserPoint, buildBrowserUserAgent, isBrowserUrlAllowed } from '../services/BuiltinBrowserPolicy'
+import { assertBrowserPoint, BrowserRequest, buildBrowserUserAgent, isBrowserUrlAllowed } from '../services/BuiltinBrowserPolicy'
 import { BROWSER_FOCUSED_EDITOR_SCRIPT, buildBrowserInsertTextScript, parseBrowserInputStatus } from '../services/BuiltinBrowserInput'
 import { BrowserPageText, buildBrowserPageTextScript, buildBrowserFragmentScript, parseBrowserPageText } from '../services/BuiltinBrowserPage'
+import { BrowserInspection, inspectBrowserPage } from '../services/BuiltinBrowserInspection'
 import {
   browserDelay, BrowserCapture, BrowserTypingResult, BuiltinBrowserHostAdapter, BuiltinBrowserService, BuiltinBrowserState
 } from '../services/BuiltinBrowserService'
@@ -99,6 +100,8 @@ class BrowserNodeController extends NodeController implements BuiltinBrowserHost
   private dispatchingModelEnter: boolean = false
   private lastInputTimestamp: number = 0
   private navigationRevision: number = 0
+  private inspectionTabId: string = ''
+  private inspectionScript: string = ''
   private initialNavigationPending: boolean = true
   private initialDocumentFinished: boolean = false
   private pendingNavigation: string = ''
@@ -356,6 +359,20 @@ class BrowserNodeController extends NodeController implements BuiltinBrowserHost
     } finally {
       if (timer !== -1) clearTimeout(timer)
     }
+  }
+
+  async inspectPage(request: BrowserRequest, shouldStop: () => boolean): Promise<BrowserInspection> {
+    const revision = this.navigationRevision
+    if (this.inspectionScript === '') {
+      const resources = this.ui?.getHostContext()?.resourceManager
+      if (!resources) throw new Error('浏览器宿主未就绪')
+      const bytes = await resources.getRawFileContent('browser_inspection.js')
+      this.inspectionScript = util.TextDecoder.create('utf-8').decodeToString(bytes)
+      this.inspectionTabId = util.generateRandomUUID()
+    }
+    return inspectBrowserPage(request, this.inspectionTabId + '-' + revision, this.inspectionScript,
+      (script: string): Promise<string> => this.web.runJavaScript(script),
+      (): boolean => this.isCurrent() && revision === this.navigationRevision && !shouldStop())
   }
 
   back(): void {

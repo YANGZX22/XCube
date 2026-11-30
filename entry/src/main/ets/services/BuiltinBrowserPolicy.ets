@@ -1,6 +1,10 @@
 export const BUILTIN_BROWSER_TOOL_ID: string = 'builtin_browser'
+export const BROWSER_INSPECTION_ACTIONS: string[] = ['inspect_dom', 'list_resources', 'read_source']
+export const BROWSER_SOURCE_LIMIT: number = 2097152
+export const BROWSER_RESOURCE_TYPES: string[] = ['script', 'stylesheet', 'image', 'font', 'media', 'document', 'request', 'other']
 export const BROWSER_ACTIONS: string[] = [
-  'open', 'snapshot', 'read_page', 'find', 'click', 'scroll', 'type', 'back', 'forward', 'reload', 'set_page_mode', 'wait_for_user'
+  'open', 'snapshot', 'read_page', ...BROWSER_INSPECTION_ACTIONS, 'find', 'click', 'scroll', 'type', 'back', 'forward', 'reload',
+  'set_page_mode', 'wait_for_user'
 ]
 
 export class BrowserRequest {
@@ -17,6 +21,10 @@ export class BrowserRequest {
   submit: boolean = false
   start: number = 0
   max_chars: number = 8000
+  selector: string = ''
+  resource_id: string = ''
+  resource_type: string = ''
+  limit: number = 20
 }
 
 export function isBrowserPageUrl(value: string): boolean {
@@ -128,12 +136,36 @@ export function parseBrowserRequest(raw: string): BrowserRequest {
     request.text = stringField(data, 'text').trim()
     if (request.text === '' || request.text.length > 200) throw new Error('find 需要 1-200 字符的 text 关键词')
   }
-  if (request.action === 'read_page') {
+  if (BROWSER_INSPECTION_ACTIONS.includes(request.action) && request.url !== '') {
+    throw new Error('网页检查只读取当前页面；查看外部源码请使用 list_resources 返回的 resource_id')
+  }
+  if (request.action === 'inspect_dom') {
+    request.selector = stringField(data, 'selector').trim()
+    if (request.selector.length > 512) throw new Error('CSS 选择器最多 512 字符')
+  }
+  if (request.action === 'read_source') {
+    request.resource_id = stringField(data, 'resource_id')
+    if (!/^r-[a-zA-Z0-9-]{1,80}:[1-9]\d{0,5}$/.test(request.resource_id)) {
+      throw new Error('read_source 需要 list_resources 返回的 resource_id')
+    }
+  }
+  if (request.action === 'list_resources') {
+    request.start = numberField(data, 'start')
+    request.limit = data['limit'] === undefined ? 20 : numberField(data, 'limit')
+    request.resource_type = stringField(data, 'resource_type')
+    if (!Number.isInteger(request.start) || request.start < 0 || request.start > 1500 ||
+      !Number.isInteger(request.limit) || request.limit < 1 || request.limit > 40 ||
+      (request.resource_type !== '' && !BROWSER_RESOURCE_TYPES.includes(request.resource_type))) {
+      throw new Error('资源列表的 start 为 0-1500，limit 为 1-40，可按 resource_type 筛选')
+    }
+  }
+  if (['read_page', 'inspect_dom', 'read_source'].includes(request.action)) {
+    const maxStart = request.action === 'read_page' ? 500000 : BROWSER_SOURCE_LIMIT
     request.start = numberField(data, 'start')
     request.max_chars = data['max_chars'] === undefined ? 8000 : numberField(data, 'max_chars')
-    if (!Number.isInteger(request.start) || request.start < 0 || request.start > 500000 ||
+    if (!Number.isInteger(request.start) || request.start < 0 || request.start > maxStart ||
       !Number.isInteger(request.max_chars) || request.max_chars < 1 || request.max_chars > 16000) {
-      throw new Error('read_page 的 start 必须为 0-500000 整数，max_chars 必须为 1-16000 整数')
+      throw new Error(`${request.action} 的 start 必须为 0-${maxStart} 整数，max_chars 必须为 1-16000 整数`)
     }
   }
   if (['find', 'click', 'scroll', 'type', 'back', 'forward', 'reload', 'set_page_mode'].includes(request.action) &&
