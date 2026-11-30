@@ -1,11 +1,12 @@
 import { util } from '@kit.ArkTS'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import {
+  normalizePythonPackageSpecs,
   PYTHON_EXECUTION_TIMEOUT_MS,
   PYTHON_PACKAGE_LOAD_TIMEOUT_MS,
   PYTHON_RUNTIME_READY_TIMEOUT_MS
 } from './PythonSandboxRuntimePolicy'
-import { PythonWorkspaceFileData } from './PythonWorkspaceService'
+import { getPythonWorkspaceService, PythonWorkspaceFileData } from './PythonWorkspaceService'
 
 const DOMAIN = 0x0002
 const TAG = 'PyodideRuntime'
@@ -49,7 +50,7 @@ export class PyodideRunResult {
 export interface PyodideHost {
   runPython(requestId: string, codeB64: string, varsB64: string, packagesB64: string,
     workspaceB64: string): void
-  resetPython(): boolean
+  resetPython(fullAccess: boolean): boolean
 }
 
 export class PyodideWorkspaceRequest {
@@ -85,6 +86,9 @@ export class PyodideRuntimeService {
   private host: PyodideHost | null = null
   private pending: Map<string, PendingRequest> = new Map()
   private requestSeq: number = 0
+  private runInProgress: boolean = false
+  private workerSessionId: string | null = null
+  private workerFullAccess: boolean = false
   // 最近一次加载/初始化失败的真实原因，降级时透传给上层
   private lastError: string = ''
   // 等待 onReady 的解析器（host 已挂载但 Pyodide 仍在加载时排队）
@@ -93,7 +97,11 @@ export class PyodideRuntimeService {
 
   static getInstance(): PyodideRuntimeService {
     if (PyodideRuntimeService.instance === null) {
-      PyodideRuntimeService.instance = new PyodideRuntimeService()
+      const runtime = new PyodideRuntimeService()
+      PyodideRuntimeService.instance = runtime
+      getPythonWorkspaceService().onFullAccessRevoked = (sessionId: string): void => {
+        runtime.invalidateWorkspace(sessionId)
+      }
     }
     return PyodideRuntimeService.instance
   }
@@ -106,6 +114,8 @@ export class PyodideRuntimeService {
       this.failPendingRequests('Python 运行时宿主已替换')
     }
     this.host = host
+    this.workerSessionId = null
+    this.workerFullAccess = false
     this.state = PyodideState.LOADING
     this.lastError = ''
     hilog.info(DOMAIN, TAG, 'Pyodide host attached')
@@ -217,32 +227,59 @@ export class PyodideRuntimeService {
   // ---- 执行入口 ----
 
   async run(code: string, variables: Record<string, Object> | undefined,
-    packages: string[] = [], workspace?: PyodideWorkspaceRequest): Promise<PyodideRunResult> {
+    packages: string[] = [], workspace?: PyodideWorkspaceRequest, sessionId: string = ''): Promise<PyodideRunResult> {
+    if (this.runInProgress) {
+      return this.failureResult('python_sandbox 必须串行调用，请等待当前请求完成后重试')
+    }
+    this.runInProgress = true
+    try {
+      return await this.runInSession(code, variables, packages, workspace, sessionId)
+    } finally {
+      this.runInProgress = false
+    }
+  }
+
+  private async runInSession(code: string, variables: Record<string, Object> | undefined,
+    packages: string[], workspace: PyodideWorkspaceRequest | undefined, sessionId: string): Promise<PyodideRunResult> {
+    const fullAccess = getPythonWorkspaceService().hasFullAccess(sessionId)
+    if (!Array.isArray(packages)) return this.failureResult('packages 必须是包名或 wheel 地址的数组')
+    const specs = normalizePythonPackageSpecs(packages, fullAccess)
+    for (const spec of packages) {
+      if (typeof spec !== 'string' || !specs.includes(spec.trim())) {
+        return this.failureResult(fullAccess ? '依赖需要使用有效的 PyPI 包名、版本约束或 HTTPS wheel 地址，每次最多 8 项' :
+          '默认权限仅支持 PyPI 包名和版本约束，每次最多 8 项。使用外部包源前请调用 request_full_access')
+      }
+    }
     if (this.host === null) {
       return this.fallbackResult('Python 运行时宿主未挂载')
     }
-
-    const ready = await this.waitUntilReady()
+    // A fresh worker prevents installed packages, callbacks and Python globals crossing a grant boundary.
+    const needsReset = this.workerFullAccess !== fullAccess ||
+      (this.workerSessionId !== null && this.workerSessionId !== sessionId)
+    this.workerSessionId = sessionId
+    this.workerFullAccess = fullAccess
+    if (needsReset) this.restartRuntime()
+    const host = this.host
+    const ready = this.state === PyodideState.READY || await this.waitUntilReady()
+    if (this.workerSessionId !== sessionId || this.workerFullAccess !== fullAccess ||
+      fullAccess !== getPythonWorkspaceService().hasFullAccess(sessionId)) {
+      return this.failureResult('工作区或完全权限已变更，请重新运行')
+    }
     if (!ready) {
       const detail = this.lastError !== '' ? this.lastError :
         `加载超时（运行时未在 ${this.readyTimeoutMs}ms 内完成初始化）`
       return this.fallbackResult(`Python 运行时未就绪：${detail}`)
     }
 
-    const host = this.host
-    if (host === null) {
+    if (host === null || host !== this.host) {
       return this.fallbackResult('Python 运行时宿主已分离')
-    }
-    if (this.pending.size > 0) {
-      return this.failureResult('Python 运行时已有正在执行或加载包的请求；' +
-        '请等待当前请求完成后重试')
     }
 
     this.requestSeq += 1
     const requestId = `py-${this.requestSeq}`
     const codeB64 = this.encodeUtf8ToBase64(code)
     const varsB64 = this.encodeUtf8ToBase64(variables === undefined ? '' : JSON.stringify(variables))
-    const packagesB64 = this.encodeUtf8ToBase64(JSON.stringify(packages))
+    const packagesB64 = this.encodeUtf8ToBase64(JSON.stringify(specs))
     const workspaceB64 = workspace === undefined ? '' : this.encodeUtf8ToBase64(JSON.stringify(workspace))
 
     return new Promise<PyodideRunResult>((resolve) => {
@@ -301,7 +338,7 @@ export class PyodideRuntimeService {
     this.state = PyodideState.LOADING
     this.lastError = ''
     try {
-      if (!host.resetPython()) {
+      if (!host.resetPython(this.workerFullAccess)) {
         this.onError('重建 Python 运行时失败：WebView 未接受重置请求')
         return
       }
@@ -311,13 +348,22 @@ export class PyodideRuntimeService {
     }
   }
 
-  private failPendingRequests(reason: string): void {
+  private invalidateWorkspace(sessionId: string): void {
+    if (this.workerSessionId !== sessionId) return
+    this.workerSessionId = null
+    this.workerFullAccess = false
+    this.resolveReadyWaiters(false)
+    this.failPendingRequests('工作区已关闭或完全权限已撤销，本次运行已停止', false)
+    this.restartRuntime()
+  }
+
+  private failPendingRequests(reason: string, allowFallback: boolean = true): void {
     this.pending.forEach((entry: PendingRequest, requestId: string): void => {
       this.pending.delete(requestId)
       if (entry.timerId !== -1) {
         clearTimeout(entry.timerId)
       }
-      const result = entry.phase === PythonRunPhase.PACKAGE_LOADING ?
+      const result = allowFallback && entry.phase === PythonRunPhase.PACKAGE_LOADING ?
         this.fallbackResult(reason) : this.failureResult(reason)
       entry.resolve(result)
     })

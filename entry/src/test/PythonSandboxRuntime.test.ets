@@ -17,6 +17,7 @@ import {
   normalizePythonPackageSpecs
 } from '../main/ets/services/PythonSandboxRuntimePolicy'
 import {
+  buildPyodideHostHtml,
   PYODIDE_COMPAT_INDEX_URL,
   PYODIDE_COMPAT_VERSION,
   PYODIDE_HOST_HTML,
@@ -198,6 +199,15 @@ export default function pythonSandboxRuntimeTest() {
       expect(normalizePythonPackageSpecs(manyPackages).length).assertEqual(PYTHON_MAX_REQUESTED_PACKAGES)
     })
 
+    it('only_allows_external_wheels_in_a_full_access_host', 0, () => {
+      const wheel = 'https://packages.example.org/tools-1.0-py3-none-any.whl'
+      const packages = [wheel, 'pypdf', '../tools.whl', 'file:///tmp/tools.whl', 'https://example.org/script.py']
+      expect(normalizePythonPackageSpecs(packages).join(',')).assertEqual('pypdf')
+      expect(normalizePythonPackageSpecs(packages, true).join(',')).assertEqual(wheel + ',pypdf')
+      expect(buildPyodideHostHtml(true, 3).includes('connect-src blob: data: https:;')).assertTrue()
+      expect(buildPyodideHostHtml(false, 4).includes('connect-src blob: data: https:;')).assertFalse()
+    })
+
     it('auto_installs_fpdf2_for_fpdf_imports_without_duplicate_requests', 0, () => {
       expect(PYTHON_FPDF_IMPORT_NAME).assertEqual('fpdf')
       expect(PYTHON_FPDF_PACKAGE_NAME).assertEqual('fpdf2')
@@ -206,7 +216,7 @@ export default function pythonSandboxRuntimeTest() {
       expect(PYODIDE_HOST_HTML.includes("['fpdf', 'fpdf2']")).assertTrue()
       expect(PYODIDE_HOST_HTML.includes('normalizeDistributionName(packageSpec)')).assertTrue()
       expect(PYODIDE_HOST_HTML.includes('resolveAutoPackages(code, requestedPackages')).assertTrue()
-      expect(PYODIDE_HOST_HTML.includes('installRequestedPackages(request.requestId, packagesToInstall'))
+      expect(PYODIDE_HOST_HTML.includes('installRequestedPackages(request.requestId, namedPackages'))
         .assertTrue()
     })
 

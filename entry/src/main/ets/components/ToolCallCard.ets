@@ -136,7 +136,7 @@ export struct ToolCallCard {
     if (operationLabel === '') {
       return toolName
     }
-    return `Python · ${operationLabel}`
+    return `${getLocalizedBuiltinToolName('python_sandbox')} · ${operationLabel}`
   }
 
   private hasAnyResult(): boolean {

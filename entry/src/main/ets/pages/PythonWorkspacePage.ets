@@ -1,4 +1,8 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { getAppMenuOptions } from '../utils/WrappedMaterialSupport'
 import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
+import { InteractiveMaterialButton } from '../components/InteractiveMaterialButton'
+import { AppStorageKeys } from '../config/AppStorageKeys'
 /**
  * Python 工作区页面。
  *
@@ -19,7 +23,7 @@ import {
   normalizePythonWorkspacePath
 } from '../services/PythonWorkspaceService'
 import { ServiceRegistry } from '../services/ServiceRegistry'
-import { getAppUiState } from '../state/AppUiState'
+import { getAppUiState, observeAppUiState } from '../state/AppUiState'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { showToast } from '../utils/ToastUtil'
@@ -27,7 +31,6 @@ import { pasteboard } from '@kit.BasicServicesKit'
 import { fileIo, picker } from '@kit.CoreFileKit'
 import { pdfService, pdfViewManager, PdfView } from '@kit.PDFKit'
 import { getWorkspaceMimeType } from '../utils/WorkspaceFileCodec'
-import { uiMaterial } from '@kit.ArkUI'
 import {
   buildWorkspaceExplorerRows,
   describeWorkspaceDirectory,
@@ -95,6 +98,7 @@ struct PythonWorkspacePageContent {
   @Local directories: string[] = []
   @Local isLoading: boolean = true
   @Local loadError: string = ''
+  @Local fullAccess: boolean = false
   @Local filterText: string = ''
   @Local collapsedDirectories: string[] = []
   @Local selectedPath: string = ''
@@ -112,6 +116,7 @@ struct PythonWorkspacePageContent {
   @Local createItemKind: string = 'file'
 
   private workspaceService: PythonWorkspaceService = ServiceRegistry.pythonWorkspace()
+  private stopObserving: (() => void) | null = null
   private previewContent: string = ''
   private createItemDialogId: number = -1
   private pdfPreviewController: pdfViewManager.PdfController = new pdfViewManager.PdfController()
@@ -140,10 +145,15 @@ struct PythonWorkspacePageContent {
   }
 
   aboutToAppear(): void {
+    this.stopObserving = observeAppUiState(AppStorageKeys.PYTHON_WORKSPACE_REFRESH_AT, (): void => {
+      this.loadWorkspace(false)
+    })
     this.loadWorkspace()
   }
 
   aboutToDisappear(): void {
+    this.stopObserving?.()
+    this.stopObserving = null
     this.closeFile()
   }
 
@@ -154,10 +164,12 @@ struct PythonWorkspacePageContent {
   }
 
   // 刷新保留当前打开的文件：还在就重新读，已经没了才退回空态
-  private loadWorkspace(): void {
+  private loadWorkspace(forcePreview: boolean = true): void {
+    const previousFile = this.findFile(this.selectedPath)
     this.isLoading = true
     this.loadError = ''
     try {
+      this.fullAccess = this.workspaceService.hasFullAccess(this.sessionId)
       this.files = this.sessionId.trim() === '' ? [] : this.workspaceService.listFiles(this.sessionId)
       this.directories = this.sessionId.trim() === '' ? [] : this.workspaceService.listDirectories(this.sessionId)
     } catch (error) {
@@ -172,11 +184,12 @@ struct PythonWorkspacePageContent {
     if (this.selectedPath === '') {
       return
     }
-    if (this.findFile(this.selectedPath) === null) {
+    const selected = this.findFile(this.selectedPath)
+    if (selected === null) {
       this.closeFile()
       return
     }
-    this.readSelectedFile()
+    if (forcePreview || previousFile?.modifiedAt !== selected.modifiedAt) this.readSelectedFile()
   }
 
   private findFile(path: string): PythonWorkspaceFileInfo | null {
@@ -349,6 +362,7 @@ struct PythonWorkspacePageContent {
     this.createItemKind = kind
     this.createItemName = ''
     this.getUIContext().getPromptAction().openCustomDialog({
+      systemMaterial: createAppImmersiveMaterial(),
       builder: (): void => {
         this.CreateWorkspaceItemDialog()
       },
@@ -492,6 +506,7 @@ struct PythonWorkspacePageContent {
     const itemKind = row.isDirectory
       ? pickLocalizedText('文件夹', 'folder') : pickLocalizedText('文件', 'file')
     this.getUIContext().showAlertDialog({
+      systemMaterial: createAppImmersiveMaterial(),
       title: row.isDirectory
         ? pickLocalizedText('删除文件夹', 'Delete folder')
         : pickLocalizedText('删除文件', 'Delete file'),
@@ -580,17 +595,52 @@ struct PythonWorkspacePageContent {
   }
 
   @Builder
-  private IconButton(icon: Resource, action: () => void) {
-    Button({ type: ButtonType.Circle, stateEffect: false }) {
+  private IconButton(icon: Resource, label: ResourceStr, action: () => void) {
+    InteractiveMaterialButton({
+      surfaceWidth: 36, surfaceHeight: 36, buttonType: ButtonType.Circle,
+      accessibilityLabel: label, applyShadow: true, onActivate: action
+    }) {
       SymbolGlyph(icon)
-        .fontSize(17)
-        .fontColor([$r('app.color.text_secondary')])
+        .fontSize(18)
+        .fontColor([$r('app.color.text_primary')])
     }
-    .width(36)
-    .height(36)
-    .padding(0)
-    .backgroundColor(Color.Transparent)
-    .onClick(action)
+  }
+
+  private toggleFullAccess(): void {
+    try {
+      const enabled = !this.workspaceService.hasFullAccess(this.sessionId)
+      this.workspaceService.setFullAccess(this.sessionId, enabled)
+      this.fullAccess = enabled
+      showToast(this.getUIContext(), enabled ?
+        pickLocalizedText('已允许本工作区下载文件和依赖', 'This workspace can now download files and packages') :
+        pickLocalizedText('已关闭本工作区的完全权限', 'Full Access turned off for this workspace'))
+    } catch (error) {
+      showToast(this.getUIContext(), this.stringifyError(error))
+    }
+  }
+
+  @Builder
+  private FullAccessButton() {
+    InteractiveMaterialButton({
+      surfaceWidth: 106,
+      surfaceHeight: 36, buttonType: ButtonType.Capsule, applyShadow: true,
+      isEnabled: this.sessionId.trim() !== '' && this.workspaceService.isReady(),
+      materialColor: this.fullAccess ? withColorAlpha(this.themePrimary, '40') : Color.Transparent,
+      accessibilityLabel: this.fullAccess ? pickLocalizedText('完全权限，已开启', 'Full Access, on') :
+        pickLocalizedText('完全权限，已关闭', 'Full Access, off'),
+      onActivate: (): void => this.toggleFullAccess()
+    }) {
+      Row({ space: 4 }) {
+        SymbolGlyph(this.fullAccess ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.circle'))
+          .fontSize(16)
+          .fontColor([this.fullAccess ? this.themePrimary : $r('app.color.text_secondary')])
+        Text(pickLocalizedText('完全权限', 'Full Access'))
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.fullAccess ? this.themePrimary : $r('app.color.text_primary'))
+          .maxLines(1)
+      }
+    }
   }
 
   @Builder
@@ -722,8 +772,8 @@ struct PythonWorkspacePageContent {
 
   @Builder
   private TopBar() {
-    Row({ space: 4 }) {
-      this.IconButton($r('sys.symbol.chevron_left'), (): void => {
+    Row({ space: 8 }) {
+      this.IconButton($r('sys.symbol.chevron_left'), $r('app.string.action_back'), (): void => {
         this.onClose()
       })
 
@@ -746,7 +796,8 @@ struct PythonWorkspacePageContent {
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
 
-      this.IconButton($r('sys.symbol.arrow_clockwise'), (): void => {
+      this.FullAccessButton()
+      this.IconButton($r('sys.symbol.arrow_clockwise'), $r('app.string.tools_center_refresh'), (): void => {
         this.loadWorkspace()
       })
     }
@@ -888,11 +939,7 @@ struct PythonWorkspacePageContent {
       }
       this.openFile(row.path)
     })
-    .bindContextMenu(this.WorkspaceItemContextMenu(row), ResponseType.LongPress, {
-      systemMaterial: new uiMaterial.ImmersiveMaterial({
-        style: uiMaterial.ImmersiveStyle.THICK
-      })
-    })
+    .bindContextMenu(this.WorkspaceItemContextMenu(row), ResponseType.LongPress, getAppMenuOptions())
   }
 
   @Builder
@@ -998,11 +1045,7 @@ struct PythonWorkspacePageContent {
     }
     .width('100%')
     .height('100%')
-    .bindContextMenu(this.WorkspaceDirectoryContextMenu(''), ResponseType.LongPress, {
-      systemMaterial: new uiMaterial.ImmersiveMaterial({
-        style: uiMaterial.ImmersiveStyle.THICK
-      })
-    })
+    .bindContextMenu(this.WorkspaceDirectoryContextMenu(''), ResponseType.LongPress, getAppMenuOptions())
   }
 
   @Builder
@@ -1010,7 +1053,7 @@ struct PythonWorkspacePageContent {
     Column() {
       Row({ space: 8 }) {
         if (!this.isWideLayout()) {
-          this.IconButton($r('sys.symbol.chevron_left'), (): void => {
+          this.IconButton($r('sys.symbol.chevron_left'), $r('app.string.action_back'), (): void => {
             this.closeFile()
           })
         }
@@ -1039,7 +1082,7 @@ struct PythonWorkspacePageContent {
         .alignItems(HorizontalAlign.Start)
 
         if (this.previewKind === 'text') {
-          this.IconButton($r('sys.symbol.checkmark_square_on_square'), (): void => {
+          this.IconButton($r('sys.symbol.checkmark_square_on_square'), $r('app.string.copy'), (): void => {
             this.copyPreviewContent()
           })
         }
@@ -1263,6 +1306,10 @@ export function PythonWorkspacePageBuilder(name: string, param: Object) {
   }
   .hideTitleBar(true)
   .hideBackButton(true)
+  // Overlay the chat so only the workspace participates in the vertical transition.
+  .mode(NavDestinationMode.DIALOG)
+  .backgroundColor(getAppUiState().themeBackground)
+  .systemTransition(NavigationSystemTransitionType.SLIDE_BOTTOM)
   .onReady((context: NavDestinationContext): void => {
     pythonWorkspacePagePathStack = context.pathStack
   })

@@ -2,7 +2,7 @@ import { webview } from '@kit.ArkWeb'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { getPyodideRuntimeService, PyodideHost } from '../services/PyodideRuntimeService'
 import {
-  PYODIDE_HOST_HTML,
+  buildPyodideHostHtml,
   PYTHON_CMU_SERIF_BOLD_FONT_URL,
   PYTHON_CMU_SERIF_BOLD_ITALIC_FONT_URL,
   PYTHON_CMU_SERIF_ITALIC_FONT_URL,
@@ -18,8 +18,14 @@ const TAG = 'PyodideWebHost'
 
 // 注入到网页 window.PyodideBridge 的对象，方法由网页 JS 回调
 class PyodideBridge {
-  onReady(): void {
-    getPyodideRuntimeService().onReady()
+  private adapter: PyodideHostAdapter
+
+  constructor(adapter: PyodideHostAdapter) {
+    this.adapter = adapter
+  }
+
+  onReady(generation: number): void {
+    if (this.adapter.isCurrent(generation)) getPyodideRuntimeService().onReady()
   }
 
   onExecutionStart(requestId: string): void {
@@ -34,21 +40,34 @@ class PyodideBridge {
     getPyodideRuntimeService().onResult(requestId, json)
   }
 
-  onError(message: string): void {
-    getPyodideRuntimeService().onError(message)
+  onError(generation: number, message: string): void {
+    if (this.adapter.isCurrent(generation)) getPyodideRuntimeService().onError(message)
   }
 }
 
 // PyodideHost 实现：struct 无法 implements 接口，故由普通类承载，持有 WebView 控制器
 class PyodideHostAdapter implements PyodideHost {
   private controller: webview.WebviewController | null = null
+  private generation: number = 0
+  private fullAccess: boolean = false
+
+  isCurrent(generation: number): boolean {
+    return this.controller !== null && this.generation === generation
+  }
+
+  getDataUrl(): string {
+    return 'data:text/html;charset=utf-8,' + encodeURIComponent(buildPyodideHostHtml(this.fullAccess, this.generation))
+  }
 
   setController(controller: webview.WebviewController): void {
     this.controller = controller
+    if (this.generation > 0) controller.loadUrl(this.getDataUrl())
   }
 
   clearController(): void {
     this.controller = null
+    this.fullAccess = false
+    this.generation++
   }
 
   runPython(requestId: string, codeB64: string, varsB64: string, packagesB64: string,
@@ -68,13 +87,12 @@ class PyodideHostAdapter implements PyodideHost {
     }
   }
 
-  resetPython(): boolean {
-    const controller = this.controller
-    if (controller === null) {
-      return false
-    }
+  resetPython(fullAccess: boolean): boolean {
+    this.generation++
+    this.fullAccess = fullAccess
     try {
-      controller.runJavaScript('window.__resetPythonRuntime()')
+      // Navigating tears down the previous worker and applies the new document's download policy.
+      this.controller?.loadUrl(this.getDataUrl())
       return true
     } catch (e) {
       hilog.error(DOMAIN, TAG, `reset Python worker failed: ${JSON.stringify(e)}`)
@@ -86,14 +104,9 @@ class PyodideHostAdapter implements PyodideHost {
 @ComponentV2
 export struct PyodideWebHost {
   private controller: webview.WebviewController = new webview.WebviewController()
-  private bridge: PyodideBridge = new PyodideBridge()
   private adapter: PyodideHostAdapter = new PyodideHostAdapter()
-
-  // 以 dataURL 内联加载，使页面 origin 为 data:（在 ArkWeb 跨域白名单内），
-  // 从而允许访问 jsdelivr CDN 加载 Pyodide WASM/脚本。
-  private getDataUrl(): string {
-    return 'data:text/html;charset=utf-8,' + encodeURIComponent(PYODIDE_HOST_HTML)
-  }
+  private bridge: PyodideBridge = new PyodideBridge(this.adapter)
+  private initialUrl: string = this.adapter.getDataUrl()
 
   private createFontResponse(resource: Resource, mimeType: string): WebResourceResponse {
     const response = new WebResourceResponse()
@@ -122,12 +135,13 @@ export struct PyodideWebHost {
   build() {
     // 1x1 极小隐藏宿主：仅用于在 WebView 内运行 Pyodide。
     // 用 1x1 而非 0 尺寸，确保 WebView 完成渲染初始化并执行 JS。
-    Web({ src: this.getDataUrl(), controller: this.controller })
+    Web({ src: this.initialUrl, controller: this.controller })
       .width(1)
       .height(1)
       .opacity(0)
       .hitTestBehavior(HitTestMode.None)
       .javaScriptAccess(true)
+      .fileAccess(false)
       .domStorageAccess(false)
       .onInterceptRequest((event) => {
         if (!event) {

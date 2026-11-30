@@ -53,7 +53,7 @@ export function resolveToolSymbolResource(toolId: string): Resource {
     case 'sub_agent':
       return $r('sys.symbol.protein')
     case 'python_sandbox':
-      return $r('sys.symbol.doc_text')
+      return $r('sys.symbol.folder')
     case 'canvas_document':
       return $r('sys.symbol.paintbrush_pointed_waveform')
     case 'pdf_toolkit':

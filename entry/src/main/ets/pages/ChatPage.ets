@@ -638,13 +638,18 @@ export struct ChatPage {
       this.syncPendingAskUserCalls()
     })
     this.syncPendingAskUserCalls()
-    const releaseApproval = ServiceRegistry.toolExecution().setApprovalCallback(async (toolCall, tool) => {
-      return await this.requestToolExecutionApproval(
+    const releaseApproval = ServiceRegistry.toolExecution().setApprovalCallback(async (toolCall, tool, sessionId) => {
+      if (tool.id === PYTHON_SANDBOX_TOOL_ID && sessionId !== this.sessionId) {
+        return ToolApprovalResult.unavailable('请在申请完全权限的对话中确认')
+      }
+      const decision = await this.requestToolExecutionApproval(
         toolCall,
         tool.id,
         tool.config.name,
         tool.config.sourceLabel
       )
+      return tool.id === PYTHON_SANDBOX_TOOL_ID && sessionId !== this.sessionId ?
+        ToolApprovalResult.cancel() : decision
     })
     this.releaseToolCallbacks = (): void => {
       releaseAskUser()
@@ -6722,12 +6727,15 @@ export struct ChatPage {
       this.showRawToolExecutionApprovalArguments = false
       this.showToolExecutionApprovalSafetyUi = toolId !== WRITE_SCHEDULE_TOOL_ID &&
         toolId !== READ_SCHEDULE_TOOL_ID && toolId !== EMAIL_READ_TOOL_ID && toolId !== SAVED_PLACES_TOOL_ID &&
-        toolId !== BUILTIN_BROWSER_TOOL_ID
+        toolId !== BUILTIN_BROWSER_TOOL_ID && toolId !== PYTHON_SANDBOX_TOOL_ID
       this.showToolExecutionApprovalRiskNotice = toolId !== OPEN_MAP_ROUTE_TOOL_ID && toolId !== EMAIL_SEND_TOOL_ID
       this.toolExecutionApprovalMessage = toolId === BUILTIN_BROWSER_TOOL_ID ? pickLocalizedText(
         '确认后，模型可连续查看和操作网页，包括点击、滚动、输入和导航。关闭浏览器或回到空白页后，再次打开网页会重新请求确认。',
         'After approval, the model can view and interact with pages, including clicking, scrolling, typing and navigating. ' +
           'Opening a page after the browser is closed or returns to a blank tab requires confirmation again.'
+      ) : toolId === PYTHON_SANDBOX_TOOL_ID ? pickLocalizedText(
+        '允许模型在本对话的工作区下载任意文件，并运行下载的 Python 代码和兼容包。你可以随时在工作区顶部关闭完全权限。',
+        'Allow the model to download any file and run downloaded Python code and compatible packages in this workspace. You can turn off Full Access in the workspace at any time.'
       ) : ''
       this.showReadScheduleRangeUi = toolId === READ_SCHEDULE_TOOL_ID
       if (this.showReadScheduleRangeUi) {
@@ -6815,6 +6823,9 @@ export struct ChatPage {
   }
 
   private resolveToolExecutionApprovalTitle(toolId: string): string {
+    if (toolId === PYTHON_SANDBOX_TOOL_ID) {
+      return pickLocalizedText('允许工作区完全权限？', 'Allow Full Access to This Workspace?')
+    }
     if (toolId === BUILTIN_BROWSER_TOOL_ID) {
       return pickLocalizedText('确认使用浏览器？', 'Approve Browser Use')
     }

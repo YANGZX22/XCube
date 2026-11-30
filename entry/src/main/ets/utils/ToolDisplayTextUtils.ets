@@ -37,6 +37,10 @@ export function getLocalizedPythonSandboxActionLabel(action: string): string {
       return pickLocalizedText('删除文件', 'Delete File')
     case 'run_files':
       return pickLocalizedText('运行文件', 'Run Files')
+    case 'request_full_access':
+      return pickLocalizedText('申请完全权限', 'Request Full Access')
+    case 'download_file':
+      return pickLocalizedText('下载文件', 'Download File')
     default:
       return ''
   }
@@ -81,7 +85,7 @@ export function getLocalizedBuiltinToolName(toolId: string, fallback: string = '
     case 'use_skill':
       return 'Skill'
     case 'python_sandbox':
-      return 'Python'
+      return pickLocalizedText('工作区', 'Workspace')
     case 'math_chart':
       return pickLocalizedText('数学绘图', 'Math & Charts')
     case 'read_schedule':
@@ -155,8 +159,8 @@ export function getLocalizedBuiltinToolDescription(toolId: string, fallback: str
       return pickLocalizedText('使用你添加的技能处理任务。',
         'Handle tasks with your custom skills.')
     case 'python_sandbox':
-      return pickLocalizedText('运行 Python 代码，处理数据和文件。',
-        'Run Python code to work with data and files.')
+      return pickLocalizedText('管理会话文件、运行 Python。',
+        'Manage files, and run Python.')
     case 'math_chart':
       return pickLocalizedText('分析数据并绘制图表。',
         'Analyze data and create charts.')

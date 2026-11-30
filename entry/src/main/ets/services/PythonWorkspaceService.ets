@@ -1,6 +1,7 @@
 import { Context } from '@kit.AbilityKit'
 import { fileIo } from '@kit.CoreFileKit'
-import { util } from '@kit.ArkTS'
+import { url, util } from '@kit.ArkTS'
+import { http } from '@kit.NetworkKit'
 import { AppStorageKeys } from '../config/AppStorageKeys'
 import { getAppUiState, setAppUiStateValue } from '../state/AppUiState'
 import { PythonWorkspaceSessionCoordinator } from './PythonWorkspaceSessionCoordinator'
@@ -13,6 +14,7 @@ import {
 
 const PYTHON_WORKSPACES_DIRECTORY: string = 'python_workspaces'
 const PYTHON_WORKSPACE_DIRECTORY_PREFIX: string = 'session_'
+const FULL_ACCESS_PREFIX: string = 'grant_'
 export const PYTHON_WORKSPACE_MAX_FILES: number = PYTHON_MAX_WORKSPACE_FILES
 export const PYTHON_WORKSPACE_MAX_FILE_BYTES: number = PYTHON_MAX_WORKSPACE_FILE_BYTES
 export const PYTHON_WORKSPACE_MAX_TOTAL_BYTES: number = PYTHON_MAX_WORKSPACE_TOTAL_BYTES
@@ -147,6 +149,8 @@ export class PythonWorkspaceService {
   private mutationNotificationPending: boolean = false
   private sessionCoordinator: PythonWorkspaceSessionCoordinator = new PythonWorkspaceSessionCoordinator()
   private fileVersions: Map<string, number> = new Map()
+  private downloads: Map<string, http.HttpRequest> = new Map()
+  onFullAccessRevoked: (sessionId: string) => void = (_sessionId: string): void => {}
 
   private constructor() {}
 
@@ -170,6 +174,78 @@ export class PythonWorkspaceService {
 
   isReady(): boolean {
     return this.initialized && this.rootDirectory !== ''
+  }
+
+  // The grant is a sibling of the workspace, outside every path available to model tools.
+  hasFullAccess(sessionId: string): boolean {
+    return this.isReady() && sessionId.trim() !== '' && !this.sessionCoordinator.isDeleted(sessionId) &&
+      this.pathExists(this.getFullAccessMarker(sessionId))
+  }
+
+  setFullAccess(sessionId: string, enabled: boolean): void {
+    this.ensureReady()
+    this.assertSessionWritable(sessionId)
+    if (this.hasFullAccess(sessionId) === enabled) return
+    const marker = this.getFullAccessMarker(sessionId)
+    if (enabled) {
+      fileIo.closeSync(fileIo.openSync(marker, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY))
+    } else {
+      fileIo.unlinkSync(marker)
+      this.stopFullAccess(sessionId)
+    }
+    this.notifyWorkspaceChanged()
+  }
+
+  private stopFullAccess(sessionId: string): void {
+    this.onFullAccessRevoked(sessionId)
+    const download = this.downloads.get(sessionId)
+    if (download !== undefined) {
+      this.downloads.delete(sessionId)
+      download.destroy()
+    }
+  }
+
+  private getFullAccessMarker(sessionId: string): string {
+    const encodedId = encodePythonWorkspaceSessionDirectory(sessionId).slice(PYTHON_WORKSPACE_DIRECTORY_PREFIX.length)
+    return `${this.rootDirectory}/${FULL_ACCESS_PREFIX}${encodedId}`
+  }
+
+  async downloadFile(sessionId: string, rawPath: string, source: string, isCancelled: () => boolean,
+    expectedModifiedAt?: number): Promise<PythonWorkspaceFileInfo> {
+    if (!this.hasFullAccess(sessionId)) throw new Error('下载文件需要工作区完全权限，请先调用 request_full_access')
+    const path = normalizePythonWorkspacePath(rawPath)
+    const target = url.URL.parseURL(source.trim())
+    if ((target.protocol !== 'https:' && target.protocol !== 'http:') || !target.hostname ||
+      target.username || target.password) {
+      throw new Error('下载地址必须是 HTTP 或 HTTPS 网址')
+    }
+    if (isCancelled()) throw new Error('下载已取消')
+    if (this.downloads.has(sessionId)) throw new Error('当前工作区已有下载正在进行')
+    const request = http.createHttp()
+    this.downloads.set(sessionId, request)
+    try {
+      const response = await request.request(target.href, {
+        method: http.RequestMethod.GET,
+        expectDataType: http.HttpDataType.ARRAY_BUFFER,
+        maxLimit: PYTHON_WORKSPACE_MAX_FILE_BYTES,
+        usingCache: false,
+        connectTimeout: 15000,
+        readTimeout: 60000
+      })
+      if (this.downloads.get(sessionId) !== request || !this.hasFullAccess(sessionId) || isCancelled()) {
+        throw new Error('下载已取消')
+      }
+      if (response.responseCode < 200 || response.responseCode >= 300) {
+        throw new Error(`文件下载失败，HTTP ${response.responseCode}`)
+      }
+      if (!(response.result instanceof ArrayBuffer)) throw new Error('下载响应不含文件数据')
+      return this.writeBytes(sessionId, path, new Uint8Array(response.result), expectedModifiedAt)
+    } finally {
+      if (this.downloads.get(sessionId) === request) {
+        this.downloads.delete(sessionId)
+        request.destroy()
+      }
+    }
   }
 
   async runSessionExclusive<T>(sessionId: string, task: () => Promise<T>): Promise<T> {
@@ -451,11 +527,13 @@ export class PythonWorkspaceService {
     this.sessionCoordinator.markDeleted(sessionId)
     this.clearSessionFileVersions(sessionId)
     const directory = this.getSessionDirectory(sessionId)
-    if (!this.pathExists(directory)) {
-      return true
-    }
-    this.deleteRecursively(directory)
-    this.notifyWorkspaceChanged()
+    this.stopFullAccess(sessionId)
+    const marker = this.getFullAccessMarker(sessionId)
+    const granted = this.pathExists(marker)
+    const hasDirectory = this.pathExists(directory)
+    if (granted) fileIo.unlinkSync(marker)
+    if (hasDirectory) this.deleteRecursively(directory)
+    if (granted || hasDirectory) this.notifyWorkspaceChanged()
     return true
   }
 
@@ -479,17 +557,22 @@ export class PythonWorkspaceService {
     for (let i = 0; i < entries.length; i++) {
       const entryPath = `${this.rootDirectory}/${entries[i]}`
       const stat = fileIo.statSync(entryPath)
-      if (!stat.isDirectory()) {
+      const isGrant = stat.isFile() && entries[i].startsWith(FULL_ACCESS_PREFIX)
+      if (!stat.isDirectory() && !isGrant) {
         continue
       }
-      const fileCount = this.countFiles(entryPath)
+      const owner = isGrant ? PYTHON_WORKSPACE_DIRECTORY_PREFIX + entries[i].slice(FULL_ACCESS_PREFIX.length) : entries[i]
+      const fileCount = isGrant ? 1 : this.countFiles(entryPath)
       result.scannedFiles += fileCount
-      if (validDirectories.includes(entries[i]) || activeDirectories.includes(entries[i]) ||
-        this.getLatestModifiedAt(entryPath) > cleanupStartedAt - PYTHON_WORKSPACE_CACHE_GRACE_PERIOD_MS) {
+      // fileIo.Stat.mtime is in seconds; cleanupStartedAt and the grace period are milliseconds.
+      const modifiedAt = (isGrant ? stat.mtime : this.getLatestModifiedAt(entryPath)) * 1000
+      if (validDirectories.includes(owner) || activeDirectories.includes(owner) ||
+        modifiedAt > cleanupStartedAt - PYTHON_WORKSPACE_CACHE_GRACE_PERIOD_MS) {
         continue
       }
       try {
-        this.deleteRecursively(entryPath)
+        if (isGrant) fileIo.unlinkSync(entryPath)
+        else this.deleteRecursively(entryPath)
         result.deletedFiles += fileCount
       } catch (error) {
         console.error('PythonWorkspaceService', `Failed to clean orphan workspace: ${JSON.stringify(error)}`)

@@ -1,5 +1,7 @@
 export class PythonSandboxRequest {
   action?: string
+  url?: string
+  reason?: string
   code?: string
   variables?: Record<string, Object>
   packages?: string[]
@@ -94,7 +96,7 @@ export function parsePythonSandboxRequestArguments(raw: string): PythonSandboxRe
     parsed = JSON.parse(parsed) as Object
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('Python 工具参数必须是 JSON 对象')
+    throw new Error('工作区工具参数必须是 JSON 对象')
   }
   return parsed as PythonSandboxRequest
 }

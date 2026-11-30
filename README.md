@@ -52,8 +52,8 @@ XCube is built entirely in native ArkTS. It aims to bring Immersive Light across
 - **Web search and MCP** — Bing (local), Brave, Tavily, Exa, Bocha, DeepSeek Web Search, and remote Streamable MCP servers
 - **Multi-turn sub-agent collaboration** — the main agent can delegate complex work to up to three sub-agents, guide them through multiple rounds, and consolidate their results
 - **Local knowledge base** — hybrid keyword and vector RAG with built-in DOCX/XLSX parsing and OCR; files remain in the app sandbox
-- **Conversation workspace** — stores files per conversation for users to manage and preview, and for the main agent and sub-agents to process together through Python tools
-- **Built-in tools** — Canvas documents, Plan mode, Python sandbox, charts, calendar, maps and saved places, plus PDF/image/DOCX/XLSX toolkits that hand models the original file, rendered pages, or extracted text
+- **Conversation workspace** — stores files per conversation for users to manage and preview, and for the main agent and sub-agents to process together with Python
+- **Built-in tools** — Canvas documents, Plan mode, Workspace, charts, calendar, maps and saved places, plus PDF/image/DOCX/XLSX toolkits that hand models the original file, rendered pages, or extracted text
 - **Read aloud** — HarmonyOS offline TTS or ElevenLabs
 - **Privacy protection** — explicit permission controls and user confirmation flows for all tools
 
@@ -72,7 +72,8 @@ Custom endpoints that follow the OpenAI, Anthropic, or Gemini API specifications
 Tap **Workspace** in the chat input area to browse the current conversation's file tree and preview files. Each conversation has its own workspace in the app sandbox.
 
 - **Manage files** — long-press an empty area in the root directory to upload a file or create a file or folder; long-press a folder to upload or create inside it, or delete it recursively; long-press a file to delete it.
-- **Work with models** — when the **Python** tool is enabled, the main agent and sub-agents share the current conversation's workspace. Models can read files, create or edit text and Python scripts, and run Python to process workspace files. Operations within a conversation run in order, and edits to the same file are checked for version conflicts.
+- **Work with models** — when the **Workspace** tool is enabled, the main agent and sub-agents share the current conversation's workspace. Models can read files, create or edit text and Python scripts, and run Python to process workspace files. Operations within a conversation run in order, and edits to the same file are checked for version conflicts.
+- **Full Access** is off by default. Turn it on at the top of the workspace or approve a model request. The model can then download files of any type, run Python source, and install Pyodide-compatible packages. The grant applies only to this conversation.
 
 A workspace can hold up to 64 files and 512 folders. Each file is limited to 16 MiB, and the total file size is limited to 32 MiB. Installing additional Python packages may require network access.
 
@@ -105,7 +106,7 @@ The Knowledge Base tab accepts DOCX, XLSX, PDF, Markdown, text, and image upload
 | **Web Search**                 | Retrieves real-time information through Bing (local), Brave, Tavily, Exa, Bocha, or DeepSeek and requests user confirmation before exceeding the search budget                                                                                                                                                                   |
 | **Ask User**                   | Requests additional information through a confirmation card when the model encounters a critical ambiguity                                                                                                                                                                                                                      |
 | **Sub-agent**                  | Dispatches parallel sub-agents for independent tasks                                                                                                                                                                                                                                                                            |
-| **Python**                     | Runs Python for calculations, data processing, and intermediate reasoning                                                                                                                                                                                                                                                       |
+| **Workspace**                  | Manages conversation files, runs Python, and downloads files and packages with permission |
 | **PDF Toolkit**                | Hands the original PDF to models with native document input; can render a chosen page range to images for models with vision; otherwise extracts the PDF text layer, with automatic local Core Vision Kit OCR fallback for scans                                                                                                |
 | **Image Toolkit**              | Hands the original image to models with native vision; otherwise recognizes text in images with local Core Vision Kit OCR                                                                                                                                                                                                       |
 | **Vision**<sup>*</sup>         | Hands the original image to models with native vision; otherwise uses [ModLens](https://github.com/liustack/modlens) to provide image OCR, layout, semantic, and visual evidence, which requires a separate deployment                                                                                                          |

@@ -2,7 +2,9 @@ import { getBuiltinBrowserManager } from './BuiltinBrowserManager'
 import { BUILTIN_BROWSER_TOOL_ID, parseBrowserRequest } from './BuiltinBrowserPolicy'
 import { PromptLanguage } from '../utils/PromptLanguageUtils'
 import { ToolCall, ToolConfig, ToolPermissionLevel, ToolResult } from '../models/ChatModels'
-import { ASK_USER_TOOL_ID } from '../config/BuiltinTools'
+import { ASK_USER_TOOL_ID, PYTHON_SANDBOX_TOOL_ID } from '../config/BuiltinTools'
+import { parsePythonSandboxRequestArguments } from './PythonSandboxService'
+import { getPythonWorkspaceService } from './PythonWorkspaceService'
 import { getToolRegistry, RegisteredTool, ToolExecutionContext, ToolRegistry } from './ToolRegistry'
 import { parseAskUserQuestions } from '../utils/AskUserQuestionUtils'
 import { resolveLegacyToolId } from '../utils/ToolIdAliases'
@@ -41,6 +43,15 @@ export function formatToolExecutionError(error: Object): string {
 }
 
 export function requiresToolApproval(config: ToolConfig, argumentsJson: string = '', sessionId: string = ''): boolean {
+  if (config.id === PYTHON_SANDBOX_TOOL_ID) {
+    try {
+      const action = parsePythonSandboxRequestArguments(argumentsJson).action
+      return action?.trim().toLowerCase() === 'request_full_access' && sessionId.trim() !== '' &&
+        !getPythonWorkspaceService().hasFullAccess(sessionId)
+    } catch (_error) {
+      return false
+    }
+  }
   if (config.id === BUILTIN_BROWSER_TOOL_ID) {
     try {
       return getBuiltinBrowserManager().requiresLaunchApproval(parseBrowserRequest(argumentsJson), sessionId)
@@ -69,7 +80,7 @@ export function requiresToolApproval(config: ToolConfig, argumentsJson: string =
 
 // 取消检查回调类型
 type CancelCheckCallback = () => boolean
-type ToolApprovalCallback = (toolCall: ToolCall, tool: RegisteredTool) => Promise<ToolApprovalResult>
+type ToolApprovalCallback = (toolCall: ToolCall, tool: RegisteredTool, sessionId: string) => Promise<ToolApprovalResult>
 
 export enum ToolApprovalStatus {
   APPROVED = 'approved',
@@ -131,6 +142,7 @@ export class ToolExecutionService {
   // 当前取消检查回调
   private cancelCheckCallback: CancelCheckCallback | null = null
   private approvalCallback: ToolApprovalCallback | null = null
+  private workspaceApprovals: Map<string, Promise<ToolApprovalResult>> = new Map()
   private pendingAskUserAnswers: Map<string, PendingAskUserRuntime> = new Map()
   private pendingAskUserChangedCallback: PendingAskUserChangedCallback | null = null
   private webSearchQueryCounts: Map<string, number> = new Map()
@@ -388,7 +400,8 @@ export class ToolExecutionService {
   }
 
   private async requestApprovalIfNeeded(toolCall: ToolCall, tool: RegisteredTool,
-    sessionId: string): Promise<ToolApprovalResult> {
+    context: ToolExecutionContext): Promise<ToolApprovalResult> {
+    const sessionId = context.sessionId
     if (!requiresToolApproval(tool.config, toolCall.arguments, sessionId)) {
       return ToolApprovalResult.approve()
     }
@@ -396,7 +409,22 @@ export class ToolExecutionService {
       return ToolApprovalResult.unavailable('工具审批界面不可用')
     }
     try {
-      return await this.approvalCallback(toolCall, tool)
+      if (tool.id !== PYTHON_SANDBOX_TOOL_ID) return await this.approvalCallback(toolCall, tool, sessionId)
+      const pending = this.workspaceApprovals.get(sessionId)
+      if (pending !== undefined) return await pending
+      const approval = this.approvalCallback(toolCall, tool, sessionId).then((decision: ToolApprovalResult) => {
+        if (decision.status === ToolApprovalStatus.APPROVED) {
+          if (context.isCancelled() || this.isCancelled()) return ToolApprovalResult.cancel()
+          getPythonWorkspaceService().setFullAccess(sessionId, true)
+        }
+        return decision
+      })
+      this.workspaceApprovals.set(sessionId, approval)
+      try {
+        return await approval
+      } finally {
+        this.workspaceApprovals.delete(sessionId)
+      }
     } catch (error) {
       console.error('ToolExecutionService', `Approval callback failed: ${JSON.stringify(error)}`)
       return ToolApprovalResult.unavailable(`工具审批失败: ${JSON.stringify(error)}`)
@@ -619,7 +647,7 @@ export class ToolExecutionService {
       this.applyWebSearchPagination(toolCall)
     }
 
-    const approval = await this.requestApprovalIfNeeded(toolCall, registeredTool, context.sessionId)
+    const approval = await this.requestApprovalIfNeeded(toolCall, registeredTool, context)
     if (approval.status !== ToolApprovalStatus.APPROVED) {
       return this.buildApprovalDeniedResult(toolCall, registeredTool, approval)
     }

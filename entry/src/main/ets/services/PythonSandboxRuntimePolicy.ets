@@ -19,12 +19,9 @@ export const PYTHON_MAX_WORKSPACE_RUN_FILES: number = 16
 const PYTHON_PACKAGE_SPEC_PATTERN: RegExp =
   /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\[[A-Za-z0-9._,-]+\])?(?:[<>=!~]=?[A-Za-z0-9.*+_,<>=!~-]+)?$/
 
-/**
- * Only accept ordinary PyPI distribution names and optional version constraints.
- * URLs, local paths and direct references are deliberately rejected so model-generated
- * code cannot turn package installation into an arbitrary downloader.
- */
-export function normalizePythonPackageSpecs(packages: string[] | undefined): string[] {
+const HTTPS_WHEEL_URL: RegExp = /^https:\/\/[^/@\s?#\\]+\/[^\s?#\\]*\.whl(?:[?#][^\s\\]*)?$/i
+
+export function normalizePythonPackageSpecs(packages: string[] | undefined, fullAccess: boolean = false): string[] {
   if (!Array.isArray(packages)) {
     return []
   }
@@ -35,7 +32,8 @@ export function normalizePythonPackageSpecs(packages: string[] | undefined): str
       continue
     }
     const candidate = packages[i].trim()
-    if (candidate === '' || !PYTHON_PACKAGE_SPEC_PATTERN.test(candidate) || normalized.includes(candidate)) {
+    const allowed = PYTHON_PACKAGE_SPEC_PATTERN.test(candidate) || (fullAccess && HTTPS_WHEEL_URL.test(candidate))
+    if (!allowed || normalized.includes(candidate)) {
       continue
     }
     normalized.push(candidate)

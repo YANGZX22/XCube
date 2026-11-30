@@ -20,10 +20,7 @@ import {
   PythonSandboxRequest
 } from '../services/PythonSandboxService'
 import { getPyodideRuntimeService, PyodideRunResult, PyodideWorkspaceRequest } from '../services/PyodideRuntimeService'
-import {
-  normalizePythonPackageSpecs,
-  PYTHON_MAX_WORKSPACE_RUN_FILES
-} from '../services/PythonSandboxRuntimePolicy'
+import { PYTHON_MAX_WORKSPACE_RUN_FILES } from '../services/PythonSandboxRuntimePolicy'
 import {
   getPythonSandboxArtifactService,
   PythonSandboxFileReference,
@@ -164,6 +161,13 @@ export const PYTHON_WORKSPACE_USAGE_GUIDANCE: string =
     '不要为清理 sys.modules 额外创建 reset.py。第三方包不会因此卸载或重新下载。' +
     '工作区内任何格式的文件只供后续复用，运行后原样回写，不会自动进入 files 下载列表；' +
     '交付用户下载的任何文件都必须由 run 或 run_files 中的代码明确写入 PYTHON_OUTPUT_DIR。'
+const PYTHON_WORKSPACE_NETWORK_GUIDANCE: string =
+  '默认仅包加载器可访问 Pyodide/PyPI。需要外部文件、代码或自定义包源时，用 request_full_access 说明用途并等待用户批准。' +
+  '授权按对话保存，list_files 返回 fullAccess。被拒绝后继续处理可离线完成的部分。' +
+  '授权后用 download_file(url, path) 将任意 HTTP(S) 文件按原始字节存入工作区，无需启动 Python。' +
+  '用 run_files 运行下载的 .py。可将兼容 wheel 的 HTTPS 直链传入 packages，或在代码中用 pyodide.http.pyfetch 下载 HTTPS 内容。' +
+  '包源不支持跨域读取时，用 download_file 保存 wheel，再用 await micropip.install("emfs:./文件名.whl") 安装。' +
+  '代码和依赖在当前会话的 Pyodide 沙箱内执行。'
 export const PYTHON_PDF_USAGE_GUIDANCE: string =
   'PDF 生成规则：from fpdf import FPDF 会自动安装 fpdf2，无需填写 packages。Pyodide 若在导入时提示 ' +
     'urllib.request 缺少 HTTPSHandler 或 http.client 缺少 HTTPSConnection，应先导入 urllib.request 与 ' +
@@ -1064,7 +1068,7 @@ class PythonSandboxExecutor implements ToolExecutor {
         detail.toLowerCase().includes('unterminated') ?
         '。工具参数内容被模型或服务商截断时，请先用 write_file 写入较小首段，再用 append_file 分段追加；' +
           '不要重复发送整份长文件' : ''
-      return JSON.stringify(new ErrorOutput(`Python 执行失败: ${detail}${jsonHint}`))
+      return JSON.stringify(new ErrorOutput(`工作区操作失败: ${detail}${jsonHint}`))
     }
   }
 
@@ -1074,12 +1078,12 @@ class PythonSandboxExecutor implements ToolExecutor {
       return await this.executeWorkspaceAction(action, params, sessionId, context)
     }
     const code = params.code ?? ''
-    const packages = normalizePythonPackageSpecs(params.packages)
     const workspace = getPythonWorkspaceService()
     const mounted = sessionId !== '' && workspace.isReady()
       ? new PyodideWorkspaceRequest(workspace.snapshot(sessionId), []) : undefined
     // 优先走 Pyodide（真正的 CPython 运行时）
-    const pyResult = await getPyodideRuntimeService().run(code, params.variables, packages, mounted)
+    const pyResult = await getPyodideRuntimeService().run(code, params.variables, params.packages, mounted,
+      context?.sessionId ?? '')
     if (!pyResult.fallback) {
       if (mounted !== undefined) {
         this.syncRunWorkspace(sessionId, pyResult)
@@ -1120,6 +1124,20 @@ class PythonSandboxExecutor implements ToolExecutor {
     sessionId: string, context?: ToolExecutionContext): Promise<string> {
     const workspace = getPythonWorkspaceService()
     const path = params.path ?? ''
+    if (action === 'request_full_access') {
+      // Only the native approval handler or workspace UI can change the grant.
+      if (!context?.sessionId || !workspace.hasFullAccess(context.sessionId)) {
+        throw new Error('当前会话未获得工作区完全权限')
+      }
+      return JSON.stringify({ ok: true, action: action, fullAccess: true })
+    }
+    if (action === 'download_file') {
+      if (!context?.sessionId) throw new Error('下载必须绑定当前工作区')
+      const info = await workspace.downloadFile(context.sessionId, path, params.url ?? '', context.isCancelled,
+        this.resolveOptionalNumber(params.expected_modified_at))
+      return JSON.stringify(this.buildWorkspaceOutput(action, info.path,
+        `已下载 ${info.path}（${info.size} 字节）`, workspace.listFiles(sessionId)))
+    }
     if (action === 'write_file') {
       if (params.content === undefined) {
         throw new Error('write_file 缺少 content')
@@ -1174,12 +1192,14 @@ class PythonSandboxExecutor implements ToolExecutor {
       return JSON.stringify(output)
     }
     if (action === 'list_files') {
-      return JSON.stringify(this.buildWorkspaceOutput(
+      const output = this.buildWorkspaceOutput(
         action,
         '',
         '已列出当前会话工作区；run/run_files 可直接按相对路径读取所有格式文件',
         workspace.listFiles(sessionId)
-      ))
+      )
+      output.fullAccess = workspace.hasFullAccess(context?.sessionId ?? '')
+      return JSON.stringify(output)
     }
     if (action === 'delete_file') {
       const normalizedPath = normalizePythonWorkspacePath(path)
@@ -1191,22 +1211,23 @@ class PythonSandboxExecutor implements ToolExecutor {
         `已删除 ${normalizedPath}`, workspace.listFiles(sessionId)))
     }
     if (action === 'run_files') {
-      return await this.runWorkspaceFiles(sessionId, params)
+      return await this.runWorkspaceFiles(sessionId, params, context?.sessionId ?? '')
     }
     throw new Error('action 必须是 run、write_file、append_file、replace_in_file、read_file、' +
-      'list_files、delete_file 或 run_files')
+      'list_files、delete_file、run_files、request_full_access 或 download_file')
   }
 
-  private async runWorkspaceFiles(sessionId: string, params: PythonSandboxRequest): Promise<string> {
+  private async runWorkspaceFiles(sessionId: string, params: PythonSandboxRequest,
+    permissionSessionId: string): Promise<string> {
     const workspace = getPythonWorkspaceService()
     const snapshot = workspace.snapshot(sessionId)
     const runFiles = this.resolveRunFiles(params, snapshot.map((file): string => file.path))
-    const packages = normalizePythonPackageSpecs(params.packages)
     const pyResult = await getPyodideRuntimeService().run(
       this.buildWorkspaceRunnerCode(),
       params.variables,
-      packages,
-      new PyodideWorkspaceRequest(snapshot, runFiles)
+      params.packages,
+      new PyodideWorkspaceRequest(snapshot, runFiles),
+      permissionSessionId
     )
     if (pyResult.fallback) {
       const output = new PythonSandboxToolOutput()
@@ -1393,6 +1414,7 @@ class PythonSandboxToolOutput {
 
 class PythonWorkspaceToolOutput {
   ok: boolean = true
+  fullAccess?: boolean
   action: string = ''
   path: string = ''
   message: string = ''
@@ -3330,7 +3352,7 @@ export function buildPythonSandboxRawSchema(): object {
   const packagesDescription: string =
     '可选。代码需要但 Pyodide 未内置的 PyPI 包名或版本约束，例如 ["seaborn", ' +
       '"snowballstemmer==2.2.0"]。仅支持纯 Python wheel 或兼容当前 Pyodide 的 PyEmscripten wheel；' +
-      '不接受 URL、本地路径或普通桌面/ARM wheel。包加载需要联网。直接 import Pyodide 官方包时通常无需填写；' +
+      '开启当前工作区完全权限后还可传入任意 HTTPS 包源上的兼容 wheel 直链。直接 import Pyodide 官方包时通常无需填写；' +
       'Seaborn 等非官方自动加载包必须在每一次 run 或 run_files 调用中重新声明，重复、并行和重试调用也不能依赖' +
       '其他调用的安装状态。'
   const rawSchemaJson: string = `{
@@ -3338,8 +3360,16 @@ export function buildPythonSandboxRawSchema(): object {
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["run", "write_file", "append_file", "replace_in_file", "read_file", "list_files", "delete_file", "run_files"],
+        "enum": ["run", "write_file", "append_file", "replace_in_file", "read_file", "list_files", "delete_file", "run_files", "request_full_access", "download_file"],
         "description": "操作类型。省略时兼容为 run。可用 write_file 创建 .py 源码及 txt、md、json、csv、yaml、toml、xml、html、sql 等 UTF-8 文本；长代码再用 run_files 运行 .py 入口。长文件不要放在一次 code/content JSON 中，应先 write_file 写首段、再用 append_file 分段追加；修改已有内容优先用 replace_in_file。应用会按会话排队执行 Python 调用；多个智能体不得依赖完成顺序，协作修改同一文件时必须使用 expected_modified_at 检测冲突。"
+      },
+      "reason": {
+        "type": "string",
+        "description": "申请完全权限时向用户说明要下载哪些文件或依赖，以及用途。等待用户批准后再下载。"
+      },
+      "url": {
+        "type": "string",
+        "description": "download_file 的 HTTP(S) 源地址，另传 path 指定工作区保存路径。可下载任意格式或扩展名，按原始字节保存。"
       },
       "code": {
         "type": "string",
@@ -3405,7 +3435,7 @@ function createPythonSandboxToolDefinition(): ToolDefinition {
 
   const func = new ToolFunction(
     PYTHON_SANDBOX_TOOL_ID,
-    `模型可在隔离的 Web Worker 中运行 Pyodide/CPython。当前会话的持久化工作区支持任意文件格式，包括 PDF、图片、Office、ZIP、非 UTF-8 文件和 .py 源码。先用 list_files 查看文件；read_file 按行读取文本，二进制仅返回元数据。run 和 run_files 都挂载全部原始文件，Python 可按相对路径读取、分析、修改，并将工作区原始字节回写。文本编辑使用 write_file、append_file、replace_in_file；run_files 按顺序运行 .py 入口。工作区最多 64 个文件、单文件 16 MiB、总计 32 MiB。自动扫描 .py 和 code 加载 pandas、numpy、scipy、matplotlib、Pillow 等官方包；pypdf 等纯 Python 包通过 packages 声明。${PYTHON_PLOTTING_USAGE_GUIDANCE}${PYTHON_WORKSPACE_USAGE_GUIDANCE}生成图片、PDF 或其他交付文件必须写入 PYTHON_OUTPUT_DIR。沙箱内置 CMU Serif 与思源宋体的 Regular、Bold、Italic、Bold Italic 字形。${PYTHON_FONT_USAGE_GUIDANCE}${PYTHON_PDF_USAGE_GUIDANCE}展示图片时将 images 中的 markdown 原样放在最终回复；交付文件同样使用 files 中的 markdown。代码不能访问工作区以外的应用/系统文件、直接联网或运行系统命令；包加载器自身只访问受限的 Pyodide/PyPI 源。`,
+    `模型可在隔离的 Web Worker 中运行 Pyodide/CPython。当前会话的持久化工作区支持任意文件格式，包括 PDF、图片、Office、ZIP、非 UTF-8 文件和 .py 源码。先用 list_files 查看文件和 fullAccess 授权状态；read_file 按行读取文本，二进制仅返回元数据。run 和 run_files 都挂载全部原始文件，Python 可按相对路径读取、分析、修改，并将工作区原始字节回写。文本编辑使用 write_file、append_file、replace_in_file；run_files 按顺序运行 .py 入口。工作区最多 64 个文件、单文件 16 MiB、总计 32 MiB。自动扫描 .py 和 code 加载 pandas、numpy、scipy、matplotlib、Pillow 等官方包；pypdf 等纯 Python 包通过 packages 声明。${PYTHON_PLOTTING_USAGE_GUIDANCE}${PYTHON_WORKSPACE_USAGE_GUIDANCE}生成图片、PDF 或其他交付文件必须写入 PYTHON_OUTPUT_DIR。沙箱内置 CMU Serif 与思源宋体的 Regular、Bold、Italic、Bold Italic 字形。${PYTHON_FONT_USAGE_GUIDANCE}${PYTHON_PDF_USAGE_GUIDANCE}展示图片时将 images 中的 markdown 原样放在最终回复；交付文件同样使用 files 中的 markdown。${PYTHON_WORKSPACE_NETWORK_GUIDANCE}`,
     parameters
   )
 
@@ -3415,8 +3445,8 @@ function createPythonSandboxToolDefinition(): ToolDefinition {
 function createPythonSandboxToolConfig(): ToolConfig {
   return new ToolConfig(
     PYTHON_SANDBOX_TOOL_ID,
-    'Python',
-    '模型可在本地运行 Pyodide/CPython',
+    '工作区',
+    '管理会话文件、运行 Python，并在授权后下载文件和依赖。',
     null,
     true,
     false,

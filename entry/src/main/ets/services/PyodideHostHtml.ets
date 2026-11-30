@@ -60,10 +60,14 @@ export const PYTHON_FPDF_PACKAGE_NAME: string = 'fpdf2'
 
 // The page itself only coordinates ArkTS and a dedicated worker. Python never runs on
 // the WebView main thread, so a timed-out worker can be terminated without freezing the host.
-export const PYODIDE_HOST_HTML: string = `<!DOCTYPE html>
+export function buildPyodideHostHtml(fullAccess: boolean, generation: number): string {
+  const downloadSources = fullAccess ? 'https:' :
+    'https://cdn.jsdelivr.net https://pypi.org https://files.pythonhosted.org https://python-fonts.xcube.invalid'
+  return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="connect-src blob: data: ${downloadSources}; script-src 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net; worker-src blob:">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>XCube Python Host</title>
 </head>
@@ -73,6 +77,7 @@ export const PYODIDE_HOST_HTML: string = `<!DOCTYPE html>
 
   const PYODIDE_INDEX_URL = '${PYODIDE_INDEX_URL}';
   const PACKAGE_NETWORK_HOSTS = new Set(['cdn.jsdelivr.net', 'pypi.org', 'files.pythonhosted.org']);
+  const WORKSPACE_FULL_ACCESS = ${fullAccess};
   const BUILTIN_FONT_URLS = new Set([
     '${PYTHON_CMU_SERIF_REGULAR_FONT_URL}',
     '${PYTHON_CMU_SERIF_BOLD_FONT_URL}',
@@ -116,6 +121,7 @@ export const PYODIDE_HOST_HTML: string = `<!DOCTYPE html>
   const hostPostMessage = self.postMessage.bind(self);
   const nativeFetch = typeof self.fetch === 'function' ? self.fetch.bind(self) : null;
   let packageNetworkAllowed = true;
+  let workspaceRunActive = false;
   let activePackageRequestId = '';
   let builtinFontNetworkAllowed = true;
   let controlToken = '';
@@ -141,8 +147,9 @@ export const PYODIDE_HOST_HTML: string = `<!DOCTYPE html>
     try {
       const parsed = JSON.parse(b64ToUtf8(packagesB64));
       if (!Array.isArray(parsed)) return [];
-      return parsed.filter((item) => typeof item === 'string' && item.length > 0 && item.length <= 128 &&
-        !item.includes('/') && !item.includes('\\\\') && !item.includes('@') && !item.includes(':'));
+      return parsed.filter((item) => typeof item === 'string' && item.length > 0 &&
+        (WORKSPACE_FULL_ACCESS || (!item.includes('/') && !item.includes('\\\\') &&
+          !item.includes('@') && !item.includes(':'))));
     } catch (e) {
       return [];
     }
@@ -222,13 +229,15 @@ export const PYODIDE_HOST_HTML: string = `<!DOCTYPE html>
   }
 
   function isAllowedPackageRequest(input, init) {
-    if (!packageNetworkAllowed) return false;
-    const method = init && init.method ? String(init.method).toUpperCase() : 'GET';
+    const externalDownloads = WORKSPACE_FULL_ACCESS && workspaceRunActive;
+    if (!packageNetworkAllowed && !externalDownloads) return false;
+    const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
     if (method !== 'GET' && method !== 'HEAD') return false;
     try {
-      const rawUrl = typeof input === 'string' ? input : input.url;
+      const rawUrl = typeof input === 'string' ? input : input.url || input.href;
       const url = new URL(rawUrl, PYODIDE_INDEX_URL);
-      return url.protocol === 'https:' && PACKAGE_NETWORK_HOSTS.has(url.hostname);
+      return url.protocol === 'https:' && !url.username && !url.password &&
+        (externalDownloads || PACKAGE_NETWORK_HOSTS.has(url.hostname));
     } catch (e) {
       return false;
     }
@@ -315,15 +324,17 @@ export const PYODIDE_HOST_HTML: string = `<!DOCTYPE html>
     self.fetch = function (input, init) {
       const isPackageRequest = isAllowedPackageRequest(input, init);
       if (!isPackageRequest && !isAllowedBuiltinFontRequest(input, init)) {
-        return Promise.reject(new Error('Python 沙箱禁止用户代码直接访问网络'));
+        return Promise.reject(new Error(WORKSPACE_FULL_ACCESS ? '工作区仅支持 HTTPS GET/HEAD 下载' :
+          'Python 沙箱禁止用户代码直接访问网络；外部包源请先申请 request_full_access'));
       }
+      const options = Object.assign({}, init, { credentials: 'omit' });
       if (!isPackageRequest || activePackageRequestId === '') {
-        return nativeFetch(input, init);
+        return nativeFetch(input, options);
       }
       const requestId = activePackageRequestId;
       const name = packageRequestName(input);
       postPackageProgress(requestId, 'Downloading ' + name);
-      return nativeFetch(input, init).then((response) =>
+      return nativeFetch(input, options).then((response) =>
         monitorPackageResponse(response, requestId, name)
       ).catch((error) => {
         postPackageProgress(requestId, 'Download failed ' + name + ': ' +
@@ -802,7 +813,10 @@ export const PYODIDE_HOST_HTML: string = `<!DOCTYPE html>
   }
 
   function normalizeDistributionName(packageSpec) {
-    const match = String(packageSpec).trim().match(/^[A-Za-z0-9][A-Za-z0-9._-]*/);
+    const spec = String(packageSpec).trim();
+    const name = spec.toLowerCase().startsWith('https://') ?
+      new URL(spec).pathname.split('/').pop().split('-')[0] : spec;
+    const match = name.match(/^[A-Za-z0-9][A-Za-z0-9._-]*/);
     return match ? match[0].replace(/[._-]+/g, '-').toLowerCase() : '';
   }
 
@@ -837,7 +851,8 @@ export const PYODIDE_HOST_HTML: string = `<!DOCTYPE html>
     try {
       for (const packageSpec of packages) {
         postHostMessage({
-          type: 'packageMessage', requestId: requestId, message: 'Installing ' + packageSpec
+          type: 'packageMessage', requestId: requestId, message: 'Installing ' +
+            (packageSpec.toLowerCase().startsWith('https://') ? packageRequestName(packageSpec) : packageSpec)
         });
         await micropip.install(packageSpec);
       }
@@ -969,14 +984,18 @@ export const PYODIDE_HOST_HTML: string = `<!DOCTYPE html>
       const importScanCode = buildImportScanCode(code, workspacePayload);
       const packagesToInstall = resolveAutoPackages(importScanCode, requestedPackages, result.warnings);
 
+      workspaceRunActive = true;
       packageNetworkAllowed = true;
       activePackageRequestId = request.requestId;
       try {
+        const wheels = packagesToInstall.filter((spec) => spec.toLowerCase().startsWith('https://'));
+        const namedPackages = packagesToInstall.filter((spec) => !spec.toLowerCase().startsWith('https://'));
+        await installRequestedPackages(request.requestId, wheels, result.warnings);
         await pyodide.loadPackagesFromImports(
           importScanCode,
           packageCallbacks(request.requestId, result.warnings)
         );
-        await installRequestedPackages(request.requestId, packagesToInstall, result.warnings);
+        await installRequestedPackages(request.requestId, namedPackages, result.warnings);
       } finally {
         activePackageRequestId = '';
         packageNetworkAllowed = false;
@@ -1017,6 +1036,7 @@ export const PYODIDE_HOST_HTML: string = `<!DOCTYPE html>
       result.stdout = stdout;
       result.error = e && e.message ? e.message : String(e);
     } finally {
+      workspaceRunActive = false;
       if (outputContext !== null) {
         try {
           result.artifacts = collectOutputArtifacts(outputContext.outputDir, result.warnings);
@@ -1113,7 +1133,7 @@ export const PYODIDE_HOST_HTML: string = `<!DOCTYPE html>
   function safeBridgeError(message) {
     try {
       if (window.PyodideBridge && window.PyodideBridge.onError) {
-        window.PyodideBridge.onError(String(message));
+        window.PyodideBridge.onError(${generation}, String(message));
       }
     } catch (e) {}
   }
@@ -1148,7 +1168,7 @@ export const PYODIDE_HOST_HTML: string = `<!DOCTYPE html>
       const message = event.data || {};
       if (message.controlToken !== currentControlToken) return;
       if (message.type === 'ready') {
-        window.PyodideBridge.onReady();
+        window.PyodideBridge.onReady(${generation});
       } else if (message.type === 'executionStarted') {
         window.PyodideBridge.onExecutionStart(String(message.requestId || ''));
       } else if (message.type === 'packageMessage') {
@@ -1256,14 +1276,6 @@ export const PYODIDE_HOST_HTML: string = `<!DOCTYPE html>
     });
   };
 
-  window.__resetPythonRuntime = function () {
-    try {
-      startPythonWorker();
-    } catch (error) {
-      safeBridgeError(String(error));
-    }
-  };
-
   window.addEventListener('error', (event) => {
     safeBridgeError('页面错误: ' + (event && event.message ? event.message : 'unknown'));
   });
@@ -1278,3 +1290,6 @@ export const PYODIDE_HOST_HTML: string = `<!DOCTYPE html>
 </script>
 </body>
 </html>`
+}
+
+export const PYODIDE_HOST_HTML: string = buildPyodideHostHtml(false, 0)
