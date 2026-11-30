@@ -1,3 +1,4 @@
+import { url } from '@kit.ArkTS'
 import { getHttpService, HttpResponse, HttpService } from './HttpService'
 import { isAppVersionNewer, normalizeAppVersion } from '../utils/AppVersionUtils'
 
@@ -10,12 +11,46 @@ interface GitHubLatestReleasePayload {
   body?: string
 }
 
+function findInvitationUrl(notes: string): string {
+  const links = notes.match(/\bhttps?:\/\/[^\s<>"'`()[\]，。；！？、（）]+/gi) ?? []
+  for (const link of links) {
+    const candidate = link.replace(/&(?:amp|#0*38|#x0*26);/gi, '&').replace(/[.,;:!?]+$/, '')
+    if (!/^https:\/\/appgallery\.huawei\.com\//i.test(candidate)) continue
+    try {
+      const target = url.URL.parseURL(candidate)
+      if (target.hostname === 'appgallery.huawei.com' && /^\/link\/invite-test(?:-wap)?\/?$/.test(target.pathname) &&
+        target.params.get('taskId')?.trim() && target.params.get('invitationCode')?.trim()) {
+        return target.href
+      }
+    } catch (_) {
+      // A malformed candidate should not hide a valid invitation later in the release notes.
+    }
+  }
+  return ''
+}
+
 export class AppUpdateInfo {
   hasUpdate: boolean = false
   latestVersion: string = ''
   releaseName: string = ''
   releaseNotes: string = ''
   releaseUrl: string = XCUBE_RELEASES_URL
+  invitationUrl: string = ''
+
+  static fromRelease(payload: GitHubLatestReleasePayload, currentVersion: string): AppUpdateInfo {
+    const tag = (payload.tag_name ?? '').trim()
+    const result = new AppUpdateInfo()
+    result.latestVersion = normalizeAppVersion(tag)
+    if (result.latestVersion === '') {
+      throw new Error('GitHub release response does not contain a version tag')
+    }
+    result.releaseName = (payload.name ?? '').trim()
+    result.releaseNotes = (payload.body ?? '').trim()
+    result.releaseUrl = `${XCUBE_RELEASES_URL}/tag/${encodeURIComponent(tag)}`
+    result.invitationUrl = findInvitationUrl(result.releaseNotes)
+    result.hasUpdate = isAppVersionNewer(result.latestVersion, currentVersion)
+    return result
+  }
 }
 
 export class AppUpdateService {
@@ -34,6 +69,7 @@ export class AppUpdateService {
   async checkForUpdate(currentVersion: string): Promise<AppUpdateInfo> {
     const headers: Record<string, string> = {
       'Accept': 'application/vnd.github+json',
+      'Cache-Control': 'no-cache',
       'X-GitHub-Api-Version': '2022-11-28',
       'User-Agent': `XCube/${currentVersion}`
     }
@@ -51,18 +87,7 @@ export class AppUpdateService {
       throw new Error(`Invalid GitHub release response: ${JSON.stringify(error)}`)
     }
 
-    const tagName = payload.tag_name ?? ''
-    const latestVersion = normalizeAppVersion(tagName)
-    if (latestVersion === '') {
-      throw new Error('GitHub release response does not contain a version tag')
-    }
-
-    const result = new AppUpdateInfo()
-    result.latestVersion = latestVersion
-    result.releaseName = (payload.name ?? '').trim()
-    result.releaseNotes = (payload.body ?? '').trim()
-    result.hasUpdate = isAppVersionNewer(latestVersion, currentVersion)
-    return result
+    return AppUpdateInfo.fromRelease(payload, currentVersion)
   }
 }
 

@@ -2150,7 +2150,11 @@
     },
     {
       "name": "about_view_releases",
-      "value": "查看更新"
+      "value": "查看发布说明"
+    },
+    {
+      "name": "about_open_update_invitation",
+      "value": "前往应用市场更新"
     },
     {
       "name": "about_open_releases_failed",

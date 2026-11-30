@@ -22,7 +22,7 @@ import {
 } from '../config/OpenSourceLicenseCatalog'
 import { getSettingsPageContentMaxWidth } from '../utils/SettingsPageLayoutHelper'
 import { getAppUiState } from '../state/AppUiState'
-import { AppUpdateInfo, getAppUpdateService, XCUBE_RELEASES_URL } from '../services/AppUpdateService'
+import { AppUpdateInfo, getAppUpdateService } from '../services/AppUpdateService'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { ServiceRegistry } from '../services/ServiceRegistry'
 import {
@@ -1019,31 +1019,45 @@ struct AboutPage {
       `当前版本 v${this.versionName}，最新版本 v${update.latestVersion}`,
       `Installed v${this.versionName}; latest v${update.latestVersion}`
     )
+    const buttons: AlertDialogButtonOptions[] = []
+    if (update.invitationUrl !== '') {
+      buttons.push({
+        value: $r('app.string.about_open_update_invitation'),
+        primary: true,
+        action: () => { this.openUpdateLink(update.releaseUrl, update.invitationUrl) }
+      })
+    }
+    buttons.push({
+      value: $r('app.string.about_view_releases'),
+      action: () => { this.openUpdateLink(update.releaseUrl) }
+    }, {
+      value: $r('app.string.about_update_later'),
+      action: () => {}
+    })
     this.getUIContext().showAlertDialog({
+      systemMaterial: createAppImmersiveMaterial(),
       title: pickLocalizedText(`发现新版本 v${update.latestVersion}`, `XCube v${update.latestVersion} is available`),
       message: `${versionSummary}\n\n${notes}`,
-      primaryButton: {
-        value: $r('app.string.about_update_later'),
-        action: () => {
-        }
-      },
-      secondaryButton: {
-        value: $r('app.string.about_view_releases'),
-        action: () => {
-          this.openReleasesInBrowser()
-        }
-      }
+      buttons: buttons
     })
   }
 
-  private async openReleasesInBrowser(): Promise<void> {
+  private async openUpdateLink(releaseUrl: string, invitationUrl: string = ''): Promise<void> {
     try {
       const hostContext = this.getUIContext().getHostContext()
       if (!hostContext) {
         throw new Error('UI context unavailable')
       }
       const context = hostContext as common.UIAbilityContext
-      await this.startBrowsableAbility(context, XCUBE_RELEASES_URL)
+      if (invitationUrl !== '') {
+        try {
+          await context.openLink(invitationUrl)
+          return
+        } catch (_) {
+          hilog.warn(0x0000, TAG, 'Unable to open AppGallery invitation, opening release page')
+        }
+      }
+      await this.startBrowsableAbility(context, releaseUrl)
     } catch (err) {
       hilog.error(0x0000, TAG, 'Open GitHub Releases failed: %{public}s', JSON.stringify(err))
       this.pageToast($r('app.string.about_open_releases_failed'))

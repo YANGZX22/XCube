@@ -2186,7 +2186,11 @@
     },
     {
       "name": "about_view_releases",
-      "value": "View Releases"
+      "value": "View Release Notes"
+    },
+    {
+      "name": "about_open_update_invitation",
+      "value": "Update in AppGallery"
     },
     {
       "name": "about_open_releases_failed",
