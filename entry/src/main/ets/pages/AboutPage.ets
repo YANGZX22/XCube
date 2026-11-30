@@ -68,7 +68,7 @@ let aboutPagePathStack: NavPathStack | null = null
 @Entry
 @ComponentV2
 struct AboutPage {
-  @Local versionName: string = '2.1.1'
+  @Local versionName: string = '2.2.0'
   @Local isCheckingUpdate: boolean = false
   @Local isCleaningCache: boolean = false
   @Local isRequestingPrivacyConsent: boolean = false

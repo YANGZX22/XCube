@@ -10,7 +10,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/HarmonyOS-7_(API_26)-4285F4" alt="HarmonyOS 7" />
-  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.1.1-2ea44f" alt="版本 2.1.1" /></a>
+  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.2.0-2ea44f" alt="版本 2.2.0" /></a>
   <a href="https://appgallery.huawei.com/link/invite-test-wap?taskId=353fe589ffb44b07d5b39ac7a577de61&invitationCode=6mYTT4CXL9D"><img src="https://img.shields.io/badge/download-2.1.1-CF0A2C" alt="版本 2.1.1 邀测链接" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
 </p>
