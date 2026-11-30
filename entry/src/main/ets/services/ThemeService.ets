@@ -8,9 +8,11 @@ import {
   resolveColorThemeId,
   ThemeColorConfig,
   ThemeInfo,
+  ThemePalette,
   VisualEffectsMode
 } from '../models/ThemeColors'
-import { getPreferencesService } from './PreferencesService'
+import { getPreferencesService, PreferenceKeys } from './PreferencesService'
+import { readAiThemePalette } from '../utils/AiThemeUtils'
 import { AppStorageKeys } from '../config/AppStorageKeys'
 import { applyThemeToAppUiState, setAppUiStateValue } from '../state/AppUiState'
 import { refreshAllThemeAwareForms } from '../utils/FormThemeSyncUtils'
@@ -51,8 +53,20 @@ export class ThemeStorageKeys {
 const PREF_KEY_COLOR_THEME = AppStorageKeys.COLOR_THEME
 const PREF_KEY_VISUAL_EFFECTS_MODE = AppStorageKeys.VISUAL_EFFECTS_MODE
 
+@ObservedV2
+class ApprovedAiTheme {
+  @Trace palette: ThemePalette | undefined = undefined
+}
+
 // 主题服务 - 单例模式
 export class ThemeService {
+  readonly aiTheme: ApprovedAiTheme = new ApprovedAiTheme()
+  private pendingSelection: Promise<void> = Promise.resolve()
+
+  private async restorePalette(savedTheme: string): Promise<ColorTheme> {
+    this.aiTheme.palette = readAiThemePalette(await getPreferencesService().getString(PreferenceKeys.AI_THEME_PALETTE, ''))
+    return savedTheme === ColorTheme.AI && !this.aiTheme.palette ? ColorTheme.LAVENDER : resolveColorThemeId(savedTheme)
+  }
   private static instance: ThemeService | null = null
   private currentTheme: ColorTheme = ColorTheme.LAVENDER
   private currentVisualEffectsMode: VisualEffectsMode = VisualEffectsMode.OFF
@@ -91,7 +105,7 @@ export class ThemeService {
       VisualEffectsMode.OFF
     )
 
-    this.currentTheme = resolveColorThemeId(savedTheme)
+    this.currentTheme = await this.restorePalette(savedTheme)
     this.currentVisualEffectsMode = normalizeVisualEffectsMode(savedVisualEffectsMode)
     if ((this.currentTheme as string) !== savedTheme) {
       console.info('ThemeService', `Migrating theme '${savedTheme}' to '${this.currentTheme}'`)
@@ -116,12 +130,13 @@ export class ThemeService {
 
   // 获取当前主题信息
   getThemeInfo(): ThemeInfo {
-    return getThemeById(this.currentTheme)
+    return getThemeById(this.currentTheme, this.aiTheme.palette)
   }
 
   // 获取所有主题列表
   getAllThemes(): ThemeInfo[] {
-    return ALL_THEMES
+    return ALL_THEMES.map((theme: ThemeInfo): ThemeInfo => theme.id === ColorTheme.AI ?
+      getThemeById(theme.id, this.aiTheme.palette) : theme)
   }
 
   // 获取当前颜色配置
@@ -129,7 +144,7 @@ export class ThemeService {
     if (this.currentVisualEffectsMode === VisualEffectsMode.MANUSCRIPT) {
       return getManuscriptColors(this.currentIsDarkMode)
     }
-    return getThemeColors(this.currentTheme, this.currentIsDarkMode)
+    return getThemeColors(this.currentTheme, this.currentIsDarkMode, this.aiTheme.palette)
   }
 
   async setVisualEffectsMode(mode: VisualEffectsMode): Promise<void> {
@@ -144,15 +159,24 @@ export class ThemeService {
   }
 
   // 设置主题
-  async setColorTheme(theme: ColorTheme): Promise<void> {
-    if (this.currentTheme === theme) {
-      return
+  setColorTheme(theme: ColorTheme, approvedPalette?: ThemePalette): Promise<void> {
+    const selection = this.pendingSelection.then(() => this.selectTheme(theme, approvedPalette))
+    this.pendingSelection = selection.catch((): void => {})
+    return selection
+  }
+
+  private async selectTheme(theme: ColorTheme, approvedPalette?: ThemePalette): Promise<void> {
+    if (approvedPalette) {
+      const palette = readAiThemePalette(JSON.stringify(approvedPalette))
+      if (!palette || theme !== ColorTheme.AI) throw new Error('Invalid AI theme')
+      await getPreferencesService().saveAiThemeSelection(theme, JSON.stringify(palette))
+      this.aiTheme.palette = palette
+    } else {
+      if (theme === ColorTheme.AI && !this.aiTheme.palette) throw new Error('An approved AI theme is required')
+      if (this.currentTheme === theme) return
+      await getPreferencesService().setString(PREF_KEY_COLOR_THEME, theme, true)
     }
-
     this.currentTheme = theme
-
-    // 保存到偏好设置
-    await getPreferencesService().setString(PREF_KEY_COLOR_THEME, theme)
 
     // 应用主题到 AppStorage
     this.applyThemeToStorage(true)
@@ -172,7 +196,7 @@ export class ThemeService {
       VisualEffectsMode.OFF
     )
 
-    this.currentTheme = resolveColorThemeId(savedTheme)
+    this.currentTheme = await this.restorePalette(savedTheme)
     this.currentVisualEffectsMode = normalizeVisualEffectsMode(savedVisualEffectsMode)
     if ((this.currentTheme as string) !== savedTheme) {
       console.info('ThemeService', `Reload migrated theme '${savedTheme}' to '${this.currentTheme}'`)

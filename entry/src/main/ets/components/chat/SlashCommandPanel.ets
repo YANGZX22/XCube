@@ -219,14 +219,16 @@ export struct SlashCommandPanel {
               .flexShrink(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-            Text(command.skillId ? command.name : this.getCommandTitle(command.id))
-              .fontFamily(this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : 'HarmonyOS Sans')
-              .fontSize(13)
-              .fontColor($r('app.color.text_primary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-              .margin({ left: 6 })
+            if (!command.skillId) {
+              Text(this.getCommandTitle(command.id))
+                .fontFamily(this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : 'HarmonyOS Sans')
+                .fontSize(13)
+                .fontColor($r('app.color.text_primary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+                .margin({ left: 6 })
+            }
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)

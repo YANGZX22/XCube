@@ -1,3 +1,4 @@
+import { ChatMarkdownPalette } from '../models/ChatMarkdownPalette'
 import {
   CJMarkdown,
   LatexMathColorFormat,
@@ -35,6 +36,7 @@ export struct ChatMarkdownHybridRenderer {
   @Param titleColorOverride: string = ''
   @Param textTypeface: string = 'HarmonyOS Sans'
   @Param themeRenderKey: string = ''
+  @Param paletteOverride: ChatMarkdownPalette | undefined = undefined
   @Param showCodeFullScreen: boolean = true
 
   @Event onOpenLink: (title: string, url: string) => void =
@@ -104,7 +106,7 @@ export struct ChatMarkdownHybridRenderer {
   }
 
   private buildConfigSignature(): string {
-    const uiState = getAppUiState()
+    const uiState = this.paletteOverride ?? getAppUiState()
     return [
       this.themeRenderKey,
       this.useRichBlockMaterial.toString(),
@@ -184,7 +186,7 @@ export struct ChatMarkdownHybridRenderer {
   }
 
   private buildMarkdownConfig(): MarkdownConfiguration {
-    const uiState = getAppUiState()
+    const uiState = this.paletteOverride ?? getAppUiState()
     const config = new MarkdownConfiguration()
     const theme = new MarkdownTheme()
     const hostContext = this.getUIContext().getHostContext()

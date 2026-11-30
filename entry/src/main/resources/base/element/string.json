@@ -1358,7 +1358,7 @@
     },
     {
       "name": "theme_color_atelier_desc",
-      "value": "A quiet studio: linen paper, indigo ink, and serif chat type that reads like a well-set book."
+      "value": "Indigo ink dances across warm linen paper in crisp serif type, turning every conversation into a living book."
     },
     {
       "name": "theme_color_lavender",
@@ -1366,7 +1366,7 @@
     },
     {
       "name": "theme_color_lavender_desc",
-      "value": "The XCube default: a cool lavender violet, bright and translucent as morning glass."
+      "value": "The XCube signature: sparkling lavender-violet catches the light like morning crystal — bright, buoyant, and effortlessly fresh."
     },
     {
       "name": "theme_color_claude",
@@ -1374,7 +1374,7 @@
     },
     {
       "name": "theme_color_claude_desc",
-      "value": "Terracotta warmth on cream paper, like clayware left in the afternoon sun — steady and inviting."
+      "value": "Sun-baked terracotta glows against warm cream parchment, radiating the grounded, lively warmth of handmade clay."
     },
     {
       "name": "theme_color_porcelain",
@@ -1382,7 +1382,7 @@
     },
     {
       "name": "theme_color_porcelain_desc",
-      "value": "Cool blue-grey under a glazed sheen, crisp as celadon — the calmest theme in the set."
+      "value": "Crisp cerulean glaze flows across ice-white porcelain, luminous and breezy as a freshly washed sky after rain."
     },
     {
       "name": "theme_color_herbarium",
@@ -1390,7 +1390,7 @@
     },
     {
       "name": "theme_color_herbarium_desc",
-      "value": "Pressed-leaf green on paper white, straight from a botanist's album — quiet and easy on the eyes."
+      "value": "Lush botanical green unfolds across dew-soft paper, so fresh and vibrant you can almost catch the scent of young leaves."
     },
     {
       "name": "theme_color_salon",
@@ -1398,7 +1398,7 @@
     },
     {
       "name": "theme_color_salon_desc",
-      "value": "Powdered rose with a velvet finish — gentle and warm, never sugary."
+      "value": "Velvet berry-rose blooms across blush petal paper — spirited, graceful, and glowing with understated charm."
     },
     {
       "name": "theme_color_gallery",
@@ -1406,7 +1406,7 @@
     },
     {
       "name": "theme_color_gallery_desc",
-      "value": "Museum white and warm graphite, hue-free — depth from light and shade, so content takes focus."
+      "value": "Warm limestone and rich graphite sculpt pure light and shadow, stripping away color so every word shines like a spotlighted piece."
     },
     {
       "name": "theme_color_nocturne",
@@ -1414,7 +1414,27 @@
     },
     {
       "name": "theme_color_nocturne_desc",
-      "value": "Indigo just before dawn: deep and restful after dark, a clear morning blue by day."
+      "value": "Twilight indigo at the edge of dawn — deep as starlit midnight in the dark, bright as clearing morning mist in the light."
+    },
+    {
+      "name": "theme_color_ai",
+      "value": "Theme 4 You"
+    },
+    {
+      "name": "ai_theme_create",
+      "value": "Create theme"
+    },
+    {
+      "name": "ai_theme_regenerate",
+      "value": "Regenerate"
+    },
+    {
+      "name": "theme_color_harmony",
+      "value": "Harmony"
+    },
+    {
+      "name": "theme_color_harmony_desc",
+      "value": "Surging Harmony cobalt cuts across crisp frost-gray and blazes into electric azure over pure pitch-black — razor-sharp, luminous, and unmistakably alive."
     },
     {
       "name": "screenshot_banner_title",
@@ -3098,7 +3118,7 @@
     },
     {
       "name": "visual_effects_themes_locked",
-      "value": "Color themes are disabled while New Visual Effects is on."
+      "value": "Manuscript uses its own colors. You can still design an AI theme."
     },
     {
       "name": "visual_effects_new",

@@ -1,3 +1,5 @@
+import { OPEN_THEME_DESIGN_CHAT, THEME_DESIGN_SKILL } from '../config/BuiltinSkillIds'
+import { createSkillDraft } from '../utils/SlashCommandUtils'
 import { createAppImmersiveMaterial, isAppMaterialEnabled } from '../utils/AppMaterial'
 import { getSettingsTypography } from '../components/settings/SettingsTypography'
 import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
@@ -573,6 +575,12 @@ struct Index {
     }
   }
 
+  private readonly openThemeDesignChat = (): void => {
+    this.settingsReturnTabIndex = Index.TAB_SETTINGS
+    this.clearSettingsDestination(false)
+    this.openChatRoute({ initialDraft: createSkillDraft(THEME_DESIGN_SKILL, THEME_DESIGN_SKILL) })
+  }
+
   private readonly openTabFromChatSidebar = (index: number): void => {
     if (!this.compactTabs.some((tab: IndexNavigationTab): boolean => tab.index === index)) return
     this.chatTabNavStack.clear(false)
@@ -797,6 +805,7 @@ struct Index {
     })
 
     this.getUIContext().getHostContext()?.eventHub.on(OPEN_TAB_FROM_CHAT_SIDEBAR, this.openTabFromChatSidebar)
+    this.getUIContext().getHostContext()?.eventHub.on(OPEN_THEME_DESIGN_CHAT, this.openThemeDesignChat)
     this.openInitialChat()
     this.registerAppUiStateObservers()
     this.loadAssistants()
@@ -820,6 +829,7 @@ struct Index {
 
   aboutToDisappear(): void {
     this.getUIContext().getHostContext()?.eventHub.off(OPEN_TAB_FROM_CHAT_SIDEBAR, this.openTabFromChatSidebar)
+    this.getUIContext().getHostContext()?.eventHub.off(OPEN_THEME_DESIGN_CHAT, this.openThemeDesignChat)
     this.clearTaskAlertTimer()
     this.taskAlertVisible = false
     this.unregisterAppUiStateObservers()

@@ -106,6 +106,7 @@ export class ChatPageLoadFlow {
       assistant.defaultModelId,
       assistant.defaultProviderId
     )
+    result.draftText = routeParams?.initialDraft ?? ''
     result.sessionId = pendingSession.id
     result.sessionTitle = pendingSession.title
     result.messages = []

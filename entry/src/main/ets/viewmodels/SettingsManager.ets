@@ -9,6 +9,7 @@ import {
 } from '../services/PreferencesService'
 import {
   ColorTheme,
+  ThemePalette,
   normalizeVisualEffectsMode,
   ThemeColorConfig,
   VisualEffectsMode
@@ -540,8 +541,8 @@ export class SettingsManager {
   }
 
   // 设置主题配色
-  async setColorTheme(theme: ColorTheme): Promise<void> {
-    await getThemeService().setColorTheme(theme)
+  async setColorTheme(theme: ColorTheme, approvedPalette?: ThemePalette): Promise<void> {
+    await getThemeService().setColorTheme(theme, approvedPalette)
 
     // 通知所有监听者
     const colors = getThemeService().getCurrentColors()
@@ -571,6 +572,10 @@ export class SettingsManager {
       return $r('app.string.theme_color_gallery')
     } else if (theme === ColorTheme.NOCTURNE) {
       return $r('app.string.theme_color_nocturne')
+    } else if (theme === ColorTheme.HARMONY) {
+      return $r('app.string.theme_color_harmony')
+    } else if (theme === ColorTheme.AI) {
+      return $r('app.string.theme_color_ai')
     } else {
       return $r('app.string.theme_color_lavender')
     }

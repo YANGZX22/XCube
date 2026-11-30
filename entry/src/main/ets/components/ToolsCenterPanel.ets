@@ -1,9 +1,9 @@
+import { THEME_DESIGN_SKILL } from '../config/BuiltinSkillIds'
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { SettingsSectionHeading } from './settings/SettingsSectionHeading'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
-import { uiMaterial } from '@kit.ArkUI'
 import { ToolConfig, SearchEngine, ToolSourceType } from '../models/ChatModels'
 import { McpAuthType, McpServerConfig } from '../models/McpModels'
 import { ToolRegistry } from '../services/ToolRegistry'
@@ -3706,14 +3706,20 @@ struct SkillListCardItem {
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)
 
-          Toggle({ type: ToggleType.Switch, isOn: this.skill.enabled && !this.skill.manualOnly })
-            .enabled(!this.skill.manualOnly)
-            .selectedColor(this.themePrimary)
-            .systemMaterial(new uiMaterial.Material())
-            .switchPointColor(Color.White)
-            .onChange((value: boolean) => {
-              this.onToggleEnabled(value)
-            })
+          if (this.skill.id === THEME_DESIGN_SKILL) {
+            Text(pickLocalizedText('内置', 'Built-in'))
+              .font(getSettingsTypography().subtitle)
+              .fontColor(getAppUiState().themeTextSecondary)
+          } else {
+            Toggle({ type: ToggleType.Switch, isOn: this.skill.enabled && !this.skill.manualOnly })
+              .enabled(!this.skill.manualOnly)
+              .selectedColor(this.themePrimary)
+              .systemMaterial(createAppImmersiveMaterial())
+              .switchPointColor(Color.White)
+              .onChange((value: boolean) => {
+                this.onToggleEnabled(value)
+              })
+          }
         }
         .width('100%')
 
@@ -3724,14 +3730,16 @@ struct SkillListCardItem {
             label: pickLocalizedText('预览', 'Preview'), compact: true, buttonHeight: 30,
             onActivate: (): void => this.onPreview()
           })
-          SettingsActionButton({
-            label: pickLocalizedText('编辑', 'Edit'), compact: true, buttonHeight: 30,
-            onActivate: (): void => this.onEdit()
-          })
-          SettingsActionButton({
-            label: $r('app.string.delete'), compact: true, buttonHeight: 30, foreground: $r('app.color.status_error'),
-            onActivate: (): void => this.onDelete()
-          })
+          if (this.skill.id !== THEME_DESIGN_SKILL) {
+            SettingsActionButton({
+              label: pickLocalizedText('编辑', 'Edit'), compact: true, buttonHeight: 30,
+              onActivate: (): void => this.onEdit()
+            })
+            SettingsActionButton({
+              label: $r('app.string.delete'), compact: true, buttonHeight: 30, foreground: $r('app.color.status_error'),
+              onActivate: (): void => this.onDelete()
+            })
+          }
         }
         .width('100%')
       }

@@ -1,8 +1,15 @@
+import { canonicalSkillId, THEME_DESIGN_SKILL } from '../config/BuiltinSkillIds'
+import { getAppPromptLanguage } from '../utils/LocalizedTextUtils'
 import { Context } from '@kit.AbilityKit'
 import { util } from '@kit.ArkTS'
 import { checkSkillPath, isSkillMarkdown, normalizeSkillBundle, packSkill, readPackedSkillFile, readStoredSkillMetadata,
   SKILL_ENTRY, SkillFile, skillFileText, skillTextFile, unpackSkill } from '../utils/SkillPackage'
 import { SkillPackageStorage } from './SkillPackageStorage'
+import { AI_THEME_PROPOSAL, aiThemeSkillDocument, AiThemeChanges, buildAiThemePalette } from '../utils/AiThemeUtils'
+import { ThemePalette } from '../models/ThemeColors'
+import { pickPromptText } from '../utils/PromptLanguageUtils'
+import { getThemeService } from './ThemeService'
+import { buildSkillSlashCommands, SlashCommandItem } from '../utils/SlashCommandUtils'
 import { getPreferencesService, PreferenceKeys, PreferencesService } from './PreferencesService'
 
 @ObservedV2
@@ -37,7 +44,8 @@ export class SkillConfig {
   }
 }
 
-interface UseSkillArgs {
+interface UseSkillArgs extends AiThemeChanges {
+  action?: string
   skill_id?: string
   skillId?: string
   id?: string
@@ -77,6 +85,7 @@ class SkillSummary {
 }
 
 class SkillReadOutput {
+  current_palette?: ThemePalette
   ok: boolean = true
   id: string = ''
   name: string = ''
@@ -128,7 +137,9 @@ class SkillErrorOutput {
   }
 }
 
+@ObservedV2
 export class SkillService {
+  @Trace referenceCommands: SlashCommandItem[] = []
   private static instance: SkillService | null = null
   private preferencesService: PreferencesService
   private storage: SkillPackageStorage | null = null
@@ -194,8 +205,18 @@ export class SkillService {
 
   async loadSkills(): Promise<SkillConfig[]> {
     const raw = await this.preferencesService.getString(PreferenceKeys.SKILL_CONFIGS_JSON, '')
-    if (!raw.trim()) return [this.createDefaultAppHelpSkill()]
-    return this.parseRecords(raw).map((item: SkillRecord): SkillConfig => this.fromRecord(item))
+    const skills = raw.trim() ? this.parseRecords(raw)
+      .filter((item: SkillRecord): boolean => canonicalSkillId(item.id) !== THEME_DESIGN_SKILL)
+      .map((item: SkillRecord): SkillConfig => this.fromRecord(item)) : [this.createDefaultAppHelpSkill()]
+    skills.push(this.themeDesignSkill())
+    this.updateReferenceNames(skills)
+    return skills
+  }
+
+  private updateReferenceNames(skills: SkillConfig[]): void {
+    if (skills.length === this.referenceCommands.length && skills.every((skill: SkillConfig, i: number): boolean =>
+      skill.id === this.referenceCommands[i].skillId && skill.name === this.referenceCommands[i].skillName)) return
+    this.referenceCommands = buildSkillSlashCommands(skills)
   }
 
   private parseRecords(raw: string): SkillRecord[] {
@@ -223,8 +244,18 @@ export class SkillService {
   }
 
   private async saveIndex(skills: SkillConfig[]): Promise<void> {
-    const records = skills.map((skill: SkillConfig): SkillRecord => this.toRecord(skill))
+    const records = skills.filter((skill: SkillConfig): boolean => skill.id !== THEME_DESIGN_SKILL)
+      .map((skill: SkillConfig): SkillRecord => this.toRecord(skill))
     await this.preferencesService.setString(PreferenceKeys.SKILL_CONFIGS_JSON, JSON.stringify(records), true)
+    this.updateReferenceNames(skills.some((skill: SkillConfig): boolean => skill.id === THEME_DESIGN_SKILL) ?
+      skills : skills.concat([this.themeDesignSkill()]))
+  }
+
+  private themeDesignSkill(): SkillConfig {
+    const language = getAppPromptLanguage()
+    const description = pickPromptText(language, '通过对话设计 XCube 的浅色和深色配色。', 'Design light and dark colors for XCube in chat.')
+    return new SkillConfig(THEME_DESIGN_SKILL, THEME_DESIGN_SKILL, description,
+      aiThemeSkillDocument(THEME_DESIGN_SKILL, description, language), true)
   }
 
   async filesForSkill(skill: SkillConfig): Promise<SkillFile[]> {
@@ -233,6 +264,7 @@ export class SkillService {
   }
 
   async savePackage(skill: SkillConfig, files: SkillFile[]): Promise<void> {
+    if (canonicalSkillId(skill.id) === THEME_DESIGN_SKILL) throw new Error('Built-in skill')
     const normalized = normalizeSkillBundle(files).files
     for (const file of normalized) {
       if (isSkillMarkdown(file.path)) skillFileText(file)
@@ -264,6 +296,7 @@ export class SkillService {
   }
 
   async setSkillEnabled(id: string, enabled: boolean): Promise<void> {
+    if (canonicalSkillId(id) === THEME_DESIGN_SKILL) return
     await this.exclusive(async (): Promise<void> => {
       const skills = await this.loadSkills()
       const skill = skills.find((item: SkillConfig): boolean => item.id === id)
@@ -276,6 +309,7 @@ export class SkillService {
   }
 
   async deleteSkill(id: string): Promise<void> {
+    if (canonicalSkillId(id) === THEME_DESIGN_SKILL) throw new Error('Built-in skill')
     await this.exclusive(async (): Promise<void> => {
       const skills = await this.loadSkills()
       const skill = skills.find((item: SkillConfig): boolean => item.id === id)
@@ -289,6 +323,7 @@ export class SkillService {
     return this.exclusive(async (): Promise<string> => {
       const records: SkillRecord[] = []
       for (const skill of await this.loadSkills()) {
+        if (skill.id === THEME_DESIGN_SKILL) continue
         const record = this.toRecord(skill)
         if (skill.bundleKey) record.archive = new util.Base64Helper().encodeToStringSync(await this.store().read(skill.bundleKey))
         record.bundleKey = ''
@@ -306,6 +341,7 @@ export class SkillService {
       const staged: string[] = []
       try {
         for (const record of records) {
+          if (canonicalSkillId(record.id) === THEME_DESIGN_SKILL) continue
           const skill = this.fromRecord(record)
           if (restored.some((item: SkillConfig): boolean => item.id === skill.id)) throw new Error('Duplicate skill id')
           if (record.bundleKey && !record.archive) throw new Error('Skill backup has no archive')
@@ -334,8 +370,17 @@ export class SkillService {
     try {
       const params = this.parseArgs(args)
       return await this.exclusive(async (): Promise<string> => {
-        const skills = await this.getEnabledSkills()
-        let target = (params.skill_id ?? params.skillId ?? params.id ?? params.name ?? '').trim()
+        const skills = await this.getChatSkills()
+        let target = canonicalSkillId((params.skill_id ?? params.skillId ?? params.id ?? params.name ?? '').trim())
+        if (params.action && params.action !== 'read') {
+          if (params.action !== AI_THEME_PROPOSAL || target !== THEME_DESIGN_SKILL ||
+            !skills.some((skill: SkillConfig): boolean => skill.id === target)) throw new Error('Unavailable skill action')
+          const theme = getThemeService()
+          const palette = buildAiThemePalette(params, theme.aiTheme.palette ?? theme.getThemeInfo())
+          return JSON.stringify({ ok: true, kind: AI_THEME_PROPOSAL, palette: palette, status: 'awaiting_user_approval',
+            message: pickPromptText(getAppPromptLanguage(), '已在对话中展示预览，等待用户点击「批准并使用」。',
+              'The preview is in the chat, awaiting the user’s approval.') })
+        }
         let path = (params.path ?? '').trim().replace(/^\.\//, '')
         if (!target && !path) return JSON.stringify(new SkillListOutput(skills))
         if (!target) {
@@ -343,7 +388,7 @@ export class SkillService {
           target = slash < 0 ? path : path.slice(0, slash)
           path = slash < 0 ? '' : path.slice(slash + 1)
         }
-        const lookup = target.toLowerCase()
+        const lookup = canonicalSkillId(target.toLowerCase())
         let skill = skills.find((item: SkillConfig): boolean => item.id.toLowerCase() === lookup)
         if (!skill) {
           const matches = skills.filter((item: SkillConfig): boolean => item.name.toLowerCase() === lookup)
@@ -370,7 +415,13 @@ export class SkillService {
         const max = this.resolveNumber(params.maxChars, this.resolveNumber(params.max_chars, 16000))
         const start = Math.min(content.length, Math.max(0, Math.floor(this.resolveNumber(params.offset, 0))))
         const end = max <= 0 ? content.length : Math.min(content.length, start + Math.max(1, Math.floor(max)))
-        return JSON.stringify(new SkillReadOutput(skill, path, content, encoding, start, end))
+        const output = new SkillReadOutput(skill, path, content, encoding, start, end)
+        if (skill.id === THEME_DESIGN_SKILL && path === SKILL_ENTRY) {
+          const theme = getThemeService()
+          const base = theme.aiTheme.palette ?? theme.getThemeInfo()
+          output.current_palette = { light: base.light, dark: base.dark }
+        }
+        return JSON.stringify(output)
       })
     } catch (error) {
       return JSON.stringify(new SkillErrorOutput(this.stringifyError(error)))
@@ -379,6 +430,11 @@ export class SkillService {
 
   async getEnabledSkills(): Promise<SkillConfig[]> {
     return (await this.loadSkills()).filter((skill: SkillConfig): boolean => skill.enabled && !skill.manualOnly)
+  }
+
+  async getChatSkills(): Promise<SkillConfig[]> {
+    const skills = await this.getEnabledSkills()
+    return await this.isToolEnabled() ? skills : skills.filter((skill: SkillConfig): boolean => skill.id === THEME_DESIGN_SKILL)
   }
 
   buildNewSkillId(name: string): string {

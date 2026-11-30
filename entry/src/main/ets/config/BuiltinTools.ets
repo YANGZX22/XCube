@@ -3281,6 +3281,21 @@ function createUseSkillToolDefinition(): ToolDefinition {
   const rawSchemaJson: string = `{
     "type": "object",
     "properties": {
+      "action": {
+        "type": "string",
+        "enum": ["read", "propose_theme"],
+        "description": "默认读取技能。主题设计技能可用 propose_theme 展示待用户批准的配色。"
+      },
+      "light": {
+        "type": "object",
+        "description": "浅色模式的颜色修改，键名见主题设计技能。",
+        "additionalProperties": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+      },
+      "dark": {
+        "type": "object",
+        "description": "深色模式的颜色修改，键名见主题设计技能。",
+        "additionalProperties": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+      },
       "skill_id": {
         "type": "string",
         "description": "要读取的 skill id。先空参调用可列出当前已启用的 skill。"

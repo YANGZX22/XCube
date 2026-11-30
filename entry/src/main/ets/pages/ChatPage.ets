@@ -159,6 +159,9 @@ import {
   getContextCompactionService
 } from '../services/ContextCompactionService'
 import {
+  bindSkillReference,
+  skillReferenceText,
+  splitSkillReference,
   buildSkillSlashCommands,
   GOAL_COMMAND_ACTION_CLEAR,
   GOAL_COMMAND_ACTION_PROMPT,
@@ -175,6 +178,7 @@ import {
   SLASH_COMMAND_REASONING,
   SlashCommandItem
 } from '../utils/SlashCommandUtils'
+import { THEME_DESIGN_SKILL } from '../config/BuiltinSkillIds'
 import { MAX_CONVERSATION_GOAL_LENGTH } from '../utils/ConversationGoalUtils'
 import { VisualEffectsMode } from '../models/ThemeColors'
 import {
@@ -714,6 +718,7 @@ export struct ChatPage {
     this.applyRouteDisplaySeed(params)
     this.isNewChatTransition = !params?.sessionId
     this.isNewEmptySession = this.isNewChatTransition
+    if (this.isNewChatTransition && params?.initialDraft) this.inputText = params.initialDraft
     this.pendingInitialPrompt = params?.initialPrompt?.trim() ?? ''
     this.initialLoad = this.loadData().catch((error: Error): void => {
       this.isLoading = false
@@ -941,7 +946,7 @@ export struct ChatPage {
       (loadResult.webSearchEnabled && loadResult.webSearchConversationEnabled)
     this.reasoningLevel = loadResult.reasoningLevel
     this.pendingAnnotations = loadResult.draftAnnotations
-    this.inputText = loadResult.draftText
+    if (!loadResult.isNewChatTransition || !this.routeParams?.initialDraft) this.inputText = loadResult.draftText
     this.pendingAttachments = [...loadResult.draftAttachments]
     this.isNewChatTransition = loadResult.isNewChatTransition
     this.isNewEmptySession = loadResult.isNewEmptySession
@@ -3040,7 +3045,7 @@ export struct ChatPage {
     const revision = ++this.skillCatalogRevision
     try {
       const enabled = await this.skillService.isToolEnabled()
-      const commands = enabled ? buildSkillSlashCommands(await this.skillService.getEnabledSkills()) : []
+      const commands = buildSkillSlashCommands(await this.skillService.getChatSkills())
       if (revision !== this.skillCatalogRevision) return
       const tool = this.toolRegistry.getTool(USE_SKILL_TOOL_ID)
       if (tool) tool.config.enabled = enabled
@@ -6182,6 +6187,7 @@ export struct ChatPage {
     const requiredSkillId = this.getRequestedSkillId(message.content)
     if (requiredSkillId === '') return true
     message.requiredSkillId = requiredSkillId ?? ''
+    if (requiredSkillId) message.content = bindSkillReference(message.content, requiredSkillId, this.skillSlashCommands)
     this.queuedInFlightMessages.push(message)
     this.queuedMessageCount = this.queuedInFlightMessages.length
     this.clearSentDraft()
@@ -6320,6 +6326,17 @@ export struct ChatPage {
     return id
   }
 
+  private getForcedRequestToolIds(requiredSkillId: string | undefined, modelSupportsTools: boolean): string[] {
+    const ids = this.forcedToolIdsOnce.filter((id: string): boolean => id !== KNOWLEDGE_SEARCH_TOOL_ID && id !== COMPACT_TOOL_ID)
+    const themeDesign = modelSupportsTools && this.skillSlashCommands.some((item: SlashCommandItem): boolean =>
+      item.skillId === THEME_DESIGN_SKILL) && this.messages.some((msg: ChatMessage): boolean =>
+      msg.role === MessageRole.USER && splitSkillReference(msg.content, this.skillSlashCommands)?.skillId === THEME_DESIGN_SKILL)
+    if ((requiredSkillId || themeDesign) && !this.selectedToolIds.includes(USE_SKILL_TOOL_ID) && !ids.includes(USE_SKILL_TOOL_ID)) {
+      ids.push(USE_SKILL_TOOL_ID)
+    }
+    return ids
+  }
+
   private handleInFlightSend(delivery: InFlightMessageDelivery): void {
     if (!this.isSending || this.isSendDispatching) {
       return
@@ -6337,6 +6354,7 @@ export struct ChatPage {
     const requiredSkillId = this.getRequestedSkillId(message.content)
     if (requiredSkillId === '') return
     message.requiredSkillId = requiredSkillId ?? ''
+    if (requiredSkillId) message.content = bindSkillReference(message.content, requiredSkillId, this.skillSlashCommands)
 
     // 压缩期间不能引导当前这一轮：引导消息会在请求边界插进正在被摘要覆盖的历史里。
     // 降级为排队，压缩结束后再作为正常消息发出。
@@ -6470,15 +6488,16 @@ export struct ChatPage {
       if (!prepareResult.shouldSend || prepareResult.currentProvider === null) {
         return
       }
-      const messageContent = prepareResult.messageContent
-      let requestMessageContent = messageContent
-      let userDocumentToolHint = ''
       const currentProvider = prepareResult.currentProvider
       const effectiveApiKey = prepareResult.effectiveApiKey
 
       await this.syncToolAvailabilityFromPreferences()
-      const requiredSkillId = this.getRequestedSkillId(messageContent, options?.queuedSkillId)
+      const content = prepareResult.messageContent
+      const requiredSkillId = this.getRequestedSkillId(content, options?.queuedSkillId)
       if (requiredSkillId === '') return
+      const messageContent = requiredSkillId ? bindSkillReference(content, requiredSkillId, this.skillSlashCommands) : content
+      let userDocumentToolHint = ''
+      let requestMessageContent = requiredSkillId ? skillReferenceText(messageContent, this.skillSlashCommands) : messageContent
       const requestedToolIds = [
         ...this.selectedToolIds,
         ...this.forcedToolIdsOnce

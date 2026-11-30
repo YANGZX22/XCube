@@ -3,6 +3,7 @@ export interface ChatPageRouteParams {
   sessionTitle?: string
   modelId?: string
   providerId?: string
+  initialDraft?: string
   initialPrompt?: string
   initialToolIds?: string
 }

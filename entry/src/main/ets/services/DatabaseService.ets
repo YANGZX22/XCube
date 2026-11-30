@@ -1,3 +1,4 @@
+import { skillReferenceText } from '../utils/SlashCommandUtils'
 import { parseReplyAnnotations, ReplyAnnotation } from '../models/ReplyAnnotation'
 import { getBuiltinBrowserManager } from './BuiltinBrowserManager'
 import { relationalStore } from '@kit.ArkData'
@@ -988,7 +989,7 @@ export class DatabaseService {
   }
 
   private buildDraftTitle(content: string): string {
-    const normalized = content.replace(/\s+/g, ' ').trim()
+    const normalized = skillReferenceText(content).replace(/\s+/g, ' ').trim()
     if (normalized.length === 0) {
       return '新对话'
     }
@@ -996,7 +997,7 @@ export class DatabaseService {
   }
 
   private buildDraftPreview(content: string, attachments: MessageAttachment[]): string {
-    const preview = this.normalizePreview(content)
+    const preview = this.normalizePreview(skillReferenceText(content))
     if (preview !== '') {
       return preview
     }

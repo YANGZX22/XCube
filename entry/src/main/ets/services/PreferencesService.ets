@@ -72,6 +72,7 @@ export class PreferenceKeys {
   static readonly KNOWLEDGE_RERANK_SELECTION_JSON: string = 'knowledge_rerank_selection_json'
   static readonly SKILL_TOOL_ENABLED: string = 'skill_tool_enabled'
   static readonly SKILL_CONFIGS_JSON: string = 'skill_configs_json'
+  static readonly AI_THEME_PALETTE: string = 'ai_theme_palette'
   // 上下文压缩（compact 工具）
   static readonly CONTEXT_COMPACT_ENABLED: string = 'context_compact_enabled'
   static readonly CONTEXT_COMPACT_THRESHOLD_PERCENT: string = 'context_compact_threshold_percent'
@@ -328,6 +329,29 @@ export class PreferencesService {
     } catch (error) {
       console.error('PreferencesService', `Failed to set string: ${JSON.stringify(error)}`)
       if (throwOnError) throw new Error(`偏好设置保存失败：${toErrorDetail(error as Object)}`)
+    }
+  }
+
+  // Persist the approved palette and selected theme in a single preferences flush.
+  async saveAiThemeSelection(themeId: string, palette: string): Promise<void> {
+    const store = this.dataPreferences
+    if (!store) throw new Error('偏好设置尚未就绪')
+    const keys = [PreferenceKeys.AI_THEME_PALETTE, PreferenceKeys.COLOR_THEME]
+    const previous = new Map<string, preferences.ValueType>()
+    for (const key of keys) {
+      if (store.hasSync(key)) previous.set(key, store.getSync(key, ''))
+    }
+    try {
+      store.putSync(PreferenceKeys.AI_THEME_PALETTE, palette)
+      store.putSync(PreferenceKeys.COLOR_THEME, themeId)
+      await store.flush()
+    } catch (error) {
+      for (const key of keys) {
+        const value = previous.get(key)
+        if (value !== undefined) store.putSync(key, value)
+        else store.deleteSync(key)
+      }
+      throw error as Error
     }
   }
 

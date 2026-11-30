@@ -1,5 +1,8 @@
-import { ImmersiveSegmentButton } from '../components/settings/ImmersiveSegmentButton'
+import { AiThemeCard } from '../components/settings/AiThemeCard'
+import { ThemePaletteSwatches } from '../components/settings/ThemePaletteSwatches'
+import { AppearanceChatPreview } from '../components/settings/AppearanceChatPreview'
 import { SettingsSectionHeading } from '../components/settings/SettingsSectionHeading'
+import { ImmersiveSegmentButton } from '../components/settings/ImmersiveSegmentButton'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from '../components/settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/ImmersiveListSurface'
 import { DrawnFloatingTabBar } from '../components/DrawnFloatingTabBar'
@@ -19,9 +22,9 @@ import {
 import { getHdsSystemMaterialEffect, HdsTabsBlurModifier, DrawnTabsContentModifier } from '../utils/HdsMaterialSupport'
 import { createAppImmersiveMaterial, getCardMaterialPreset, getArkUiHardwareLevel, supportsArkUiMaterialStyles,
   supportsHdsImmersiveMaterial, supportsHdsNavigationMaterial } from '../utils/AppMaterial'
-import { uiMaterial, curves, FrameCallback, SegmentButtonV2Items } from '@kit.ArkUI'
+import { curves, FrameCallback, SegmentButtonV2Items } from '@kit.ArkUI'
 import { picker } from '@kit.CoreFileKit'
-import { getThemeColors,
+import {
   ALL_THEMES,
   ColorTheme,
   ThemeColorConfig,
@@ -88,6 +91,19 @@ const PREVIEW_FLOATING_TAB_ITEM_GAP = 8
 const PREVIEW_FLOATING_ADD_BUTTON_SIZE = 52
 const PREVIEW_FLOATING_TAB_BAR_WIDTH_ADJUSTMENT = 4
 
+class AppearanceTabIdleFrame extends FrameCallback {
+  private readonly ready: () => void
+
+  constructor(ready: () => void) {
+    super()
+    this.ready = ready
+  }
+
+  onIdle(_timeLeftInNano: number): void {
+    this.ready()
+  }
+}
+
 function buildNavigationMaterialItems(): SegmentButtonV2Items {
   const supportsImmersive = supportsHdsImmersiveMaterial()
   return new SegmentButtonV2Items([
@@ -130,26 +146,11 @@ export struct ThemeAppearanceSettingsView {
   private get themeSurface(): string {
     return getAppUiState().themeSurface
   }
-  private get themeAiBubble(): string {
-    return getAppUiState().themeAiBubble
-  }
-  private get themeUserBubble(): string {
-    return getAppUiState().themeUserBubble
-  }
-  private get themeUserBubbleText(): string {
-    return getAppUiState().themeUserBubbleText
-  }
   private get themeTextPrimary(): string {
     return getAppUiState().themeTextPrimary
   }
   private get isDarkMode(): boolean {
     return getAppUiState().isDarkMode
-  }
-  private get previewChatTypeface(): string {
-    if (this.visualEffectsMode === VisualEffectsMode.MANUSCRIPT) {
-      return MANUSCRIPT_BODY_FONT
-    }
-    return this.chatSerifFontEnabled ? resolveChatSerifFontFamily(this.chatSerifFontFamily) : 'HarmonyOS Sans'
   }
   private get themeCardTypeface(): string {
     return resolveChatSerifFontFamily(this.chatSerifFontFamily)
@@ -162,7 +163,6 @@ export struct ThemeAppearanceSettingsView {
   @Event onCompactBack: () => void = () => {}
 
   @Local currentThemeMode: ThemeMode = ThemeMode.SYSTEM
-  @Local currentColorTheme: ColorTheme = ColorTheme.LAVENDER
   @Local visualEffectsMode: VisualEffectsMode = VisualEffectsMode.OFF
   @Local chatFontSize: number = 15
   @Local chatSerifFontEnabled: boolean = false
@@ -209,7 +209,6 @@ export struct ThemeAppearanceSettingsView {
     this.customSerifAvailable = fontAvailability.customAvailable
     this.customSerifName = getImportedChatSerifFontName()
     this.currentThemeMode = this.settingsManager.getThemeMode()
-    this.currentColorTheme = this.settingsManager.getColorTheme()
     this.visualEffectsMode = this.settingsManager.getVisualEffectsMode()
     this.chatFontSize = this.settingsManager.getChatFontSize()
     this.chatSerifFontEnabled = this.settingsManager.getChatSerifFontEnabled()
@@ -235,17 +234,44 @@ export struct ThemeAppearanceSettingsView {
   }
 
   private shouldUsePreviewNavigationRail(): boolean {
-    return this.layoutSizeClass === LayoutSizeClass.EXPANDED && this.windowWidthVp > this.windowHeightVp
+    return this.layoutSizeClass === LayoutSizeClass.EXPANDED && this.windowWidthVp > this.windowHeightVp &&
+      this.previewWidthVp >= 480
   }
 
   private getLivePreviewHeight(): number {
-    return this.isManuscriptMode() ? 360 : 350
+    return this.windowHeightVp > 0 ? Math.min(580, Math.max(440, Math.round(this.windowHeightVp * 0.72))) : 520
   }
 
   private toggleLivePreview(): void {
     this.getUIContext().animateTo({ duration: 300, curve: Curve.EaseInOut }, () => {
       this.livePreviewExpanded = !this.livePreviewExpanded
+      this.preparedPreviewTabs = this.livePreviewExpanded ? [this.currentTabIndex] : []
     })
+    this.warmAppearanceTabs()
+  }
+
+  private preparePreviewTab(index: number): void {
+    if (this.livePreviewExpanded && !this.preparedPreviewTabs.includes(index)) {
+      this.preparedPreviewTabs = [...this.preparedPreviewTabs, index]
+    }
+  }
+
+  private async warmAppearanceTabs(): Promise<void> {
+    const version = ++this.tabWarmupVersion
+    for (const tab of [TAB_INDEX_THEME, TAB_INDEX_FONT, TAB_INDEX_MATERIAL]) {
+      if (version !== this.tabWarmupVersion) return
+      if (tab === this.currentTabIndex) continue
+      await new Promise<void>((resolve: () => void): void => {
+        this.getUIContext().postFrameCallback(new AppearanceTabIdleFrame(resolve))
+      })
+      if (version !== this.tabWarmupVersion) return
+      this.preparePreviewTab(tab)
+      try {
+        await this.appearanceTabsController.preloadItems([tab])
+      } catch (error) {
+        console.warn('ThemeAppearanceSettingsView', 'Could not preload appearance tab: ' + String(error))
+      }
+    }
   }
 
   private getScrollBottomPadding(): number {
@@ -275,8 +301,8 @@ export struct ThemeAppearanceSettingsView {
     return this.isDarkMode
   }
 
-  private getPreviewColors(themeId: ColorTheme = this.currentColorTheme, mode: ThemeMode = this.currentThemeMode): ThemeColorConfig {
-    return getThemeColors(themeId, this.getResolvedDarkMode(mode))
+  private getPreviewColors(theme: ThemeInfo): ThemeColorConfig {
+    return this.getResolvedDarkMode() ? theme.dark : theme.light
   }
 
   private getThemeName(themeId: ColorTheme): Resource {
@@ -303,6 +329,9 @@ export struct ThemeAppearanceSettingsView {
     }
     if (themeId === ColorTheme.NOCTURNE) {
       return $r('app.string.theme_color_nocturne')
+    }
+    if (themeId === ColorTheme.HARMONY) {
+      return $r('app.string.theme_color_harmony')
     }
     return $r('app.string.theme_color_lavender')
   }
@@ -332,14 +361,10 @@ export struct ThemeAppearanceSettingsView {
     if (themeId === ColorTheme.NOCTURNE) {
       return $r('app.string.theme_color_nocturne_desc')
     }
-    return $r('app.string.theme_color_lavender_desc')
-  }
-
-  private getThemePreviewSwatch(theme: ThemeInfo, index: number): string {
-    if (index >= 0 && index < theme.previewColors.length) {
-      return theme.previewColors[index]
+    if (themeId === ColorTheme.HARMONY) {
+      return $r('app.string.theme_color_harmony_desc')
     }
-    return this.getPreviewColors(theme.id).primary
+    return $r('app.string.theme_color_lavender_desc')
   }
 
   private getFontSizeText(size: number): Resource {
@@ -353,10 +378,6 @@ export struct ThemeAppearanceSettingsView {
       return $r('app.string.font_size_large')
     }
     return $r('app.string.font_size_extra_large')
-  }
-
-  private getAiPreviewFontSize(): number {
-    return this.chatFontSize - 1 < 12 ? 12 : this.chatFontSize - 1
   }
 
   private async handleThemeModeSelected(mode: ThemeMode): Promise<void> {
@@ -374,10 +395,6 @@ export struct ThemeAppearanceSettingsView {
     if (this.visualEffectsMode === VisualEffectsMode.MANUSCRIPT) {
       return
     }
-    const previousTheme = this.currentColorTheme
-    animateTo({ duration: 450, curve: Curve.EaseInOut }, () => {
-      this.currentColorTheme = theme
-    })
     try {
       await this.settingsManager.setColorTheme(theme)
       if (theme === ColorTheme.ATELIER && !this.chatSerifFontEnabled) {
@@ -385,9 +402,7 @@ export struct ThemeAppearanceSettingsView {
       }
     } catch (error) {
       console.error('ThemeAppearanceSettingsView', `Failed to set color theme: ${JSON.stringify(error)}`)
-      animateTo({ duration: 450, curve: Curve.EaseInOut }, () => {
-        this.currentColorTheme = previousTheme
-      })
+      showToast(this.getUIContext(), pickLocalizedText('无法切换主题，请重试。', 'Could not switch themes. Try again.'))
     }
   }
 
@@ -769,15 +784,6 @@ export struct ThemeAppearanceSettingsView {
   }
 
   @Builder
-  private PreviewLine(color: string, widthValue: string) {
-    Column()
-      .width(widthValue)
-      .height(8)
-      .borderRadius(4)
-      .backgroundColor(color)
-  }
-
-  @Builder
   private ModeRadioRow(mode: ThemeMode, title: Resource) {
     Row({ space: 12 }) {
       Column({ space: 2 }) {
@@ -831,55 +837,21 @@ export struct ThemeAppearanceSettingsView {
 
   @Builder
   private ThemeCard(theme: ThemeInfo) {
+    if (theme.id === ColorTheme.AI) {
+      AiThemeCard({ darkMode: this.getResolvedDarkMode(), titleFamily: this.themeCardTitleTypeface })
+        .layoutWeight(1)
+    } else {
+      this.PresetThemeCard(theme)
+    }
+  }
+
+  @Builder
+  private PresetThemeCard(theme: ThemeInfo) {
     Stack() {
       ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
         Column() {
           Column({ space: 12 }) {
-            Column({ space: 14 }) {
-              Row({ space: 10 }) {
-                Column()
-                  .layoutWeight(1)
-                  .height(16)
-                  .borderRadius(8)
-                  .backgroundColor(this.getThemePreviewSwatch(theme, 0))
-                  .border({ width: 1, color: this.getPreviewColors(theme.id).primaryLight })
-
-                Column()
-                  .layoutWeight(1)
-                  .height(16)
-                  .borderRadius(8)
-                  .backgroundColor(this.getThemePreviewSwatch(theme, 1))
-
-                Column()
-                  .layoutWeight(1)
-                  .height(16)
-                  .borderRadius(8)
-                  .backgroundColor(this.getThemePreviewSwatch(theme, 2))
-              }
-              .width('100%')
-
-              Row({ space: 12 }) {
-                Column({ space: 8 }) {
-                  this.PreviewLine(this.getPreviewColors(theme.id).primary, '100%')
-                  this.PreviewLine(this.getPreviewColors(theme.id).primaryLight, '72%')
-                }
-                .layoutWeight(1)
-                .alignItems(HorizontalAlign.Start)
-
-                Column()
-                  .width(30)
-                  .height(30)
-                  .borderRadius(15)
-                  .backgroundColor(this.getPreviewColors(theme.id).userBubble)
-              }
-              .width('100%')
-              .alignItems(VerticalAlign.Bottom)
-            }
-            .width('100%')
-            .padding(14)
-            .backgroundColor(this.getPreviewColors(theme.id).background)
-            .borderRadius(18)
-            .border({ width: 1, color: this.getPreviewColors(theme.id).primaryLight })
+            ThemePaletteSwatches({ colors: this.getPreviewColors(theme) })
 
             Row({ space: 8 }) {
               Column({ space: 2 }) {
@@ -910,7 +882,7 @@ export struct ThemeAppearanceSettingsView {
               .layoutWeight(1)
               .alignItems(HorizontalAlign.Start)
 
-              if (this.currentColorTheme === theme.id) {
+              if (getAppUiState().colorTheme === theme.id) {
                 SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
                   .fontSize(18)
                   .fontColor([this.themePrimary])
@@ -926,17 +898,13 @@ export struct ThemeAppearanceSettingsView {
           .padding(10)
           .backgroundColor(Color.Transparent)
           .borderRadius(20)
+          .onClick((): void => { this.handleColorThemeSelected(theme.id) })
         }
         .width('100%')
         .padding(2)
         .backgroundColor(Color.Transparent)
         .borderRadius(LIST_MATERIAL_CARD_RADIUS)
         .enabled(!this.isManuscriptMode())
-        .onClick(() => {
-          if (!this.isManuscriptMode()) {
-            this.handleColorThemeSelected(theme.id)
-          }
-        })
       }
     }
     .layoutWeight(1)
@@ -1058,6 +1026,51 @@ export struct ThemeAppearanceSettingsView {
   }
 
   @Builder
+  private PreviewAddButton() {
+    if (this.isManuscriptMode()) {
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        SymbolGlyph($r('sys.symbol.plus'))
+          .fontSize(20)
+          .fontColor([this.getManuscriptAccentDeep()])
+      }
+      .width(40)
+      .height(40)
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .borderRadius(0)
+    } else {
+      Stack({ alignContent: Alignment.TopStart }) {
+        ImmersiveButtonSurface({
+          materialFactory: () => (createAppImmersiveMaterial({
+            materialColor: Color.Transparent,
+            applyShadow: true,
+            interactive: false,
+            lightEffect: { color: Color.White }
+          })),
+          fallbackShadow: false,
+          cornerRadius: 26
+        }) {
+          Button({ type: ButtonType.Circle, stateEffect: false }) {
+            SymbolGlyph($r('sys.symbol.plus'))
+              .fontSize(23)
+              .fontColor([this.themePrimary])
+          }
+          .width(52)
+          .height(52)
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .borderRadius(26)
+          .border(shouldUseDrawnNavigation() ? getDrawnNavigationBorder() : undefined)
+          .shadow(shouldUseWrappedMaterial() ? undefined : getBlurBottomShadow())
+        }
+      }
+      .width(52)
+      .height(52)
+      .clip(false)
+    }
+  }
+
+  @Builder
   private MiniManuscriptBottomNavigation() {
     Stack() {
       Row() {
@@ -1069,22 +1082,12 @@ export struct ThemeAppearanceSettingsView {
       .width('100%')
       .height(52)
       .backgroundColor(this.themeSurface)
-      .border({ width: { top: 1 }, color: getAppUiState().themeDivider })
       .position({ x: 0, y: 24 })
 
       Row() {
         Blank()
 
-        Button({ type: ButtonType.Normal, stateEffect: false }) {
-          SymbolGlyph($r('sys.symbol.plus'))
-            .fontSize(20)
-            .fontColor([this.getManuscriptAccentDeep()])
-        }
-        .width(40)
-        .height(40)
-        .padding(0)
-        .backgroundColor(Color.Transparent)
-        .borderRadius(0)
+        this.PreviewAddButton()
       }
       .width('100%')
       .height(40)
@@ -1175,36 +1178,10 @@ export struct ThemeAppearanceSettingsView {
         .layoutWeight(1)
         .constraintSize({ minWidth: PREVIEW_FLOATING_TAB_ITEM_GAP })
 
-      Stack({ alignContent: Alignment.TopStart }) {
-        ImmersiveButtonSurface({
-          materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR,
-            materialColor: Color.Transparent,
-            applyShadow: true,
-            interactive: false,
-            lightEffect: { color: Color.White }
-          })),
-          fallbackShadow: false,
-          cornerRadius: 26
-        }) {
-          Button({ type: ButtonType.Circle, stateEffect: false }) {
-            SymbolGlyph($r('sys.symbol.plus'))
-              .fontSize(23)
-              .fontColor([this.isManuscriptMode() ? this.getManuscriptAccentDeep() : this.themePrimary])
-          }
-          .width(52)
-          .height(52)
-          .padding(0)
-          .backgroundColor(Color.Transparent)
-          .borderRadius(26)
-          .border(shouldUseDrawnNavigation() ? getDrawnNavigationBorder() : undefined)
-          .shadow(shouldUseWrappedMaterial() ? undefined : getBlurBottomShadow())
-        }
+      Row() {
+        this.PreviewAddButton()
       }
-      .width(52)
-      .height(52)
       .margin({ bottom: PREVIEW_FLOATING_TAB_BOTTOM_MARGIN })
-      .clip(false)
     }
     .width('100%')
     .height(PREVIEW_FLOATING_TAB_CONTAINER_HEIGHT)
@@ -1231,6 +1208,7 @@ export struct ThemeAppearanceSettingsView {
       this.MiniPreviewRailTab(PREVIEW_TAB_INDEX_SETTINGS)
 
       Blank()
+      this.PreviewAddButton()
     }
     .width(64)
     .height('100%')
@@ -1240,7 +1218,6 @@ export struct ThemeAppearanceSettingsView {
       topLeft: this.isManuscriptMode() ? 3 : 22,
       bottomLeft: this.isManuscriptMode() ? 3 : 22
     })
-    .border({ width: { right: 1 }, color: getAppUiState().themeDivider })
     .clip(true)
   }
 
@@ -1260,302 +1237,45 @@ export struct ThemeAppearanceSettingsView {
   }
 
   @Builder
-  private MiniPreviewHeaderIcon(symbol: Resource) {
-    Stack({ alignContent: Alignment.TopStart }) {
-      ImmersiveButtonSurface({
-        materialFactory: this.isManuscriptMode() ? undefined : () => (new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
-          materialColor: Color.Transparent,
-          applyShadow: false,
-          interactive: false,
-          lightEffect: { color: undefined }
-        })),
-        cornerRadius: this.isManuscriptMode() ? 0 : 17
-      }) {
-        Button({ type: ButtonType.Normal, stateEffect: false }) {
-          SymbolGlyph(symbol)
-            .fontSize(this.isManuscriptMode() ? 15 : 17)
-            .fontColor([this.isManuscriptMode() ? this.getManuscriptAccentDeep() : this.themePrimary])
-        }
-        .width(34)
-        .height(34)
-        .padding(0)
-        .backgroundColor(Color.Transparent)
-        .borderRadius(this.isManuscriptMode() ? 0 : 17)
-      }
-    }
-    .width(34)
-    .height(34)
-    .clip(false)
-  }
-
-  @Builder
-  private CurrentPreviewHeader() {
-    Row() {
-      this.MiniPreviewHeaderIcon($r('sys.symbol.chevron_left'))
-
-      Column({ space: 1 }) {
-        if (this.isManuscriptMode()) {
-          Text(pickLocalizedText('对话 · 编号 XII', 'CONVERSATION · N° XII'))
-            .fontFamily(MANUSCRIPT_BODY_FONT)
-            .fontSize(8)
-            .fontColor(getAppUiState().themeTextTertiary)
-            .letterSpacing(1)
-        }
-
-        Text(pickLocalizedText('预览对话', 'Preview Conversation'))
-          .fontFamily(this.isManuscriptMode() ? MANUSCRIPT_HEADING_FONT : this.previewChatTypeface)
-          .fontSize(this.isManuscriptMode() ? 18 : 14)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.themeTextPrimary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Center)
-
-      this.MiniPreviewHeaderIcon($r('sys.symbol.plus'))
-      this.MiniPreviewHeaderIcon($r('sys.symbol.dot_grid_2x2'))
-    }
-    .width('100%')
-    .height(this.isManuscriptMode() ? 58 : 50)
-    .padding({ left: 8, right: 8 })
-    .alignItems(VerticalAlign.Center)
-    .border({ width: { bottom: 1 }, color: getAppUiState().themeDivider })
-  }
-
-  @Builder
-  private PreviewMessageActions(alignment: FlexAlign) {
-    Row({ space: 12 }) {
-      SymbolGlyph($r('sys.symbol.plus_square_on_square'))
-        .fontSize(12)
-        .fontColor([this.isManuscriptMode() ? this.getManuscriptAccentDeep() : $r('app.color.text_tertiary')])
-      SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-        .fontSize(12)
-        .fontColor([this.isManuscriptMode() ? this.getManuscriptAccentDeep() : $r('app.color.text_tertiary')])
-      SymbolGlyph($r('sys.symbol.dot_grid_2x2'))
-        .fontSize(12)
-        .fontColor([this.isManuscriptMode() ? this.getManuscriptAccentDeep() : $r('app.color.text_tertiary')])
-    }
-    .width('100%')
-    .height(22)
-    .justifyContent(alignment)
-  }
-
-  @Builder
-  private PreviewReasoningBar() {
-    Row() {
-      SymbolGlyph($r('sys.symbol.AI_deep_thinking'))
-        .fontSize(12)
-        .fontColor([this.isManuscriptMode() ? this.getManuscriptAccentDeep() : $r('app.color.text_secondary')])
-
-      Text($r('app.string.reasoning_process'))
-        .fontFamily(this.isManuscriptMode() ? MANUSCRIPT_BODY_FONT : 'HarmonyOS Sans')
-        .fontSize(11)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.isManuscriptMode() ? this.getManuscriptAccentDeep() : $r('app.color.text_secondary'))
-        .margin({ left: 5 })
-
-      Blank()
-
-      Text($r('app.string.common_details'))
-        .fontSize(9)
-        .fontColor($r('app.color.text_tertiary'))
-
-      SymbolGlyph($r('sys.symbol.chevron_down'))
-        .fontSize(9)
-        .fontColor([$r('app.color.text_tertiary')])
-        .margin({ left: 2 })
-    }
-    .width('100%')
-    .height(this.isManuscriptMode() ? 28 : 30)
-    .padding({ left: 10, right: 10 })
-    .backgroundColor(Color.Transparent)
-    .borderRadius(this.isManuscriptMode() ? 0 : 10)
-    .border({
-      width: this.isManuscriptMode() ? { top: 1, bottom: 1 } : 0.5,
-      color: this.isManuscriptMode() ? getAppUiState().themeDivider : this.themePrimaryLight
-    })
-    .backdropBlur(this.isManuscriptMode() ? 0 : 24)
-    .shadow(getBlurBottomShadow(!(this.isManuscriptMode())))
-  }
-
-  @Builder
-  private CurrentMessagePreview() {
-    if (this.isManuscriptMode()) {
-      Column({ space: 13 }) {
-        Column({ space: 3 }) {
-          Text($r('app.string.manuscript_you'))
-            .fontFamily(MANUSCRIPT_BODY_FONT)
-            .fontSize(8)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.getManuscriptAccentDeep())
-            .letterSpacing(1.2)
-            .width('100%')
-            .textAlign(TextAlign.End)
-
-          Text($r('app.string.font_preview_user_message'))
-            .fontSize(Math.max(12, this.chatFontSize - 1))
-            .lineHeight(Math.max(12, this.chatFontSize - 1) + 6)
-            .fontFamily(MANUSCRIPT_BODY_FONT)
-            .fontStyle(FontStyle.Italic)
-            .fontColor(this.themeTextPrimary)
-            .width('100%')
-            .textAlign(TextAlign.End)
-
-          this.PreviewMessageActions(FlexAlign.End)
-        }
-        .width('100%')
-
-        Column({ space: 8 }) {
-          Text('XCUBE')
-            .fontFamily(MANUSCRIPT_BODY_FONT)
-            .fontSize(8)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.getManuscriptAccentDeep())
-            .letterSpacing(1.2)
-            .width('100%')
-
-          this.PreviewReasoningBar()
-
-          Text($r('app.string.font_preview_ai_message'))
-            .fontSize(this.getAiPreviewFontSize())
-            .lineHeight(this.getAiPreviewFontSize() + 7)
-            .fontFamily(MANUSCRIPT_BODY_FONT)
-            .fontColor(this.themeTextPrimary)
-            .width('100%')
-
-          this.PreviewMessageActions(FlexAlign.End)
-        }
-        .width('100%')
-      }
-      .width('100%')
-      .padding({ left: 24, right: 24, top: 14, bottom: 10 })
-    } else {
-      Column({ space: 12 }) {
-        Row() {
-          Blank()
-
-          Column() {
-            Text($r('app.string.font_preview_user_message'))
-              .fontSize(this.chatFontSize)
-              .lineHeight(this.chatFontSize + 7)
-              .fontFamily(this.previewChatTypeface)
-              .fontColor($r('app.color.text_primary'))
-          }
-          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-          .backgroundColor(Color.Transparent)
-          .borderRadius({ topLeft: 16, topRight: 16, bottomLeft: 16, bottomRight: 5 })
-          .constraintSize({ maxWidth: '78%' })
-          .backdropBlur(24)
-          .shadow(getBlurBottomShadow())
-        }
-        .width('100%')
-
-        this.PreviewMessageActions(FlexAlign.End)
-
-        Column({ space: 7 }) {
-          Row({ space: 7 }) {
-            Column() {
-              Text('AI')
-                .fontSize(8)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.themePrimary)
-            }
-            .width(22)
-            .height(22)
-            .borderRadius(7)
-            .backgroundColor(this.themePrimaryLight)
-            .justifyContent(FlexAlign.Center)
-            .alignItems(HorizontalAlign.Center)
-
-            Text('XCube')
-              .fontSize(11)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.themeTextPrimary)
-          }
-          .width('100%')
-
-          Column({ space: 8 }) {
-            this.PreviewReasoningBar()
-
-            Text($r('app.string.font_preview_ai_message'))
-              .fontSize(this.getAiPreviewFontSize())
-              .lineHeight(this.getAiPreviewFontSize() + 7)
-              .fontFamily(this.previewChatTypeface)
-              .fontColor(this.themeTextPrimary)
-              .width('100%')
-          }
-          .width('100%')
-          .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-          .backgroundColor(Color.Transparent)
-          .borderRadius(14)
-          .border({ width: 0.5, color: this.themePrimaryLight })
-          .backdropBlur(24)
-          .shadow(getBlurBottomShadow())
-
-          this.PreviewMessageActions(FlexAlign.Start)
-        }
-        .width('92%')
-        .alignItems(HorizontalAlign.Start)
-      }
-      .width('100%')
-      .padding({ left: 12, right: 12, top: 12, bottom: 8 })
-    }
-  }
-
-  @Builder
-  private MiniPreviewMainContent(showBottomNavigation: boolean) {
-    Column() {
-      this.CurrentPreviewHeader()
-
-      Scroll() {
-        this.CurrentMessagePreview()
-      }
-      .width('100%')
-      .layoutWeight(1)
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.None)
-      .nestedScroll({
-        scrollForward: NestedScrollMode.SELF_FIRST,
-        scrollBackward: NestedScrollMode.SELF_FIRST
-      })
-      .clip(true)
-
-      if (showBottomNavigation) {
-        this.MiniCurrentBottomNavigation()
-      }
-    }
-    .width('100%')
-    .height('100%')
+  private PreviewNavigationDivider(vertical: boolean) {
+    Divider()
+      .vertical(vertical)
+      .width(vertical ? 1 : '100%')
+      .height(vertical ? '100%' : 1)
+      .strokeWidth(1)
+      .color(getAppUiState().themeDivider)
+      .flexShrink(0)
+      .hitTestBehavior(HitTestMode.None)
+      .accessibilityLevel('no')
   }
 
   @Builder
   private CurrentAppearancePreview() {
-    Stack() {
+    Row() {
       if (this.shouldUsePreviewNavigationRail()) {
-        Row() {
-          this.MiniPreviewNavigationRail()
-
-          Column() {
-            this.MiniPreviewMainContent(false)
-          }
-          .layoutWeight(1)
-          .height('100%')
-        }
-        .width('100%')
-        .height('100%')
-      } else {
-        this.MiniPreviewMainContent(true)
+        this.MiniPreviewNavigationRail()
+        this.PreviewNavigationDivider(true)
       }
+      Column() {
+        AppearanceChatPreview({ chatFontSize: this.chatFontSize })
+          .width('100%')
+          .layoutWeight(1)
+        if (!this.shouldUsePreviewNavigationRail()) {
+          this.PreviewNavigationDivider(false)
+          this.MiniCurrentBottomNavigation()
+        }
+      }
+      .layoutWeight(1)
+      .height('100%')
     }
     .width('100%')
     .height(this.getLivePreviewHeight())
+    .onSizeChange((_old: SizeOptions, size: SizeOptions): void => { this.previewWidthVp = Number(size.width) })
     .backgroundColor(this.themeBackground)
     .borderRadius(this.isManuscriptMode() ? 3 : 22)
-    .border({ width: 1, color: this.isManuscriptMode() ? getAppUiState().themeDivider : this.themePrimaryLight })
-    .clip(false)
-    .animation({ duration: 400, curve: Curve.EaseInOut })
+    .border({ width: 1, color: getAppUiState().themeDivider })
+    .clip(true)
+    .transition(TransitionEffect.OPACITY)
   }
 
   @Builder
@@ -1616,7 +1336,7 @@ export struct ThemeAppearanceSettingsView {
   }
 
   @Builder
-  private LivePreviewSection() {
+  private LivePreviewSection(tabIndex: number) {
     Column({ space: 0 }) {
       this.LivePreviewHeader()
 
@@ -1625,13 +1345,15 @@ export struct ThemeAppearanceSettingsView {
         .height(this.livePreviewExpanded ? SETTINGS_HEADING_CONTENT_GAP : 0)
 
       Column() {
-        this.CurrentAppearancePreview()
+        if (this.livePreviewExpanded && this.preparedPreviewTabs.includes(tabIndex)) {
+          this.CurrentAppearancePreview()
+        }
       }
       .width('100%')
       .height(this.livePreviewExpanded ? this.getLivePreviewHeight() : 0)
       .opacity(this.livePreviewExpanded ? 1 : 0)
       .translate({ y: this.livePreviewExpanded ? 0 : -10 })
-      .clip(!this.livePreviewExpanded)
+      .clip(true)
     }
     .width('100%')
   }
@@ -1662,7 +1384,7 @@ export struct ThemeAppearanceSettingsView {
       Row() {
         Column() {
           Column({ space: APPEARANCE_BLOCK_GAP }) {
-            this.LivePreviewSection()
+            this.LivePreviewSection(TAB_INDEX_THEME)
             this.VisualEffectsEntryCard()
           }
           .width('100%')
@@ -1719,7 +1441,7 @@ export struct ThemeAppearanceSettingsView {
     Scroll(this.fontScroller) {
       Row() {
         Column({ space: APPEARANCE_BLOCK_GAP }) {
-          this.LivePreviewSection()
+          this.LivePreviewSection(TAB_INDEX_FONT)
 
           Column() {
             SettingsSectionHeading({
@@ -1990,7 +1712,7 @@ export struct ThemeAppearanceSettingsView {
     Scroll() {
       Row() {
         Column({ space: APPEARANCE_BLOCK_GAP }) {
-          this.LivePreviewSection()
+          this.LivePreviewSection(TAB_INDEX_MATERIAL)
           this.MaterialCompatibilitySection()
 
           if (this.isManuscriptMode()) {
@@ -2042,7 +1764,7 @@ export struct ThemeAppearanceSettingsView {
   private PageBody() {
     Column() {
       Stack({ alignContent: Alignment.Bottom }) {
-        HdsTabs({ barPosition: BarPosition.End, index: this.currentTabIndex }) {
+        HdsTabs({ barPosition: BarPosition.End, index: this.currentTabIndex, controller: this.appearanceTabsController }) {
           TabContent() {
             this.ThemeTabContent()
           }
@@ -2075,12 +1797,20 @@ export struct ThemeAppearanceSettingsView {
         .barPosition(BarPosition.End)
         .vertical(false)
         .scrollable(true)
+        .cachedMaxCount(2, TabsCacheMode.CACHE_BOTH_SIDE)
         .animationDuration(280)
         .barFloatingStyle(shouldUseDrawnNavigation() ? undefined : this.buildAppearanceFloatingStyle())
-        .attributeModifier(shouldUseDrawnNavigation() ? new DrawnTabsContentModifier() : new HdsTabsBlurModifier(shouldUseWrappedMaterial()))
+        .attributeModifier(shouldUseDrawnNavigation() ? new DrawnTabsContentModifier() : new HdsTabsBlurModifier())
         .backgroundColor(Color.Transparent)
         .clip(false)
+        .onAppear(() => { this.warmAppearanceTabs() })
+        .onDisAppear(() => { this.tabWarmupVersion++ })
+        .onContentWillChange((_from: number, to: number): boolean => {
+          this.preparePreviewTab(to)
+          return true
+        })
         .onChange((index: number) => {
+          this.preparePreviewTab(index)
           this.currentTabIndex = index
         })
         if (shouldUseDrawnNavigation()) {

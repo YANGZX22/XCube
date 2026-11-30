@@ -1,12 +1,17 @@
+import { AiThemePreview } from './chat/AiThemePreview'
+import { ChatThemeProposal, readThemeProposal } from '../utils/AiThemeUtils'
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { InteractiveMaterialRow } from './InteractiveMaterialRow'
 import { FileIcon } from './FileIcon'
 import { ChatRichContentSurface } from './ChatRichContentSurface'
 import { UserMessageSurface } from './UserMessageSurface'
-import { AssistantResponseSegment, AssistantResponseSegmentType, ChatMessage, MessageRole, MessageAttachment, AttachmentType, ContextCompactionUiState, ToolCall, ToolResult } from '../models/ChatModels'
+import { AssistantResponseSegment, AssistantResponseSegmentType, ChatMessage, MessageRole, MessageAttachment, AttachmentType, ContextCompactionUiState, ToolCall, ToolResult, ToolSourceType } from '../models/ChatModels'
 import { ReplyAnnotation } from '../models/ReplyAnnotation'
 import { SettingsActionButton } from './settings/SettingsActionButton'
-import { VisualEffectsMode } from '../models/ThemeColors'
+import { getSkillService } from '../services/SkillService'
+import { splitSkillReference, skillReferenceText } from '../utils/SlashCommandUtils'
+import { SkillMentionSpans } from './chat/SkillMentionSpans'
+import { ColorTheme, VisualEffectsMode } from '../models/ThemeColors'
 import { pasteboard } from '@kit.BasicServicesKit'
 import { image } from '@kit.ImageKit'
 import { showToast } from '../utils/ToastUtil'
@@ -691,11 +696,18 @@ export struct MessageBubble {
   @Builder
   private UserMessageText(guidance?: AssistantResponseSegment) {
     if ((guidance?.content ?? this.getDisplayContent()).length > 0) {
-      Text(guidance?.content ?? this.getDisplayContent())
+      Text() {
+        SkillMentionSpans({
+          content: guidance?.content ?? this.getDisplayContent(),
+          reference: splitSkillReference(guidance?.content ?? this.getDisplayContent(), getSkillService().referenceCommands),
+          accent: this.themePrimary
+        })
+      }
         .fontFamily(this.chatBubbleTypeface)
         .fontSize(this.isManuscriptMode ? 15 : this.chatFontSize)
         .fontStyle(this.isManuscriptMode ? FontStyle.Italic : FontStyle.Normal)
-        .fontColor(this.isManuscriptMode ? getAppUiState().themeTextPrimary : $r('app.color.text_primary'))
+        .fontColor(this.isManuscriptMode || getAppUiState().colorTheme === ColorTheme.AI ?
+          getAppUiState().themeTextPrimary : $r('app.color.text_primary'))
         .lineHeight(this.isManuscriptMode ? 25 : Math.round(this.chatFontSize * 1.4))
         .width(this.isManuscriptMode ? '100%' : undefined)
         .textAlign(this.isManuscriptMode ? TextAlign.End : TextAlign.Start)
@@ -1313,6 +1325,19 @@ export struct MessageBubble {
   }
 
   @Computed
+  private get themeProposals(): ChatThemeProposal[] {
+    const proposals: ChatThemeProposal[] = []
+    for (const call of this.message.toolCalls) {
+      if (call.sourceType !== ToolSourceType.BUILTIN || call.toolId !== 'use_skill') continue
+      const result = this.timelineToolIndex.getResult(call.id)
+      if (!result || result.isError) continue
+      const palette = readThemeProposal(result.content)
+      if (palette) proposals.push({ callId: call.id, palette: palette })
+    }
+    return proposals
+  }
+
+  @Computed
   private get timelineToolIndex(): TimelineToolIndex {
     return new TimelineToolIndex(this.message.toolCalls, this.message.toolResults)
   }
@@ -1523,7 +1548,7 @@ export struct MessageBubble {
       .backgroundColor(Color.Transparent)
       .accessibilityText(this.copyIconState === CopyIconState.COPIED ? $r('app.string.copy_success') : $r('app.string.copy'))
       .onClick((): void => {
-        this.copyToClipboard(getAnnotatedDisplayText(this.message.content, this.message.replyAnnotations.length), true)
+        this.copyToClipboard(getAnnotatedDisplayText(skillReferenceText(this.message.content, getSkillService().referenceCommands), this.message.replyAnnotations.length), true)
       })
     }
   }
@@ -2910,6 +2935,10 @@ export struct MessageBubble {
         .width('100%')
         .alignItems(HorizontalAlign.Start)
         .padding(this.isManuscriptMode ? { left: 34, right: 34 } : 0)
+
+        ForEach(this.themeProposals, (proposal: ChatThemeProposal) => {
+          AiThemePreview({ palette: proposal.palette })
+        }, (proposal: ChatThemeProposal): string => proposal.callId)
 
         if (this.shouldShowAssistantToolbar()) {
           Row({ space: this.isManuscriptMode ? 0 : 2 }) {

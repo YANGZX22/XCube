@@ -1,3 +1,5 @@
+import { getSkillService } from '../services/SkillService'
+import { SlashSkillReference, splitSkillReference } from '../utils/SlashCommandUtils'
 import { ImmersiveInputSurface } from './ImmersiveInputSurface'
 import { AttachmentPicker } from './AttachmentPicker'
 import { InteractiveMaterialButton } from './InteractiveMaterialButton'
@@ -34,10 +36,15 @@ import {
 const INPUT_FIELD_MIN_HEIGHT_VP: number = 40
 const INPUT_FIELD_MAX_HEIGHT_VP: number = 120
 const INPUT_ROW_INSET_VP: number = 6
+const INPUT_BUTTON_DIAMETER_VP: number = 40
+const THEME_PREVIEW_ROW_INSET_VP: number = 2
+const THEME_PREVIEW_BUTTON_DIAMETER_VP: number = 32
 const ANNOTATION_LABEL_PADDING_VP: number = 12
 
 @ComponentV2
 export struct ChatInputBar {
+  @Param previewOnly: boolean = false
+  @Param previewColors: ThemeColorConfig | undefined = undefined
   // 图标动画触发器
   @Local iconTrigger: number = 0
   // pause 呼吸动效透明度
@@ -76,29 +83,56 @@ export struct ChatInputBar {
   @Param autoFocus: boolean = false
   // 主题颜色（从 ThemeService 同步）
   private get themePrimary(): string {
-    return getAppUiState().themePrimary
+    return this.previewColors?.primary ?? getAppUiState().themePrimary
   }
   private get themeBackground(): string {
-    return getAppUiState().themeBackground
+    return this.previewColors?.background ?? getAppUiState().themeBackground
   }
   private get themeDivider(): string {
-    return getAppUiState().themeDivider
+    return this.previewColors?.divider ?? getAppUiState().themeDivider
   }
-  private get themeUserBubble(): string {
-    return getAppUiState().themeUserBubble
-  }
-  private get inputButtonIconColor(): ResourceColor {
-    return getAppUiState().isDarkMode ? Color.White : this.themePrimary
+  private get inputButtonMaterialColor(): ResourceColor {
+    if (this.invertInputColors) return Color.Transparent
+    return withColorAlpha(this.previewColors?.userBubble ?? getAppUiState().themeUserBubble, '40')
   }
   private get chatInputEnterKeySend(): boolean {
     return getAppUiState().chatInputEnterKeySend
   }
   private get isManuscriptMode(): boolean {
-    return getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT
+    return !this.previewColors && getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT
   }
+  @Computed
+  private get invertInputColors(): boolean {
+    return this.previewColors === undefined && !this.isManuscriptMode && canInvertCardMaterialColors()
+  }
+  private get compactThemePreview(): boolean {
+    return this.previewOnly && this.previewColors !== undefined
+  }
+  private get rowVerticalInset(): number {
+    return this.compactThemePreview ? THEME_PREVIEW_ROW_INSET_VP : INPUT_ROW_INSET_VP
+  }
+  private get inputFieldMaxHeight(): number {
+    return this.compactThemePreview ? INPUT_FIELD_MIN_HEIGHT_VP : INPUT_FIELD_MAX_HEIGHT_VP
+  }
+  private get inputButtonDiameter(): number {
+    return this.compactThemePreview ? THEME_PREVIEW_BUTTON_DIAMETER_VP : INPUT_BUTTON_DIAMETER_VP
+  }
+  private buttonDetailSize(regularSize: number): number {
+    return Math.round(regularSize * this.inputButtonDiameter / INPUT_BUTTON_DIAMETER_VP)
+  }
+  @Computed
+  private get skillReference(): SlashSkillReference | undefined {
+    return splitSkillReference(this.inputText, getSkillService().referenceCommands, true)
+  }
+
+  private updateComposerBody(value: string): void {
+    const ref = this.skillReference
+    this.onInputTextChange(ref ? ref.token + ' ' + value : value)
+  }
+
   private get contentAboveInputHeightVp(): number {
     const previewHeight = this.attachments.length > 0 ? CHAT_ATTACHMENT_PREVIEW_HEIGHT_VP : 0
-    return previewHeight + (this.annotationCount > 0 ? CHAT_ANNOTATION_BAR_HEIGHT_VP : 0) + (this.isEditing ? this.editingHeaderHeightVp : 0)
+    return previewHeight + (this.skillReference ? CHAT_ANNOTATION_BAR_HEIGHT_VP : 0) + (this.annotationCount > 0 ? CHAT_ANNOTATION_BAR_HEIGHT_VP : 0) + (this.isEditing ? this.editingHeaderHeightVp : 0)
   }
   private get manuscriptAccent(): string {
     return getAppUiState().isDarkMode ? '#C99A52' : '#B68235'
@@ -178,7 +212,7 @@ export struct ChatInputBar {
     ensureManuscriptFonts()
     this.lastHasContent = this.computeHasContent()
     this.updateBreathing()
-    this.initRecentPhotoOptions()
+    if (!this.previewOnly) this.initRecentPhotoOptions()
   }
 
   aboutToDisappear(): void {
@@ -188,7 +222,7 @@ export struct ChatInputBar {
   // 监听 autoFocus 变化
   @Monitor('autoFocus')
   onAutoFocusChanged(): void {
-    if (this.autoFocus) {
+    if (this.autoFocus && !this.previewOnly) {
       // 延迟聚焦，确保组件已渲染
       setTimeout(() => {
         focusControl.requestFocus(this.isManuscriptMode ? 'manuscriptChatInputTextArea' : 'chatInputTextArea')
@@ -199,14 +233,17 @@ export struct ChatInputBar {
   build() {
     Column() {
       // 隐藏的 RecentPhotoComponent 用于检测截图
-      this.HiddenRecentPhotoDetector()
+      if (!this.previewOnly) {
+        this.HiddenRecentPhotoDetector()
+      }
 
       if (this.isManuscriptMode) {
         this.ManuscriptBar()
       } else {
         ImmersiveInputSurface({
-          minSurfaceHeight: INPUT_FIELD_MIN_HEIGHT_VP + INPUT_ROW_INSET_VP * 2 + this.contentAboveInputHeightVp,
-          maxSurfaceHeight: INPUT_FIELD_MAX_HEIGHT_VP + INPUT_ROW_INSET_VP * 2 + this.contentAboveInputHeightVp
+          colorInvert: this.invertInputColors,
+          minSurfaceHeight: INPUT_FIELD_MIN_HEIGHT_VP + this.rowVerticalInset * 2 + this.contentAboveInputHeightVp,
+          maxSurfaceHeight: this.inputFieldMaxHeight + this.rowVerticalInset * 2 + this.contentAboveInputHeightVp
         }) {
           this.InputSurfaceContent()
         }
@@ -269,6 +306,7 @@ export struct ChatInputBar {
         })
       }
 
+      this.SkillChip()
       this.AnnotationBar()
       Row({ space: 8 }) {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
@@ -300,8 +338,10 @@ export struct ChatInputBar {
         Column() {
           this.AttachmentPreview()
 
-          TextArea({ text: this.inputText, controller: this.composerController, placeholder: $r('app.string.manuscript_reply_placeholder') })
-            .id('manuscriptChatInputTextArea')
+          TextArea({ text: this.skillReference?.body ?? this.inputText, controller: this.composerController, placeholder: $r('app.string.manuscript_reply_placeholder') })
+            .id(this.previewOnly ? 'appearance-preview-manuscript-input' : 'manuscriptChatInputTextArea')
+            .focusable(!this.previewOnly)
+            .enableKeyboardOnFocus(!this.previewOnly)
             .placeholderColor(getAppUiState().themeTextTertiary)
             .placeholderFont({ size: 15, style: FontStyle.Italic, family: MANUSCRIPT_BODY_FONT })
             .fontFamily(MANUSCRIPT_BODY_FONT)
@@ -315,7 +355,7 @@ export struct ChatInputBar {
             .width('100%')
             .constraintSize({ minHeight: 44, maxHeight: 112 })
             .onChange((value: string) => {
-              this.onInputTextChange(value)
+              this.updateComposerBody(value)
             })
             .onSubmit(() => {
               if (!this.chatInputEnterKeySend || !this.computeHasContent()) {
@@ -490,6 +530,7 @@ export struct ChatInputBar {
   @Builder
   ImmersiveBar() {
     Column() {
+      this.SkillChip()
       this.AnnotationBar()
       this.AttachmentPreview()
       this.InputRow()
@@ -510,11 +551,12 @@ export struct ChatInputBar {
     Row() {
       // 模型图标按钮 - 点击触发快速切换（编辑模式下也可点击切换模型）
       InteractiveMaterialButton({
-        surfaceWidth: 40,
-        surfaceHeight: 40,
+        surfaceWidth: this.inputButtonDiameter,
+        surfaceHeight: this.inputButtonDiameter,
         buttonType: ButtonType.Circle,
         interactive: true,
-        materialColor: withColorAlpha(this.themeUserBubble, '40'),
+        colorInvert: this.invertInputColors,
+        materialColor: this.inputButtonMaterialColor,
         onActivate: () => {
           this.onModelIconClick()
         }
@@ -524,49 +566,53 @@ export struct ChatInputBar {
             if (this.hasCurrentModelIcon()) {
               Column() {
                 Image(this.getCurrentModelIconResourcePath())
-                  .width(18)
-                  .height(18)
+                  .width(this.buttonDetailSize(18))
+                  .height(this.buttonDetailSize(18))
                   .objectFit(ImageFit.Contain)
-                  .fillColor(this.inputButtonIconColor)
+                  .supportSvg2(true)
+                  .colorFilter(this.themePrimary)
               }
-              .width(28)
-              .height(28)
-              .borderRadius(7)
+              .width(this.buttonDetailSize(28))
+              .height(this.buttonDetailSize(28))
+              .borderRadius(this.buttonDetailSize(7))
               .justifyContent(FlexAlign.Center)
               .alignItems(HorizontalAlign.Center)
             } else {
               Column() {
                 SymbolGlyph($r('sys.symbol.ai_edit'))
-                  .fontSize(14)
+                  .fontSize(this.buttonDetailSize(14))
                   .fontColor([this.themePrimary])
               }
-              .width(28)
-              .height(28)
-              .borderRadius(7)
+              .width(this.buttonDetailSize(28))
+              .height(this.buttonDetailSize(28))
+              .borderRadius(this.buttonDetailSize(7))
               .justifyContent(FlexAlign.Center)
               .alignItems(HorizontalAlign.Center)
             }
           } else {
             SymbolGlyph($r('sys.symbol.ai_edit'))
-              .fontSize(22)
+              .fontSize(this.buttonDetailSize(22))
               .fontColor([this.themePrimary])
           }
         }
-        .width(40)
-        .height(40)
+        .width(this.inputButtonDiameter)
+        .height(this.inputButtonDiameter)
       }
 
         // 输入框
-        TextArea({ text: this.inputText, controller: this.composerController, placeholder: $r('app.string.input_placeholder') })
-          .id('chatInputTextArea')
-          .placeholderColor($r('app.color.text_tertiary'))
+        TextArea({ text: this.skillReference?.body ?? this.inputText, controller: this.composerController, placeholder: $r('app.string.input_placeholder') })
+          .id(this.previewOnly ? 'appearance-preview-input' : 'chatInputTextArea')
+          .focusable(!this.previewOnly)
+          .enableKeyboardOnFocus(!this.previewOnly)
+          .placeholderColor(this.invertInputColors ? $r('sys.color.font_tertiary') :
+            (this.previewColors?.textTertiary ?? $r('app.color.text_tertiary')))
           .placeholderFont({ size: 16 })
           .enterKeyType(this.chatInputEnterKeySend ? EnterKeyType.Send : EnterKeyType.NEW_LINE)
           .fontSize(16)
-          .fontColor($r('app.color.text_primary'))
+          .fontColor(this.previewColors?.textPrimary ?? $r('app.color.text_primary'))
           .backgroundColor(Color.Transparent)
           .layoutWeight(1)
-          .constraintSize({ minHeight: INPUT_FIELD_MIN_HEIGHT_VP, maxHeight: INPUT_FIELD_MAX_HEIGHT_VP })
+          .constraintSize({ minHeight: INPUT_FIELD_MIN_HEIGHT_VP, maxHeight: this.inputFieldMaxHeight })
           .padding({
             left: 12,
             right: 12,
@@ -574,7 +620,7 @@ export struct ChatInputBar {
             bottom: 10
           })
           .onChange((value: string) => {
-            this.onInputTextChange(value)
+            this.updateComposerBody(value)
           })
           .onSubmit(() => {
             if (!this.chatInputEnterKeySend) {
@@ -599,11 +645,11 @@ export struct ChatInputBar {
           // 生成期间仍保留独立停止入口，发送按钮用于选择“引导”或“排队”。
           Button({ type: ButtonType.Circle, stateEffect: false }) {
             SymbolGlyph($r('sys.symbol.pause_round_triangle'))
-              .fontSize(18)
+              .fontSize(this.buttonDetailSize(18))
               .fontColor([$r('app.color.text_secondary')])
           }
-          .width(36)
-          .height(36)
+          .width(this.buttonDetailSize(36))
+          .height(this.buttonDetailSize(36))
           .padding(0)
           .backgroundColor(Color.Transparent)
           .accessibilityText($r('app.string.manuscript_stop'))
@@ -615,11 +661,12 @@ export struct ChatInputBar {
         // 发送/停止按钮（编辑模式下为"保存并发送"）
         Stack() {
           InteractiveMaterialButton({
-            surfaceWidth: 40,
-            surfaceHeight: 40,
+            surfaceWidth: this.inputButtonDiameter,
+            surfaceHeight: this.inputButtonDiameter,
             buttonType: ButtonType.Circle,
             interactive: true,
-            materialColor: withColorAlpha(this.themeUserBubble, '40'),
+            colorInvert: this.invertInputColors,
+            materialColor: this.inputButtonMaterialColor,
             onActivate: () => {
               if (this.isSending) {
                 if (!this.computeHasContent()) {
@@ -642,7 +689,7 @@ export struct ChatInputBar {
           }) {
             Stack({ alignContent: Alignment.Center }) {
               SymbolGlyph(this.getSendButtonSymbol())
-                .fontSize(this.isSending ? 20 : 22)
+                .fontSize(this.buttonDetailSize(this.isSending ? 20 : 22))
                 .fontColor([this.themePrimary])
                 .symbolEffect(
                   new ScaleSymbolEffect(EffectScope.WHOLE),
@@ -651,23 +698,23 @@ export struct ChatInputBar {
 
               if (this.queuedMessageCount > 0) {
                 Text(this.queuedMessageCount > 9 ? '9+' : this.queuedMessageCount.toString())
-                  .fontSize(8)
+                  .fontSize(this.buttonDetailSize(8))
                   .fontWeight(FontWeight.Bold)
                   .fontColor(Color.White)
                   .textAlign(TextAlign.Center)
-                  .width(16)
-                  .height(16)
+                  .width(this.buttonDetailSize(16))
+                  .height(this.buttonDetailSize(16))
                   .backgroundColor(this.themePrimary)
-                  .borderRadius(8)
-                  .position({ x: 23, y: -3 })
+                  .borderRadius(this.buttonDetailSize(8))
+                  .position({ x: this.buttonDetailSize(23), y: -this.buttonDetailSize(3) })
               }
             }
-            .width(40)
-            .height(40)
+            .width(this.inputButtonDiameter)
+            .height(this.inputButtonDiameter)
           }
         }
-        .width(40)
-        .height(40)
+        .width(this.inputButtonDiameter)
+        .height(this.inputButtonDiameter)
         .clip(false)
         .opacity(this.breathOpacity)
         // 按压形变交给原生材质，仅保留发送状态切换的缩放与呼吸动画。
@@ -679,15 +726,18 @@ export struct ChatInputBar {
         }))
       }
       .width('100%')
-      .constraintSize({ minHeight: INPUT_FIELD_MIN_HEIGHT_VP, maxHeight: INPUT_FIELD_MAX_HEIGHT_VP })
+      .constraintSize({ minHeight: INPUT_FIELD_MIN_HEIGHT_VP, maxHeight: this.inputFieldMaxHeight })
       .padding({ left: INPUT_ROW_INSET_VP, right: INPUT_ROW_INSET_VP })
-      .margin({ top: this.annotationCount > 0 ? CHAT_ANNOTATION_GAP_VP : INPUT_ROW_INSET_VP, bottom: INPUT_ROW_INSET_VP })
+      .margin({ top: this.annotationCount > 0 ? CHAT_ANNOTATION_GAP_VP : this.rowVerticalInset, bottom: this.rowVerticalInset })
   }
 
   @Builder
   AttachmentSelect() {
     AttachmentPicker({
+      previewOnly: this.previewOnly,
+      regularButtonDiameter: this.inputButtonDiameter,
       isManuscript: this.isManuscriptMode,
+      invertIconColor: this.invertInputColors,
       pressedIconColor: this.manuscriptAccentDeep,
       onSelectAttachments: this.onSelectAttachments,
       onVoiceInput: this.onVoiceInput
@@ -730,6 +780,39 @@ export struct ChatInputBar {
       textContent: this.annotationLabel, fontSize: 12, fontWeight: FontWeight.Medium
     })
     return Math.ceil(context.px2vp(Number(measured.width))) + ANNOTATION_LABEL_PADDING_VP * 2 + CHAT_ANNOTATION_CHIP_HEIGHT_VP
+  }
+
+  @Builder
+  private SkillChip() {
+    if (this.skillReference) {
+      Row() {
+        Button({ type: ButtonType.Capsule }) {
+          Row({ space: 5 }) {
+            SymbolGlyph($r('sys.symbol.doc_text_badge_magnifyingglass'))
+              .fontSize(13)
+              .fontColor([this.themePrimary])
+            Text(this.skillReference.name)
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.themePrimary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .flexShrink(1)
+            SymbolGlyph($r('sys.symbol.xmark'))
+              .fontSize(10)
+              .fontColor([this.themePrimary])
+          }
+        }
+        .height(CHAT_ANNOTATION_CHIP_HEIGHT_VP)
+        .padding({ left: 10, right: 10 })
+        .backgroundColor(withColorAlpha(this.themePrimary, '1A'))
+        .accessibilityText(pickLocalizedText('移除技能 ', 'Remove skill ') + this.skillReference.name)
+        .onClick((): void => this.onInputTextChange(this.skillReference?.body ?? this.inputText))
+      }
+      .width('100%')
+      .height(INPUT_ROW_INSET_VP + CHAT_ANNOTATION_CHIP_HEIGHT_VP)
+      .padding({ left: this.isManuscriptMode ? 0 : INPUT_ROW_INSET_VP, top: INPUT_ROW_INSET_VP })
+    }
   }
 
   @Builder

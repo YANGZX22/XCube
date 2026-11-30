@@ -1,3 +1,6 @@
+import { getSkillService } from '../services/SkillService'
+import { splitSkillReference } from '../utils/SlashCommandUtils'
+import { SkillMentionSpans } from './chat/SkillMentionSpans'
 import { getAnnotatedDisplayText } from '../utils/LocalizedTextUtils'
 import { FileIcon } from './FileIcon'
 /**
@@ -225,7 +228,13 @@ export struct ShareMessageCard {
 
             // 文本内容
             if (message.content.length > 0) {
-              Text(message.content)
+              Text() {
+                SkillMentionSpans({
+                  content: message.content,
+                  reference: splitSkillReference(message.content, getSkillService().referenceCommands),
+                  accent: getAppUiState().themePrimary
+                })
+              }
                 .fontSize(15)
                 .fontColor(this.getUserBubbleTextColor())
                 .lineHeight(21)

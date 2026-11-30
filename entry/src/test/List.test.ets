@@ -22,6 +22,7 @@ import modLensVisionServiceTest from './ModLensVisionService.test';
 import mapToolTest from './MapTool.test';
 import savedPlacesServiceTest from './SavedPlacesService.test';
 import slashCommandUtilsTest from './SlashCommandUtils.test';
+import aiThemeTest from './AiTheme.test';
 import planServiceTest from './PlanService.test';
 import toolProgressGuardTest from './ToolProgressGuard.test';
 import toolRoundPolicyTest from './ToolRoundPolicy.test';
@@ -66,6 +67,7 @@ export default function testsuite() {
   mapToolTest();
   savedPlacesServiceTest();
   slashCommandUtilsTest();
+  aiThemeTest();
   planServiceTest();
   toolProgressGuardTest();
   toolRoundPolicyTest();

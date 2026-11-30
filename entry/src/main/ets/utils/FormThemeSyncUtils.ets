@@ -6,6 +6,7 @@ import { AppStorageKeys } from '../config/AppStorageKeys'
 import { ColorTheme, ThemeColorConfig, getThemeColors } from '../models/ThemeColors'
 import { getPreferencesService, PreferenceKeys } from '../services/PreferencesService'
 import { DEFAULT_PRIMARY_COLOR } from '../config/ThemeDefaults'
+import { readAiThemePalette } from './AiThemeUtils'
 
 const FORM_IDS_PREF_KEY = 'entry_form_ids_json'
 const PREFERENCES_NAME = 'chatbox_preferences'
@@ -130,7 +131,9 @@ async function loadStoredWidgetThemeId(): Promise<ColorTheme> {
 export async function loadWidgetThemeColors(context: Context): Promise<ThemeColorConfig> {
   const store = await getFormPreferences(context)
   const themeId = await store.get(AppStorageKeys.COLOR_THEME, ColorTheme.LAVENDER) as string
-  return getThemeColors(themeId as ColorTheme, resolveContextSystemDarkMode(context))
+  const palette = themeId === ColorTheme.AI ?
+    readAiThemePalette(await store.get(PreferenceKeys.AI_THEME_PALETTE, '') as string) : undefined
+  return getThemeColors(themeId as ColorTheme, resolveContextSystemDarkMode(context), palette)
 }
 
 export async function refreshThemeAwareForm(formId: string, colors: ThemeColorConfig, isSystemDarkMode?: boolean): Promise<void> {
@@ -149,7 +152,9 @@ export async function refreshThemeAwareFormWithStoredTheme(context: Context, for
 export async function refreshAllThemeAwareForms(themeId?: ColorTheme): Promise<void> {
   const resolvedThemeId = themeId ?? await loadStoredWidgetThemeId()
   const isSystemDarkMode = await resolveStoredSystemDarkMode()
-  const colors = getThemeColors(resolvedThemeId, isSystemDarkMode)
+  const palette = resolvedThemeId === ColorTheme.AI ?
+    readAiThemePalette(await getPreferencesService().getString(PreferenceKeys.AI_THEME_PALETTE, '')) : undefined
+  const colors = getThemeColors(resolvedThemeId, isSystemDarkMode, palette)
   const rawValue = await getPreferencesService().getString(FORM_IDS_PREF_KEY, '[]')
   const formIds = parseStoredFormIds(rawValue)
   for (let i = 0; i < formIds.length; i++) {

@@ -45,6 +45,10 @@ export function getColorThemeDisplayTextForIndex(theme: ColorTheme): Resource {
   if (theme === ColorTheme.NOCTURNE) {
     return $r('app.string.theme_color_nocturne')
   }
+  if (theme === ColorTheme.HARMONY) {
+    return $r('app.string.theme_color_harmony')
+  }
+  if (theme === ColorTheme.AI) return $r('app.string.theme_color_ai')
   return $r('app.string.theme_color_lavender')
 }
 

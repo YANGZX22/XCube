@@ -1,3 +1,4 @@
+import { canonicalSkillId, THEME_DESIGN_SKILL } from '../config/BuiltinSkillIds'
 import { pickPromptText, PromptLanguage } from './PromptLanguageUtils'
 
 export const SLASH_COMMAND_COMPACT: string = 'compact'
@@ -30,6 +31,93 @@ export interface SlashSkillInfo {
 }
 
 const SKILL_PREFIX = '/skill:'
+
+export class SlashSkillReference {
+  readonly token: string
+  readonly name: string
+  readonly body: string
+  readonly skillId: string
+
+  constructor(token: string, name: string, body: string, skillId: string) {
+    this.token = token
+    this.name = name
+    this.body = body
+    this.skillId = skillId
+  }
+}
+
+export function createSkillDraft(id: string, name: string, body: string = ''): string {
+  return SKILL_PREFIX + '#' + encodeURIComponent(id) + ':' + encodeURIComponent(name) + ' ' + body
+}
+
+function decodeSkillToken(value: string): string {
+  try { return decodeURIComponent(value) } catch (_) { return value }
+}
+
+// Also accept a pasted “/skill: Skill Name” when its full name or alias identifies one skill.
+function spacedSkillReference(input: string, skills: SlashCommandItem[], editingDraft: boolean): SlashSkillReference | undefined {
+  const prefix = input.match(/^\s*\/skill:[ \t]+/i)
+  if (!prefix) return undefined
+  const tail = input.slice(prefix[0].length)
+  const lower = tail.toLowerCase()
+  let length = 0
+  let command: SlashCommandItem | undefined = undefined
+  for (const item of skills) {
+    for (const candidate of [item.skillName, item.name.slice(SKILL_PREFIX.length)]) {
+      const end = candidate.length
+      if (!end || end < length || !lower.startsWith(candidate.toLowerCase()) || (end < tail.length && !/\s/.test(tail[end]))) continue
+      if (end === length && command?.skillId !== item.skillId) {
+        command = undefined
+        continue
+      }
+      command = item
+      length = end
+    }
+  }
+  if (!command || (editingDraft && length === tail.length)) return undefined
+  return new SlashSkillReference(createSkillDraft(command.skillId, command.skillName).trimEnd(), command.skillName,
+    tail.slice(length + 1), command.skillId)
+}
+
+// Keep the ID and the name at selection time across drafts, history, renames and deletion.
+export function splitSkillReference(input: string, skills: SlashCommandItem[] = [],
+  editingDraft: boolean = false): SlashSkillReference | undefined {
+  const match = input.match(/^\s*(\/[^\s/]+)(?=\s|$)(\s?)/)
+  if (!match) return undefined
+  const token = match[1]
+  if (token.toLowerCase() === SKILL_PREFIX) return spacedSkillReference(input, skills, editingDraft)
+  if (editingDraft && !match[2] && !/^\/skill:#[^:]+:.+/i.test(token)) return undefined
+  const body = input.slice(match[0].length)
+  const lower = token.toLowerCase()
+  if (lower.startsWith(SKILL_PREFIX + '#')) {
+    const parts = token.slice(SKILL_PREFIX.length + 1).split(':')
+    const id = canonicalSkillId(decodeSkillToken(parts[0]))
+    if (!id) return undefined
+    if (id === THEME_DESIGN_SKILL) return new SlashSkillReference(token, THEME_DESIGN_SKILL, body, id)
+    const name = parts[1] ? decodeSkillToken(parts[1]) :
+      skills.find((item: SlashCommandItem): boolean => item.skillId === id)?.skillName ?? id
+    return new SlashSkillReference(token, name, body, id)
+  }
+  const explicit = lower.startsWith(SKILL_PREFIX)
+  if (!explicit && resolveSlashCommandId(token)) return undefined
+  const alias = lower.slice(explicit ? SKILL_PREFIX.length : 1)
+  if (!alias) return undefined
+  const command = skills.find((item: SlashCommandItem): boolean => item.name.slice(SKILL_PREFIX.length).toLowerCase() === alias)
+  if (!command && !explicit) return undefined
+  return new SlashSkillReference(token, command?.skillName ?? token.slice(SKILL_PREFIX.length), body, command?.skillId ?? '')
+}
+
+export function bindSkillReference(input: string, id: string, skills: SlashCommandItem[]): string {
+  const command = skills.find((item: SlashCommandItem): boolean => item.skillId === id)
+  const reference = splitSkillReference(input, skills)
+  if (!command || !reference) return input
+  return createSkillDraft(id, reference.name, reference.body).trimEnd()
+}
+
+export function skillReferenceText(input: string, skills: SlashCommandItem[] = []): string {
+  const ref = splitSkillReference(input, skills)
+  return ref ? ref.name + (ref.body ? ' ' + ref.body : '') : input
+}
 
 const SLASH_COMMANDS: SlashCommandItem[] = [
   new SlashCommandItem(SLASH_COMMAND_MODELS),
@@ -84,10 +172,11 @@ export function resolveSlashSkillId(input: string, skills: SlashCommandItem[]): 
   const token = input.trimStart().match(/^\/[^\s/]*(?=\s|$)/)?.[0]
   if (!token) return undefined
   const lower = token.toLowerCase()
+  if (lower === SKILL_PREFIX) return spacedSkillReference(input, skills, false)?.skillId ?? ''
   if (lower.startsWith(SKILL_PREFIX)) {
     if (token.charAt(SKILL_PREFIX.length) === '#') {
-      const id = token.slice(SKILL_PREFIX.length + 1)
-      return skills.find((skill: SlashCommandItem): boolean => encodeURIComponent(skill.skillId) === id)?.skillId ?? ''
+      const id = canonicalSkillId(decodeSkillToken(token.slice(SKILL_PREFIX.length + 1).split(':')[0]))
+      return skills.find((skill: SlashCommandItem): boolean => skill.skillId === id)?.skillId ?? ''
     }
     return skills.find((skill: SlashCommandItem): boolean => skill.name.toLowerCase() === lower)?.skillId ?? ''
   }

@@ -7,7 +7,9 @@ export enum ColorTheme {
   HERBARIUM = 'herbarium',  // 压叶绿
   SALON = 'salon',          // 扑粉玫瑰
   GALLERY = 'gallery',      // 石墨单色
-  NOCTURNE = 'nocturne'     // 破晓靛蓝
+  NOCTURNE = 'nocturne',    // 破晓靛蓝
+  HARMONY = 'harmony',      // Harmony 原生
+  AI = 'ai'
 }
 
 // 独立于配色主题的全局视觉模式。非 OFF 模式拥有最高的主题解析优先级。
@@ -129,6 +131,11 @@ export interface ThemeInfo {
   nameKey: string           // 字符串资源 key
   descriptionKey: string    // 描述字符串资源 key
   previewColors: string[]   // 预览色块（4 个颜色：背景、弱染色、主色、气泡）
+  light: ThemeColorConfig
+  dark: ThemeColorConfig
+}
+
+export interface ThemePalette {
   light: ThemeColorConfig
   dark: ThemeColorConfig
 }
@@ -581,7 +588,57 @@ const NOCTURNE_THEME: ThemeInfo = {
   }
 }
 
-// 精简后的可选主题列表
+// HarmonyOS 手机色彩规范。弱强调和分割线预合成到卡片底色，便于 ArkUI 与 Markdown 共用。
+function createHarmonyColors(isDarkMode: boolean): ThemeColorConfig {
+  const accent = isDarkMode ? '#317AF7' : '#0A59F7'
+  const surface = isDarkMode ? '#202224' : '#FFFFFF'
+  const secondaryBackground = isDarkMode ? '#191A1C' : '#F1F3F5'
+  const text = isDarkMode ? '#E5E5E5' : '#1A1A1A'
+  const divider = isDarkMode ? '#4D4E50' : '#CCCCCC'
+  return {
+    primary: accent,
+    primaryLight: isDarkMode ? '#23344E' : '#CEDEFD',
+    background: isDarkMode ? '#000000' : '#F1F3F5',
+    surface: surface,
+    divider: divider,
+    userBubble: '#0A59F7',
+    userBubbleText: '#FFFFFF',
+    aiBubble: surface,
+    textPrimary: text,
+    textSecondary: isDarkMode ? '#999999' : '#666666',
+    textTertiary: isDarkMode ? '#666666' : '#999999',
+    markdownTitle: text,
+    markdownText: text,
+    markdownLink: accent,
+    markdownLinkBg: isDarkMode ? '#050C18' : '#E7EFFE',
+    markdownCodeBg: secondaryBackground,
+    markdownCodeText: text,
+    markdownQuoteBg: secondaryBackground,
+    markdownTableBg: surface,
+    markdownTableHeaderBg: isDarkMode ? '#2E3033' : '#E5E5EA',
+    markdownTableAltBg: secondaryBackground,
+    markdownTableBorder: divider
+  }
+}
+
+const HARMONY_THEME: ThemeInfo = {
+  id: ColorTheme.HARMONY,
+  nameKey: 'theme_color_harmony',
+  descriptionKey: 'theme_color_harmony_desc',
+  previewColors: ['#F1F3F5', '#CEDEFD', '#0A59F7', '#0A59F7'],
+  light: createHarmonyColors(false),
+  dark: createHarmonyColors(true)
+}
+
+const AI_THEME: ThemeInfo = {
+  id: ColorTheme.AI,
+  nameKey: 'theme_color_ai',
+  descriptionKey: '',
+  previewColors: LAVENDER_THEME.previewColors,
+  light: LAVENDER_THEME.light,
+  dark: LAVENDER_THEME.dark
+}
+
 export const ALL_THEMES: ThemeInfo[] = [
   ATELIER_THEME,
   LAVENDER_THEME,
@@ -590,51 +647,29 @@ export const ALL_THEMES: ThemeInfo[] = [
   HERBARIUM_THEME,
   SALON_THEME,
   GALLERY_THEME,
-  NOCTURNE_THEME
+  NOCTURNE_THEME,
+  HARMONY_THEME,
+  AI_THEME
 ]
 
-// 将持久化的旧主题 ID 归一化到当前精选集合。
-export function resolveColorThemeId(themeId: string): ColorTheme {
-  if (themeId === ColorTheme.ATELIER) {
-    return ColorTheme.ATELIER
+export function getThemeById(themeId: string, palette?: ThemePalette): ThemeInfo {
+  if (themeId === ColorTheme.AI && palette) {
+    const light = palette.light
+    return { id: ColorTheme.AI, nameKey: AI_THEME.nameKey, descriptionKey: AI_THEME.descriptionKey,
+      previewColors: [light.background, light.primaryLight, light.primary, light.userBubble], light: light, dark: palette.dark }
   }
-  if (themeId === ColorTheme.LAVENDER) {
-    return ColorTheme.LAVENDER
+  if (themeId === 'chatgpt') {
+    return PORCELAIN_THEME
   }
-  if (themeId === ColorTheme.CLAUDE) {
-    return ColorTheme.CLAUDE
-  }
-  if (themeId === ColorTheme.PORCELAIN || themeId === 'chatgpt') {
-    return ColorTheme.PORCELAIN
-  }
-  if (themeId === ColorTheme.HERBARIUM) {
-    return ColorTheme.HERBARIUM
-  }
-  if (themeId === ColorTheme.SALON) {
-    return ColorTheme.SALON
-  }
-  if (themeId === ColorTheme.GALLERY) {
-    return ColorTheme.GALLERY
-  }
-  if (themeId === ColorTheme.NOCTURNE) {
-    return ColorTheme.NOCTURNE
-  }
-  return ColorTheme.LAVENDER
+  return ALL_THEMES.find((theme: ThemeInfo) => theme.id === themeId) ?? LAVENDER_THEME
 }
 
-// 根据主题 ID 获取主题信息
-export function getThemeById(themeId: ColorTheme): ThemeInfo {
-  const resolvedThemeId = resolveColorThemeId(themeId as string)
-  for (let i = 0; i < ALL_THEMES.length; i++) {
-    if (ALL_THEMES[i].id === resolvedThemeId) {
-      return ALL_THEMES[i]
-    }
-  }
-  return LAVENDER_THEME
+export function resolveColorThemeId(themeId: string): ColorTheme {
+  return getThemeById(themeId).id
 }
 
 // 根据主题 ID 和深浅模式获取颜色配置
-export function getThemeColors(themeId: ColorTheme, isDarkMode: boolean): ThemeColorConfig {
-  const theme = getThemeById(themeId)
+export function getThemeColors(themeId: ColorTheme, isDarkMode: boolean, palette?: ThemePalette): ThemeColorConfig {
+  const theme = getThemeById(themeId, palette)
   return isDarkMode ? theme.dark : theme.light
 }

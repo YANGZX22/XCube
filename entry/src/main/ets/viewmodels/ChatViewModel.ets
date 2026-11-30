@@ -30,7 +30,7 @@ import { appendSubAgentResultTool, PYTHON_SANDBOX_TOOL_ID } from '../config/Buil
 import { getProviderViewModel, ProviderViewModel } from './ProviderViewModel'
 import { getAssistantService, AssistantService, AssistantRuntimeConfig } from '../services/AssistantService'
 import { getSkillService } from '../services/SkillService'
-import { buildRequiredSkillPrompt } from '../utils/SlashCommandUtils'
+import { buildRequiredSkillPrompt, skillReferenceText } from '../utils/SlashCommandUtils'
 import { ChatMessage, ChatSession, MessageRole, ProviderType, ApiStyle, OpenAITransport, MessageAttachment, AttachmentType, ContextCompactionUiState, ReasoningLevel, ToolDefinition, ToolCall, ToolResult, SearchReference, ModelInfo, ModelProvider, AssistantResponseSegment, AssistantResponseSegmentType } from '../models/ChatModels'
 import {
   extractNativeAttachmentText,
@@ -881,15 +881,12 @@ export class ChatViewModel {
         supportsDocuments,
         supportsVision
       )
-      let guidance = buildSteeringRequestContent(getAnnotatedRequestText(pending[i].content, pending[i].replyAnnotations))
-      if (pending[i].requiredSkillId) {
-        guidance += '\n\n' + buildRequiredSkillPrompt(pending[i].requiredSkillId, getAppPromptLanguage())
-      }
-      requestMessages.push(new RequestMessage(
-        'user',
-        guidance,
-        preparedAttachments
-      ))
+      let guidance = buildSteeringRequestContent(getAnnotatedRequestText(skillReferenceText(pending[i].content, getSkillService().referenceCommands), pending[i].replyAnnotations))
+      const skillPrompt = pending[i].requiredSkillId ?
+        buildRequiredSkillPrompt(pending[i].requiredSkillId, getAppPromptLanguage()) : ''
+      if (skillPrompt !== '') guidance += '\n\n' + skillPrompt
+      const message = new RequestMessage('user', guidance, preparedAttachments)
+      requestMessages.push(message)
     }
     return requestMessages
   }
@@ -1011,7 +1008,8 @@ export class ChatViewModel {
       if (msg.role === MessageRole.ASSISTANT) {
         this.appendPersistedSteeringHistory(msg, historyMessages)
       }
-      const requestMessage = new RequestMessage(msg.role, getAnnotatedRequestText(msg.content, msg.replyAnnotations),
+      const requestMessage = new RequestMessage(msg.role, getAnnotatedRequestText(
+        msg.role === MessageRole.USER ? skillReferenceText(msg.content, getSkillService().referenceCommands) : msg.content, msg.replyAnnotations),
         this.cloneAttachments(msg.attachments))
       requestMessage.reasoningContent = msg.reasoningContent
       historyMessages.push(requestMessage)
@@ -1025,7 +1023,7 @@ export class ChatViewModel {
       if (segment.type === AssistantResponseSegmentType.USER_GUIDANCE &&
         (segment.content.trim() !== '' || segment.replyAnnotations.length > 0)) {
         target.push(new RequestMessage('user', buildSteeringRequestContent(
-          getAnnotatedRequestText(segment.content, segment.replyAnnotations))))
+          getAnnotatedRequestText(skillReferenceText(segment.content, getSkillService().referenceCommands), segment.replyAnnotations))))
       }
     }
   }
@@ -1585,13 +1583,15 @@ export class ChatViewModel {
   // 气泡里，因此这里把调用参数与配对结果展开成可供摘要模型读取的文本记录。
   private buildManualCompactionHistoryText(message: ChatMessage): string {
     const sections: string[] = []
-    const content = getAnnotatedRequestText(message.content, message.replyAnnotations)
+    const text = message.role === MessageRole.USER ? skillReferenceText(message.content, getSkillService().referenceCommands) : message.content
+    const content = getAnnotatedRequestText(text, message.replyAnnotations)
     if (content.trim() !== '') {
       sections.push(content)
     }
     for (const segment of message.responseSegments) {
-      if (segment.type === AssistantResponseSegmentType.USER_GUIDANCE && segment.replyAnnotations.length > 0) {
-        sections.push(getAnnotatedRequestText(segment.content, segment.replyAnnotations))
+      if (segment.type === AssistantResponseSegmentType.USER_GUIDANCE &&
+        (segment.content.trim() !== '' || segment.replyAnnotations.length > 0)) {
+        sections.push(getAnnotatedRequestText(skillReferenceText(segment.content, getSkillService().referenceCommands), segment.replyAnnotations))
       }
     }
     if (message.attachments.length > 0) {
@@ -1794,8 +1794,9 @@ export class ChatViewModel {
     session.draftText = content
     session.draftAttachments = this.cloneAttachments(attachments)
     if (session.messages.length === 0) {
-      session.title = this.buildDraftTitle(content)
-      session.lastMessagePreview = this.buildDraftPreview(content, attachments)
+      const displayText = skillReferenceText(content, getSkillService().referenceCommands)
+      session.title = this.buildDraftTitle(displayText)
+      session.lastMessagePreview = this.buildDraftPreview(displayText, attachments)
       session.updatedAt = Date.now()
     }
     if (!this.sessionStore.isCurrentSessionPending()) {
@@ -1966,7 +1967,7 @@ export class ChatViewModel {
       // 先把活跃叶子推进到新用户消息，保证中途中断也展示新分支
       await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, userMessage.id)
       if (shouldAutoGenerateTitle) {
-        const title = this.buildDraftTitle(getAnnotatedDisplayText(content, annotations.length))
+        const title = this.buildDraftTitle(getAnnotatedDisplayText(skillReferenceText(content, getSkillService().referenceCommands), annotations.length))
         snapshotSession.title = title
         await this.databaseService.updateSessionTitle(snapshotSessionId, title)
         this.notifySessionListChanged()
@@ -3114,7 +3115,7 @@ Use relevant facts already present in these results to answer directly. Report m
       this.appendMessageToSessionIfMissing(snapshotSession, userMessage)
       await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, userMessage.id)
       if (shouldAutoGenerateTitle) {
-        const title = this.buildDraftTitle(getAnnotatedDisplayText(content, annotations.length))
+        const title = this.buildDraftTitle(getAnnotatedDisplayText(skillReferenceText(content, getSkillService().referenceCommands), annotations.length))
         snapshotSession.title = title
         await this.databaseService.updateSessionTitle(snapshotSessionId, title)
         this.notifySessionListChanged()
@@ -3462,7 +3463,7 @@ Use relevant facts already present in these results to answer directly. Report m
 
   private async buildEnabledSkillSystemContext(): Promise<string> {
     try {
-      const skills = await getSkillService().getEnabledSkills()
+      const skills = await getSkillService().getChatSkills()
       if (skills.length === 0) {
         return ''
       }

@@ -1,3 +1,4 @@
+import { skillReferenceText } from '../../utils/SlashCommandUtils'
 import {
   ApiStyle,
   ChatMessage,
@@ -439,7 +440,7 @@ export class ChatSendFlow {
     userDocumentToolHint: string = '',
     annotations: ReplyAnnotation[] = []
   ): Promise<void> {
-    const taskId = this.startTaskOrFail(getAnnotatedDisplayText(messageContent, annotations.length))
+    const taskId = this.startTaskOrFail(getAnnotatedDisplayText(skillReferenceText(messageContent), annotations.length))
     if (taskId === '') {
       return
     }
@@ -505,7 +506,7 @@ export class ChatSendFlow {
     requiredSkillId: string = '',
     annotations: ReplyAnnotation[] = []
   ): Promise<void> {
-    const taskId = this.startTaskOrFail(getAnnotatedDisplayText(messageContent, annotations.length))
+    const taskId = this.startTaskOrFail(getAnnotatedDisplayText(skillReferenceText(messageContent), annotations.length))
     if (taskId === '') {
       return
     }

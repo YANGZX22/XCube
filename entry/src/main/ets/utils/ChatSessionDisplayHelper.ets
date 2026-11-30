@@ -1,3 +1,4 @@
+import { skillReferenceText } from './SlashCommandUtils'
 import { ChatSession, MessageAttachment } from '../models/ChatModels'
 import { DEFAULT_ASSISTANT_ID } from '../models/AssistantModels'
 import { getAnnotatedDisplayText } from './LocalizedTextUtils'
@@ -30,12 +31,12 @@ function getDraftAttachmentPreview(attachments: MessageAttachment[]): string {
 }
 
 export function hasSessionDraftContent(session: ChatSession): boolean {
-  return normalizePreviewText(session.draftText) !== '' || session.draftAttachments.length > 0 || session.draftAnnotations.length > 0
+  return /\S/.test(session.draftText) || session.draftAttachments.length > 0 || session.draftAnnotations.length > 0
 }
 
 export function getSessionPreviewBodyText(session: ChatSession): string {
   if (hasSessionDraftContent(session)) {
-    const normalizedDraftText = normalizePreviewText(session.draftText)
+    const normalizedDraftText = normalizePreviewText(skillReferenceText(session.draftText))
     if (normalizedDraftText !== '') {
       return normalizedDraftText
     }

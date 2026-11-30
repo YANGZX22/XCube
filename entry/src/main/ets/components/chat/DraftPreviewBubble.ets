@@ -1,6 +1,9 @@
 import { AttachmentType, MessageAttachment } from '../../models/ChatModels'
+import { SkillMentionSpans } from './SkillMentionSpans'
+import { splitSkillReference } from '../../utils/SlashCommandUtils'
+import { getSkillService } from '../../services/SkillService'
 import { getAppUiState } from '../../state/AppUiState'
-import { VisualEffectsMode } from '../../models/ThemeColors'
+import { ColorTheme, VisualEffectsMode } from '../../models/ThemeColors'
 import { ImmersiveMaterialAnchor } from '../ImmersiveMaterialBackdrop'
 
 @ComponentV2
@@ -132,14 +135,22 @@ export struct DraftPreviewBubble {
             }
 
             if (this.inputText.trim().length > 0) {
-              Text(this.inputText.trim())
+              Text() {
+                SkillMentionSpans({
+                  content: this.inputText.trim(),
+                  reference: splitSkillReference(this.inputText.trim(), getSkillService().referenceCommands),
+                  accent: getAppUiState().themePrimary
+                })
+              }
                 .fontSize(this.chatFontSize)
-                .fontColor(this.isManuscriptMode ? this.themeUserBubbleText : $r('app.color.text_primary'))
+                .fontColor(this.isManuscriptMode ? this.themeUserBubbleText : getAppUiState().colorTheme === ColorTheme.AI ?
+                  getAppUiState().themeTextPrimary : $r('app.color.text_primary'))
                 .lineHeight(this.chatFontSize + 7)
             } else {
               Text($r('app.string.input_placeholder'))
                 .fontSize(this.chatFontSize)
-                .fontColor(this.isManuscriptMode ? this.themeUserBubbleText : $r('app.color.text_primary'))
+                .fontColor(this.isManuscriptMode ? this.themeUserBubbleText : getAppUiState().colorTheme === ColorTheme.AI ?
+                  getAppUiState().themeTextPrimary : $r('app.color.text_primary'))
                 .opacity(0.45)
                 .lineHeight(this.chatFontSize + 7)
             }

@@ -1,3 +1,4 @@
+import { AiThemeCard } from './settings/AiThemeCard'
 import { curves } from '@kit.ArkUI'
 import { ColorTheme, ThemeInfo, ALL_THEMES } from '../models/ThemeColors'
 import { getThemeService } from '../services/ThemeService'
@@ -34,7 +35,11 @@ export struct ThemeColorPicker {
       Grid() {
         ForEach(ALL_THEMES, (theme: ThemeInfo) => {
           GridItem() {
-            this.ThemeCard(theme)
+            if (theme.id === ColorTheme.AI) {
+              AiThemeCard({ darkMode: this.isDarkMode, titleFamily: this.themeCardTitleTypeface })
+            } else {
+              this.ThemeCard(theme)
+            }
           }
         }, (theme: ThemeInfo) => theme.id)
       }
@@ -57,7 +62,7 @@ export struct ThemeColorPicker {
           .width(22)
           .height(22)
           .borderRadius(11)
-          .backgroundColor(theme.previewColors[0])
+          .backgroundColor(this.isDarkMode ? theme.dark.background : theme.previewColors[0])
           .border({
             width: 1,
             color: this.isDarkMode ? theme.dark.divider : theme.light.divider
@@ -68,7 +73,7 @@ export struct ThemeColorPicker {
           .width(22)
           .height(22)
           .borderRadius(11)
-          .backgroundColor(theme.previewColors[1])
+          .backgroundColor(this.isDarkMode ? theme.dark.primaryLight : theme.previewColors[1])
           .margin({ left: 6 })
 
         // 主色调
@@ -76,7 +81,7 @@ export struct ThemeColorPicker {
           .width(22)
           .height(22)
           .borderRadius(11)
-          .backgroundColor(theme.previewColors[2])
+          .backgroundColor(this.isDarkMode ? theme.dark.primary : theme.previewColors[2])
           .margin({ left: 6 })
 
         // 气泡色
@@ -84,7 +89,7 @@ export struct ThemeColorPicker {
           .width(22)
           .height(22)
           .borderRadius(11)
-          .backgroundColor(theme.previewColors[3])
+          .backgroundColor(this.isDarkMode ? theme.dark.userBubble : theme.previewColors[3])
           .margin({ left: 6 })
 
         Blank()
@@ -169,6 +174,8 @@ export struct ThemeColorPicker {
       return $r('app.string.theme_color_gallery')
     } else if (themeId === ColorTheme.NOCTURNE) {
       return $r('app.string.theme_color_nocturne')
+    } else if (themeId === ColorTheme.HARMONY) {
+      return $r('app.string.theme_color_harmony')
     } else {
       return $r('app.string.theme_color_lavender')
     }
@@ -191,6 +198,8 @@ export struct ThemeColorPicker {
       return $r('app.string.theme_color_gallery_desc')
     } else if (themeId === ColorTheme.NOCTURNE) {
       return $r('app.string.theme_color_nocturne_desc')
+    } else if (themeId === ColorTheme.HARMONY) {
+      return $r('app.string.theme_color_harmony_desc')
     } else {
       return $r('app.string.theme_color_lavender_desc')
     }

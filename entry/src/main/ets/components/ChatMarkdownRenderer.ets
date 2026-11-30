@@ -1,3 +1,4 @@
+import { ChatMarkdownPalette } from '../models/ChatMarkdownPalette'
 import { Markdown, MarkdownController, TextSelectionActionContext, TextSelectionActionItem } from '@luvi/lv-markdown-in'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { ChatMarkdownHybridRenderer } from './ChatMarkdownHybridRenderer'
@@ -33,6 +34,7 @@ struct ChatLvMarkdownRenderer {
   @Param titleColorOverride: string = ''
   @Param textTypeface: string = 'HarmonyOS Sans'
   @Param themeRenderKey: string = ''
+  @Param paletteOverride: ChatMarkdownPalette | undefined = undefined
 
   @Event onOpenLink: (title: string, url: string) => void =
     (_title: string, _url: string): void => {}
@@ -47,7 +49,7 @@ struct ChatLvMarkdownRenderer {
   private themeObserverDisposer: (() => void) | null = null
 
   aboutToAppear(): void {
-    if (this.themeObserverDisposer !== null) {
+    if (this.paletteOverride || this.themeObserverDisposer !== null) {
       return
     }
     this.themeObserverDisposer = observeAppUiState([
@@ -99,7 +101,7 @@ struct ChatLvMarkdownRenderer {
   }
 
   private buildConfigurationSignature(): string {
-    const uiState = getAppUiState()
+    const uiState = this.paletteOverride ?? getAppUiState()
     return [
       this.themeRenderKey,
       this.useRichBlockMaterial.toString(),
@@ -132,7 +134,7 @@ struct ChatLvMarkdownRenderer {
       return this.controller
     }
 
-    const uiState = getAppUiState()
+    const uiState = this.paletteOverride ?? getAppUiState()
     const textSize = Math.max(this.chatFontSize - (this.compact ? 2 : 1), 10)
     const codeTextSize = Math.max(textSize - 1, 10)
     const titleSizes = getMarkdownTitleSizes(textSize, this.compact)
@@ -258,6 +260,7 @@ export struct ChatMarkdownRenderer {
   @Param titleColorOverride: string = ''
   @Param textTypeface: string = 'HarmonyOS Sans'
   @Param themeRenderKey: string = ''
+  @Param paletteOverride: ChatMarkdownPalette | undefined = undefined
   @Param showCodeFullScreen: boolean = true
 
   @Event onOpenLink: (title: string, url: string) => void =
@@ -272,6 +275,7 @@ export struct ChatMarkdownRenderer {
   private LvMarkdownContent(themeMode: string) {
     ChatLvMarkdownRenderer({
       useRichBlockMaterial: this.useRichBlockMaterial,
+      paletteOverride: this.paletteOverride,
       allowAnnotations: this.allowAnnotations,
       onAnnotateSelection: this.onAnnotateSelection,
       content: this.content,
@@ -302,6 +306,7 @@ export struct ChatMarkdownRenderer {
   private CangjieMarkdownContent(renderPhase: string) {
     ChatMarkdownHybridRenderer({
       useRichBlockMaterial: this.useRichBlockMaterial,
+      paletteOverride: this.paletteOverride,
       content: this.content,
       isInputEnded: this.isInputEnded,
       incrementalAnalysis: this.incrementalAnalysis,
@@ -335,7 +340,7 @@ export struct ChatMarkdownRenderer {
   private MarkdownContent(renderPhase: string) {
     if (getAppUiState().markdownRenderer === MarkdownRenderer.LV_MARKDOWN_IN) {
       // lv 的已生成节点会缓存代码染色；用两个独立分支确保深浅切换时完整重建子树。
-      if (getAppUiState().isDarkMode) {
+      if (this.paletteOverride?.isDarkMode ?? getAppUiState().isDarkMode) {
         this.LvMarkdownContent(`dark|${renderPhase}`)
       } else {
         this.LvMarkdownContent(`light|${renderPhase}`)

@@ -20,6 +20,7 @@ import {
 
 @ComponentV2
 export struct ChatMessageListSection {
+  @Param previewOnly: boolean = false
   @Param isLoading: boolean = false
   @Param loadingColor: string = '#7A68F0'
   @Param scroller: Scroller = new Scroller()
@@ -190,6 +191,9 @@ export struct ChatMessageListSection {
   }
 
   private getListCachedCount(): number {
+    if (this.previewOnly) {
+      return 1
+    }
     if (this.messages.length >= 100) {
       return 2
     }
@@ -403,6 +407,9 @@ export struct ChatMessageListSection {
                 }
               })
                 .width('100%')
+                .hitTestBehavior(this.previewOnly ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
+                .accessibilityGroup(this.previewOnly)
+                .accessibilityText(this.previewOnly ? item.message.content : undefined)
             }
           }, (item: ChatMessageRowData): string => item.key)
 
@@ -460,6 +467,8 @@ export struct ChatMessageListSection {
         .height('100%')
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
+        .nestedScroll(this.previewOnly ?
+          { scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST } : undefined)
         .cachedCount(this.getListCachedCount())
         .backdropBlur(this.isEditingMessage ? 8 : 0)
         .onAppear(() => {

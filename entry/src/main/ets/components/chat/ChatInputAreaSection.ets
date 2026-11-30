@@ -4,13 +4,14 @@ import { ChatInputBar } from '../ChatInputBar'
 import { ScreenshotBanner } from '../ScreenshotBanner'
 import { SlashCommandPanel } from './SlashCommandPanel'
 import { ReasoningControlMode } from '../../services/ProviderCompatibilityRegistry'
-import { matchSlashCommands, SlashCommandItem } from '../../utils/SlashCommandUtils'
+import { createSkillDraft, matchSlashCommands, SlashCommandItem } from '../../utils/SlashCommandUtils'
 import { getAppUiState } from '../../state/AppUiState'
 import { VisualEffectsMode } from '../../models/ThemeColors'
 import { CHAT_AI_NOTICE_MIN_HEIGHT_VP, CHAT_COMPOSER_HORIZONTAL_INSET_VP } from '../../config/ChatLayout'
 
 @ComponentV2
 export struct ChatInputAreaSection {
+  @Param previewOnly: boolean = false
   @Local isAiNoticeHidden: boolean = false
   @Param inputText: string = ''
   @Event onInputTextChange: (value: string) => void = (_value: string): void => {}
@@ -113,11 +114,11 @@ export struct ChatInputAreaSection {
       this.onSlashCommand(command.id)
       return
     }
-    const draft = command.name + ' '
+    const draft = createSkillDraft(command.skillId, command.skillName)
     this.onInputTextChange(draft)
     this.getUIContext().getFocusController().requestFocus(this.isManuscriptMode ? 'manuscriptChatInputTextArea' : 'chatInputTextArea')
     setTimeout((): void => {
-      if (this.inputText === draft) this.composerController.caretPosition(draft.length)
+      if (this.inputText === draft) this.composerController.caretPosition(0)
     }, 0)
   }
 
@@ -179,13 +180,15 @@ export struct ChatInputAreaSection {
     Column() {
       Column() {
         Row() {
-          ScreenshotBanner({
-            attachments: this.attachments,
-            hasRecentPhoto: this.hasRecentScreenshot,
-            onAttachmentsChange: (value: MessageAttachment[]): void => {
-              this.onAttachmentsChange(value)
-            }
-          })
+          if (!this.previewOnly) {
+            ScreenshotBanner({
+              attachments: this.attachments,
+              hasRecentPhoto: this.hasRecentScreenshot,
+              onAttachmentsChange: (value: MessageAttachment[]): void => {
+                this.onAttachmentsChange(value)
+              }
+            })
+          }
         }
         .width('100%')
         .justifyContent(FlexAlign.Center)
@@ -260,6 +263,7 @@ export struct ChatInputAreaSection {
         })
 
         ChatInputBar({
+          previewOnly: this.previewOnly,
           composerController: this.composerController,
           annotationCount: this.annotationCount,
           onReviewAnnotations: this.onReviewAnnotations,
@@ -342,6 +346,8 @@ export struct ChatInputAreaSection {
             this.onManuscriptCanvas()
           }
         })
+        .id(this.previewOnly ? 'appearance-preview-composer' : 'chat-composer-surface')
+        .hitTestBehavior(this.previewOnly ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
 
         this.AiGenerationNotice()
 
@@ -362,6 +368,6 @@ export struct ChatInputAreaSection {
       width: this.isManuscriptMode ? { top: 1 } : 0,
       color: getAppUiState().themeDivider
     })
-    .translate({ y: this.isManuscriptMode ? 17 : -3 })
+    .translate({ y: this.previewOnly ? 0 : (this.isManuscriptMode ? 17 : -3) })
   }
 }
