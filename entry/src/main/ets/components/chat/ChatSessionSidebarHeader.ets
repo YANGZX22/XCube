@@ -5,7 +5,7 @@ import { getSettingsTypography } from '../settings/SettingsTypography'
 
 export const SIDEBAR_HEADER_HEIGHT: number = 56
 const CONTROL: number = 40
-const GAP: number = 6
+const GAP: number = 4
 const SEARCH_INPUT_ID: string = 'sidebar_session_search_input'
 
 @ComponentV2
@@ -32,7 +32,11 @@ export struct ChatSessionSidebarHeader {
   }
 
   private get searchWidth(): number {
-    return this.expanded ? Math.max(CONTROL, this.headerWidth - CONTROL - GAP) : CONTROL
+    return this.expanded ? Math.max(this.controlSize, this.headerWidth - this.controlSize - GAP) : this.controlSize
+  }
+
+  private get controlSize(): number {
+    return this.headerWidth > 0 ? Math.max(28, Math.min(CONTROL, (this.headerWidth - 54 - 3 * GAP) / 3)) : CONTROL
   }
 
   @Builder
@@ -42,7 +46,7 @@ export struct ChatSessionSidebarHeader {
         SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(20)
           .fontColor([this.expanded ? getAppUiState().themeTextSecondary : getAppUiState().themeTextPrimary])
       }
-      .width(CONTROL).height(CONTROL)
+      .width(this.controlSize).height(this.controlSize)
     }
     .width('100%').accessibilityLevel('no')
   }
@@ -51,7 +55,7 @@ export struct ChatSessionSidebarHeader {
   private SearchCapsule() {
     Stack({ alignContent: Alignment.Start }) {
       InteractiveMaterialButton({
-        surfaceWidth: this.searchWidth, surfaceHeight: CONTROL, cornerRadius: CONTROL / 2,
+        surfaceWidth: this.searchWidth, surfaceHeight: this.controlSize, cornerRadius: this.controlSize / 2,
         buttonType: ButtonType.Capsule, interactive: !this.expanded,
         accessibilityLabel: $r('app.string.search_sessions_placeholder'),
         onActivate: (): void => this.onExpand(true),
@@ -61,8 +65,8 @@ export struct ChatSessionSidebarHeader {
       .accessibilityLevel(this.expanded ? 'no-hide-descendants' : 'no')
       if (this.expanded) {
         TextInput({ text: this.query, placeholder: $r('app.string.search_sessions_placeholder') })
-          .id(SEARCH_INPUT_ID).width('100%').height(CONTROL).borderRadius(CONTROL / 2)
-          .padding({ left: CONTROL, right: 10 }).backgroundColor(Color.Transparent)
+          .id(SEARCH_INPUT_ID).width('100%').height(this.controlSize).borderRadius(this.controlSize / 2)
+          .padding({ left: this.controlSize, right: 10 }).backgroundColor(Color.Transparent)
           .fontSize(16).fontColor(getAppUiState().themeTextPrimary)
           .placeholderColor(getAppUiState().themeTextSecondary).caretColor(getAppUiState().themePrimary)
           .enterKeyType(EnterKeyType.Search).cancelButton({ style: CancelButtonStyle.INPUT })
@@ -73,8 +77,8 @@ export struct ChatSessionSidebarHeader {
       }
     }
     .id('sidebar_session_search_capsule')
-    .width(this.searchWidth).height(CONTROL).clip(false)
-    .translate({ x: this.expanded ? CONTROL + GAP : Math.max(0, this.headerWidth - CONTROL * 2 - GAP) })
+    .width(this.searchWidth).height(this.controlSize).clip(false)
+    .translate({ x: this.expanded ? this.controlSize + GAP : Math.max(0, this.headerWidth - this.controlSize * 2 - GAP) })
   }
 
   build() {
@@ -83,7 +87,7 @@ export struct ChatSessionSidebarHeader {
         if (this.expanded) {
           Row() {
             InteractiveMaterialButton({
-              surfaceWidth: CONTROL, surfaceHeight: CONTROL, buttonType: ButtonType.Circle,
+              surfaceWidth: this.controlSize, surfaceHeight: this.controlSize, buttonType: ButtonType.Circle,
               accessibilityLabel: $r('app.string.action_back'), onActivate: (): void => this.onExpand(false)
             }) {
               NavigationBackIcon()
@@ -92,11 +96,12 @@ export struct ChatSessionSidebarHeader {
           .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ x: -8 })))
         } else {
           Row({ space: GAP }) {
-            Text($r('app.string.chat_session_list')).font(getSettingsTypography().pageTitle)
+            Text($r('app.string.EntryAbility_label')).font(getSettingsTypography().pageTitle)
               .fontColor(getAppUiState().themeTextPrimary).layoutWeight(1)
+              .minFontSize(13).maxFontSize(getSettingsTypography().pageTitle.size)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             InteractiveMaterialButton({
-              surfaceWidth: CONTROL, surfaceHeight: CONTROL, buttonType: ButtonType.Circle,
+              surfaceWidth: this.controlSize, surfaceHeight: this.controlSize, buttonType: ButtonType.Circle,
               accessibilityLabel: this.favoritesOnly ? $r('app.string.favorite_filter_active') : $r('app.string.filter_favorite'),
               onActivate: this.onFavorites
             }) {
@@ -104,9 +109,9 @@ export struct ChatSessionSidebarHeader {
                 .fontColor([this.favoritesOnly ? getAppUiState().themePrimary : getAppUiState().themeTextPrimary])
             }
             // 同一枚搜索胶囊在上层移动，在此为收起的位置留空。
-            Blank().width(CONTROL).layoutWeight(0)
+            Blank().width(this.controlSize).layoutWeight(0)
             InteractiveMaterialButton({
-              surfaceWidth: CONTROL, surfaceHeight: CONTROL, buttonType: ButtonType.Circle,
+              surfaceWidth: this.controlSize, surfaceHeight: this.controlSize, buttonType: ButtonType.Circle,
               accessibilityLabel: $r('app.string.action_close'), onActivate: this.onClose
             }) {
               SymbolGlyph($r('sys.symbol.open_sidebar')).fontSize(20).fontColor([getAppUiState().themeTextPrimary])
@@ -123,6 +128,6 @@ export struct ChatSessionSidebarHeader {
         this.headerWidth = Number(current.width)
       })
     }
-    .width('100%').height(SIDEBAR_HEADER_HEIGHT).padding({ left: 18, right: 12 })
+    .width('100%').height(SIDEBAR_HEADER_HEIGHT).padding({ left: 12, right: 8 })
   }
 }

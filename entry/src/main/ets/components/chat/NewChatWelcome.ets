@@ -35,7 +35,9 @@ export function getNewChatGreeting(openedAt: Date, variant: number, greetingName
 
 @ComponentV2
 export struct NewChatWelcome {
-  @Require @Param greeting: Resource
+  @Require @Param openedAt: Date
+  @Require @Param variant: number
+  @Param greetingName: string = ''
   @Param topInset: number = 0
   @Param bottomInset: number = 0
 
@@ -44,7 +46,7 @@ export struct NewChatWelcome {
       Image($r('app.media.welcome_cube'))
         .width(64).height(64).objectFit(ImageFit.Contain)
         .accessibilityLevel('no')
-      Text(this.greeting)
+      Text(getNewChatGreeting(this.openedAt, this.variant, this.greetingName))
         .fontFamily(MANUSCRIPT_HEADING_FONT)
         .fontSize(27).fontWeight(FontWeight.Medium)
         .fontColor(getAppUiState().themeTextPrimary)

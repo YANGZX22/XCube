@@ -1,8 +1,9 @@
-import { ImmersiveButtonSurface } from '../ImmersiveButtonSurface'
-import { LIST_MATERIAL_CARD_RADIUS } from '../ImmersiveListSurface'
-import { uiMaterial } from '@kit.ArkUI'
+import { createAppImmersiveMaterial } from '../../utils/AppMaterial'
+import { WrappedMaterialModifier } from '../../utils/WrappedMaterialSupport'
+import { ListMaterialScope } from '../ListMaterialScope'
+import { getListCardMargin, LIST_MATERIAL_CARD_RADIUS } from '../ImmersiveListSurface'
 import { ChatSession } from '../../models/ChatModels'
-import { SessionListGroupViewModel, SessionListItemData } from '../../pages/index/IndexSessionListDataSource'
+import { SessionGroupData } from '../../pages/index/IndexPageTypes'
 import { IndexSessionListItem } from './IndexSessionListItem'
 import { getAppUiState } from '../../state/AppUiState'
 import { VisualEffectsMode } from '../../models/ThemeColors'
@@ -15,9 +16,11 @@ import { ManuscriptPageTitle } from './ManuscriptPageTitle'
 @ComponentV2
 export struct IndexSessionListSection {
   @Param horizontalPadding: number = 16
-  @Param sessionGroups: SessionListGroupViewModel[] = []
+  @Param sessionGroups: SessionGroupData[] = []
   @Param sessionListScroller: ListScroller = new ListScroller()
   @Param isMultiSelectMode: boolean = false
+  @Param selectedSessionIds: string[] = []
+  @Param activeSessionId: string = ''
   @Param topSpacerHeight: number = 0
   @Param bottomSpacerHeight: number = 100
   @Param showFavoriteFilterSummary: boolean = false
@@ -30,6 +33,16 @@ export struct IndexSessionListSection {
   @Event onEnterMultiSelect: (sessionId: string) => void = (_sessionId: string): void => {}
   @Event onShareSession: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onToggleFavorite: (session: ChatSession) => void = (_session: ChatSession): void => {}
+
+  @Computed
+  private get selectedIds(): Set<string> {
+    return new Set<string>(this.selectedSessionIds)
+  }
+
+  @Computed
+  private get swipeButtonMaterial(): WrappedMaterialModifier {
+    return new WrappedMaterialModifier(createAppImmersiveMaterial({ interactive: true, lightEffect: {} }), true)
+  }
 
   private getFavoriteSwipeColor(session: ChatSession): ResourceColor {
     if (session.isFavorite) {
@@ -63,15 +76,15 @@ export struct IndexSessionListSection {
   }
 
   @Builder
-  private SessionGroupHeader(groupKey: string, count: number) {
+  private SessionGroupHeader(group: SessionGroupData) {
     if (!this.isManuscriptMode) {
       Row() {
-        Text(this.onGetGroupTitle(groupKey))
+        Text(this.onGetGroupTitle(group.key))
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_secondary'))
 
-        Text(count.toString())
+        Text(group.sessions.length.toString())
           .fontSize(11)
           .fontColor($r('app.color.text_tertiary'))
           .margin({ left: 8 })
@@ -82,16 +95,16 @@ export struct IndexSessionListSection {
   }
 
   @Builder
-  private FavoriteSwipeContent(session: ChatSession) {
+  private FavoriteSwipeContent(row: RepeatItem<ChatSession>) {
     Column() {
-      SymbolGlyph(session.isFavorite ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'))
+      SymbolGlyph(row.item.isFavorite ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'))
         .fontSize(18)
-        .fontColor([this.getFavoriteSwipeColor(session)])
+        .fontColor([this.getFavoriteSwipeColor(row.item)])
 
-      Text(session.isFavorite ? $r('app.string.cancel') : $r('app.string.menu_favorite'))
+      Text(row.item.isFavorite ? $r('app.string.cancel') : $r('app.string.menu_favorite'))
         .fontSize(11)
         .fontWeight(FontWeight.Medium)
-        .fontColor(this.getFavoriteSwipeColor(session))
+        .fontColor(this.getFavoriteSwipeColor(row.item))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .textAlign(TextAlign.Center)
@@ -105,33 +118,21 @@ export struct IndexSessionListSection {
   }
 
   @Builder
-  private FavoriteSwipeButton(session: ChatSession) {
+  private FavoriteSwipeButton(row: RepeatItem<ChatSession>) {
     Row() {
-      Stack({ alignContent: Alignment.TopStart }) {
-        ImmersiveButtonSurface({
-          materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR,
-            interactive: true,
-            lightEffect: { color: undefined }
-          })),
-          cornerRadius: undefined
-        }) {
-          Button({ type: ButtonType.Circle, stateEffect: false }) {
-            this.FavoriteSwipeContent(session)
-          }
-          .width(this.getSwipeButtonHeight())
-          .height(this.getSwipeButtonHeight())
-          .backgroundColor(Color.Transparent)
-          .padding(0)
-          .onClick(() => {
-            this.sessionListScroller.closeAllSwipeActions()
-            this.onToggleFavorite(session)
-          })
-        }
+      Button({ type: ButtonType.Circle, stateEffect: false }) {
+        this.FavoriteSwipeContent(row)
       }
       .width(this.getSwipeButtonHeight())
       .height(this.getSwipeButtonHeight())
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .attributeModifier(this.swipeButtonMaterial)
       .clip(false)
+      .onClick(() => {
+        this.sessionListScroller.closeAllSwipeActions()
+        this.onToggleFavorite(row.item)
+      })
     }
     .width(this.getSwipeButtonHeight() + this.getEffectiveHorizontalPadding())
     .height('100%')
@@ -165,33 +166,21 @@ export struct IndexSessionListSection {
   }
 
   @Builder
-  private DeleteSwipePanel(sessionId: string) {
+  private DeleteSwipePanel(row: RepeatItem<ChatSession>) {
     Row() {
-      Stack({ alignContent: Alignment.TopStart }) {
-        ImmersiveButtonSurface({
-          materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR,
-            interactive: true,
-            lightEffect: { color: undefined }
-          })),
-          cornerRadius: undefined
-        }) {
-          Button({ type: ButtonType.Circle, stateEffect: false }) {
-            this.DeleteSwipeContent()
-          }
-          .width(this.getSwipeButtonHeight())
-          .height(this.getSwipeButtonHeight())
-          .backgroundColor(Color.Transparent)
-          .padding(0)
-          .onClick(() => {
-            this.sessionListScroller.closeAllSwipeActions()
-            this.onDeleteSession(sessionId)
-          })
-        }
+      Button({ type: ButtonType.Circle, stateEffect: false }) {
+        this.DeleteSwipeContent()
       }
       .width(this.getSwipeButtonHeight())
       .height(this.getSwipeButtonHeight())
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .attributeModifier(this.swipeButtonMaterial)
       .clip(false)
+      .onClick(() => {
+        this.sessionListScroller.closeAllSwipeActions()
+        this.onDeleteSession(row.item.id)
+      })
     }
     .width(this.getSwipeButtonHeight() + this.getEffectiveHorizontalPadding())
     .height('100%')
@@ -238,55 +227,47 @@ export struct IndexSessionListSection {
   }
 
   @Builder
-  private SessionGroup(group: SessionListGroupViewModel) {
+  private SessionGroup(group: SessionGroupData) {
     ListItemGroup({
-      header: this.SessionGroupHeader(group.key, group.count)
+      header: this.SessionGroupHeader(group)
     }) {
-      LazyForEach(group.dataSource, (item: SessionListItemData, index: number) => {
-        ListItem({ style: ListItemStyle.NONE }) {
-          Column() {
-            IndexSessionListItem({
-              item: item,
-              isMultiSelectMode: this.isMultiSelectMode,
-              onToggleSelection: (sessionId: string): void => {
-                this.onToggleSelection(sessionId)
-              },
-              onOpenSession: (session: ChatSession): void => {
-                this.onOpenSession(session)
-              },
-              onDeleteSession: (sessionId: string): void => {
-                this.onDeleteSession(sessionId)
-              },
-              onEnterMultiSelect: (sessionId: string): void => {
-                this.onEnterMultiSelect(sessionId)
-              },
-              onShareSession: (session: ChatSession): void => {
-                this.onShareSession(session)
-              },
-              onToggleFavorite: (session: ChatSession): void => {
-                this.onToggleFavorite(session)
-              }
-            })
+      Repeat<ChatSession>(group.sessions)
+        .each((row: RepeatItem<ChatSession>) => {
+          ListItem({ style: ListItemStyle.NONE }) {
+            Column() {
+              IndexSessionListItem({
+                row: row,
+                ordinal: group.firstOrdinal + row.index,
+                isMultiSelectMode: this.isMultiSelectMode,
+                isSelected: this.isMultiSelectMode && this.selectedIds.has(row.item.id),
+                isActive: !this.isMultiSelectMode && row.item.id === this.activeSessionId,
+                onToggleSelection: this.onToggleSelection,
+                onOpenSession: this.onOpenSession,
+                onDeleteSession: this.onDeleteSession,
+                onEnterMultiSelect: this.onEnterMultiSelect,
+                onShareSession: this.onShareSession,
+                onToggleFavorite: this.onToggleFavorite
+              })
+            }
+            .width('100%')
+            .padding({ left: this.getEffectiveHorizontalPadding(), right: this.getEffectiveHorizontalPadding() })
           }
-          .width('100%')
-          .padding({ left: this.getEffectiveHorizontalPadding(), right: this.getEffectiveHorizontalPadding() })
-        }
-        .margin({
-          top: this.isManuscriptMode ? 0 : (index === 0 ? 4 : 0),
-          bottom: this.isManuscriptMode ? 0 : 10
+          .margin(getListCardMargin(this.isManuscriptMode, row.index))
+          .swipeAction(this.isMultiSelectMode ? undefined : {
+            start: this.FavoriteSwipeButton(row),
+            end: this.DeleteSwipePanel(row)
+          })
+          .borderRadius(this.isManuscriptMode ? 0 : LIST_MATERIAL_CARD_RADIUS)
+          .clip(false)
         })
-        .swipeAction(this.isMultiSelectMode ? undefined : {
-          start: this.FavoriteSwipeButton(item.session),
-          end: this.DeleteSwipePanel(item.session.id)
-        })
-        .borderRadius(this.isManuscriptMode ? 0 : LIST_MATERIAL_CARD_RADIUS)
-        .clip(false)
-      }, (item: SessionListItemData): string => item.key)
+        .key((session: ChatSession): string => session.id)
+        .virtualScroll()
     }
     .divider(null)
   }
 
-  build() {
+  @Builder
+  private SessionList() {
     List({ scroller: this.sessionListScroller }) {
       if (this.topSpacerHeight > 0) {
         ListItem() {
@@ -313,9 +294,9 @@ export struct IndexSessionListSection {
         .selectable(false)
       }
 
-      ForEach(this.sessionGroups, (group: SessionListGroupViewModel) => {
+      ForEach(this.sessionGroups, (group: SessionGroupData) => {
         this.SessionGroup(group)
-      }, (group: SessionListGroupViewModel): string => group.key)
+      }, (group: SessionGroupData): string => group.key)
 
       ListItem() {
         Column() {
@@ -341,5 +322,9 @@ export struct IndexSessionListSection {
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
     .cachedCount(4)
+  }
+
+  build() {
+    ListMaterialScope({ content: (): void => this.SessionList() })
   }
 }

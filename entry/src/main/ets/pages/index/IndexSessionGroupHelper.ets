@@ -12,12 +12,9 @@ export function getFilteredSessionsForIndex(sessions: ChatSession[], searchText:
     if (filterType === SessionFilterType.FAVORITE && !session.isFavorite) {
       continue
     }
-    if (keyword !== '') {
-      const titleMatched = session.title.toLowerCase().includes(keyword)
-      const previewMatched = getSessionDisplayPreviewText(session).toLowerCase().includes(keyword)
-      if (!titleMatched && !previewMatched) {
-        continue
-      }
+    if (keyword !== '' && !session.title.toLowerCase().includes(keyword) &&
+      !getSessionDisplayPreviewText(session).toLowerCase().includes(keyword)) {
+      continue
     }
     filtered.push(session)
   }
@@ -36,7 +33,7 @@ export function getSessionGroupTitle(key: string): Resource {
   return $r('app.string.group_older')
 }
 
-export function buildSessionGroupsForIndex(filteredSessions: ChatSession[]): SessionGroupData[] {
+export function buildSessionGroupsForIndex(filteredSessions: ChatSession[], previous: SessionGroupData[] = []): SessionGroupData[] {
   const todaySessions: ChatSession[] = []
   const yesterdaySessions: ChatSession[] = []
   const last7DaysSessions: ChatSession[] = []
@@ -63,18 +60,27 @@ export function buildSessionGroupsForIndex(filteredSessions: ChatSession[]): Ses
   }
 
   const groups: SessionGroupData[] = []
-  if (todaySessions.length > 0) {
-    groups.push(new SessionGroupData('today', todaySessions))
+  let firstOrdinal = 1
+  const addGroup = (key: string, sessions: ChatSession[]): void => {
+    if (sessions.length === 0) return
+    const existing = previous.find((group: SessionGroupData): boolean => group.key === key)
+    if (existing !== undefined) {
+      existing.firstOrdinal = firstOrdinal
+      const previousSessions = existing.sessions
+      if (previousSessions.length !== sessions.length ||
+        sessions.some((session: ChatSession, index: number): boolean => session !== previousSessions[index])) {
+        existing.sessions = sessions
+      }
+      groups.push(existing)
+    } else {
+      groups.push(new SessionGroupData(key, sessions, firstOrdinal))
+    }
+    firstOrdinal += sessions.length
   }
-  if (yesterdaySessions.length > 0) {
-    groups.push(new SessionGroupData('yesterday', yesterdaySessions))
-  }
-  if (last7DaysSessions.length > 0) {
-    groups.push(new SessionGroupData('last7days', last7DaysSessions))
-  }
-  if (olderSessions.length > 0) {
-    groups.push(new SessionGroupData('older', olderSessions))
-  }
+  addGroup('today', todaySessions)
+  addGroup('yesterday', yesterdaySessions)
+  addGroup('last7days', last7DaysSessions)
+  addGroup('older', olderSessions)
   return groups
 }
 

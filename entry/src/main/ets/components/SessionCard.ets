@@ -1,13 +1,13 @@
-import { getBlurBottomShadow } from '../utils/BlurShadowUtils'
-import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
+import { getAppMenuOptions, WrappedMaterialModifier } from '../utils/WrappedMaterialSupport'
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { buildPointLightBorderEffect } from '../utils/HdsVisualEffectUtil'
+import { LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
 import { ChatSession } from '../models/ChatModels'
 import {
-  getSessionDisplayPreviewText,
   getSessionPreviewBodyText,
   hasSessionDraftContent,
   SESSION_DRAFT_TAG_TEXT
 } from '../utils/ChatSessionDisplayHelper'
-import { uiMaterial } from '@kit.ArkUI'
 import { getAppUiState } from '../state/AppUiState'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 
@@ -17,9 +17,6 @@ export struct SessionCard {
   @Param enableAnimation: boolean = true
   @Param enableContextMenu: boolean = true
   @Local scaleValue: number = 1
-  private get chatListImmersiveMaterial(): boolean {
-    return true
-  }
   private get isDarkMode(): boolean {
     return getAppUiState().isDarkMode
   }
@@ -57,21 +54,24 @@ export struct SessionCard {
     return $r('app.string.menu_favorite')
   }
 
-  private getPreviewText(): string {
-    return getSessionDisplayPreviewText(this.session)
-  }
-
-  private getPreviewBodyText(): string {
+  @Computed
+  private get previewBody(): string {
     return getSessionPreviewBodyText(this.session)
   }
 
-  private hasDraftPreview(): boolean {
-    return hasSessionDraftContent(this.session)
+  @Computed
+  private get cardMaterial(): WrappedMaterialModifier {
+    return new WrappedMaterialModifier(createAppImmersiveMaterial({
+      materialColor: Color.Transparent,
+      applyShadow: true,
+      interactive: false,
+      lightEffect: null
+    }), true)
   }
 
   @Builder
   private PreviewTextContent() {
-    if (this.hasDraftPreview()) {
+    if (hasSessionDraftContent(this.session)) {
       Row({ space: 6 }) {
         Text(SESSION_DRAFT_TAG_TEXT)
           .fontSize(10)
@@ -81,7 +81,7 @@ export struct SessionCard {
           .backgroundColor(this.themePrimaryLight)
           .borderRadius(6)
 
-        Text(this.getPreviewBodyText())
+        Text(this.previewBody)
           .fontSize(12)
           .fontColor($r('app.color.text_caption'))
           .maxLines(1)
@@ -90,7 +90,7 @@ export struct SessionCard {
       }
       .width('100%')
     } else {
-      Text(this.getPreviewText())
+      Text(this.previewBody || $r('app.string.session_no_preview'))
         .fontSize(12)
         .fontColor($r('app.color.text_caption'))
         .maxLines(1)
@@ -134,20 +134,11 @@ export struct SessionCard {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-        if (this.getPreviewText() !== '') {
-          Row() {
-            this.PreviewTextContent()
-          }
-          .width('100%')
-            .margin({ top: 2 })
-        } else {
-          Text($r('app.string.session_no_preview'))
-            .fontSize(12)
-            .fontColor($r('app.color.text_caption'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .margin({ top: 2 })
+        Row() {
+          this.PreviewTextContent()
         }
+        .width('100%')
+        .margin({ top: 2 })
       }
       .alignItems(HorizontalAlign.Start)
       .margin({ left: 10 })
@@ -192,20 +183,10 @@ export struct SessionCard {
       .width('100%')
 
       Row() {
-        if (this.getPreviewText() !== '') {
-          Row() {
-            this.PreviewTextContent()
-          }
-          .width('100%')
-            .layoutWeight(1)
-        } else {
-          Text($r('app.string.session_no_preview'))
-            .fontSize(12)
-            .fontColor($r('app.color.text_caption'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
+        Row() {
+          this.PreviewTextContent()
         }
+        .layoutWeight(1)
 
         Row() {
           SymbolGlyph($r('sys.symbol.message'))
@@ -264,27 +245,28 @@ export struct SessionCard {
     }
     .width('100%')
     .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-    .clip(true)
+    .clip(false)
     .border({ width: 0.5, color: this.themeDivider })
     .padding({ left: 12, right: 12, top: 10, bottom: 10 })
     .backgroundColor(Color.Transparent)
-    .backdropBlur(this.chatListImmersiveMaterial ? 0 : 24)
-    .shadow(getBlurBottomShadow(!this.chatListImmersiveMaterial))
+    .attributeModifier(this.cardMaterial)
     .onClick(() => {
       this.onTap()
     })
-    .bindContextMenu(this.enableContextMenu ? this.SessionContextMenu : undefined, ResponseType.LongPress, {
-      preview: this.SessionPreview,
-      systemMaterial: new uiMaterial.ImmersiveMaterial({
-        style: uiMaterial.ImmersiveStyle.THICK
-      })
-    })
+    .bindContextMenu(this.enableContextMenu ? this.SessionContextMenu : undefined, ResponseType.LongPress,
+      getAppMenuOptions({ preview: this.SessionPreview.bind(this) }))
   }
 
   build() {
-    ImmersiveListSurface({ isImmersive: this.chatListImmersiveMaterial, receivePointLight: true }) {
+    Stack() {
       this.SessionCardRow()
     }
+    .width('100%')
+    .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+    .visualEffect(buildPointLightBorderEffect())
+    .clip(false)
+    .hitTestBehavior(HitTestMode.Transparent)
+    .accessibilityLevel('no')
   }
 
   @Builder

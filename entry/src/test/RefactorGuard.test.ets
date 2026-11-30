@@ -33,7 +33,9 @@ import {
 import { LayoutSizeClass, resolveLayoutSizeClass } from '../main/ets/config/LayoutProfile'
 import { SettingsPagePresentationMode } from '../main/ets/config/SettingsDetailPresentation'
 import { SessionFilterType, SessionGroupData } from '../main/ets/pages/index/IndexPageTypes'
-import { buildSessionGroupRenderKey, buildSessionRenderKeyForIndex } from '../main/ets/pages/index/IndexSessionGroupHelper'
+import {
+  buildSessionGroupRenderKey, buildSessionGroupsForIndex, buildSessionRenderKeyForIndex, getFilteredSessionsForIndex
+} from '../main/ets/pages/index/IndexSessionGroupHelper'
 import {
   INDEX_TAB_CHAT,
   INDEX_TAB_SETTINGS,
@@ -598,6 +600,37 @@ export default function refactorGuardTest() {
       session.title = '新标题'
       const keyAfter = buildSessionGroupRenderKey(group, SessionFilterType.ALL, '')
       expect(keyBefore === keyAfter).assertEqual(false)
+    })
+
+    it('indexSessionGroups_keep_filtered_manuscript_ordinals_and_live_session_objects', 0, () => {
+      const now = new Date()
+      const sessions: ChatSession[] = []
+      for (const daysAgo of [10, 4, 1, 0, 0]) {
+        const session = new ChatSession(sessions.length.toString(), '会话', 'model')
+        session.updatedAt = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, 12).getTime()
+        session.isFavorite = daysAgo !== 1
+        session.draftText = '保存的草稿'
+        sessions.push(session)
+      }
+      const filtered = getFilteredSessionsForIndex(sessions, '草稿', SessionFilterType.FAVORITE)
+      const groups = buildSessionGroupsForIndex(filtered)
+      expect(groups.map((group: SessionGroupData): string => group.key).join(',')).assertEqual('today,last7days,older')
+      expect(groups.map((group: SessionGroupData): number => group.firstOrdinal).join(',')).assertEqual('1,3,4')
+      sessions[0].title = '已更新'
+      expect(groups[2].sessions[0].title).assertEqual('已更新')
+
+      const olderSessions = groups[2].sessions
+      const remaining = filtered.slice(1)
+      const afterRemoval = buildSessionGroupsForIndex(remaining, groups)
+      expect(afterRemoval[2] === groups[2]).assertTrue()
+      expect(afterRemoval[2].sessions === olderSessions).assertTrue()
+      expect(afterRemoval[2].firstOrdinal).assertEqual(3)
+
+      const replacement = new ChatSession(sessions[0].id, '重新载入', 'model')
+      replacement.updatedAt = sessions[0].updatedAt
+      remaining[remaining.length - 1] = replacement
+      const afterReload = buildSessionGroupsForIndex(remaining, afterRemoval)
+      expect(afterReload[2].sessions[0] === replacement).assertTrue()
     })
 
     it('sessionListItemData_key_should_change_when_selection_state_changes', 0, () => {

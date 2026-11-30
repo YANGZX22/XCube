@@ -90,7 +90,6 @@ import {
 import { AssistantAvatarEditorSheet } from '../components/AssistantAvatarEditorSheet'
 import { SettingsSheetType, SessionFilterType, SessionGroupData } from './index/IndexPageTypes'
 import { getFilteredSessionsForIndex, buildSessionGroupsForIndex, getSessionGroupTitle } from './index/IndexSessionGroupHelper'
-import { SessionListGroupViewModel, rebuildSessionListGroupViewModels } from './index/IndexSessionListDataSource'
 import {
   getFabOffsetXForIndex,
   getFabOffsetYForIndex,
@@ -110,6 +109,7 @@ import {
   shouldHideCompactTabsBarForIndex,
   shouldHideCompactTabsHostForIndex
 } from './index/IndexTabsVisibilityHelper'
+import { INDEX_NAVIGATION_TABS, IndexNavigationTab, OPEN_TAB_FROM_CHAT_SIDEBAR } from './index/IndexNavigationTabs'
 import {
   getSettingsSheetTitleText
 } from './index/IndexSettingsTextHelper'
@@ -159,12 +159,7 @@ import {
   toRomanNumeral
 } from '../utils/ManuscriptVisualUtils'
 
-interface CompactNavigationTab {
-  index: number
-  icon: Resource
-  activeIcon: Resource
-  label: Resource
-}
+type SessionListLoadState = 'unloaded' | 'loading' | 'ready'
 
 @Entry
 @ComponentV2
@@ -214,7 +209,7 @@ struct Index {
   @Local knowledgeRerankLoading: boolean = false
   @Local knowledgeRerankApplying: boolean = false
   @Local sessions: ChatSession[] = []
-  @Local isLoading: boolean = false
+  @Local private sessionListLoadState: SessionListLoadState = 'unloaded'
   @Local currentThemeMode: ThemeMode = ThemeMode.SYSTEM
   @Local currentLanguage: AppLanguage = AppLanguage.SYSTEM
   @Local notifyEnabled: boolean = true
@@ -226,16 +221,7 @@ struct Index {
   @Local compactBottomBarsWidthVp: number = 0
   @Local compactNavigationCollapsed: boolean = false
   @Local navigationTabBounceTriggers: number[] = [-1, -1, -1, -1]
-  private readonly compactTabs: CompactNavigationTab[] = [
-    { index: Index.TAB_ASSISTANTS, icon: $r('sys.symbol.person'), activeIcon: $r('sys.symbol.person_fill'),
-      label: $r('app.string.tab_assistants') },
-    { index: Index.TAB_CHAT, icon: $r('sys.symbol.ellipsis_message'), activeIcon: $r('sys.symbol.ellipsis_message_fill'),
-      label: $r('app.string.tab_chat') },
-    { index: Index.TAB_KNOWLEDGE, icon: $r('sys.symbol.externaldrive'), activeIcon: $r('sys.symbol.externaldrive_fill'),
-      label: $r('app.string.tab_knowledge') },
-    { index: Index.TAB_SETTINGS, icon: $r('sys.symbol.gearshape'), activeIcon: $r('sys.symbol.gearshape_fill'),
-      label: $r('app.string.tab_settings') }
-  ]
+  private readonly compactTabs: IndexNavigationTab[] = INDEX_NAVIGATION_TABS
   private get handAdaptiveSettingsChangedAt(): number {
     return getAppUiState().settingsHandAdaptiveChangedAt
   }
@@ -353,8 +339,9 @@ struct Index {
     }
     this.handleInAppTaskAlertPayload(payload)
   }
+  @Local private assistantSessionCount: number = 0
   @Local filteredSessionCount: number = 0
-  @Local sessionListGroups: SessionListGroupViewModel[] = []
+  @Local sessionListGroups: SessionGroupData[] = []
   // 监听会话列表刷新信号（标题更新、创建、删除等）
   @Computed
   get sessionListRefreshAt(): number {
@@ -583,6 +570,14 @@ struct Index {
     }
   }
 
+  private readonly openTabFromChatSidebar = (index: number): void => {
+    if (!this.compactTabs.some((tab: IndexNavigationTab): boolean => tab.index === index)) return
+    this.chatTabNavStack.clear(false)
+    this.currentChatRouteName = ''
+    this.chatTabTopSessionId = ''
+    this.activateNavigationTab(index)
+  }
+
   private openChatRoute(params: ChatPageRouteParams): void {
     this.switchToTab(Index.TAB_CHAT)
     if (this.isSearchExpanded) {
@@ -704,10 +699,6 @@ struct Index {
     this.handleOpenSessionPayload(this.openSessionPayload)
   }
 
-  onActiveChatSessionIdChanged(): void {
-    this.refreshSessionListProjection()
-  }
-
   onTaskEventTickChanged(): void {
     if (this.taskEventTick > 0) {
       this.loadSessions()
@@ -737,7 +728,6 @@ struct Index {
         (): void => this.onWindowMetricsChanged()),
       observeAppUiState(AppStorageKeys.OPEN_NEW_CHAT, (): void => this.onOpenNewChat()),
       observeAppUiState(AppStorageKeys.OPEN_SESSION_PAYLOAD, (): void => this.onOpenSessionPayloadChanged()),
-      observeAppUiState(AppStorageKeys.ACTIVE_CHAT_SESSION_ID, (): void => this.onActiveChatSessionIdChanged()),
       observeAppUiState(AppStorageKeys.ASSISTANT_AVATAR_REFRESH_AT,
         (): void => this.onAssistantAvatarRefreshMonitor()),
       observeAppUiState(AppStorageKeys.TASK_EVENT_TICK, (): void => this.onTaskEventTickChanged()),
@@ -765,6 +755,7 @@ struct Index {
       didShow: (from: NavDestinationContext | "navBar", to: NavDestinationContext | "navBar",
         operation: NavigationOperation, isAnimated: boolean): void => {
         const size = this.chatTabNavStack.size()
+        if (to === 'navBar' && size > 0 && this.sessionListLoadState === 'unloaded' && !this.isChatSplitLayout()) return
         if (to === 'navBar' || size <= 0) {
           this.currentChatRouteName = ''
           this.chatTabTopSessionId = ''
@@ -779,6 +770,7 @@ struct Index {
         if (topName === Index.CHAT_PAGE_ROUTE) {
           const topParam = this.chatTabNavStack.getParamByIndex(size - 1) as ChatPageRouteParams | undefined
           this.chatTabTopSessionId = topParam?.sessionId ?? ''
+          if (this.sessionListLoadState === 'unloaded') this.loadSessions(true)
         } else {
           this.chatTabTopSessionId = ''
         }
@@ -801,6 +793,7 @@ struct Index {
       }
     })
 
+    this.getUIContext().getHostContext()?.eventHub.on(OPEN_TAB_FROM_CHAT_SIDEBAR, this.openTabFromChatSidebar)
     this.openInitialChat()
     this.registerAppUiStateObservers()
     this.loadAssistants()
@@ -823,6 +816,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.getUIContext().getHostContext()?.eventHub.off(OPEN_TAB_FROM_CHAT_SIDEBAR, this.openTabFromChatSidebar)
     this.clearTaskAlertTimer()
     this.taskAlertVisible = false
     this.unregisterAppUiStateObservers()
@@ -1100,6 +1094,7 @@ struct Index {
       console.error('Index', `Failed to load assistants: ${JSON.stringify(error)}`)
       this.currentAssistantId = DEFAULT_ASSISTANT_ID
       this.applyCurrentAssistantSnapshot(null)
+      this.refreshSessionListProjection()
     }
   }
 
@@ -1513,17 +1508,14 @@ struct Index {
     // Keep drag-to-close single-phase for this compact settings sheet.
   }
 
-  async loadSessions(): Promise<void> {
-    // pop 动画期间完全跳过，由 setInterception.didShow 在动画完成后统一触发
-    if (!this.isChatSplitLayout() && this.isChatDetailRouteActive()) {
+  async loadSessions(afterFirstChatShown: boolean = false): Promise<void> {
+    // 首个聊天页显示后备好返回列表。后续刷新避开聊天转场，由 didShow 触发。
+    if (!afterFirstChatShown && !this.isChatSplitLayout() && this.isChatDetailRouteActive()) {
       return
     }
     this.sessionLoadSeq = this.sessionLoadSeq + 1
     const loadSeq = this.sessionLoadSeq
-    const isFirstLoad = this.sessions.length === 0 && !this.isLoading
-    if (isFirstLoad) {
-      this.isLoading = true
-    }
+    if (this.sessionListLoadState === 'unloaded') this.sessionListLoadState = 'loading'
     try {
       const newSessions = await this.chatViewModel.getAllSessions()
       if (loadSeq !== this.sessionLoadSeq) {
@@ -1534,7 +1526,7 @@ struct Index {
       console.error('Index', `Failed to load sessions: ${JSON.stringify(error)}`)
     } finally {
       if (loadSeq === this.sessionLoadSeq) {
-        this.isLoading = false
+        this.sessionListLoadState = 'ready'
       }
     }
   }
@@ -1607,21 +1599,12 @@ struct Index {
     this.showIndexSnack($r('app.string.conversation_deleted'), 2000, SnackBarTone.SUCCESS)
   }
 
-  getFilteredSessions(): ChatSession[] {
-    return getFilteredSessionsForIndex(this.getAssistantScopedSessions(), this.searchText, this.currentSessionFilter)
-  }
-
   private refreshSessionListProjection(): void {
-    const filteredSessions = this.getFilteredSessions()
-    const nextSessionGroups: SessionGroupData[] = buildSessionGroupsForIndex(filteredSessions)
+    const scopedSessions = getSessionsForAssistant(this.sessions, this.currentAssistantId)
+    const filteredSessions = getFilteredSessionsForIndex(scopedSessions, this.searchText, this.currentSessionFilter)
+    this.assistantSessionCount = scopedSessions.length
     this.filteredSessionCount = filteredSessions.length
-    this.sessionListGroups = rebuildSessionListGroupViewModels(
-      this.sessionListGroups,
-      nextSessionGroups,
-      this.selectedSessionIds,
-      this.isMultiSelectMode,
-      this.getActiveSessionIdForChatList()
-    )
+    this.sessionListGroups = buildSessionGroupsForIndex(filteredSessions, this.sessionListGroups)
   }
 
   private getFilterCountText(): string {
@@ -2093,10 +2076,6 @@ struct Index {
 
   private normalizeSessionAssistantId(assistantId: string): string {
     return assistantId !== '' ? assistantId : DEFAULT_ASSISTANT_ID
-  }
-
-  private getAssistantScopedSessions(): ChatSession[] {
-    return getSessionsForAssistant(this.sessions, this.currentAssistantId)
   }
 
   private findAssistantById(assistantId: string): Assistant | null {
@@ -2589,7 +2568,7 @@ struct Index {
         .onClick(() => this.setCompactNavigationCollapsed(false))
       } else {
         Row() {
-          ForEach(this.compactTabs, (tab: CompactNavigationTab) => {
+          ForEach(this.compactTabs, (tab: IndexNavigationTab) => {
             Row() {
               this.CompactTabItem(tab, true)
             }
@@ -2600,7 +2579,7 @@ struct Index {
             .accessibilityRole(AccessibilityRoleType.BUTTON)
             .accessibilitySelected(this.isTabActive(tab.index))
             .onClick(() => this.activateNavigationTab(tab.index))
-          }, (tab: CompactNavigationTab): string => tab.index.toString())
+          }, (tab: IndexNavigationTab): string => tab.index.toString())
         }
         // 原导航在 HDS 内容区内分配四个页签，外层胶囊宽度包含材质留边。
         .width('100%')
@@ -2617,7 +2596,7 @@ struct Index {
   }
 
   @Builder
-  private CompactTabItem(tab: CompactNavigationTab, inBottomBar: boolean = false, collapsed: boolean = false) {
+  private CompactTabItem(tab: IndexNavigationTab, inBottomBar: boolean = false, collapsed: boolean = false) {
     IndexBottomTabItem({
       active: this.isTabActive(tab.index),
       collapsed: collapsed,
@@ -2825,12 +2804,15 @@ struct Index {
   @Builder
   ChatTab() {
     HdsNavigation(this.chatTabNavStack) {
-      this.ChatListPanel()
+      if (this.showChatListRoot) {
+        this.ChatListPanel()
+      }
     }
     .width('100%')
     .height('100%')
     .backgroundColor(this.themeBackground)
     .titleBar(this.getCompactChatTitleBarOptions())
+    .hideTitleBar(!this.showChatListRoot)
     .titleMode(HdsNavigationTitleMode.MINI)
     .systemBarStyle(
       { statusBarContentColor: getHdsStatusBarContentColor() },
@@ -2841,6 +2823,10 @@ struct Index {
     .mode(this.getChatNavigationMode())
     .navBarWidth(this.isChatSplitLayout() ? this.getExpandedChatListWidth() : this.windowWidthVp)
     .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
+  }
+
+  private get showChatListRoot(): boolean {
+    return this.isChatSplitLayout() || this.sessionListLoadState !== 'unloaded'
   }
 
   private getCompactChatTitleBarOptions(): HdsNavigationTitleBarOptions {
@@ -5697,7 +5683,7 @@ struct Index {
   @Builder
   private ChatListPanelContent(topSpacerHeight: number = 0) {
     Column() {
-      if (this.isLoading) {
+      if (this.sessionListLoadState !== 'ready') {
         Column() {
           if (topSpacerHeight > 0) {
             Column()
@@ -5717,7 +5703,7 @@ struct Index {
         }
         .width('100%')
         .layoutWeight(1)
-      } else if (this.getAssistantScopedSessions().length === 0) {
+      } else if (this.assistantSessionCount === 0) {
         Column() {
           if (topSpacerHeight > 0) {
             Column()
@@ -5769,6 +5755,8 @@ struct Index {
             sessionGroups: this.sessionListGroups,
             sessionListScroller: this.sessionListScroller,
             isMultiSelectMode: this.isMultiSelectMode,
+            selectedSessionIds: this.selectedSessionIds,
+            activeSessionId: this.getActiveSessionIdForChatList(),
             topSpacerHeight: topSpacerHeight,
             bottomSpacerHeight: this.getSessionListBottomSpacerHeight(),
             showFavoriteFilterSummary: this.isFavoriteFilterActive(),
@@ -6426,41 +6414,38 @@ struct Index {
   private handleEnterMultiSelectMode(sessionId: string): void {
     this.isMultiSelectMode = true
     this.selectedSessionIds = [sessionId]
-    this.refreshSessionListProjection()
   }
 
   // 退出多选模式
   private handleExitMultiSelectMode(): void {
     this.isMultiSelectMode = false
     this.selectedSessionIds = []
-    this.refreshSessionListProjection()
   }
 
   // 切换会话选中状态
   private handleToggleSessionSelection(sessionId: string): void {
     this.selectedSessionIds = toggleSelectionById(this.selectedSessionIds, sessionId)
-    this.refreshSessionListProjection()
   }
 
   // 全选/取消全选
   private handleSelectAllSessions(): void {
-    const filteredSessions = this.getFilteredSessions()
-    if (filteredSessions.length === 0) {
+    if (this.filteredSessionCount === 0) {
       return
     }
 
     const filteredIds: string[] = []
-    for (let i = 0; i < filteredSessions.length; i++) {
-      filteredIds.push(filteredSessions[i].id)
+    for (const group of this.sessionListGroups) {
+      for (const session of group.sessions) {
+        filteredIds.push(session.id)
+      }
     }
     const selectedFilteredCount = countSelectedIdsInCandidates(this.selectedSessionIds, filteredIds)
 
-    if (selectedFilteredCount === filteredSessions.length) {
+    if (selectedFilteredCount === filteredIds.length) {
       this.selectedSessionIds = removeCandidateIds(this.selectedSessionIds, filteredIds)
     } else {
       this.selectedSessionIds = mergeSelectAllIds(this.selectedSessionIds, filteredIds)
     }
-    this.refreshSessionListProjection()
   }
 
   private async handleToggleFavoriteSession(session: ChatSession): Promise<void> {

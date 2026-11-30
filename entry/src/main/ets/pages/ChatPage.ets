@@ -2,7 +2,8 @@ import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { MAX_REPLY_ANNOTATIONS, ReplyAnnotation } from '../models/ReplyAnnotation'
 import { ReplyAnnotationEditor } from '../components/chat/ReplyAnnotationEditor'
 import { ChatSessionSidebar } from '../components/chat/ChatSessionSidebar'
-import { getNewChatGreeting, NewChatWelcome } from '../components/chat/NewChatWelcome'
+import { OPEN_TAB_FROM_CHAT_SIDEBAR } from './index/IndexNavigationTabs'
+import { NewChatWelcome } from '../components/chat/NewChatWelcome'
 import { getSessionsForAssistant } from '../utils/ChatSessionDisplayHelper'
 import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
 import { BuiltinBrowserState } from '../services/BuiltinBrowserService'
@@ -705,17 +706,9 @@ export struct ChatPage {
   // 从路由参数初始化页面（aboutToAppear 或 onReady 触发）
   private initWithParams(params: ChatPageRouteParams | null): void {
     this.applyRouteDisplaySeed(params)
-    if (params !== null && params !== undefined) {
-      console.info('ChatPage', `[initWithParams] sessionId=${params.sessionId ?? ''}`)
-      if (params.sessionId !== undefined && params.sessionId !== '') {
-        this.isNewChatTransition = false
-      } else {
-        this.isNewChatTransition = true
-      }
-    } else {
-      console.info('ChatPage', '[initWithParams] params is null, treating as new chat')
-      this.isNewChatTransition = true
-    }
+    this.isNewChatTransition = !params?.sessionId
+    this.isNewEmptySession = this.isNewChatTransition
+    this.pendingInitialPrompt = params?.initialPrompt?.trim() ?? ''
     this.initialLoad = this.loadData().catch((error: Error): void => {
       this.isLoading = false
       console.error('ChatPage', `Failed to load chat: ${error.message}`)
@@ -4059,7 +4052,7 @@ export struct ChatPage {
       contextPercent: this.contextUsage.percent,
       contextOverThreshold: this.contextUsage.overThreshold,
       onNewChat: (): void => {
-        void this.leaveChat({})
+        this.switchChat({})
       },
       onOpenSessionList: (): void => this.setSessionSidebarVisible(!this.sessionSidebarVisible),
       onContextProgressClick: (): void => {
@@ -4130,6 +4123,7 @@ export struct ChatPage {
       loadSessions: (): Promise<ChatSession[]> => this.loadSidebarSessions(),
       onVisibleChange: (visible: boolean): void => this.setSessionSidebarVisible(visible),
       onSearchExpandedChange: (expanded: boolean): void => this.setSidebarSearchExpanded(expanded),
+      onOpenTab: (index: number): void => this.openSidebarTab(index),
       onToggleFavorite: (id: string): Promise<boolean> => this.chatViewModel.toggleSessionFavorite(id),
       onDelete: (session: ChatSession, onDeleted: () => void): void => this.handleDeleteChat(session.id, session.title, onDeleted),
       onSelect: (session: ChatSession): void => this.selectSidebarSession(session)
@@ -4244,7 +4238,7 @@ export struct ChatPage {
         if (this.isNewEmptySession && this.messages.length === 0 && !this.hasDraftContent() &&
           !this.isSending && !this.isSendDispatching && this.pendingInitialPrompt === '') {
           NewChatWelcome({
-            greeting: getNewChatGreeting(this.openedAt, this.greetingVariant, this.assistantGreetingName),
+            openedAt: this.openedAt, variant: this.greetingVariant, greetingName: this.assistantGreetingName,
             topInset: this.getMessageListContentTopSpacerHeight(),
             bottomInset: this.getListBottomPadding()
           })
@@ -5047,10 +5041,16 @@ export struct ChatPage {
       this.handleExitMultiSelectMode()
       return
     }
-    void this.leaveChat()
+    void this.leaveChat((): void => { this.navPathStack.pop() })
   }
 
-  private async leaveChat(target?: ChatPageRouteParams): Promise<void> {
+  private switchChat(target: ChatPageRouteParams): void {
+    void this.leaveChat((): void => {
+      this.navPathStack.replacePath({ name: 'ChatPage', param: target })
+    })
+  }
+
+  private async leaveChat(navigate: () => void): Promise<void> {
     if (this.leavingChat) return
     this.leavingChat = true
     try {
@@ -5058,13 +5058,13 @@ export struct ChatPage {
       if (this.isPageVisible) {
         await this.prepareCurrentSessionForTransition()
         if (this.isPageVisible) {
-          if (target === undefined) this.navPathStack.pop()
-          else this.navPathStack.replacePath({ name: 'ChatPage', param: target })
+          navigate()
           return
         }
       }
     } catch (error) {
-      console.error('ChatPage', `Failed to leave conversation: ${JSON.stringify(error)}`)
+      console.error('ChatPage', 'Failed to leave conversation:', error instanceof Error ? error.message : String(error),
+        error instanceof Error ? error.stack : '')
       this.showError($r('app.string.action_failed_retry'))
     }
     this.leavingChat = false
@@ -6998,11 +6998,18 @@ export struct ChatPage {
     return getSessionsForAssistant(await this.chatViewModel.getAllSessions(), this.currentAssistantId)
   }
 
+  private openSidebarTab(index: number): void {
+    const context = this.getUIContext().getHostContext()
+    if (!this.sessionSidebarVisible || context === undefined) return
+    this.setSessionSidebarVisible(false)
+    void this.leaveChat((): void => context.eventHub.emit(OPEN_TAB_FROM_CHAT_SIDEBAR, index))
+  }
+
   private selectSidebarSession(session: ChatSession): void {
     if (!this.sessionSidebarVisible) return
     this.setSessionSidebarVisible(false)
     if (session.id !== this.sessionId) {
-      void this.leaveChat({ sessionId: session.id, sessionTitle: session.title,
+      this.switchChat({ sessionId: session.id, sessionTitle: session.title,
         modelId: session.modelId, providerId: session.providerId })
     }
   }

@@ -1,12 +1,10 @@
 import { ChatSession } from '../../models/ChatModels'
 import { SessionCard } from '../SessionCard'
 import { LIST_MATERIAL_CARD_RADIUS } from '../ImmersiveListSurface'
-import { SessionListItemData } from '../../pages/index/IndexSessionListDataSource'
 import { getAppUiState } from '../../state/AppUiState'
 import { VisualEffectsMode } from '../../models/ThemeColors'
 import { getSessionDisplayPreviewText } from '../../utils/ChatSessionDisplayHelper'
 import {
-  ensureManuscriptFonts,
   MANUSCRIPT_BODY_FONT,
   MANUSCRIPT_HEADING_FONT,
   toRomanNumeral
@@ -14,15 +12,21 @@ import {
 
 @ComponentV2
 export struct IndexSessionListItem {
-  @Param item: SessionListItemData = new SessionListItemData(new ChatSession('', '', ''), false, false)
+  @Require @Param row: RepeatItem<ChatSession>
+  @Param ordinal: number = 1
+  @Param isSelected: boolean = false
+  @Param isActive: boolean = false
   @Param isMultiSelectMode: boolean = false
-  @Local pressed: boolean = false
   @Event onToggleSelection: (sessionId: string) => void = (_sessionId: string): void => {}
   @Event onOpenSession: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onDeleteSession: (sessionId: string) => void = (_sessionId: string): void => {}
   @Event onEnterMultiSelect: (sessionId: string) => void = (_sessionId: string): void => {}
   @Event onShareSession: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onToggleFavorite: (session: ChatSession) => void = (_session: ChatSession): void => {}
+
+  private get session(): ChatSession {
+    return this.row.item
+  }
 
   private get themePrimary(): string {
     return getAppUiState().themePrimary
@@ -32,12 +36,8 @@ export struct IndexSessionListItem {
     return getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT
   }
 
-  aboutToAppear(): void {
-    ensureManuscriptFonts()
-  }
-
   private getTimeText(): string {
-    const date = new Date(this.item.session.updatedAt)
+    const date = new Date(this.session.updatedAt)
     const now = new Date()
     const elapsedDays = Math.floor((now.getTime() - date.getTime()) / 86400000)
     if (elapsedDays >= 0 && elapsedDays < 7) {
@@ -49,7 +49,7 @@ export struct IndexSessionListItem {
   }
 
   private getExcerpt(): string | Resource {
-    const preview = getSessionDisplayPreviewText(this.item.session)
+    const preview = getSessionDisplayPreviewText(this.session)
     return preview !== '' ? preview : $r('app.string.session_no_preview')
   }
 
@@ -57,7 +57,7 @@ export struct IndexSessionListItem {
   private ManuscriptSessionRow() {
     Column({ space: 5 }) {
       Row({ space: 8 }) {
-        Text(toRomanNumeral(this.item.ordinal))
+        Text(toRomanNumeral(this.ordinal))
           .width(26)
           .fontFamily(MANUSCRIPT_HEADING_FONT)
           .fontSize(15)
@@ -65,7 +65,7 @@ export struct IndexSessionListItem {
           .fontColor(getAppUiState().isDarkMode ? '#D9B274' : '#8A6228')
           .fontFeature('tnum')
 
-        Text(this.item.session.title)
+        Text(this.session.title)
           .fontFamily(MANUSCRIPT_HEADING_FONT)
           .fontSize(19)
           .fontWeight(600)
@@ -106,13 +106,13 @@ export struct IndexSessionListItem {
     }
     .width('100%')
     .padding({ left: 4, right: 4, top: 14, bottom: 12 })
-    .backgroundColor(this.pressed ? (getAppUiState().isDarkMode ? '#33291B' : '#F5EDE0') : Color.Transparent)
-    .border({
-      width: { bottom: 0.5, left: this.item.isSelected || this.item.isActive ? 2 : 0 },
-      color: this.item.isSelected || this.item.isActive ? this.themePrimary : getAppUiState().themeDivider
+    .stateStyles({
+      normal: { .backgroundColor(Color.Transparent) },
+      pressed: { .backgroundColor(getAppUiState().isDarkMode ? '#33291B' : '#F5EDE0') }
     })
-    .onTouch((event: TouchEvent) => {
-      this.pressed = event.type === TouchType.Down
+    .border({
+      width: { bottom: 0.5, left: this.isSelected || this.isActive ? 2 : 0 },
+      color: this.isSelected || this.isActive ? this.themePrimary : getAppUiState().themeDivider
     })
     .onClick(() => {
       this.handleTap()
@@ -121,7 +121,7 @@ export struct IndexSessionListItem {
       LongPressGesture()
         .onAction(() => {
           if (!this.isMultiSelectMode) {
-            this.onEnterMultiSelect(this.item.session.id)
+            this.onEnterMultiSelect(this.session.id)
           }
         })
     )
@@ -129,10 +129,10 @@ export struct IndexSessionListItem {
 
   private handleTap(): void {
     if (this.isMultiSelectMode) {
-      this.onToggleSelection(this.item.session.id)
+      this.onToggleSelection(this.session.id)
       return
     }
-    this.onOpenSession(this.item.session)
+    this.onOpenSession(this.session)
   }
 
   build() {
@@ -140,25 +140,25 @@ export struct IndexSessionListItem {
       this.ManuscriptSessionRow()
     } else {
       SessionCard({
-      session: this.item.session,
-      enableAnimation: false,
-      enableContextMenu: !this.isMultiSelectMode,
-      onTap: (): void => {
-        this.handleTap()
-      },
-      onDelete: (): void => {
-        this.onDeleteSession(this.item.session.id)
-      },
-      onMultiSelect: (): void => {
-        this.onEnterMultiSelect(this.item.session.id)
-      },
-      onShare: (): void => {
-        this.onShareSession(this.item.session)
-      },
-      onToggleFavorite: (): void => {
-        this.onToggleFavorite(this.item.session)
-      }
-    })
+        session: this.session,
+        enableAnimation: false,
+        enableContextMenu: !this.isMultiSelectMode,
+        onTap: (): void => {
+          this.handleTap()
+        },
+        onDelete: (): void => {
+          this.onDeleteSession(this.session.id)
+        },
+        onMultiSelect: (): void => {
+          this.onEnterMultiSelect(this.session.id)
+        },
+        onShare: (): void => {
+          this.onShareSession(this.session)
+        },
+        onToggleFavorite: (): void => {
+          this.onToggleFavorite(this.session)
+        }
+      })
       .width('100%')
       .borderRadius(LIST_MATERIAL_CARD_RADIUS)
       .clip(false)
@@ -166,9 +166,9 @@ export struct IndexSessionListItem {
       .outline({
         width: 2,
         radius: LIST_MATERIAL_CARD_RADIUS,
-        color: this.item.isSelected || this.item.isActive ? this.themePrimary : Color.Transparent
+        color: this.isSelected || this.isActive ? this.themePrimary : Color.Transparent
       })
-      .opacity(this.isMultiSelectMode && !this.item.isSelected ? 0.5 : 1)
+      .opacity(this.isMultiSelectMode && !this.isSelected ? 0.5 : 1)
       .animation({ duration: 200 })
     }
   }

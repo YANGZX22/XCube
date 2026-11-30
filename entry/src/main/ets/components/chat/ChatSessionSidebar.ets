@@ -1,4 +1,3 @@
-import { uiMaterial } from '@kit.ArkUI'
 import { HdsNavigation, HdsNavigationTitleBarOptions, HdsNavigationTitleMode, HdsSideBar } from '@kit.UIDesignKit'
 import { ChatSession } from '../../models/ChatModels'
 import { SessionFilterType } from '../../pages/index/IndexPageTypes'
@@ -7,12 +6,16 @@ import { rebuildSessionListGroupViewModels, SessionListGroupViewModel, SessionLi
 import { getAppUiState } from '../../state/AppUiState'
 import { getSessionPreviewBodyText } from '../../utils/ChatSessionDisplayHelper'
 import { buildHdsTopNavigationTitleBarOptions, createChatTitleBarBlurOptions } from '../../utils/HdsVisualEffectUtil'
-import { getPopupMaterial } from '../../utils/WrappedMaterialSupport'
+import { getAppMenuOptions } from '../../utils/WrappedMaterialSupport'
 import { ImmersiveMaterialBackdrop } from '../ImmersiveMaterialBackdrop'
 import { ChatSessionSidebarHeader, SIDEBAR_HEADER_HEIGHT } from './ChatSessionSidebarHeader'
+import { ChatSidebarNavigation, SIDEBAR_DIVIDER_HEIGHT, SIDEBAR_TAB_HEIGHT, SIDEBAR_TAB_TRAVEL } from './ChatSidebarNavigation'
 import { getSettingsTypography } from '../settings/SettingsTypography'
 
 const SESSION_ROW_HEIGHT: number = 58
+const GROUP_HEADING_MIN_HEIGHT: number = 36
+const STATUS_ROW_HEIGHT: number = 44
+const SIDEBAR_WIDTH: string = '75%'
 
 @ComponentV2
 export struct ChatSessionSidebar {
@@ -26,14 +29,18 @@ export struct ChatSessionSidebar {
   @Event onSelect: (session: ChatSession) => void = () => {}
   @Event onVisibleChange: (visible: boolean) => void = () => {}
   @Event onSearchExpandedChange: (expanded: boolean) => void = () => {}
+  @Event onOpenTab: (index: number) => void = () => {}
   @Event onToggleFavorite: (id: string) => Promise<boolean> = async (): Promise<boolean> => false
   @Event onDelete: (session: ChatSession, onDeleted: () => void) => void = () => {}
   @Local private searchText: string = ''
   @Local private filter: SessionFilterType = SessionFilterType.ALL
   @Local private menuSessionId: string = ''
   @Local private groups: SessionListGroupViewModel[] = []
-  @Local private loading: boolean = false
+  @Local private loading: boolean = true
   @Local private loadFailed: boolean = false
+  @Local private navigationOffset: number = 0
+  @Local private listHeight: number = 0
+  private readonly listScroller: ListScroller = new ListScroller()
   private loadVersion: number = 0
   private sessions: ChatSession[] = []
   private menuAnchor: Position | undefined = undefined
@@ -179,13 +186,13 @@ export struct ChatSessionSidebar {
       this.menuSessionId = session.id
     }))
     // 长按上下文菜单会抢走宿主窗口焦点，导致沉浸侧栏切成不透明的失焦底色。
-    .bindMenu(this.menuSessionId === session.id, this.SessionMenu(session), {
-      showInSubWindow: false, mask: false, systemMaterial: getPopupMaterial(),
+    .bindMenu(this.menuSessionId === session.id, this.SessionMenu(session), getAppMenuOptions({
+      showInSubWindow: false, mask: false,
       anchorPosition: this.menuSessionId === session.id ? this.menuAnchor : undefined,
       onDisappear: (): void => {
         if (this.menuSessionId === session.id) this.menuSessionId = ''
       }
-    })
+    }))
   }
 
   @Builder
@@ -206,10 +213,14 @@ export struct ChatSessionSidebar {
     Text(getSessionGroupTitle(key))
       .font(getSettingsTypography().fieldLabel).fontColor(getAppUiState().themeTextSecondary)
       .width('100%').padding({ left: 12, top: 14, bottom: 5 })
+      .constraintSize({ minHeight: GROUP_HEADING_MIN_HEIGHT })
   }
 
   private getTitleBarOptions(): HdsNavigationTitleBarOptions {
-    return buildHdsTopNavigationTitleBarOptions(createChatTitleBarBlurOptions((): void => this.Header()), this)
+    const options = createChatTitleBarBlurOptions((): void => this.Header())
+    options.startPaddingVp = 0
+    options.endPaddingVp = 0
+    return buildHdsTopNavigationTitleBarOptions(options, this)
   }
 
   private get contentTop(): number {
@@ -222,39 +233,57 @@ export struct ChatSessionSidebar {
     return this.filter === SessionFilterType.FAVORITE ? $r('app.string.no_favorite_sessions') : $r('app.string.no_sessions')
   }
 
+  private get listEndInset(): number {
+    // 短列表也要能滑完导航的收拢行程。长列表只需留出底部安全区。
+    const historyHeight = this.loading || this.groups.length === 0 ? STATUS_ROW_HEIGHT :
+      this.groups.reduce((height: number, group: SessionListGroupViewModel): number =>
+        height + GROUP_HEADING_MIN_HEIGHT + group.dataSource.totalCount() * SESSION_ROW_HEIGHT, 0)
+    return Math.max(this.bottomInset + 8,
+      this.listHeight - this.contentTop - SIDEBAR_TAB_HEIGHT - SIDEBAR_DIVIDER_HEIGHT - historyHeight)
+  }
+
   @Builder
   private SessionListBody() {
-    Stack({ alignContent: Alignment.Top }) {
+    List({ scroller: this.listScroller }) {
+      ListItem({ style: ListItemStyle.NONE }) {
+        ChatSidebarNavigation({ collapseDistance: this.navigationOffset, onOpenTab: this.onOpenTab })
+      }
+      .padding({ top: this.contentTop })
       if (!this.loading && this.groups.length > 0) {
-        List() {
-          ForEach(this.groups, (group: SessionListGroupViewModel) => {
-            ListItemGroup({ header: this.GroupHeading(group.key) }) {
-              LazyForEach(group.dataSource, (item: SessionListItemData) => {
-                ListItem({ style: ListItemStyle.NONE }) {
-                  this.SessionRow(item.session, getSessionPreviewBodyText(item.session))
-                }
-              }, (item: SessionListItemData): string => item.key)
+        ForEach(this.groups, (group: SessionListGroupViewModel) => {
+          ListItemGroup({ header: this.GroupHeading(group.key) }) {
+            LazyForEach(group.dataSource, (item: SessionListItemData) => {
+              ListItem({ style: ListItemStyle.NONE }) {
+                this.SessionRow(item.session, getSessionPreviewBodyText(item.session))
+              }
+            }, (item: SessionListItemData): string => item.key)
+          }
+          .divider({ strokeWidth: 0.5, color: getAppUiState().themeDivider, startMargin: 12, endMargin: 12 })
+        }, (group: SessionListGroupViewModel): string => group.key)
+      } else if (this.visible) {
+        ListItem({ style: ListItemStyle.NONE }) {
+          Stack() {
+            if (this.loading) {
+              LoadingProgress().width(28).height(28).color(getAppUiState().themePrimary)
+                .accessibilityText($r('app.string.loading'))
+            } else {
+              Text(this.emptyLabel)
+                .font(getSettingsTypography().itemTitle).fontColor(getAppUiState().themeTextSecondary)
+                .textAlign(TextAlign.Center)
             }
-            .divider({ strokeWidth: 0.5, color: getAppUiState().themeDivider, startMargin: 12, endMargin: 12 })
-          }, (group: SessionListGroupViewModel): string => group.key)
+          }
+          .width('100%').height(STATUS_ROW_HEIGHT)
         }
-        .width('100%').height('100%').padding({ left: 12, right: 12 })
-        .contentStartOffset(this.contentTop)
-        .contentEndOffset(this.bottomInset + 8)
-        .edgeEffect(EdgeEffect.Spring).scrollBar(BarState.Auto)
-      } else if (this.loading) {
-        LoadingProgress().width(28).height(28).color(getAppUiState().themePrimary)
-          .align(Alignment.Top).margin({ top: this.contentTop + 8 })
-          .accessibilityText($r('app.string.loading'))
-      } else {
-        Text(this.emptyLabel)
-          .font(getSettingsTypography().itemTitle)
-          .fontColor(getAppUiState().themeTextSecondary)
-          .width('100%').textAlign(TextAlign.Center)
-          .margin({ top: this.contentTop + 8 })
       }
     }
-    .width('100%').height('100%')
+    .width('100%').height('100%').padding({ left: 12, right: 12 })
+    .contentEndOffset(this.listEndInset)
+    .edgeEffect(EdgeEffect.Spring).scrollBar(BarState.Auto)
+    .onSizeChange((_previous: SizeOptions, current: SizeOptions): void => { this.listHeight = Number(current.height) })
+    .onDidScroll((): void => {
+      const offset = Math.min(SIDEBAR_TAB_TRAVEL, Math.max(0, this.listScroller.currentOffset()?.yOffset ?? 0))
+      if (offset !== this.navigationOffset) this.navigationOffset = offset
+    })
   }
 
   @Builder
@@ -296,8 +325,9 @@ export struct ChatSessionSidebar {
       $isShowSideBar: (visible: boolean): void => this.onVisibleChange(visible),
       sideBarContainerType: SideBarContainerType.Overlay,
       sideBarPosition: SideBarPosition.Start,
-      sideBarWidth: '82%',
-      maxSideBarWidth: 320,
+      sideBarWidth: SIDEBAR_WIDTH,
+      minSideBarWidth: SIDEBAR_WIDTH,
+      maxSideBarWidth: SIDEBAR_WIDTH,
       contentAreaMask: false,
       scaleContentEnabled: false,
       sideBarColor: Color.Transparent,
