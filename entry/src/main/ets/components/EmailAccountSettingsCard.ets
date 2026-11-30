@@ -1,8 +1,8 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
 import { SettingsActionButton } from './settings/SettingsActionButton'
-import { uiMaterial } from '@kit.ArkUI'
 import { common, Want } from '@kit.AbilityKit'
 import {
   EmailAccountConfig,
@@ -253,7 +253,7 @@ export struct EmailAccountSettingsCard {
       title: pickLocalizedText('撤销邮箱授权？', 'Revoke Mailbox Authorization?'),
       backgroundColor: Color.Transparent,
       backgroundBlurStyle: BlurStyle.NONE,
-      systemMaterial: new uiMaterial.ImmersiveMaterial({ style: uiMaterial.ImmersiveStyle.THICK }),
+      systemMaterial: createAppImmersiveMaterial(),
       message: pickLocalizedText(
         '将删除本机保存的邮箱配置和加密授权码，AI 将无法继续查看或发送邮件。',
         'This removes the local mailbox configuration and encrypted app password. AI will no longer be able to read or send email.'
@@ -764,9 +764,7 @@ export struct EmailAccountSettingsCard {
         showClose: false,
         backgroundColor: Color.Transparent,
         blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
-        systemMaterial: shouldUseWrappedMaterial() ? new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.REGULAR
-        }) : undefined,
+        systemMaterial: createAppImmersiveMaterial(),
         preferType: SheetType.BOTTOM,
         keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE
       })

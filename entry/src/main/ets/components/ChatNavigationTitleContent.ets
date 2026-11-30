@@ -1,12 +1,17 @@
+import { canInvertCardMaterialColors, createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { uiMaterial } from '@kit.ArkUI'
+import { HdsNavigationTitleBarOptions } from '@kit.UIDesignKit'
 import { InteractiveMaterialRow } from './InteractiveMaterialRow'
+import { MaterialForegroundInk } from './MaterialForegroundInk'
 import { NavigationBackIcon } from './NavigationBackIcon'
 import { ChatMarkdownHybridRenderer } from './ChatMarkdownHybridRenderer'
 import { ProviderIconSmall } from './ProviderIcon'
 import { getAppUiState } from '../state/AppUiState'
-import { buildIconResourcePath, getModelIconPath, isNetworkIconPath, isSandboxIconPath } from '../utils/ProviderIconUtils'
+import { pickLocalizedText } from '../utils/LocalizedTextUtils'
+import { buildModelIconRenderData, ModelIconRenderData } from '../utils/ModelIconRenderUtils'
 import { VisualEffectsMode } from '../models/ThemeColors'
-import { getThinMenuOptions, shouldUseWrappedMaterial, WrappedMaterialModifier } from '../utils/WrappedMaterialSupport'
+import { getAppMenuOptions, WrappedMaterialModifier } from '../utils/WrappedMaterialSupport'
+import { buildHdsTopNavigationTitleBarOptions, createChatTitleBarBlurOptions } from '../utils/HdsVisualEffectUtil'
 import {
   ensureManuscriptFonts,
   MANUSCRIPT_BODY_FONT,
@@ -28,6 +33,26 @@ const CHAT_NAVIGATION_ACTION_BUTTON_SPACE = 4
 const CHAT_NAVIGATION_MANUSCRIPT_ACTION_BUTTON_SIZE = 30
 const CHAT_NAVIGATION_MANUSCRIPT_ACTION_BUTTON_ICON_SIZE = 16
 
+@Builder
+function ChatTitleExtension(height: number) {
+  Column()
+    .width('100%')
+    .height(height)
+    .backgroundColor(Color.Transparent)
+    .hitTestBehavior(HitTestMode.None)
+}
+
+export function buildChatNavigationTitleBar(owner: Object, title: () => void, topInsetVp: number = 0): HdsNavigationTitleBarOptions {
+  const options = createChatTitleBarBlurOptions(title)
+  const extension = topInsetVp + (getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT ?
+    CHAT_NAVIGATION_MANUSCRIPT_BOTTOM_EXTENSION_HEIGHT : 0)
+  if (extension > 0) {
+    options.bottomBuilder = ChatTitleExtension.bind(owner, extension)
+    options.bottomBuilderHeightVp = extension
+  }
+  return buildHdsTopNavigationTitleBarOptions(options, owner)
+}
+
 @ComponentV2
 export struct ChatNavigationTitleContent {
   @Param sessionTitle: string = '新对话'
@@ -38,9 +63,7 @@ export struct ChatNavigationTitleContent {
   @Param currentProviderIconType: string = 'svg'
   @Param currentProviderIconPath: string = ''
   @Param currentProviderTextIcon: string = ''
-  @Param currentProviderTextIconBgColor: string = ''
   @Param currentProviderCustomImagePath: string = ''
-  @Param currentProviderBrandColor: ResourceColor = ''
   @Param isTitleGenerating: boolean = false
   @Param titleGenerateFailed: boolean = false
   @Param isSending: boolean = false
@@ -75,6 +98,22 @@ export struct ChatNavigationTitleContent {
     return getAppUiState().isDarkMode
   }
 
+  @Computed
+  private get actionMaterial(): uiMaterial.Material | undefined {
+    if (this.isManuscriptMode) return undefined
+    return createAppImmersiveMaterial({ interactive: true, lightEffect: {}, colorInvert: this.invertNavigationColors })
+  }
+
+  @Computed
+  private get invertNavigationColors(): boolean {
+    return !this.isManuscriptMode && canInvertCardMaterialColors()
+  }
+
+  private get moreIconColor(): ResourceColor {
+    if (this.isManuscriptMode) return getAppUiState().themeTextSecondary
+    return this.invertNavigationColors ? $r('sys.color.icon_primary') : $r('app.color.text_primary')
+  }
+
   private getActionButtonSize(): number {
     return this.isManuscriptMode
       ? CHAT_NAVIGATION_MANUSCRIPT_ACTION_BUTTON_SIZE : CHAT_NAVIGATION_ACTION_BUTTON_SIZE
@@ -89,46 +128,9 @@ export struct ChatNavigationTitleContent {
     ensureManuscriptFonts()
   }
 
-  private getModelIdentityTextColor(): string {
-    return this.isDarkMode ? '#F3F5F7' : '#1F2329'
-  }
-
-  private getModelIdentityChevronColor(): string {
-    return this.isDarkMode ? '#C7CDD5' : '#5A6573'
-  }
-
-  private hasCurrentModelIdentity(): boolean {
-    return this.currentModelId !== '' || this.currentModelName !== ''
-  }
-
-  private getCurrentModelIconPath(): string {
-    if (this.currentModelId !== '') {
-      const iconById = getModelIconPath(this.currentModelId, this.currentProviderId, '')
-      if (iconById !== '') {
-        return iconById
-      }
-    }
-    if (this.currentModelName !== '') {
-      return getModelIconPath(this.currentModelName, this.currentProviderId, '')
-    }
-    return ''
-  }
-
-  private getCurrentModelIconResourcePath(): string {
-    const iconPath = this.getCurrentModelIconPath()
-    if (iconPath === '') {
-      return ''
-    }
-    return buildIconResourcePath(iconPath)
-  }
-
-  private hasCurrentModelIcon(): boolean {
-    return this.getCurrentModelIconResourcePath() !== ''
-  }
-
-  private isRawfileCurrentModelIcon(): boolean {
-    const resourcePath = this.getCurrentModelIconResourcePath()
-    return resourcePath !== '' && !isNetworkIconPath(resourcePath) && !isSandboxIconPath(resourcePath)
+  @Computed
+  private get modelIcon(): ModelIconRenderData {
+    return buildModelIconRenderData(this.currentModelId, this.currentProviderId, this.currentModelName)
   }
 
   private hasProviderIdentity(): boolean {
@@ -182,52 +184,30 @@ export struct ChatNavigationTitleContent {
 
   @Builder
   private IdentityIconBuilder() {
-    if (this.hasCurrentModelIcon()) {
-      Column() {
-        if (this.isRawfileCurrentModelIcon()) {
-          Image($rawfile(this.getCurrentModelIconResourcePath()))
-            .width(14)
-            .height(14)
-            .objectFit(ImageFit.Contain)
-        } else {
-          Image(this.getCurrentModelIconResourcePath())
-            .width(14)
-            .height(14)
-            .objectFit(ImageFit.Contain)
-        }
-      }
-      .width(22)
-      .height(22)
-      .borderRadius(6)
-      .backgroundColor($r('app.color.model_icon_bg'))
-      .border({ width: 1, color: getAppUiState().themePrimaryLight })
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
-    } else if (this.hasProviderIdentity()) {
-      ProviderIconSmall({
-        iconPath: this.currentProviderIconPath,
-        iconSize: 20,
-        iconType: this.currentProviderIconType,
-        textIcon: this.currentProviderTextIcon,
-        textIconBgColor: this.currentProviderTextIconBgColor,
-        customImagePath: this.currentProviderCustomImagePath,
-        brandColor: this.currentProviderBrandColor,
-        isDarkMode: this.isDarkMode
-      })
-    } else {
-      Column() {
+    Stack() {
+      if (this.modelIcon.hasIcon()) {
+        Image(this.modelIcon.isRawfile() ? $rawfile(this.modelIcon.resourcePath) : this.modelIcon.resourcePath)
+          .width(14)
+          .height(14)
+          .objectFit(ImageFit.Contain)
+      } else if (this.hasProviderIdentity()) {
+        ProviderIconSmall({
+          iconPath: this.currentProviderIconPath,
+          iconSize: 20,
+          iconType: this.currentProviderIconType,
+          textIcon: this.currentProviderTextIcon,
+          customImagePath: this.currentProviderCustomImagePath,
+          useImageLuminanceMask: true,
+          isDarkMode: this.isDarkMode
+        })
+      } else {
         SymbolGlyph($r('sys.symbol.ai_edit'))
           .fontSize(14)
-          .fontColor([$r('app.color.text_tertiary')])
+          .fontColor([Color.Black])
       }
-      .width(22)
-      .height(22)
-      .borderRadius(6)
-      .backgroundColor($r('app.color.model_icon_bg'))
-      .border({ width: 1, color: getAppUiState().themePrimaryLight })
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
     }
+    .width(22)
+    .height(22)
   }
 
   // 上下文接近或超出窗口时用警示色，其余沿用主题色
@@ -280,8 +260,6 @@ export struct ChatNavigationTitleContent {
           })
       }
     }
-    .backgroundColor(Color.Transparent)
-    .backgroundBlurStyle(BlurStyle.NONE)
   }
 
   @Builder
@@ -309,19 +287,14 @@ export struct ChatNavigationTitleContent {
         .onClick(() => {
           this.onContextProgressClick()
         })
-        .attributeModifier(this.isManuscriptMode ? undefined : new WrappedMaterialModifier(() => new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.REGULAR,
-          interactive: true,
-          lightEffect: { color: undefined }
-        }), shouldUseWrappedMaterial()))
+        .attributeModifier(this.isManuscriptMode ? undefined : new WrappedMaterialModifier(this.actionMaterial))
       }
 
       Button({ type: this.isManuscriptMode ? ButtonType.Normal : ButtonType.Circle,
         stateEffect: false }) {
         SymbolGlyph($r('sys.symbol.dot_grid_2x2'))
           .fontSize(this.getActionButtonIconSize())
-          .fontColor([this.isManuscriptMode ? getAppUiState().themeTextSecondary :
-            $r('app.color.text_primary')])
+          .fontColor([this.moreIconColor])
       }
       .width(this.getActionButtonSize())
       .height(this.getActionButtonSize())
@@ -330,12 +303,8 @@ export struct ChatNavigationTitleContent {
       .borderRadius(this.isManuscriptMode ? 0 : this.getActionButtonSize() / 2)
       .clip(!this.isManuscriptMode)
       .accessibilityText($r('app.string.action_more'))
-      .bindMenu(this.MoreMenuBuilder(), getThinMenuOptions())
-      .attributeModifier(this.isManuscriptMode ? undefined : new WrappedMaterialModifier(() => new uiMaterial.ImmersiveMaterial({
-        style: uiMaterial.ImmersiveStyle.REGULAR,
-        interactive: true,
-        lightEffect: { color: undefined }
-      }), shouldUseWrappedMaterial()))
+      .bindMenu(this.MoreMenuBuilder(), getAppMenuOptions())
+      .attributeModifier(this.isManuscriptMode ? undefined : new WrappedMaterialModifier(this.actionMaterial))
     }
     .height(this.getActionButtonSize())
     .padding({ left: this.isManuscriptMode ? 2 : 0, right: this.isManuscriptMode ? 2 : 0 })
@@ -353,7 +322,8 @@ export struct ChatNavigationTitleContent {
       } else {
         SymbolGlyph($r('sys.symbol.close_sidebar'))
           .fontSize(this.getActionButtonIconSize())
-          .fontColor([this.isDarkMode ? Color.White : Color.Black])
+          .fontColor([this.invertNavigationColors ? $r('sys.color.icon_primary') :
+            (this.isDarkMode ? Color.White : Color.Black)])
       }
     }
     .width(this.getActionButtonSize())
@@ -392,6 +362,7 @@ export struct ChatNavigationTitleContent {
         surfaceHeight: this.getActionButtonSize(),
         horizontalPadding: 0,
         spacing: 0,
+        colorInvert: this.invertNavigationColors,
         content: (): void => this.LeadingActions()
       }).margin({ right: 8 })
     }
@@ -507,206 +478,183 @@ export struct ChatNavigationTitleContent {
     .renderGroup(false)
   }
 
+  @Builder
+  private TitleGlyphMask() {
+    Column() {
+      if (this.isEditingTitle) {
+        TextInput({ text: this.editingTitleInput, placeholder: $r('app.string.chat_title_input_placeholder') })
+          .id(this.titleInputFocusId)
+          .defaultFocus(true)
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Color.Black)
+          .placeholderColor(Color.Black)
+          .backgroundColor(Color.Transparent)
+          .systemMaterial(uiMaterial.Material.empty)
+          .height('100%')
+          .width('100%')
+          .onChange((value: string) => {
+            this.editingTitleInput = value
+          })
+          .onSubmit(() => {
+            this.finishEditingTitle()
+          })
+          .onBlur(() => {
+            this.finishEditingTitle()
+          })
+      } else {
+        Row({ space: 8 }) {
+          Row() {
+            this.IdentityIconBuilder()
+          }
+          .margin({ top: 1 })
+
+          Column({ space: 1 }) {
+            Row() {
+              if (this.titleContainsLatex()) {
+                ChatMarkdownHybridRenderer({
+                  content: this.normalizeLatexInTitle(this.sessionTitle),
+                  isInputEnded: true,
+                  incrementalAnalysis: false,
+                  chatFontSize: 15,
+                  compact: true,
+                  latexFontSize: 15,
+                  textColorOverride: '#000000',
+                  titleColorOverride: '#000000',
+                  themeRenderKey: this.sessionTitle
+                })
+                  .layoutWeight(1)
+                  .constraintSize({ maxHeight: 22 })
+                  .clip(true)
+                  .backgroundColor(Color.Transparent)
+              } else {
+                Text(this.sessionTitle)
+                  .layoutWeight(1)
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(Color.Black)
+                  .maxLines(1)
+                  .lineHeight(17)
+                  .textOverflow({ overflow: TextOverflow.MARQUEE })
+                  .marqueeOptions({
+                    start: this.titleMarqueeActive,
+                    step: 3,
+                    loop: -1,
+                    fromStart: true,
+                    delay: 600,
+                    fadeout: true
+                  })
+                  .onClick(() => {
+                    this.titleMarqueeActive = !this.titleMarqueeActive
+                  })
+              }
+
+              if (this.isTitleGenerating) {
+                LoadingProgress()
+                  .width(12)
+                  .height(12)
+                  .color(Color.Black)
+                  .margin({ left: 4 })
+              }
+
+              if (this.titleGenerateFailed && !this.isTitleGenerating) {
+                SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+                  .fontSize(12)
+                  .fontColor([Color.Black])
+                  .margin({ left: 4 })
+                  .onClick(() => {
+                    this.onRegenerateTitle()
+                  })
+              }
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            .gesture(
+              LongPressGesture()
+                .onAction(() => {
+                  this.startEditingTitle()
+                })
+            )
+
+            Row({ space: 3 }) {
+              Text(this.getCurrentModelTitle())
+                .layoutWeight(1)
+                .fontSize(10)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Color.Black)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+              SymbolGlyph($r('sys.symbol.chevron_down'))
+                .fontSize(12)
+                .fontColor([Color.Black])
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            .onClick(() => {
+              this.onModelSelect()
+            })
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor(Color.Transparent)
+    .systemMaterial(uiMaterial.Material.empty)
+    // 整个遮罩（包括字形之间的透明像素）一次参与合成，保留文字和图标的透明度。
+    .blendMode(BlendMode.DST_IN, BlendApplyType.OFFSCREEN)
+  }
+
   build() {
     if (this.isManuscriptMode) {
       this.ManuscriptHeaderBuilder()
     } else {
       Row() {
-      this.NavigationCapsule()
+        this.NavigationCapsule()
 
-      Column() {
-        if (this.isManuscriptMode && !this.isEditingTitle) {
-          Column({ space: 0 }) {
-            Text($r('app.string.manuscript_conversation_kicker'))
-              .fontFamily(MANUSCRIPT_BODY_FONT)
-              .fontSize(8)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(getAppUiState().themeTextSecondary)
-              .letterSpacing(1.5)
-              .fontFeature('tnum')
-              .maxLines(1)
-              .onClick(() => {
-                this.onModelSelect()
+        Column() {
+          Row() {
+            Stack() {
+              MaterialForegroundInk({
+                colorInvert: this.invertNavigationColors, fallbackColor: this.isDarkMode ? Color.White : Color.Black
               })
-
-            Text(this.sessionTitle)
-              .fontFamily(MANUSCRIPT_HEADING_FONT)
-              .fontSize(20)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(getAppUiState().themeTextPrimary)
-              .lineHeight(23)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.MARQUEE })
-              .marqueeOptions({
-                start: this.titleMarqueeActive,
-                step: 3,
-                loop: -1,
-                fromStart: true,
-                delay: 600,
-                fadeout: true
-              })
-              .width('100%')
-              .textAlign(TextAlign.Center)
-              .onClick(() => {
-                this.titleMarqueeActive = !this.titleMarqueeActive
-              })
-
-            Divider()
-              .width('100%')
-              .strokeWidth(0.5)
-              .color(getAppUiState().themeDivider)
-          }
-          .width('100%')
-          .alignItems(HorizontalAlign.Center)
-          .gesture(
-            LongPressGesture()
-              .onAction(() => {
-                this.startEditingTitle()
-              })
-          )
-        } else if (this.isEditingTitle) {
-          TextInput({ text: this.editingTitleInput, placeholder: $r('app.string.chat_title_input_placeholder') })
-            .id(this.titleInputFocusId)
-            .defaultFocus(true)
-            .fontSize(16)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.text_primary'))
-            .placeholderColor($r('app.color.text_tertiary'))
-            .backgroundColor(Color.Transparent)
-            .border({ width: { bottom: 1 }, color: this.themePrimary })
-            .height(36)
+              this.TitleGlyphMask()
+            }
             .width('100%')
-            .onChange((value: string) => {
-              this.editingTitleInput = value
-            })
-            .onSubmit(() => {
-              this.finishEditingTitle()
-            })
-            .onBlur(() => {
-              this.finishEditingTitle()
-            })
-        } else {
-          Row({ space: 8 }) {
-            Row() {
-              this.IdentityIconBuilder()
-            }
-            .margin({ top: 1 })
-
-            Column({ space: 1 }) {
-              Row() {
-                if (this.titleContainsLatex()) {
-                  ChatMarkdownHybridRenderer({
-                    content: this.normalizeLatexInTitle(this.sessionTitle),
-                    isInputEnded: true,
-                    incrementalAnalysis: false,
-                    chatFontSize: 15,
-                    compact: true,
-                    latexFontSize: 15,
-                    textColorOverride: getAppUiState().themeTextPrimary,
-                    titleColorOverride: getAppUiState().themeTextPrimary,
-                    themeRenderKey: this.sessionTitle
-                  })
-                    .layoutWeight(1)
-                    .constraintSize({ maxHeight: 22 })
-                    .clip(true)
-                    .backgroundColor(Color.Transparent)
-                } else {
-                  Text(this.sessionTitle)
-                    .layoutWeight(1)
-                    .fontSize(15)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor($r('app.color.text_primary'))
-                    .maxLines(1)
-                    .lineHeight(17)
-                    .textOverflow({ overflow: TextOverflow.MARQUEE })
-                    .marqueeOptions({
-                      start: this.titleMarqueeActive,
-                      step: 3,
-                      loop: -1,
-                      fromStart: true,
-                      delay: 600,
-                      fadeout: true
-                    })
-                    .onClick(() => {
-                      this.titleMarqueeActive = !this.titleMarqueeActive
-                    })
-                }
-
-                if (this.isTitleGenerating) {
-                  LoadingProgress()
-                    .width(12)
-                    .height(12)
-                    .color($r('app.color.text_tertiary'))
-                    .margin({ left: 4 })
-                }
-
-                if (this.titleGenerateFailed && !this.isTitleGenerating) {
-                  SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-                    .fontSize(12)
-                    .fontColor([$r('app.color.text_tertiary')])
-                    .margin({ left: 4 })
-                    .onClick(() => {
-                      this.onRegenerateTitle()
-                    })
-                }
-              }
-              .width('100%')
-              .alignItems(VerticalAlign.Center)
-              .gesture(
-                LongPressGesture()
-                  .onAction(() => {
-                    this.startEditingTitle()
-                  })
-              )
-
-              Row({ space: 3 }) {
-                Text(this.getCurrentModelTitle())
-                  .layoutWeight(1)
-                  .fontSize(10)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.getModelIdentityTextColor())
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-                SymbolGlyph($r('sys.symbol.chevron_down'))
-                  .fontSize(12)
-                  .fontColor([this.getModelIdentityChevronColor()])
-              }
-              .width('100%')
-              .alignItems(VerticalAlign.Center)
-              .onClick(() => {
-                this.onModelSelect()
-              })
-            }
-            .layoutWeight(1)
-            .alignItems(HorizontalAlign.Start)
+            .height('100%')
+            .clip(true)
+            .blendMode(BlendMode.SRC_OVER, BlendApplyType.OFFSCREEN)
           }
           .width('100%')
-          .alignItems(VerticalAlign.Center)
+          .height(this.isEditingTitle ? 36 : '100%')
+          .border(this.isEditingTitle ? { width: { bottom: 1 }, color: this.themePrimary } : undefined)
+        }
+        .layoutWeight(1)
+        .height(CHAT_NAVIGATION_TITLE_STACK_BUILDER_HEIGHT)
+        .padding({
+          left: this.isEditingTitle ? 6 : 4,
+          right: this.isEditingTitle ? 8 : 6,
+          top: this.isEditingTitle ? 4 : 2,
+          bottom: this.isEditingTitle ? 4 : 2
+        })
+        .justifyContent(FlexAlign.Center)
+
+        if (!this.isEditingTitle) {
+          this.TrailingActionsBuilder()
         }
       }
-      .layoutWeight(1)
+      .width('100%')
       .height(CHAT_NAVIGATION_TITLE_STACK_BUILDER_HEIGHT)
-      .padding({
-        left: this.isEditingTitle ? 6 : 4,
-        right: this.isEditingTitle ? 8 : 6,
-        top: this.isEditingTitle ? 4 : 2,
-        bottom: this.isEditingTitle ? 4 : 2
-      })
-      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
+      .padding({ left: 16, right: this.titleEndInset })
+      .translate({ y: CHAT_NAVIGATION_CONTENT_VERTICAL_OFFSET })
       .backgroundColor(Color.Transparent)
-
-      // 编辑标题时让输入框占满整行，尾部按钮暂时隐藏
-      if (!this.isEditingTitle) {
-        this.TrailingActionsBuilder()
-      }
-    }
-    .width('100%')
-    .height(CHAT_NAVIGATION_TITLE_STACK_BUILDER_HEIGHT)
-    .alignItems(VerticalAlign.Center)
-    .padding({ left: 16, right: this.titleEndInset })
-    .translate({ y: CHAT_NAVIGATION_CONTENT_VERTICAL_OFFSET })
-    .backgroundColor(Color.Transparent)
       .renderGroup(false)
     }
   }

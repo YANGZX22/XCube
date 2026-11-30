@@ -12,6 +12,7 @@ import {
   CHAT_NAVIGATION_BAR_MIN_HEIGHT
 } from '../config/ChatLayout'
 import { buildIconResourcePath, getModelIconPath, isNetworkIconPath, isSandboxIconPath } from '../utils/ProviderIconUtils'
+import { getAppMenuOptions } from '../utils/WrappedMaterialSupport'
 import { ChatMarkdownHybridRenderer } from './ChatMarkdownHybridRenderer'
 import { getAppUiState } from '../state/AppUiState'
 
@@ -320,7 +321,7 @@ export struct ChatNavigationBar {
             .onTouch(createButtonTouchHandler((pressed: boolean) => {
               this.moreBtnPressed = pressed
             }))
-            .bindMenu(this.buildMoreMenu())
+            .bindMenu(this.buildMoreMenu(), getAppMenuOptions())
           }
           .width('100%')
           .height(CHAT_NAVIGATION_BAR_MIN_HEIGHT)

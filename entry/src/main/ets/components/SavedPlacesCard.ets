@@ -1,3 +1,5 @@
+import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { getSettingsTypography, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
@@ -21,9 +23,8 @@ const INVALID_COORDINATE: number = 1000
 const PICKER_MARKER_WIDTH_VP: number = 26
 const PICKER_MARKER_HEIGHT_VP: number = 33
 
-function createSavedPlaceMaterial(interactive: boolean = false): uiMaterial.Material {
-  return new uiMaterial.ImmersiveMaterial({
-    style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
+function createSavedPlaceMaterial(interactive: boolean = false): uiMaterial.Material | undefined {
+  return createAppImmersiveMaterial({
     materialColor: Color.Transparent,
     applyShadow: true,
     interactive: interactive,
@@ -744,6 +745,7 @@ export struct SavedPlacesCard {
 
   private confirmDelete(place: SavedPlace): void {
     this.getUIContext().showAlertDialog({
+      systemMaterial: createAppImmersiveMaterial(),
       title: pickLocalizedText(`删除“${place.label}”`, `Delete “${place.label}”`),
       message: pickLocalizedText('删除后模型将无法再通过该标签使用此位置。',
         'The model will no longer be able to use this location by its label.'),
@@ -833,7 +835,7 @@ export struct SavedPlacesCard {
 
             Toggle({ type: ToggleType.Switch, isOn: this.toolEnabled })
               .selectedColor(this.themePrimary)
-              .systemMaterial(new uiMaterial.Material())
+              .systemMaterial(createAppImmersiveMaterial())
               .switchPointColor(Color.White)
               .onChange((value: boolean): void => this.onToggle(value))
           }
@@ -952,11 +954,12 @@ export struct SavedPlacesCard {
         .width(0)
         .height(0)
         .bindSheet($$this.showEditorSheet, this.EditorSheetBuilder(), {
+          systemMaterial: createAppImmersiveMaterial(),
           height: SheetSize.LARGE,
           detents: [SheetSize.LARGE],
           showClose: false,
           dragBar: true,
-          blurStyle: BlurStyle.Regular,
+          blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
           onDisappear: (): void => {
             this.showEditorSheet = false
           }

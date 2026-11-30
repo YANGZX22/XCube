@@ -1,5 +1,7 @@
 import { getAppUiState } from '../../state/AppUiState'
 
+export const MANUSCRIPT_TOP_ACTION_SIZE: number = 44
+
 @ComponentV2
 export struct ManuscriptTopArcButton {
   @Param symbol: Resource = $r('sys.symbol.circle')
@@ -35,8 +37,8 @@ export struct ManuscriptTopArcButton {
           .fontColor([this.getIconColor()])
           .hitTestBehavior(HitTestMode.None)
       }
-      .width(44)
-      .height(44)
+      .width(MANUSCRIPT_TOP_ACTION_SIZE)
+      .height(MANUSCRIPT_TOP_ACTION_SIZE)
       .padding(0)
       .backgroundColor(Color.Transparent)
       .borderRadius(0)
@@ -49,10 +51,10 @@ export struct ManuscriptTopArcButton {
         this.onTap()
       })
     }
-    .width(44)
-    .height(44)
+    .width(MANUSCRIPT_TOP_ACTION_SIZE)
+    .height(MANUSCRIPT_TOP_ACTION_SIZE)
     .backgroundColor(Color.Transparent)
-    .borderRadius(22)
+    .borderRadius(MANUSCRIPT_TOP_ACTION_SIZE / 2)
     .border({
       width: { bottom: this.pressed ? 1.5 : 1 },
       color: this.getArcColor()

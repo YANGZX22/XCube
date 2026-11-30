@@ -1,5 +1,4 @@
 import { getAppUiState } from '../../state/AppUiState'
-import { WRAPPED_MATERIAL_REGULAR } from '../../utils/WrappedMaterialSupport'
 import { InteractiveMaterialButton } from '../InteractiveMaterialButton'
 
 @ComponentV2
@@ -48,7 +47,6 @@ export struct SettingsActionButton {
         surfaceWidth: this.measuredWidth,
         surfaceHeight: this.buttonHeight,
         buttonType: ButtonType.Capsule,
-        materialStyle: WRAPPED_MATERIAL_REGULAR,
         materialColor: this.tint,
         applyShadow: this.applyShadow,
         isEnabled: this.isEnabled,

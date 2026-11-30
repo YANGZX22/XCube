@@ -1,26 +1,18 @@
 import { BlurStrategy, hdsMaterial, HdsTabsAttribute, SystemMaterialParams } from '@kit.UIDesignKit'
-import { shouldUseWrappedMaterial } from './WrappedMaterialSupport'
+import { getAppUiState } from '../state/AppUiState'
+import { isAppMaterialEnabled, supportsHdsImmersiveMaterial } from './AppMaterial'
 
-// HDS 与 ArkUI 包装材质共用自动检测和手动降级策略。
-// 使用 SDK 定义的枚举数值，避免低版本分支访问 hdsMaterial 枚举对象。
+// HDS 的 materialLevel 只用 HDS 自身的设备能力判断。
 export function getHdsSystemMaterialEffect(materialType: number = 101,
-  materialLevel: number = 10): SystemMaterialParams {
-  return {
-    materialType: shouldUseWrappedMaterial() ? materialType : 0,
-    materialLevel: materialLevel
+  materialLevel: number = getAppUiState().materialLevel): SystemMaterialParams {
+  if (!isAppMaterialEnabled() || materialType === 0) {
+    return { materialType: 0, materialLevel: materialLevel }
   }
-}
-
-export function getNavigationBarMaterialEffect(): SystemMaterialParams {
-  const fallback = getHdsSystemMaterialEffect()
-  if (fallback.materialType === 0) return fallback
-  try {
-    if (hdsMaterial.getSystemMaterialTypes().includes(hdsMaterial.MaterialType.IMMERSIVE)) {
-      return { materialType: hdsMaterial.MaterialType.IMMERSIVE, materialLevel: hdsMaterial.MaterialLevel.EXQUISITE }
-    }
-    return { materialType: hdsMaterial.MaterialType.ADAPTIVE, materialLevel: hdsMaterial.MaterialLevel.SMOOTH }
-  } catch (_) {
-    return fallback
+  if (supportsHdsImmersiveMaterial()) return { materialType: materialType, materialLevel: materialLevel }
+  return {
+    materialType: hdsMaterial.MaterialType.ADAPTIVE,
+    materialLevel: materialLevel === hdsMaterial.MaterialLevel.ADAPTIVE ?
+      hdsMaterial.MaterialLevel.ADAPTIVE : hdsMaterial.MaterialLevel.SMOOTH
   }
 }
 
@@ -42,7 +34,7 @@ export function getHdsFallbackBackgroundEffect(): BackgroundEffectOptions {
 export class HdsTabsBlurModifier implements AttributeModifier<HdsTabsAttribute> {
   private useMaterial: boolean
 
-  constructor(useMaterial: boolean) {
+  constructor(useMaterial: boolean = isAppMaterialEnabled()) {
     this.useMaterial = useMaterial
   }
 
@@ -61,7 +53,7 @@ export class HdsTabsBlurModifier implements AttributeModifier<HdsTabsAttribute> 
 }
 
 export function getHdsMaterialLightColor(color: ResourceColor): ResourceColor | undefined {
-  return shouldUseWrappedMaterial() ? color : undefined
+  return isAppMaterialEnabled() ? color : undefined
 }
 
 // 自绘底栏时 HdsTabs 仅保留页面切换能力，隐藏栏不能继续绘制默认明暗渐变或模糊。

@@ -1,3 +1,4 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { SearchReference } from '../models/ChatModels'
 import { webview } from '@kit.ArkWeb'
 import { getAppUiState } from '../state/AppUiState'
@@ -191,6 +192,7 @@ export struct SearchReferenceCard {
       offsetY: 3
     })
     .bindSheet($$this.showWebSheet, this.WebSheetBuilder(), {
+      systemMaterial: createAppImmersiveMaterial(),
       height: SheetSize.LARGE,
       detents: [SheetSize.LARGE],
       dragBar: true,

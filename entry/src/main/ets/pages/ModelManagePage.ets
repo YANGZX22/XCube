@@ -1,10 +1,11 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { getSettingsTypography, SETTINGS_SUBTITLE_LINE_HEIGHT } from '../components/settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/ImmersiveListSurface'
 import { DrawnFloatingTabBar } from '../components/DrawnFloatingTabBar'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
 import { SettingsCompactTitleBarContent } from '../components/settings/SettingsCompactPageHeader'
-import { SymbolGlyphModifier, uiMaterial } from '@kit.ArkUI'
+import { SymbolGlyphModifier } from '@kit.ArkUI'
 import { ModelProvider, ModelInfo, ProviderType } from '../models/ChatModels'
 import { ProviderViewModel } from '../viewmodels/ProviderViewModel'
 import { showToast } from '../utils/ToastUtil'
@@ -26,7 +27,6 @@ import {
   HdsTabs
 } from '@kit.UIDesignKit'
 import { getHdsSystemMaterialEffect, HdsTabsBlurModifier, DrawnTabsContentModifier } from '../utils/HdsMaterialSupport'
-import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import {
   buildHdsTopNavigationTitleBarOptionsForPage,
   getHdsTopNavigationContentTopPadding,
@@ -727,7 +727,7 @@ struct ModelManagePage {
         gradientMask: { maskColor: Color.Transparent },
         systemMaterialEffect: getHdsSystemMaterialEffect()
       })
-      .attributeModifier(shouldUseDrawnNavigation() ? new DrawnTabsContentModifier() : new HdsTabsBlurModifier(shouldUseWrappedMaterial()))
+      .attributeModifier(shouldUseDrawnNavigation() ? new DrawnTabsContentModifier() : new HdsTabsBlurModifier())
       .onChange((index: number) => {
         this.currentTabKey = this.getTabKeyByIndex(index)
       })
@@ -848,8 +848,7 @@ struct ModelManagePage {
           Column() {
             Stack({ alignContent: Alignment.TopStart }) {
               ImmersiveButtonSurface({
-                materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                  style: uiMaterial.ImmersiveStyle.REGULAR,
+                materialFactory: () => (createAppImmersiveMaterial({
                   materialColor: Color.Transparent,
                   interactive: true,
                   lightEffect: { color: undefined }
@@ -987,8 +986,7 @@ struct ModelManagePage {
             Column() {
               Stack({ alignContent: Alignment.TopStart }) {
                 ImmersiveButtonSurface({
-                  materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                    style: uiMaterial.ImmersiveStyle.REGULAR,
+                  materialFactory: () => (createAppImmersiveMaterial({
                     materialColor: Color.Transparent,
                     interactive: true,
                     lightEffect: { color: undefined }
@@ -1115,8 +1113,7 @@ struct ModelManagePage {
             Column() {
               Stack({ alignContent: Alignment.TopStart }) {
                 ImmersiveButtonSurface({
-                  materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                    style: uiMaterial.ImmersiveStyle.REGULAR,
+                  materialFactory: () => (createAppImmersiveMaterial({
                     materialColor: Color.Transparent,
                     interactive: true,
                     lightEffect: { color: undefined }
@@ -1173,8 +1170,7 @@ struct ModelManagePage {
   private ProviderStatusTabBar(title: Resource, tabKey: ProviderManageTabKey) {
     Stack({ alignContent: Alignment.TopStart }) {
       ImmersiveButtonSurface({
-        materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
+        materialFactory: () => (createAppImmersiveMaterial({
           applyShadow: true,
           interactive: true,
           lightEffect: { color: Color.White }
@@ -1453,7 +1449,7 @@ struct ProviderCardItem {
             // Toggle 开关
             Toggle({ type: ToggleType.Switch, isOn: this.provider.isConnected })
               .selectedColor(this.themePrimary)
-              .systemMaterial(new uiMaterial.Material())
+              .systemMaterial(createAppImmersiveMaterial())
               .switchPointColor(Color.White)
               .onChange((isOn: boolean) => {
                 if (this.provider.isConnected !== isOn) {

@@ -1,7 +1,8 @@
+import { createAppImmersiveMaterial } from './AppMaterial'
 import { ColorMetrics, PromptAction } from '@kit.ArkUI'
 import {
-  hdsMaterial,
   HdsSnackBar,
+  hdsMaterial,
   SnackBarIconOptions,
   SnackBarIconType,
   SnackBarMessageOptions,
@@ -10,6 +11,7 @@ import {
   SnackBarStyleOptions,
   SystemMaterialParams
 } from '@kit.UIDesignKit'
+import { getHdsSystemMaterialEffect } from './HdsMaterialSupport'
 
 interface ImmersiveSnackBarStyleOptions extends SnackBarStyleOptions {
   systemMaterialEffect?: SystemMaterialParams
@@ -46,6 +48,7 @@ function resolveSnackBarIcon(tone: SnackBarTone): Resource {
 function fallbackToast(context: UIContext, message: string | Resource, duration: number): void {
   const promptAction: PromptAction = context.getPromptAction()
   promptAction.openToast({
+    systemMaterial: createAppImmersiveMaterial(),
     message: message,
     duration: duration
   })
@@ -150,10 +153,7 @@ export function showSnackBar(context: UIContext, options: SnackBarDisplayOptions
       isHeightAdaptive: true,
       backgroundColor: ColorMetrics.rgba(0, 0, 0, 0),
       themeColorMode: ThemeColorMode.SYSTEM,
-      systemMaterialEffect: {
-        materialType: hdsMaterial.MaterialType.IMMERSIVE,
-        materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
-      }
+      systemMaterialEffect: getHdsSystemMaterialEffect(hdsMaterial.MaterialType.IMMERSIVE, hdsMaterial.MaterialLevel.ADAPTIVE)
     }
     snackBar.show(icon, messageOptions, operation, style)
     scheduleActiveSnackBarClear(token, options.duration)
@@ -171,6 +171,7 @@ export function showToast(context: UIContext, message: string | Resource, durati
   try {
     const promptAction: PromptAction = context.getPromptAction()
     promptAction.openToast({
+      systemMaterial: createAppImmersiveMaterial(),
       message: message,
       duration: duration
     })

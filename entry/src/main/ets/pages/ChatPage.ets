@@ -1,3 +1,4 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { MAX_REPLY_ANNOTATIONS, ReplyAnnotation } from '../models/ReplyAnnotation'
 import { ReplyAnnotationEditor } from '../components/chat/ReplyAnnotationEditor'
 import { ChatSessionSidebar } from '../components/chat/ChatSessionSidebar'
@@ -91,11 +92,7 @@ import { ChatToolPickerSheetContent } from '../components/chat/ChatToolPickerShe
 import { ChatToolExecutionApprovalSheetContent } from '../components/chat/ChatToolExecutionApprovalSheetContent'
 import { VoiceInputSheet } from '../components/VoiceInputSheet'
 import { ChatMarkdownRenderer } from '../components/ChatMarkdownRenderer'
-import {
-  ChatNavigationTitleContent,
-  CHAT_NAVIGATION_MANUSCRIPT_BOTTOM_EXTENSION_HEIGHT,
-  CHAT_NAVIGATION_TITLE_STACK_BUILDER_HEIGHT
-} from '../components/ChatNavigationTitleContent'
+import { buildChatNavigationTitleBar, ChatNavigationTitleContent } from '../components/ChatNavigationTitleContent'
 import {
   ReasoningControlMode,
   normalizeReasoningLevelForControl,
@@ -117,10 +114,6 @@ import { ChatSelectionFlow, ChatSelectionFlowDependencies } from './chat/ChatSel
 import { ChatPageLoadFlow, ChatPageLoadFlowDependencies, ChatPageLoadResult } from './chat/ChatPageLoadFlow'
 import { ChatTaskAlertFlow, ChatTaskAlertFlowDependencies } from './chat/ChatTaskAlertFlow'
 import { ChatScrollUiFlow, ChatScrollUiFlowDependencies } from './chat/ChatScrollUiFlow'
-import {
-  buildHdsTopNavigationTitleBarOptions,
-  createChatTitleBarBlurOptions
-} from '../utils/HdsVisualEffectUtil'
 import {
   findMessageIndexById,
   resolveUserMessageIndexForRegenerate,
@@ -1474,8 +1467,7 @@ export struct ChatPage {
 
         Stack({ alignContent: Alignment.TopStart }) {
           ImmersiveButtonSurface({
-            materialFactory: this.isManuscriptMode ? undefined : () => (new uiMaterial.ImmersiveMaterial({
-              style: uiMaterial.ImmersiveStyle.REGULAR,
+            materialFactory: this.isManuscriptMode ? undefined : () => (createAppImmersiveMaterial({
               materialColor: this.isCanvasMarkdownPreview ? this.themePrimaryLight : Color.Transparent,
               applyShadow: false,
               interactive: true,
@@ -1509,8 +1501,7 @@ export struct ChatPage {
 
         Stack({ alignContent: Alignment.TopStart }) {
           ImmersiveButtonSurface({
-            materialFactory: this.isManuscriptMode ? undefined : () => (new uiMaterial.ImmersiveMaterial({
-              style: uiMaterial.ImmersiveStyle.REGULAR,
+            materialFactory: this.isManuscriptMode ? undefined : () => (createAppImmersiveMaterial({
               materialColor: Color.Transparent,
               applyShadow: false,
               interactive: true,
@@ -1549,8 +1540,7 @@ export struct ChatPage {
 
         Stack({ alignContent: Alignment.TopStart }) {
           ImmersiveButtonSurface({
-            materialFactory: this.isManuscriptMode ? undefined : () => (new uiMaterial.ImmersiveMaterial({
-              style: uiMaterial.ImmersiveStyle.REGULAR,
+            materialFactory: this.isManuscriptMode ? undefined : () => (createAppImmersiveMaterial({
               materialColor: Color.Transparent,
               applyShadow: false,
               interactive: true,
@@ -1583,8 +1573,7 @@ export struct ChatPage {
 
         Stack({ alignContent: Alignment.TopStart }) {
           ImmersiveButtonSurface({
-            materialFactory: this.isManuscriptMode ? undefined : () => (new uiMaterial.ImmersiveMaterial({
-              style: uiMaterial.ImmersiveStyle.REGULAR,
+            materialFactory: this.isManuscriptMode ? undefined : () => (createAppImmersiveMaterial({
               materialColor: Color.Transparent,
               applyShadow: false,
               interactive: true,
@@ -4046,21 +4035,7 @@ export struct ChatPage {
   }
 
   private getTitleBarOptions(): HdsNavigationTitleBarOptions {
-    const options = createChatTitleBarBlurOptions((): void => this.ChatTitleStackBuilder())
-    if (this.isManuscriptMode) {
-      options.bottomBuilder = (): void => this.ChatTitleBottomExtensionBuilder()
-      options.bottomBuilderHeightVp = CHAT_NAVIGATION_MANUSCRIPT_BOTTOM_EXTENSION_HEIGHT
-    }
-    return buildHdsTopNavigationTitleBarOptions(options, this)
-  }
-
-  @Builder
-  private ChatTitleBottomExtensionBuilder() {
-    Column()
-      .width('100%')
-      .height(CHAT_NAVIGATION_MANUSCRIPT_BOTTOM_EXTENSION_HEIGHT)
-      .backgroundColor(Color.Transparent)
-      .hitTestBehavior(HitTestMode.None)
+    return buildChatNavigationTitleBar(this, (): void => this.ChatTitleStackBuilder())
   }
 
   @Builder
@@ -4074,9 +4049,7 @@ export struct ChatPage {
       currentProviderIconType: this.currentProvider?.iconType ?? 'svg',
       currentProviderIconPath: this.currentProvider?.iconPath ?? '',
       currentProviderTextIcon: this.currentProvider?.textIcon ?? '',
-      currentProviderTextIconBgColor: this.currentProvider?.textIconBgColor ?? '',
       currentProviderCustomImagePath: this.currentProvider?.customImagePath ?? '',
-      currentProviderBrandColor: this.currentProvider?.brandColor ?? '',
       isTitleGenerating: this.isTitleGenerating,
       titleGenerateFailed: this.titleGenerateFailed,
       isSending: this.isSending,
@@ -4432,6 +4405,9 @@ export struct ChatPage {
               showManuscriptHistory: this.shouldShowHistoryPreviewFloatingBar(),
               showManuscriptCanvas: this.shouldShowCanvasWorkspace(),
               showManuscriptPlan: this.shouldShowPlanWorkspace(),
+              historyPreviewExpanded: this.isHistoryPreviewExpanded,
+              canvasPanelOpen: this.isCanvasPanelOpen,
+              planPanelOpen: this.isPlanPanelOpen,
               onManuscriptScrollTop: (): void => {
                 this.handleScrollToTopRequest()
               },
@@ -4478,9 +4454,7 @@ export struct ChatPage {
           showClose: false,
           backgroundColor: Color.Transparent,
           blurStyle: this.modelSheetActivePanel === 'selector' && !shouldUseWrappedMaterial() ? BlurStyle.Regular : undefined,
-          systemMaterial: this.modelSheetActivePanel === 'selector' ? getStaticSheetMaterial() : new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR
-          }),
+          systemMaterial: this.modelSheetActivePanel === 'selector' ? getStaticSheetMaterial() : createAppImmersiveMaterial(),
           preferType: SheetType.BOTTOM,
           onDisappear: () => {
             this.scheduleSheetDisappearCleanup((): void => {
@@ -4497,6 +4471,7 @@ export struct ChatPage {
         .width(0)
         .height(0)
         .bindSheet($$this.showMessageWebSheet, this.MessageWebSheetBuilder(), {
+          systemMaterial: createAppImmersiveMaterial(),
           height: SheetSize.LARGE,
           detents: [SheetSize.LARGE],
           dragBar: true,
@@ -4513,6 +4488,7 @@ export struct ChatPage {
         .width(0)
         .height(0)
         .bindSheet($$this.showPdfPreviewSheet, this.PdfPreviewSheetBuilder(), {
+          systemMaterial: createAppImmersiveMaterial(),
           height: SheetSize.LARGE,
           detents: [SheetSize.LARGE],
           dragBar: true,
@@ -4531,8 +4507,7 @@ export struct ChatPage {
           dragBar: true,
           showClose: false,
           backgroundColor: Color.Transparent,
-          systemMaterial: new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR,
+          systemMaterial: createAppImmersiveMaterial({
             materialColor: Color.Transparent,
             applyShadow: true,
             interactive: false,
@@ -4554,9 +4529,7 @@ export struct ChatPage {
             dragBar: true,
             showClose: false,
             backgroundColor: Color.Transparent,
-            systemMaterial: new uiMaterial.ImmersiveMaterial({
-              style: uiMaterial.ImmersiveStyle.REGULAR
-            }),
+            systemMaterial: createAppImmersiveMaterial(),
             preferType: SheetType.BOTTOM,
             onDisappear: () => {
               this.scheduleSheetDisappearCleanup((): void => {
@@ -4573,9 +4546,7 @@ export struct ChatPage {
             dragBar: true,
             showClose: false,
             backgroundColor: Color.Transparent,
-            systemMaterial: new uiMaterial.ImmersiveMaterial({
-              style: uiMaterial.ImmersiveStyle.REGULAR
-            }),
+            systemMaterial: createAppImmersiveMaterial(),
             preferType: SheetType.BOTTOM,
             maskColor: '#66000000',
             onDisappear: () => {
@@ -4593,9 +4564,7 @@ export struct ChatPage {
             dragBar: true,
             showClose: false,
             backgroundColor: Color.Transparent,
-            systemMaterial: new uiMaterial.ImmersiveMaterial({
-              style: uiMaterial.ImmersiveStyle.REGULAR
-            }),
+            systemMaterial: createAppImmersiveMaterial(),
             preferType: SheetType.BOTTOM,
             onDisappear: () => {
               this.scheduleSheetDisappearCleanup((): void => {
@@ -7240,6 +7209,7 @@ export struct ChatPage {
     }
 
     this.getUIContext().showAlertDialog({
+      systemMaterial: createAppImmersiveMaterial(),
       title: $r('app.string.delete_messages'),
       message: $r('app.string.delete_selected_messages_confirm'),
       primaryButton: {

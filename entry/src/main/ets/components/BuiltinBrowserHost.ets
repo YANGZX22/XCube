@@ -1,5 +1,4 @@
 import { ImmersiveInputSurface } from './ImmersiveInputSurface'
-import { WRAPPED_MATERIAL_REGULAR } from '../utils/WrappedMaterialSupport'
 import { BuilderNode, componentUtils, FrameNode, NodeController, UIContext } from '@kit.ArkUI'
 import { webview } from '@kit.ArkWeb'
 import { image } from '@kit.ImageKit'
@@ -969,7 +968,6 @@ export struct BuiltinBrowserHost {
             minSurfaceHeight: BROWSER_TOOLBAR_CONTROL_SIZE,
             maxSurfaceHeight: BROWSER_TOOLBAR_CONTROL_SIZE,
             cornerRadius: BROWSER_ADDRESS_RADIUS,
-            materialStyle: WRAPPED_MATERIAL_REGULAR,
             applyShadow: true,
             layoutWeightValue: 1
           }) {

@@ -1,9 +1,9 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { getSettingsTypography, SETTINGS_SUBTITLE_LINE_HEIGHT } from '../components/settings/SettingsTypography'
 import { PromptTemplateEditor, SYSTEM_PROMPT_VARIABLES } from '../components/settings/PromptTemplateEditor'
 import { SystemPromptActions } from '../components/settings/PromptEditorButton'
 import { getAppPromptLanguage } from '../utils/LocalizedTextUtils'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
-import { uiMaterial } from '@kit.ArkUI'
 import { ServiceRegistry } from '../services/ServiceRegistry'
 import { PreferenceKeys } from '../services/PreferencesService'
 import { normalizeSystemPromptTemplate, getDefaultSystemPromptTemplate } from '../utils/SystemPromptTemplateUtils'
@@ -153,7 +153,7 @@ struct SystemPromptSettingsPage {
             .accessibilityText($r('app.string.system_prompt_enabled_label'))
             .selectedColor(this.themePrimary)
             .switchPointColor(Color.White)
-            .systemMaterial(new uiMaterial.Material())
+            .systemMaterial(createAppImmersiveMaterial())
             .onChange((isOn: boolean) => {
               this.systemPromptEnabled = isOn
               this.preferencesService.setBoolean(PreferenceKeys.SYSTEM_PROMPT_ENABLED, isOn)

@@ -1,3 +1,4 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { webview } from '@kit.ArkWeb'
 import { pasteboard } from '@kit.BasicServicesKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
@@ -277,6 +278,7 @@ export struct HtmlPreviewCard {
     .clip(true)
     .margin({ top: 18, bottom: 18 })
     .bindSheet($$this.showFullScreen, this.FullScreenBuilder(), {
+      systemMaterial: createAppImmersiveMaterial(),
       height: SheetSize.LARGE,
       detents: [SheetSize.LARGE],
       dragBar: true,
@@ -432,6 +434,7 @@ export struct HtmlPreviewCard {
       ChatRichContentSurface({ content: (): void => { this.PreviewCardContent() } })
         .margin({ top: 8, bottom: 4 })
         .bindSheet($$this.showFullScreen, this.FullScreenBuilder(), {
+          systemMaterial: createAppImmersiveMaterial(),
           height: SheetSize.LARGE,
           detents: [SheetSize.LARGE],
           dragBar: true,

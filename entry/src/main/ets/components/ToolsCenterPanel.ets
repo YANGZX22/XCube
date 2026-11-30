@@ -1,3 +1,4 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { SettingsSectionHeading } from './settings/SettingsSectionHeading'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
@@ -54,10 +55,10 @@ import { getAppUiState } from '../state/AppUiState'
 import { formatLocalizedCount, pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { getSettingsSheetContentMaxHeight } from '../utils/SettingsPageLayoutHelper'
 import {
-  getImmersiveMenuOptions,
+  getAppMenuOptions,
   getStaticSheetMaterial,
   shouldUseWrappedMaterial,
-  ThinSelectModifier
+  SelectMaterialModifier
 } from '../utils/WrappedMaterialSupport'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { ChatFloatingImmersiveButton } from './ChatFloatingImmersiveButton'
@@ -972,6 +973,7 @@ export struct ToolsCenterPanel {
     }
 
     this.getUIContext().showAlertDialog({
+      systemMaterial: createAppImmersiveMaterial(),
       title: $r('app.string.search_discard_changes_title'),
       message: $r('app.string.search_discard_changes_message'),
       primaryButton: {
@@ -1496,6 +1498,7 @@ export struct ToolsCenterPanel {
 
   private handleDeleteMcpServer(serverId: string): void {
     this.getUIContext().showAlertDialog({
+      systemMaterial: createAppImmersiveMaterial(),
       title: pickLocalizedText('删除 MCP Server', 'Delete MCP Server'),
       message: pickLocalizedText(
         '删除后会同时卸载该 Server 发现的所有工具。',
@@ -1907,7 +1910,7 @@ export struct ToolsCenterPanel {
 
               Toggle({ type: ToggleType.Switch, isOn: this.searchDeepSeekUseCurrentProvider })
                 .selectedColor(this.themePrimary)
-                .systemMaterial(new uiMaterial.Material())
+                .systemMaterial(createAppImmersiveMaterial())
                 .switchPointColor(Color.White)
                 .onChange((value: boolean) => {
                   this.searchDeepSeekUseCurrentProvider = value
@@ -1992,7 +1995,7 @@ export struct ToolsCenterPanel {
 
               Toggle({ type: ToggleType.Switch, isOn: this.searchQueryOptimizationEnabled })
                 .selectedColor(this.themePrimary)
-                .systemMaterial(new uiMaterial.Material())
+                .systemMaterial(createAppImmersiveMaterial())
                 .switchPointColor(Color.White)
                 .onChange((value: boolean) => {
                   this.searchQueryOptimizationEnabled = value
@@ -2222,7 +2225,7 @@ export struct ToolsCenterPanel {
                   .width('100%')
                   .height(46)
                   .borderRadius(14)
-                  .attributeModifier(new ThinSelectModifier())
+                  .attributeModifier(new SelectMaterialModifier())
                   .border({ width: 1, color: getAppUiState().themePrimaryLight })
                   .padding({ left: 10, right: 10 })
               }
@@ -2319,7 +2322,7 @@ export struct ToolsCenterPanel {
 
                 Toggle({ type: ToggleType.Switch, isOn: this.showMcpCustomHeadersEditor })
                   .selectedColor(this.themePrimary)
-                  .systemMaterial(new uiMaterial.Material())
+                  .systemMaterial(createAppImmersiveMaterial())
                   .switchPointColor(Color.White)
                   .onChange((isOn: boolean) => {
                     this.showMcpCustomHeadersEditor = isOn
@@ -2494,7 +2497,7 @@ export struct ToolsCenterPanel {
 
               Toggle({ type: ToggleType.Switch, isOn: this.mcpFormEnabled })
                 .selectedColor(this.themePrimary)
-                .systemMaterial(new uiMaterial.Material())
+                .systemMaterial(createAppImmersiveMaterial())
                 .switchPointColor(Color.White)
                 .onChange((value: boolean) => {
                   this.mcpFormEnabled = value
@@ -2568,7 +2571,7 @@ export struct ToolsCenterPanel {
                     .layoutWeight(1)
                   Toggle({ type: ToggleType.Switch, isOn: this.skillFormEnabled && !this.skillForm.manualOnly })
                     .enabled(!this.skillForm.manualOnly).selectedColor(this.themePrimary)
-                    .systemMaterial(new uiMaterial.Material())
+                    .systemMaterial(createAppImmersiveMaterial())
                     .onChange((value: boolean): void => { this.skillFormEnabled = value })
                 }.width('100%')
               }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
@@ -2784,121 +2787,89 @@ export struct ToolsCenterPanel {
                 this.BuiltinCategoryCard(BuiltinToolCategory.OTHER)
 
                 Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
-                  Column({ space: 4 }) {
-                    Row() {
-                      Text(pickLocalizedText('MCP 服务', 'MCP Services'))
-                        .font(getSettingsTypography().sectionTitle)
+                  Row() {
+                    Text(pickLocalizedText('MCP 服务', 'MCP Services'))
+                      .font(getSettingsTypography().sectionTitle)
+                      .fontColor(getAppUiState().themeTextPrimary)
+                      .layoutWeight(1)
+
+                    if (this.isRefreshingMcpServers) {
+                      LoadingProgress()
+                        .width(18)
+                        .height(18)
+                        .color(this.themePrimary)
+                    }
+                  }
+                  .width('100%')
+
+                  ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+                    Row({ space: 12 }) {
+                      ChatFloatingImmersiveButton({
+                        barWidth: 42,
+                        barHeight: 42,
+                        iconResource: $r('sys.symbol.puzzle'),
+                        iconSize: 22,
+                        iconColor: [this.themePrimary],
+                        responsePadding: 0,
+                        onButtonClick: (): void => {
+                          this.openCreateMcpServer()
+                        }
+                      }) {
+                        Stack({ alignContent: Alignment.Center }) {
+                          SymbolGlyph($r('sys.symbol.puzzle'))
+                            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+                            .fontSize(22)
+                            .fontColor([this.themePrimary])
+                        }
+                        .width(42)
+                        .height(42)
+                      }
+
+                      Text(this.mcpServers.length === 0
+                        ? pickLocalizedText('还没有 MCP Server', 'No MCP server yet')
+                        : this.getMcpServerConnectedCountText())
+                        .font(getSettingsTypography().itemTitle)
                         .fontColor(getAppUiState().themeTextPrimary)
                         .layoutWeight(1)
 
-                      if (this.isRefreshingMcpServers) {
-                        LoadingProgress()
-                          .width(18)
-                          .height(18)
-                          .color(this.themePrimary)
-                          .margin({ right: 8 })
-                      }
-
-                      Button() {
+                      Button({ type: ButtonType.Normal }) {
                         Row({ space: 4 }) {
-                          SymbolGlyph($r('sys.symbol.plus'))
-                            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-                            .fontSize(13)
-                            .fontColor([Color.White])
-                          Text(pickLocalizedText('新增', 'Add'))
-                            .fontSize(12)
-                            .fontWeight(FontWeight.Medium)
-                            .fontColor(Color.White)
+                          ToolServiceActionLabel({ label: pickLocalizedText('新增', 'Add'), expanded: undefined })
                         }
                       }
                       .height(32)
-                      .padding({ left: 14, right: 14 })
-                      .type(ButtonType.Capsule)
-                      .stateEffect(false)
-                      .backgroundColor(this.themePrimary)
+                      .padding(0)
+                      .backgroundColor(Color.Transparent)
                       .onClick(() => {
                         this.openCreateMcpServer()
                       })
                     }
                     .width('100%')
-
-                    if (this.mcpServers.length > 0) {
-                      Text(this.getMcpServerConnectedCountText())
-                        .font(getSettingsTypography().subtitle)
-                        .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                        .fontColor($r('app.color.text_caption'))
-                        .width('100%')
-                    }
+                    .padding(16)
                   }
-                  .width('100%')
 
-                  if (this.mcpServers.length === 0) {
-                    ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
-                      Row({ space: 12 }) {
-                        ChatFloatingImmersiveButton({
-                          barWidth: 42,
-                          barHeight: 42,
-                          iconResource: $r('sys.symbol.puzzle'),
-                          iconSize: 22,
-                          iconColor: [this.themePrimary],
-                          responsePadding: 0,
-                          onButtonClick: (): void => {
-                            this.openCreateMcpServer()
-                          }
-                        }) {
-                          Stack({ alignContent: Alignment.Center }) {
-                            SymbolGlyph($r('sys.symbol.puzzle'))
-                              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-                              .fontSize(22)
-                              .fontColor([this.themePrimary])
-                          }
-                          .width(42)
-                          .height(42)
-                        }
-
-                        Column({ space: 4 }) {
-                          Text(pickLocalizedText('还没有 MCP Server', 'No MCP server yet'))
-                            .font(getSettingsTypography().itemTitle)
-                            .fontColor(getAppUiState().themeTextPrimary)
-
-                          Text(pickLocalizedText('点击右上角新增。', 'Tap Add in the top right to create one.'))
-                            .font(getSettingsTypography().subtitle)
-                            .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                            .fontColor($r('app.color.text_caption'))
-                            .width('100%')
-                        }
-                        .layoutWeight(1)
-                        .alignItems(HorizontalAlign.Start)
+                  ForEach(this.mcpServers, (server: McpServerConfig) => {
+                    McpServerCardItem({
+                      serverName: server.name,
+                      serverBaseUrl: server.baseUrl,
+                      serverEnabled: server.enabled,
+                      tools: this.getServerTools(server.id),
+                      authLabel: this.getMcpServerAuthLabel(server),
+                      customHeaderCount: this.getServerCustomHeaderCount(server),
+                      onToggleEnabled: (value: boolean) => {
+                        this.handleMcpServerEnabledChanged(server.id, value)
+                      },
+                      onRefresh: () => {
+                        this.refreshMcpServer(server.id)
+                      },
+                      onEdit: () => {
+                        this.openEditMcpServer(server)
+                      },
+                      onDelete: () => {
+                        this.handleDeleteMcpServer(server.id)
                       }
-                      .width('100%')
-                      .padding(18)
-                      .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-                      .backgroundColor(Color.Transparent)
-                    }
-                  } else {
-                    ForEach(this.mcpServers, (server: McpServerConfig) => {
-                      McpServerCardItem({
-                        serverName: server.name,
-                        serverBaseUrl: server.baseUrl,
-                        serverEnabled: server.enabled,
-                        tools: this.getServerTools(server.id),
-                        authLabel: this.getMcpServerAuthLabel(server),
-                        customHeaderCount: this.getServerCustomHeaderCount(server),
-                        onToggleEnabled: (value: boolean) => {
-                          this.handleMcpServerEnabledChanged(server.id, value)
-                        },
-                        onRefresh: () => {
-                          this.refreshMcpServer(server.id)
-                        },
-                        onEdit: () => {
-                          this.openEditMcpServer(server)
-                        },
-                        onDelete: () => {
-                          this.handleDeleteMcpServer(server.id)
-                        }
-                      })
-                    }, (server: McpServerConfig) => server.id)
-                  }
+                    })
+                  }, (server: McpServerConfig) => server.id)
                 }
                 .width('100%')
               }
@@ -2927,9 +2898,7 @@ export struct ToolsCenterPanel {
           showClose: false,
           dragBar: true,
           backgroundColor: Color.Transparent,
-          systemMaterial: new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR
-          }),
+          systemMaterial: createAppImmersiveMaterial(),
           preferType: SheetType.BOTTOM,
           onDisappear: (): void => { this.showBrowserConfigSheet = false }
         })
@@ -2943,9 +2912,7 @@ export struct ToolsCenterPanel {
           dragBar: true,
           backgroundColor: Color.Transparent,
           blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
-          systemMaterial: shouldUseWrappedMaterial() ? new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR
-          }) : undefined,
+          systemMaterial: createAppImmersiveMaterial(),
           preferType: SheetType.BOTTOM,
           keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
           onWillAppear: () => {
@@ -2964,11 +2931,12 @@ export struct ToolsCenterPanel {
         .width(0)
         .height(0)
         .bindSheet($$this.showModLensConfigSheet, this.ModLensConfigSheetBuilder(), {
+          systemMaterial: createAppImmersiveMaterial(),
           height: SheetSize.LARGE,
           detents: [SheetSize.LARGE],
           showClose: false,
           dragBar: true,
-          blurStyle: BlurStyle.Regular,
+          blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
           onWillAppear: () => {
             this.loadModLensConfig()
           },
@@ -3005,11 +2973,12 @@ export struct ToolsCenterPanel {
         .width(0)
         .height(0)
         .bindSheet($$this.showMcpServerSheet, this.McpServerSheetBuilder(), {
+          systemMaterial: createAppImmersiveMaterial(),
           height: SheetSize.LARGE,
           detents: [SheetSize.LARGE],
           showClose: false,
           dragBar: true,
-          blurStyle: BlurStyle.Regular,
+          blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
           onDisappear: () => {
             this.showMcpServerSheet = false
           }
@@ -3039,6 +3008,28 @@ struct ToolCategoryCard {
     }
     .width('100%')
   }
+}
+
+interface ToolServiceActionLabelOptions {
+  label: ResourceStr
+  expanded: boolean | undefined
+}
+
+@Builder
+function ToolServiceActionLabel($$: ToolServiceActionLabelOptions) {
+  Text($$.label)
+    .fontSize(11)
+    .fontWeight(FontWeight.Medium)
+    .fontColor(getAppUiState().themePrimary)
+    .maxLines(1)
+
+  SymbolGlyph($$.expanded === undefined ? $r('sys.symbol.chevron_right') : $r('sys.symbol.chevron_down'))
+    .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+    .fontSize(12)
+    .fontColor([getAppUiState().themePrimary])
+    .rotate({ angle: $$.expanded ? 180 : 0 })
+    .animation($$.expanded === undefined ? undefined : { duration: 220, curve: Curve.EaseOut })
+    .accessibilityLevel('no')
 }
 
 @ComponentV2
@@ -3103,7 +3094,7 @@ struct SearchServiceCardItem {
 
           Toggle({ type: ToggleType.Switch, isOn: this.searchEnabled })
             .selectedColor(this.themePrimary)
-            .systemMaterial(new uiMaterial.Material())
+            .systemMaterial(createAppImmersiveMaterial())
             .switchPointColor(Color.White)
             .onChange((value: boolean) => {
               this.onToggle(value)
@@ -3114,15 +3105,7 @@ struct SearchServiceCardItem {
         Row({ space: 4 }) {
           Blank()
 
-          Text(this.getConfigureText())
-            .fontSize(11)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.themePrimary)
-
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-            .fontSize(12)
-            .fontColor([this.themePrimary])
+          ToolServiceActionLabel({ label: this.getConfigureText(), expanded: undefined })
         }
         .width('100%')
         .onClick(() => {
@@ -3190,9 +3173,7 @@ struct RetrievalCallLimitSlider {
         style: SliderStyle.InSet
       })
         .width('100%')
-        .systemMaterial(new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.ULTRA_THIN
-        }))
+        .systemMaterial(createAppImmersiveMaterial())
         .selectedColor(this.themePrimary)
         .trackThickness(20)
         .showSteps(true)
@@ -3375,7 +3356,7 @@ struct ContextCompactCardItem {
 
           Toggle({ type: ToggleType.Switch, isOn: this.compactEnabled })
             .selectedColor(this.themePrimary)
-            .systemMaterial(new uiMaterial.Material())
+            .systemMaterial(createAppImmersiveMaterial())
             .switchPointColor(Color.White)
             .onChange((value: boolean) => {
               this.onToggle(value)
@@ -3412,9 +3393,7 @@ struct ContextCompactCardItem {
               style: SliderStyle.InSet
             })
               .width('100%')
-              .systemMaterial(new uiMaterial.ImmersiveMaterial({
-                style: uiMaterial.ImmersiveStyle.ULTRA_THIN
-              }))
+              .systemMaterial(createAppImmersiveMaterial())
               .selectedColor(this.themePrimary)
               .trackThickness(20)
               .showSteps(true)
@@ -3452,9 +3431,7 @@ struct ContextCompactCardItem {
               style: SliderStyle.InSet
             })
               .width('100%')
-              .systemMaterial(new uiMaterial.ImmersiveMaterial({
-                style: uiMaterial.ImmersiveStyle.ULTRA_THIN
-              }))
+              .systemMaterial(createAppImmersiveMaterial())
               .selectedColor(this.themePrimary)
               .trackThickness(20)
               .showSteps(true)
@@ -3557,7 +3534,7 @@ struct SkillServiceCardItem {
 
           Toggle({ type: ToggleType.Switch, isOn: this.skillEnabled })
             .selectedColor(this.themePrimary)
-            .systemMaterial(new uiMaterial.Material())
+            .systemMaterial(createAppImmersiveMaterial())
             .switchPointColor(Color.White)
             .onChange((value: boolean) => {
               this.onToggle(value)
@@ -3584,15 +3561,22 @@ struct SkillServiceCardItem {
           .bindMenu(this.showImportMenu, [
             { value: pickLocalizedText('选择文件', 'Choose file'), action: (): void => this.onImportSkill(false) },
             { value: pickLocalizedText('选择文件夹', 'Choose folder'), action: (): void => this.onImportSkill(true) }
-          ], getImmersiveMenuOptions((): void => { this.showImportMenu = false }))
+          ], getAppMenuOptions({ onDisappear: (): void => { this.showImportMenu = false } }))
 
           Blank()
 
-          KnowledgeCategoryToggleButton({
-            expanded: this.isSkillsExpanded,
-            accentColor: this.themePrimary,
-            onToggle: (): void => { this.isSkillsExpanded = !this.isSkillsExpanded }
-          })
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 4 }) {
+              ToolServiceActionLabel({
+                label: this.isSkillsExpanded ? $r('app.string.common_collapse') : $r('app.string.common_expand'),
+                expanded: this.isSkillsExpanded
+              })
+            }
+          }
+          .height(32)
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .onClick((): void => { this.isSkillsExpanded = !this.isSkillsExpanded })
         }
         .width('100%')
 
@@ -3773,10 +3757,6 @@ struct BuiltinToolCardItem {
     return getAppUiState().themePrimary
   }
 
-  private get themePrimaryLight(): string {
-    return getAppUiState().themePrimaryLight
-  }
-
   private get isDarkMode(): boolean {
     return getAppUiState().isDarkMode
   }
@@ -3868,7 +3848,7 @@ struct BuiltinToolCardItem {
 
           Toggle({ type: ToggleType.Switch, isOn: this.selected })
             .selectedColor(this.themePrimary)
-            .systemMaterial(new uiMaterial.Material())
+            .systemMaterial(createAppImmersiveMaterial())
             .switchPointColor(Color.White)
             .onChange((value: boolean) => {
               this.onToggle(value)
@@ -3878,14 +3858,6 @@ struct BuiltinToolCardItem {
         .alignItems(VerticalAlign.Center)
 
         Row({ space: 8 }) {
-          Text(this.tool.id)
-            .fontSize(11)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_secondary'))
-            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-            .borderRadius(999)
-            .backgroundColor(this.themePrimaryLight)
-
           Text(this.getPermissionText())
             .fontSize(11)
             .fontWeight(FontWeight.Medium)
@@ -3899,15 +3871,7 @@ struct BuiltinToolCardItem {
 
           if (this.configurable) {
             Row({ space: 4 }) {
-              Text(pickLocalizedText('配置', 'Configure'))
-                .fontSize(11)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.themePrimary)
-
-              SymbolGlyph($r('sys.symbol.chevron_right'))
-                .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-                .fontSize(12)
-                .fontColor([this.themePrimary])
+              ToolServiceActionLabel({ label: pickLocalizedText('配置', 'Configure'), expanded: undefined })
             }
               .onClick(() => {
                 this.onConfigure()
@@ -4044,7 +4008,7 @@ struct McpServerCardItem {
 
           Toggle({ type: ToggleType.Switch, isOn: this.serverEnabled })
             .selectedColor(this.themePrimary)
-            .systemMaterial(new uiMaterial.Material())
+            .systemMaterial(createAppImmersiveMaterial())
             .switchPointColor(Color.White)
             .onChange((value: boolean) => {
               this.onToggleEnabled(value)
@@ -4138,12 +4102,14 @@ struct McpServerCardItem {
                       .font(getSettingsTypography().itemTitle)
                       .fontColor(getAppUiState().themeTextPrimary)
 
-                    Text(tool.description.length > 0 ? tool.description : tool.id)
-                      .font(getSettingsTypography().subtitle)
-                      .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                      .fontColor($r('app.color.text_caption'))
-                      .maxLines(2)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    if (tool.description.trim().length > 0) {
+                      Text(tool.description)
+                        .font(getSettingsTypography().subtitle)
+                        .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                        .fontColor($r('app.color.text_caption'))
+                        .maxLines(2)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    }
                   }
                   .layoutWeight(1)
                   .alignItems(HorizontalAlign.Start)

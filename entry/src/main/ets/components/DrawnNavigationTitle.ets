@@ -2,7 +2,7 @@ import { SymbolGlyphModifier } from '@kit.ArkUI'
 import { HdsNavigationMenuItemOptions, IconType } from '@kit.UIDesignKit'
 import { image } from '@kit.ImageKit'
 import { getAppUiState } from '../state/AppUiState'
-import { PlainNavigationButtonModifier } from '../utils/DrawnNavigationSupport'
+import { DRAWN_TITLE_ACTION_SIZE, PlainNavigationButtonModifier } from '../utils/DrawnNavigationSupport'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 
 @ComponentV2
@@ -44,11 +44,11 @@ struct DrawnNavigationTitle {
             Button({ type: ButtonType.Circle, stateEffect: false }) {
               this.MenuIcon(item.content?.icon)
             }
-            .width(40)
-            .height(40)
+            .width(DRAWN_TITLE_ACTION_SIZE)
+            .height(DRAWN_TITLE_ACTION_SIZE)
             .padding(0)
             .backgroundColor(withColorAlpha(getAppUiState().themePrimary, '12'))
-            .borderRadius(20)
+            .borderRadius(DRAWN_TITLE_ACTION_SIZE / 2)
             .border({ width: 0.5, color: getAppUiState().isDarkMode ? '#40FFFFFF' : '#35FFFFFF' })
             .attributeModifier(new PlainNavigationButtonModifier())
             .enabled(item.content?.isEnabled ?? true)
@@ -62,7 +62,9 @@ struct DrawnNavigationTitle {
         }
         .height(56)
         .position({ x: '100%', y: 0 })
-        .translate({ x: -this.endPadding - this.menuItems.length * 40 - (this.menuItems.length - 1) * 4 })
+        .translate({
+          x: -this.endPadding - this.menuItems.length * DRAWN_TITLE_ACTION_SIZE - (this.menuItems.length - 1) * 4
+        })
       }
     }
     .width('100%')

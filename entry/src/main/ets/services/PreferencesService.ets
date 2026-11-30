@@ -1,5 +1,6 @@
 import { preferences } from '@kit.ArkData'
 import { Context } from '@kit.AbilityKit'
+import { MaterialEffectPreset, normalizeCardMaterialPreset, normalizeNavigationMaterialLevel } from '../config/MaterialEffectPreset'
 import { AppError, AppErrorCode, toErrorDetail } from '../models/AppError'
 import { DEFAULT_MAX_OUTPUT_TOKENS } from '../models/ChatModels'
 
@@ -122,10 +123,10 @@ export class PreferenceKeys {
 
   // 材质效果
   static readonly MATERIAL_TYPE: string = 'material_type'
-  static readonly MATERIAL_LEVEL: string = 'material_level'
+  static readonly LEGACY_MATERIAL_LEVEL: string = 'material_level'
+  static readonly NAVIGATION_MATERIAL_LEVEL: string = 'navigation_material_level'
+  static readonly CARD_MATERIAL_PRESET: string = 'card_material_preset'
   static readonly LIGHT_COLOR_MODE: string = 'light_color_mode'
-  static readonly CHAT_LIST_IMMERSIVE_MATERIAL: string = 'chat_list_immersive_material'
-  static readonly KNOWLEDGE_LIST_IMMERSIVE_MATERIAL: string = 'knowledge_list_immersive_material'
   static readonly FORCE_WRAPPED_MATERIAL_BLUR: string = 'force_wrapped_material_blur'
 
   // WebDAV 同步配置
@@ -142,13 +143,15 @@ export class PreferenceKeys {
 export const DEFAULT_MODELS_DEV_BASE_URL: string = 'https://models.dev'
 
 // 仅用于清理旧偏好及过滤旧版备份。
-export const RETIRED_TRANSLATION_PREFERENCE_KEYS: ReadonlyArray<string> = [
+export const RETIRED_PREFERENCE_KEYS: ReadonlyArray<string> = [
   'default_translate_model_id',
   'default_translate_provider_id',
   'default_translate_model_name',
   'default_translate_provider_name',
   'translate_prompt_template',
-  'translate_target_language'
+  'translate_target_language',
+  'chat_list_immersive_material',
+  'knowledge_list_immersive_material'
 ]
 
 // 主题模式枚举
@@ -218,7 +221,7 @@ export class PreferencesService {
     try {
       // 获取偏好设置实例
       this.dataPreferences = await preferences.getPreferences(context, this.PREFERENCES_NAME)
-      await this.removeRetiredTranslationPreferences(this.dataPreferences)
+      await this.removeRetiredPreferences(this.dataPreferences)
       // 标记为已初始化
       this.isInitialized = true
     } catch (error) {
@@ -233,10 +236,10 @@ export class PreferencesService {
     }
   }
 
-  private async removeRetiredTranslationPreferences(store: preferences.Preferences): Promise<void> {
+  private async removeRetiredPreferences(store: preferences.Preferences): Promise<void> {
     try {
       let changed = false
-      for (const key of RETIRED_TRANSLATION_PREFERENCE_KEYS) {
+      for (const key of RETIRED_PREFERENCE_KEYS) {
         if (store.hasSync(key)) {
           store.deleteSync(key)
           changed = true
@@ -294,8 +297,9 @@ export class PreferencesService {
   }
 
   // 设置数值
-  async setNumber(key: string, value: number): Promise<void> {
+  async setNumber(key: string, value: number, throwOnError: boolean = false): Promise<void> {
     if (this.dataPreferences === null) {
+      if (throwOnError) throw new Error('偏好设置尚未就绪')
       return
     }
     try {
@@ -303,6 +307,7 @@ export class PreferencesService {
       await this.dataPreferences.flush()
     } catch (error) {
       console.error('PreferencesService', `Failed to set number: ${JSON.stringify(error)}`)
+      if (throwOnError) throw new Error(`偏好设置保存失败：${toErrorDetail(error as Object)}`)
     }
   }
 
@@ -593,14 +598,27 @@ export class PreferencesService {
     await this.setNumber(PreferenceKeys.MATERIAL_TYPE, materialType)
   }
 
-  // 获取材质级别
-  async getMaterialLevel(): Promise<number> {
-    return await this.getNumber(PreferenceKeys.MATERIAL_LEVEL, 10) // ADAPTIVE
+  private async readMaterialPreference(key: string, defaultValue: number): Promise<number> {
+    const value = await this.getNumber(key, -1)
+    return value === -1 ? this.getNumber(PreferenceKeys.LEGACY_MATERIAL_LEVEL, defaultValue) : value
   }
 
-  // 设置材质级别
+  async getMaterialLevel(): Promise<number> {
+    return normalizeNavigationMaterialLevel(await this.readMaterialPreference(
+      PreferenceKeys.NAVIGATION_MATERIAL_LEVEL, MaterialEffectPreset.STRONG))
+  }
+
   async setMaterialLevel(materialLevel: number): Promise<void> {
-    await this.setNumber(PreferenceKeys.MATERIAL_LEVEL, materialLevel)
+    await this.setNumber(PreferenceKeys.NAVIGATION_MATERIAL_LEVEL, normalizeNavigationMaterialLevel(materialLevel), true)
+  }
+
+  async getCardMaterialPreset(): Promise<MaterialEffectPreset> {
+    return normalizeCardMaterialPreset(await this.readMaterialPreference(
+      PreferenceKeys.CARD_MATERIAL_PRESET, MaterialEffectPreset.BALANCED))
+  }
+
+  async setCardMaterialPreset(preset: number): Promise<void> {
+    await this.setNumber(PreferenceKeys.CARD_MATERIAL_PRESET, normalizeCardMaterialPreset(preset), true)
   }
 
   // 获取光效颜色模式
@@ -613,32 +631,12 @@ export class PreferencesService {
     await this.setString(PreferenceKeys.LIGHT_COLOR_MODE, mode)
   }
 
-  // 获取对话列表页是否使用沉浸材质，默认关闭
-  async getChatListImmersiveMaterial(): Promise<boolean> {
-    return await this.getBoolean(PreferenceKeys.CHAT_LIST_IMMERSIVE_MATERIAL, false)
-  }
-
-  // 设置对话列表页是否使用沉浸材质
-  async setChatListImmersiveMaterial(enabled: boolean): Promise<void> {
-    await this.setBoolean(PreferenceKeys.CHAT_LIST_IMMERSIVE_MATERIAL, enabled)
-  }
-
-  // 获取知识库列表页是否使用沉浸材质，默认关闭
-  async getKnowledgeListImmersiveMaterial(): Promise<boolean> {
-    return await this.getBoolean(PreferenceKeys.KNOWLEDGE_LIST_IMMERSIVE_MATERIAL, false)
-  }
-
-  // 设置知识库列表页是否使用沉浸材质
-  async setKnowledgeListImmersiveMaterial(enabled: boolean): Promise<void> {
-    await this.setBoolean(PreferenceKeys.KNOWLEDGE_LIST_IMMERSIVE_MATERIAL, enabled)
-  }
-
   async getForceWrappedMaterialBlur(): Promise<boolean> {
     return await this.getBoolean(PreferenceKeys.FORCE_WRAPPED_MATERIAL_BLUR, false)
   }
 
   async setForceWrappedMaterialBlur(enabled: boolean): Promise<void> {
-    await this.setBoolean(PreferenceKeys.FORCE_WRAPPED_MATERIAL_BLUR, enabled)
+    await this.setBoolean(PreferenceKeys.FORCE_WRAPPED_MATERIAL_BLUR, enabled, true)
   }
 }
 

@@ -1,3 +1,4 @@
+import { getAppMenuOptions } from '../utils/WrappedMaterialSupport'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
 /**
  * 编辑消息半模态面板组件（重构版）
@@ -139,12 +140,10 @@ export struct EditMessageSheet {
         })
         .margin({ left: this.hasSelectedTools ? 8 : 0 })
         .animation({ duration: 200, curve: Curve.EaseOut })
-        .bindMenu(this.ReasoningMenuBuilder(), {
+        .bindMenu(this.ReasoningMenuBuilder(), getAppMenuOptions({
           placement: Placement.BottomLeft,
-          offset: { x: 0, y: 8 },
-          backgroundColor: this.withAlpha(this.themeAiBubble, '33'),
-          backgroundBlurStyle: BlurStyle.COMPONENT_REGULAR
-        })
+          offset: { x: 0, y: 8 }
+        }))
       }
 
       Blank()

@@ -1,3 +1,4 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
 import { uiMaterial } from '@kit.ArkUI'
@@ -47,9 +48,8 @@ export struct SubAgentPreviewSheetContent {
 
 
 
-  private getCollapseButtonMaterial(): uiMaterial.Material {
-    return new uiMaterial.ImmersiveMaterial({
-      style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
+  private getCollapseButtonMaterial(): uiMaterial.Material | undefined {
+    return createAppImmersiveMaterial({
       materialColor: Color.Transparent,
       applyShadow: false,
       interactive: true,

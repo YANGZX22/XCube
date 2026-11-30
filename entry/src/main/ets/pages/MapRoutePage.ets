@@ -1,3 +1,4 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
 import { uiMaterial } from '@kit.ArkUI'
 import { getBlurBottomShadow } from '../utils/BlurShadowUtils'
@@ -56,9 +57,8 @@ struct MapRoutePageContent {
 
 
 
-  private getButtonMaterial(): uiMaterial.Material {
-    return new uiMaterial.ImmersiveMaterial({
-      style: uiMaterial.ImmersiveStyle.REGULAR,
+  private getButtonMaterial(): uiMaterial.Material | undefined {
+    return createAppImmersiveMaterial({
       materialColor: Color.Transparent,
       applyShadow: false,
       interactive: true,

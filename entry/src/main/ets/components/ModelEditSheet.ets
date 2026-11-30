@@ -1,3 +1,4 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
@@ -8,14 +9,16 @@ import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
 import {
   BillingTimePeriod,
   BillingTimePeriodJson,
+  ApiStyle,
   ModelInfo,
+  ModelProvider,
   InputMode,
   OutputMode,
   ModelInfoExtendedJson
 } from '../models/ChatModels'
-import { LengthMetrics, uiMaterial } from '@kit.ArkUI'
+import { LengthMetrics } from '@kit.ArkUI'
 import { getAppUiState } from '../state/AppUiState'
-import { ThinSelectModifier } from '../utils/WrappedMaterialSupport'
+import { SelectMaterialModifier } from '../utils/WrappedMaterialSupport'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import {
   hasOverlappingBillingPeakPeriods,
@@ -44,8 +47,7 @@ struct ModelCapabilityButton {
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       ImmersiveButtonSurface({
-        materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.REGULAR,
+        materialFactory: () => (createAppImmersiveMaterial({
           materialColor: this.selected ? this.themePrimaryLight : Color.Transparent,
           interactive: true,
           lightEffect: { color: undefined }
@@ -285,9 +287,7 @@ export struct ModelEditSheet {
       cornerRadius: 24,
       backgroundColor: Color.Transparent,
       backgroundBlurStyle: BlurStyle.NONE,
-      systemMaterial: new uiMaterial.ImmersiveMaterial({
-        style: uiMaterial.ImmersiveStyle.THICK
-      })
+      systemMaterial: createAppImmersiveMaterial()
     })
       .then((dialogId: number): void => {
         this.billingTimePickerDialogId = dialogId
@@ -769,7 +769,7 @@ export struct ModelEditSheet {
 
         Toggle({ type: ToggleType.Switch, isOn: this.billingEnabled })
           .selectedColor(this.themePrimary)
-          .systemMaterial(new uiMaterial.Material())
+          .systemMaterial(createAppImmersiveMaterial())
           .switchPointColor(Color.White)
           .onChange((value: boolean) => {
             this.billingEnabled = value
@@ -797,7 +797,7 @@ export struct ModelEditSheet {
             .fontColor($r('app.color.text_primary'))
             .selectedOptionFontColor(this.themePrimary)
             .borderRadius(14)
-            .attributeModifier(new ThinSelectModifier())
+            .attributeModifier(new SelectMaterialModifier())
             .onSelect((index: number, value: string) => {
               this.billingCurrencySelectedIndex = index
               this.billingCurrency = normalizeBillingCurrency(value)
@@ -825,7 +825,7 @@ export struct ModelEditSheet {
 
           Toggle({ type: ToggleType.Switch, isOn: this.billingCacheHitEnabled })
             .selectedColor(this.themePrimary)
-            .systemMaterial(new uiMaterial.Material())
+            .systemMaterial(createAppImmersiveMaterial())
             .switchPointColor(Color.White)
             .onChange((value: boolean) => {
               this.setBillingCacheHitEnabled(value)
@@ -851,7 +851,7 @@ export struct ModelEditSheet {
 
           Toggle({ type: ToggleType.Switch, isOn: this.billingTimeOfUseEnabled })
             .selectedColor(this.themePrimary)
-            .systemMaterial(new uiMaterial.Material())
+            .systemMaterial(createAppImmersiveMaterial())
             .switchPointColor(Color.White)
             .onChange((value: boolean) => {
               this.setBillingTimeOfUseEnabled(value)
@@ -871,8 +871,7 @@ export struct ModelEditSheet {
               if (this.billingPeakPeriods.length < 3) {
                 Stack({ alignContent: Alignment.TopStart }) {
                   ImmersiveButtonSurface({
-                    materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                        style: uiMaterial.ImmersiveStyle.REGULAR,
+                    materialFactory: () => (createAppImmersiveMaterial({
                         materialColor: Color.Transparent,
                         interactive: true,
                         lightEffect: { color: undefined }
@@ -1061,8 +1060,7 @@ export struct ModelEditSheet {
   BillingTimeButton(label: string, minutes: number, onTap: () => void) {
     Stack({ alignContent: Alignment.TopStart }) {
       ImmersiveButtonSurface({
-        materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
+        materialFactory: () => (createAppImmersiveMaterial({
           materialColor: Color.Transparent,
           applyShadow: false
         })),
@@ -1284,9 +1282,7 @@ export struct ModelEditSheet {
               step: 0.1,
               style: SliderStyle.InSet
             })
-              .systemMaterial(new uiMaterial.ImmersiveMaterial({
-                style: uiMaterial.ImmersiveStyle.ULTRA_THIN
-              }))
+              .systemMaterial(createAppImmersiveMaterial())
               .selectedColor(this.themePrimaryLight)
               .trackColor(Color.White)
               .blockColor(this.themePrimary)
@@ -1337,9 +1333,7 @@ export struct ModelEditSheet {
               step: 0.05,
               style: SliderStyle.InSet
             })
-              .systemMaterial(new uiMaterial.ImmersiveMaterial({
-                style: uiMaterial.ImmersiveStyle.ULTRA_THIN
-              }))
+              .systemMaterial(createAppImmersiveMaterial())
               .selectedColor(this.themePrimaryLight)
               .trackColor(Color.White)
               .blockColor(this.themePrimary)
@@ -1390,9 +1384,7 @@ export struct ModelEditSheet {
               step: 0.1,
               style: SliderStyle.InSet
             })
-              .systemMaterial(new uiMaterial.ImmersiveMaterial({
-                style: uiMaterial.ImmersiveStyle.ULTRA_THIN
-              }))
+              .systemMaterial(createAppImmersiveMaterial())
               .selectedColor(this.themePrimaryLight)
               .trackColor(Color.White)
               .blockColor(this.themePrimary)
@@ -1443,9 +1435,7 @@ export struct ModelEditSheet {
               step: 0.1,
               style: SliderStyle.InSet
             })
-              .systemMaterial(new uiMaterial.ImmersiveMaterial({
-                style: uiMaterial.ImmersiveStyle.ULTRA_THIN
-              }))
+              .systemMaterial(createAppImmersiveMaterial())
               .selectedColor(this.themePrimaryLight)
               .trackColor(Color.White)
               .blockColor(this.themePrimary)

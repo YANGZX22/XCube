@@ -1,6 +1,6 @@
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP } from './SettingsTypography'
 import { getAppUiState } from '../../state/AppUiState'
-import { ThinSelectModifier } from '../../utils/WrappedMaterialSupport'
+import { SelectMaterialModifier } from '../../utils/WrappedMaterialSupport'
 
 export const SETTINGS_FORM_VALUE_FONT_SIZE: number = 13
 
@@ -33,7 +33,7 @@ export struct SettingsFormSelect {
         .align(Alignment.Start)
         .menuAlign(MenuAlignType.START)
         .borderRadius(10)
-        .attributeModifier(new ThinSelectModifier())
+        .attributeModifier(new SelectMaterialModifier())
         .padding({ left: 8, right: 8 })
     }
     .width('100%')

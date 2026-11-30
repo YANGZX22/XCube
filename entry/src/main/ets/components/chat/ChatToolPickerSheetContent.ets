@@ -1,6 +1,6 @@
+import { createAppImmersiveMaterial } from '../../utils/AppMaterial'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../ImmersiveListSurface'
 import { ImmersiveButtonSurface } from '../ImmersiveButtonSurface'
-import { uiMaterial } from '@kit.ArkUI'
 import { ToolConfig, ToolPermissionLevel, ToolSourceType } from '../../models/ChatModels'
 import { getAppUiState } from '../../state/AppUiState'
 import { withColorAlpha } from '../../utils/ColorAlphaUtils'
@@ -171,8 +171,7 @@ export struct ChatToolPickerSheetContent {
     Row({ space: 12 }) {
       Stack({ alignContent: Alignment.TopStart }) {
         ImmersiveButtonSurface({
-          materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
+          materialFactory: () => (createAppImmersiveMaterial({
             materialColor: Color.Transparent,
             applyShadow: false,
             interactive: true,
@@ -231,7 +230,7 @@ export struct ChatToolPickerSheetContent {
 
       Toggle({ type: ToggleType.Switch, isOn: this.isToolSelected(tool.id) })
         .selectedColor(this.themePrimary)
-        .systemMaterial(new uiMaterial.Material())
+        .systemMaterial(createAppImmersiveMaterial())
         .switchPointColor(Color.White)
         .onChange((value: boolean) => {
           this.onToggleTool(tool.id, value)
@@ -322,8 +321,7 @@ export struct ChatToolPickerSheetContent {
 
                 Stack({ alignContent: Alignment.TopStart }) {
                   ImmersiveButtonSurface({
-                    materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                        style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
+                    materialFactory: () => (createAppImmersiveMaterial({
                         materialColor: Color.Transparent,
                         applyShadow: false,
                         interactive: true,
@@ -352,8 +350,7 @@ export struct ChatToolPickerSheetContent {
 
                 Stack({ alignContent: Alignment.TopStart }) {
                   ImmersiveButtonSurface({
-                    materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                        style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
+                    materialFactory: () => (createAppImmersiveMaterial({
                         materialColor: Color.Transparent,
                         applyShadow: false,
                         interactive: true,
@@ -441,8 +438,7 @@ export struct ChatToolPickerSheetContent {
                     Row({ space: 12 }) {
                       Stack({ alignContent: Alignment.TopStart }) {
                         ImmersiveButtonSurface({
-                          materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                            style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
+                          materialFactory: () => (createAppImmersiveMaterial({
                             materialColor: Color.Transparent,
                             applyShadow: false,
                             interactive: true,
@@ -496,7 +492,7 @@ export struct ChatToolPickerSheetContent {
 
                       Toggle({ type: ToggleType.Switch, isOn: this.isMcpToolGroupSelected(group) })
                         .selectedColor(this.themePrimary)
-                        .systemMaterial(new uiMaterial.Material())
+                        .systemMaterial(createAppImmersiveMaterial())
                         .switchPointColor(Color.White)
                         .onChange((value: boolean) => {
                           this.onToggleMcpGroup(group.toolIds, value)

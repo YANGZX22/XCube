@@ -4,6 +4,7 @@
  * 支持三种图标类型：SVG、文字、自定义图片
  */
 
+import { drawing } from '@kit.ArkGraphics2D'
 import { getAppUiState } from '../state/AppUiState'
 import { buildIconResourcePath } from '../utils/ProviderIconUtils'
 import { TRANSPARENT_BG_COLOR } from '../utils/IconGeneratorUtils'
@@ -225,12 +226,21 @@ export struct ProviderIconSmall {
   @Param textIcon: string = ''
   @Param textIconBgColor: string = ''
   @Param customImagePath: string = ''
+  @Param useImageLuminanceMask: boolean = false
   @Param brandColor: ResourceColor = ''
   @Param isDarkMode: boolean = false
   @Param textIconDisplayMode: ProviderTextIconDisplayMode = ProviderTextIconDisplayMode.BRAND
   @Local hasImageLoadError: boolean = false
   @Local resolvedCustomImageSource: string = ''
   @Local hasAttemptedImageCache: boolean = false
+
+  @Computed
+  private get imageMaskFilter(): drawing.ColorFilter | undefined {
+    if (!this.useImageLuminanceMask || this.iconType !== 'image') return undefined
+    // 保留不透明照片的明暗层次，同时让纯黑的透明底标志仍有笔画。
+    return drawing.ColorFilter.createComposeColorFilter(drawing.ColorFilter.createLumaColorFilter(),
+      drawing.ColorFilter.createBlendModeColorFilter(0x80FFFFFF, drawing.BlendMode.SRC_ATOP))
+  }
 
   aboutToAppear(): void {
     this.refreshCustomImageSource()
@@ -323,6 +333,7 @@ export struct ProviderIconSmall {
         .width(this.iconSize)
         .height(this.iconSize)
         .objectFit(this.getCustomImageFit())
+        .colorFilter(this.imageMaskFilter)
         .interpolation(ImageInterpolation.High)
         .borderRadius(this.iconSize * 0.25)
         .backgroundColor(Color.Transparent)

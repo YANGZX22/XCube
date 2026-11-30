@@ -1,9 +1,13 @@
-import { uiMaterial } from '@kit.ArkUI'
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { buildPointLightBorderEffect } from '../utils/HdsVisualEffectUtil'
 import { ImmersiveMaterialAnchor } from './ImmersiveMaterialBackdrop'
 
 // 对话、知识库卡片及常规设置分组共用的圆角。
 export const LIST_MATERIAL_CARD_RADIUS: number = 22
+
+export function getListCardMargin(manuscript: boolean, index: number): Margin {
+  return { top: !manuscript && index === 0 ? 4 : 0, bottom: manuscript ? 0 : 10 }
+}
 
 // 列表只替换背板，前景和原生点击、长按、侧滑仍留在原有 Row/ListItem 上。
 @ComponentV2
@@ -23,8 +27,7 @@ export struct ImmersiveListSurface {
           surfaceWidth: this.surfaceWidth,
           surfaceHeight: this.surfaceHeight,
           cornerRadius: this.cornerRadius,
-          materialFactory: () => new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR,
+          materialFactory: () => createAppImmersiveMaterial({
             materialColor: Color.Transparent,
             applyShadow: true,
             // 列表和设置分组的背板不承担交互反馈。

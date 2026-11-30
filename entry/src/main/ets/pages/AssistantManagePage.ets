@@ -1,8 +1,8 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from '../components/settings/SettingsTypography'
 import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
 import { AssistantGreetingNameField } from '../components/AssistantGreetingNameField'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
-import { uiMaterial } from '@kit.ArkUI'
 import { getStaticSheetMaterial, shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { Assistant, DEFAULT_ASSISTANT_ID } from '../models/AssistantModels'
 import { ModelProvider } from '../models/ChatModels'
@@ -419,6 +419,7 @@ struct AssistantManagePage {
       return
     }
     this.getUIContext().showAlertDialog({
+      systemMaterial: createAppImmersiveMaterial(),
       title: $r('app.string.assistant_delete_with_chats_title'),
       message: $r('app.string.assistant_delete_with_chats_message'),
       primaryButton: {
@@ -1003,7 +1004,7 @@ struct AssistantManagePage {
           .layoutWeight(1)
 
         Toggle({ type: ToggleType.Switch, isOn: this.formTemperatureEnabled })
-          .systemMaterial(new uiMaterial.Material())
+          .systemMaterial(createAppImmersiveMaterial())
           .switchPointColor(Color.White)
           .onChange((value: boolean) => {
             this.formTemperatureEnabled = value
@@ -1015,9 +1016,7 @@ struct AssistantManagePage {
         Row({ space: 10 }) {
           Slider({ value: this.formTemperature, min: 0, max: 2, step: 0.1, style: SliderStyle.InSet })
             .layoutWeight(1)
-            .systemMaterial(new uiMaterial.ImmersiveMaterial({
-              style: uiMaterial.ImmersiveStyle.ULTRA_THIN
-            }))
+            .systemMaterial(createAppImmersiveMaterial())
             .selectedColor(this.themePrimary)
             .onChange((value: number, _mode: SliderChangeMode) => {
               this.formTemperature = Math.round(value * 10) / 10
@@ -1137,10 +1136,11 @@ struct AssistantManagePage {
         .width(0)
         .height(0)
         .bindSheet($$this.showAvatarEditorSheet, this.AvatarEditorSheetBuilder(), {
+          systemMaterial: createAppImmersiveMaterial(),
           height: SheetSize.FIT_CONTENT,
           dragBar: true,
           showClose: false,
-          backgroundColor: getAppUiState().themeBackground,
+          backgroundColor: shouldUseWrappedMaterial() ? Color.Transparent : getAppUiState().themeBackground,
           preferType: SheetType.BOTTOM,
           onDisappear: () => {
             this.showAvatarEditorSheet = false

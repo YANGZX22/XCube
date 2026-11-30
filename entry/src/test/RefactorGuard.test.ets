@@ -1,4 +1,7 @@
 import { describe, it, expect } from '@ohos/hypium'
+import { uiMaterial } from '@kit.ArkUI'
+import { MaterialEffectPreset } from '../main/ets/config/MaterialEffectPreset'
+import { getCardMaterialStyle } from '../main/ets/utils/AppMaterial'
 import {
   AttachmentType,
   ApiStyle,

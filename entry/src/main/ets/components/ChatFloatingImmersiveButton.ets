@@ -1,8 +1,8 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
 import { InteractiveMaterialButton } from './InteractiveMaterialButton'
-import { shouldUseWrappedMaterial, WRAPPED_MATERIAL_REGULAR } from '../utils/WrappedMaterialSupport'
+import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { getBlurBottomShadow, getBlurFloatingActionShadow } from '../utils/BlurShadowUtils'
-import { uiMaterial } from '@kit.ArkUI'
 import { VisualEffectsMode } from '../models/ThemeColors'
 import { getAppUiState } from '../state/AppUiState'
 
@@ -90,7 +90,6 @@ export struct ChatFloatingImmersiveButton {
         surfaceHeight: this.barHeight,
         buttonPadding: this.contentPadding,
         responsePadding: this.responsePadding,
-        materialStyle: WRAPPED_MATERIAL_REGULAR,
         applyShadow: this.enableShadow,
         buttonShadow: this.getButtonShadow(),
         onActivate: () => {
@@ -102,8 +101,7 @@ export struct ChatFloatingImmersiveButton {
     } else {
       Stack({ alignContent: Alignment.TopStart }) {
         ImmersiveButtonSurface({
-          materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR,
+          materialFactory: () => (createAppImmersiveMaterial({
             materialColor: Color.Transparent,
             applyShadow: this.enableShadow,
             interactive: true,

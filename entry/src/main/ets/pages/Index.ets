@@ -1,3 +1,4 @@
+import { createAppImmersiveMaterial, isAppMaterialEnabled } from '../utils/AppMaterial'
 import { getSettingsTypography } from '../components/settings/SettingsTypography'
 import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
 import { AssistantGreetingNameField } from '../components/AssistantGreetingNameField'
@@ -5,7 +6,7 @@ import { getAppPromptLanguage } from '../utils/LocalizedTextUtils'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/ImmersiveListSurface'
 import { getBlurBottomShadow, getBlurFloatingActionShadow } from '../utils/BlurShadowUtils'
-import { curves, SymbolGlyphModifier, uiMaterial } from '@kit.ArkUI'
+import { curves, SymbolGlyphModifier } from '@kit.ArkUI'
 import { ConfigurationConstant, common } from '@kit.AbilityKit'
 import { notificationManager } from '@kit.NotificationKit'
 import { motion } from '@kit.MultimodalAwarenessKit'
@@ -19,7 +20,7 @@ import {
   HdsTabs,
   HdsTabsFloatingStyle
 } from '@kit.UIDesignKit'
-import { getHdsMaterialLightColor, getNavigationBarMaterialEffect, HdsTabsBlurModifier, DrawnTabsContentModifier } from '../utils/HdsMaterialSupport'
+import { getHdsMaterialLightColor, getHdsSystemMaterialEffect, HdsTabsBlurModifier, DrawnTabsContentModifier } from '../utils/HdsMaterialSupport'
 import {
   ApiStyle,
   ChatSession,
@@ -70,7 +71,7 @@ import { ManuscriptTopArcButton } from '../components/index/ManuscriptTopArcButt
 import { ChatMultiSelectToolbar } from '../components/chat/ChatMultiSelectToolbar'
 import { ChatFloatingImmersiveButton } from '../components/ChatFloatingImmersiveButton'
 import { InteractiveMaterialButton } from '../components/InteractiveMaterialButton'
-import { getStaticSheetMaterial, shouldUseWrappedMaterial, WRAPPED_MATERIAL_REGULAR } from '../utils/WrappedMaterialSupport'
+import { getStaticSheetMaterial, getAppMenuOptions, shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { ImmersiveTaskAlertBanner } from '../components/ImmersiveTaskAlertBanner'
 import { PyodideWebHost } from '../components/PyodideWebHost'
@@ -325,7 +326,9 @@ struct Index {
   @Local chatInputEnterKeySend: boolean = false
   @Local chatOrderedResponseHistory: boolean = false
   @Local materialType: number = 100
-  @Local materialLevel: number = 10
+  private get materialLevel(): number {
+    return getAppUiState().materialLevel
+  }
   @Local lightColorMode: string = 'default'
   // 监听从服务卡片打开新聊天的事件
   private get openNewChatTimestamp(): number {
@@ -973,9 +976,8 @@ struct Index {
         this.chatOrderedResponseHistory = orderedResponseHistory
         this.syncSettingsSummaryToStorage()
       },
-      onMaterialSettingsChanged: (materialType: number, materialLevel: number, lightColorMode: string): void => {
+      onMaterialSettingsChanged: (materialType: number, _materialLevel: number, lightColorMode: string): void => {
         this.materialType = materialType
-        this.materialLevel = materialLevel
         this.lightColorMode = lightColorMode
         this.syncSettingsSummaryToStorage()
       }
@@ -996,7 +998,6 @@ struct Index {
     this.chatInputEnterKeySend = this.settingsManager.getChatInputEnterKeySend()
     this.chatOrderedResponseHistory = this.settingsManager.getChatOrderedResponseHistory()
     this.materialType = this.settingsManager.getMaterialType()
-    this.materialLevel = this.settingsManager.getMaterialLevel()
     this.lightColorMode = this.settingsManager.getLightColorMode()
     await this.loadHandAdaptiveSettings()
     this.syncSettingsSummaryToStorage()
@@ -1143,7 +1144,6 @@ struct Index {
     this.chatInputEnterKeySend = this.settingsManager.getChatInputEnterKeySend()
     this.chatOrderedResponseHistory = this.settingsManager.getChatOrderedResponseHistory()
     this.materialType = this.settingsManager.getMaterialType()
-    this.materialLevel = this.settingsManager.getMaterialLevel()
     this.lightColorMode = this.settingsManager.getLightColorMode()
     this.syncSettingsSummaryToStorage()
   }
@@ -1162,7 +1162,6 @@ struct Index {
     setAppUiStateValue(AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND, this.chatInputEnterKeySend)
     setAppUiStateValue(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, this.chatOrderedResponseHistory)
     setAppUiStateValue(AppStorageKeys.MATERIAL_TYPE, this.materialType)
-    setAppUiStateValue(AppStorageKeys.MATERIAL_LEVEL, this.materialLevel)
     setAppUiStateValue(AppStorageKeys.LIGHT_COLOR_MODE, this.lightColorMode)
   }
 
@@ -1684,8 +1683,7 @@ struct Index {
           dragBar: true,
           showClose: false,
           backgroundColor: Color.Transparent,
-          systemMaterial: new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR,
+          systemMaterial: createAppImmersiveMaterial({
             materialColor: Color.Transparent,
             applyShadow: true,
             interactive: false,
@@ -1705,9 +1703,7 @@ struct Index {
           dragBar: true,
           showClose: false,
           backgroundColor: Color.Transparent,
-          systemMaterial: new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR
-          }),
+          systemMaterial: createAppImmersiveMaterial(),
           preferType: SheetType.BOTTOM,
           onDisappear: () => {
             this.showBalanceSheet = false
@@ -1756,9 +1752,7 @@ struct Index {
           dragBar: true,
           showClose: false,
           backgroundColor: Color.Transparent,
-          systemMaterial: new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR
-          }),
+          systemMaterial: createAppImmersiveMaterial(),
           preferType: SheetType.BOTTOM,
           maskColor: '#66000000',
           onWillDismiss: (dismissAction: DismissSheetAction) => {
@@ -1785,10 +1779,11 @@ struct Index {
         .width(0)
         .height(0)
         .bindSheet($$this.showSystemPromptSheet, this.SystemPromptSheetBuilder(), {
+          systemMaterial: createAppImmersiveMaterial(),
           height: SheetSize.LARGE,
           dragBar: true,
           showClose: false,
-          backgroundColor: this.themeBackground,
+          backgroundColor: shouldUseWrappedMaterial() ? Color.Transparent : this.themeBackground,
           preferType: SheetType.BOTTOM,
           onDisappear: () => {
             this.showSystemPromptSheet = false
@@ -1803,9 +1798,7 @@ struct Index {
           dragBar: true,
           showClose: false,
           backgroundColor: Color.Transparent,
-          systemMaterial: new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR
-          }),
+          systemMaterial: createAppImmersiveMaterial(),
           preferType: SheetType.BOTTOM,
           onDisappear: () => {
             this.showAssistantSwitchSheet = false
@@ -1820,9 +1813,7 @@ struct Index {
           dragBar: true,
           showClose: false,
           backgroundColor: Color.Transparent,
-          systemMaterial: new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR
-          }),
+          systemMaterial: createAppImmersiveMaterial(),
           preferType: SheetType.BOTTOM,
           onDisappear: () => {
             this.showAssistantEditorSheet = false
@@ -1839,9 +1830,7 @@ struct Index {
           dragBar: true,
           showClose: false,
           backgroundColor: Color.Transparent,
-          systemMaterial: new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR
-          }),
+          systemMaterial: createAppImmersiveMaterial(),
           preferType: SheetType.BOTTOM,
           onDisappear: () => {
             this.showAssistantAvatarEditorSheet = false
@@ -2383,7 +2372,7 @@ struct Index {
       barSideMargin: 0,
       gradientMask: { maskColor: Color.Transparent },
       // lightColor: getHdsMaterialLightColor(this.lightColorMode === 'theme' ? this.themePrimary : Color.White),
-      systemMaterialEffect: getNavigationBarMaterialEffect()
+      systemMaterialEffect: getHdsSystemMaterialEffect()
     }
   }
 
@@ -2552,7 +2541,7 @@ struct Index {
       .border({ width: { top: 1, bottom: this.compactNavigationCollapsed ? 1 : 0,
         left: this.compactNavigationCollapsed ? 1 : 0, right: this.compactNavigationCollapsed ? 1 : 0 },
         color: this.themeDivider })
-    } else if (!shouldUseWrappedMaterial()) {
+    } else if (!isAppMaterialEnabled()) {
       // 降级时不用 HDS 悬浮宿主：材质 NONE 不等同于禁用其形变/选中态交互。
       // 将原有 24vp 透明背景模糊直接交给实际可见的 Row，不额外叠加模糊层。
       Row() {
@@ -2634,7 +2623,7 @@ struct Index {
       collapsed: collapsed,
       navigationTransitionId: inBottomBar ? `index-bottom-tab-${tab.index}` : '',
       bounceTrigger: inBottomBar ? this.navigationTabBounceTriggers[tab.index] : -1,
-      disablePressScale: !this.isManuscriptMode() && !shouldUseWrappedMaterial(),
+      disablePressScale: shouldUseDrawnNavigation(),
       activeIcon: tab.activeIcon,
       inactiveIcon: tab.icon,
       label: tab.label,
@@ -3188,6 +3177,7 @@ struct Index {
       return
     }
     this.getUIContext().showAlertDialog({
+      systemMaterial: createAppImmersiveMaterial(),
       title: $r('app.string.assistant_delete_with_chats_title'),
       message: $r('app.string.assistant_delete_with_chats_message'),
       primaryButton: {
@@ -3314,9 +3304,7 @@ struct Index {
       title: $r('app.string.tab_knowledge'),
       backgroundColor: Color.Transparent,
       backgroundBlurStyle: BlurStyle.NONE,
-      systemMaterial: new uiMaterial.ImmersiveMaterial({
-        style: uiMaterial.ImmersiveStyle.THICK
-      }),
+      systemMaterial: createAppImmersiveMaterial(),
       message: $r('app.string.knowledge_usage_message'),
       primaryButton: {
         value: $r('app.string.knowledge_usage_acknowledge'),
@@ -4094,8 +4082,7 @@ struct Index {
   private AssistantHeaderPill(value: string, label: ResourceStr) {
     Stack({ alignContent: Alignment.TopStart }) {
       ImmersiveButtonSurface({
-        materialFactory: this.isManuscriptMode() ? undefined : () => (new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.REGULAR,
+        materialFactory: this.isManuscriptMode() ? undefined : () => (createAppImmersiveMaterial({
           materialColor: Color.Transparent,
           applyShadow: false,
           interactive: false,
@@ -4386,8 +4373,7 @@ struct Index {
     onTap: () => void) {
     Stack({ alignContent: Alignment.TopStart }) {
       ImmersiveButtonSurface({
-        materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.REGULAR,
+        materialFactory: () => (createAppImmersiveMaterial({
           interactive: true,
           lightEffect: { color: undefined }
         })),
@@ -4432,8 +4418,7 @@ struct Index {
   private AssistantFloatingActionButton() {
     Stack({ alignContent: Alignment.TopStart }) {
       ImmersiveButtonSurface({
-        materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.REGULAR,
+        materialFactory: () => (createAppImmersiveMaterial({
           materialColor: this.themePrimary,
           applyShadow: true,
           interactive: true,
@@ -4541,12 +4526,10 @@ struct Index {
       .padding(0)
       .backgroundColor(Color.Transparent)
       .borderRadius(0)
-      .bindMenu(this.AssistantCardMoreMenu(assistant), {
+      .bindMenu(this.AssistantCardMoreMenu(assistant), getAppMenuOptions({
         placement: Placement.BottomRight,
-        offset: { x: 0, y: 8 },
-        backgroundColor: this.themeSurface,
-        backgroundBlurStyle: BlurStyle.Regular
-      })
+        offset: { x: 0, y: 8 }
+      }))
     }
     .width('100%')
     .height(30)
@@ -4763,8 +4746,7 @@ struct Index {
 
       Stack({ alignContent: Alignment.TopStart }) {
         ImmersiveButtonSurface({
-          materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR,
+          materialFactory: () => (createAppImmersiveMaterial({
             materialColor: Color.Transparent,
             applyShadow: false,
             interactive: true,
@@ -4784,12 +4766,10 @@ struct Index {
           .padding(0)
           .backgroundColor(Color.Transparent)
           .stateEffect(false)
-          .bindMenu(this.AssistantCardMoreMenu(assistant), {
+          .bindMenu(this.AssistantCardMoreMenu(assistant), getAppMenuOptions({
             placement: Placement.BottomRight,
-            offset: { x: 0, y: 8 },
-            backgroundColor: this.themeSurface,
-            backgroundBlurStyle: BlurStyle.Regular
-          })
+            offset: { x: 0, y: 8 }
+          }))
         }
       }
       .width(40)
@@ -4804,8 +4784,7 @@ struct Index {
   private AssistantCardActionButton(symbol: Resource, label: ResourceStr, primary: boolean, onTap: () => void) {
     Stack({ alignContent: Alignment.TopStart }) {
       ImmersiveButtonSurface({
-        materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.REGULAR,
+        materialFactory: () => (createAppImmersiveMaterial({
           materialColor: primary ? this.themePrimary : this.themePrimaryLight,
           applyShadow: false,
           interactive: true,
@@ -5091,8 +5070,7 @@ struct Index {
 
         Stack({ alignContent: Alignment.TopStart }) {
           ImmersiveButtonSurface({
-            materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-              style: uiMaterial.ImmersiveStyle.REGULAR,
+            materialFactory: () => (createAppImmersiveMaterial({
               materialColor: Color.Transparent,
               applyShadow: false,
               interactive: true,
@@ -5196,8 +5174,7 @@ struct Index {
           if (this.assistantFormDefaultModelId !== '') {
             Stack({ alignContent: Alignment.TopStart }) {
               ImmersiveButtonSurface({
-                materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                  style: uiMaterial.ImmersiveStyle.REGULAR,
+                materialFactory: () => (createAppImmersiveMaterial({
                   materialColor: Color.Transparent,
                   applyShadow: false,
                   interactive: true,
@@ -5258,7 +5235,7 @@ struct Index {
 
         Toggle({ type: ToggleType.Switch, isOn: this.assistantFormTemperatureEnabled })
           .selectedColor(this.themePrimary)
-          .systemMaterial(new uiMaterial.Material())
+          .systemMaterial(createAppImmersiveMaterial())
           .switchPointColor(Color.White)
           .onChange((value: boolean) => {
             this.assistantFormTemperatureEnabled = value
@@ -5270,9 +5247,7 @@ struct Index {
         Row({ space: 10 }) {
           Slider({ value: this.assistantFormTemperature, min: 0, max: 2, step: 0.1, style: SliderStyle.InSet })
             .layoutWeight(1)
-            .systemMaterial(new uiMaterial.ImmersiveMaterial({
-              style: uiMaterial.ImmersiveStyle.ULTRA_THIN
-            }))
+            .systemMaterial(createAppImmersiveMaterial())
             .selectedColor(this.themePrimaryLight)
             .trackColor(Color.White)
             .blockColor(this.themePrimary)
@@ -5953,7 +5928,6 @@ struct Index {
         surfaceWidth: INDEX_NEW_CHAT_FAB_SIZE,
         surfaceHeight: INDEX_NEW_CHAT_FAB_SIZE,
         buttonType: ButtonType.Circle,
-        materialStyle: WRAPPED_MATERIAL_REGULAR,
         materialColor: this.themePrimary,
         applyShadow: true,
         buttonShadow: shouldUseWrappedMaterial() ? {
@@ -6509,9 +6483,7 @@ struct Index {
     this.getUIContext().showAlertDialog({
       title: $r('app.string.delete_chat'),
       message: $r('app.string.delete_selected_conversations_confirm'),
-      systemMaterial: new uiMaterial.ImmersiveMaterial({
-        style: uiMaterial.ImmersiveStyle.REGULAR
-      }),
+      systemMaterial: createAppImmersiveMaterial(),
       primaryButton: {
         value: $r('app.string.cancel'),
         action: () => {

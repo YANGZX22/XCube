@@ -1,3 +1,4 @@
+import { ImmersiveSegmentButton } from '../components/settings/ImmersiveSegmentButton'
 import { SettingsSectionHeading } from '../components/settings/SettingsSectionHeading'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from '../components/settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/ImmersiveListSurface'
@@ -6,26 +7,29 @@ import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { getDrawnNavigationBorder, shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
 import { getBlurBottomShadow } from '../utils/BlurShadowUtils'
-import { isWrappedMaterialApiAvailable, shouldUseWrappedMaterial, ThinSelectModifier } from '../utils/WrappedMaterialSupport'
+import { isWrappedMaterialApiAvailable, shouldUseWrappedMaterial, SelectMaterialModifier } from '../utils/WrappedMaterialSupport'
 import {
   HdsNavigation,
   HdsNavigationTitleBarOptions,
   HdsNavigationTitleMode,
   HdsTabs,
+  HdsTabsController,
   HdsTabsFloatingStyle
 } from '@kit.UIDesignKit'
-import { getHdsSystemMaterialEffect, getNavigationBarMaterialEffect, HdsTabsBlurModifier, DrawnTabsContentModifier } from '../utils/HdsMaterialSupport'
-import { curves, uiMaterial } from '@kit.ArkUI'
+import { getHdsSystemMaterialEffect, HdsTabsBlurModifier, DrawnTabsContentModifier } from '../utils/HdsMaterialSupport'
+import { createAppImmersiveMaterial, getCardMaterialPreset, getArkUiHardwareLevel, supportsArkUiMaterialStyles,
+  supportsHdsImmersiveMaterial, supportsHdsNavigationMaterial } from '../utils/AppMaterial'
+import { uiMaterial, curves, FrameCallback, SegmentButtonV2Items } from '@kit.ArkUI'
 import { picker } from '@kit.CoreFileKit'
-import {
+import { getThemeColors,
   ALL_THEMES,
   ColorTheme,
-  getThemeColors,
   ThemeColorConfig,
   ThemeInfo,
   VisualEffectsMode
 } from '../models/ThemeColors'
 import { DEFAULT_MARKDOWN_RENDERER, MarkdownRenderer, ThemeMode } from '../services/PreferencesService'
+import { CARD_MATERIAL_PRESETS, NAVIGATION_MATERIAL_LEVELS } from '../config/MaterialEffectPreset'
 import { ServiceRegistry } from '../services/ServiceRegistry'
 import { SettingsCompactTitleBarContent } from '../components/settings/SettingsCompactPageHeader'
 import { getSettingsPageContentMaxWidth, getSettingsPageCompactTabsTotalInset } from '../utils/SettingsPageLayoutHelper'
@@ -62,6 +66,8 @@ import {
 let themeModeSettingsPathStack: NavPathStack | null = null
 
 const TAB_INDEX_THEME = 0
+const TAB_INDEX_FONT = 1
+const TAB_INDEX_MATERIAL = 2
 
 const PREVIEW_TAB_INDEX_ASSISTANTS = 0
 const PREVIEW_TAB_INDEX_CHAT = 1
@@ -81,6 +87,16 @@ const PREVIEW_FLOATING_TAB_HORIZONTAL_PADDING = 16
 const PREVIEW_FLOATING_TAB_ITEM_GAP = 8
 const PREVIEW_FLOATING_ADD_BUTTON_SIZE = 52
 const PREVIEW_FLOATING_TAB_BAR_WIDTH_ADJUSTMENT = 4
+
+function buildNavigationMaterialItems(): SegmentButtonV2Items {
+  const supportsImmersive = supportsHdsImmersiveMaterial()
+  return new SegmentButtonV2Items([
+    { text: $r('app.string.material_level_adaptive') },
+    { text: $r('app.string.material_level_exquisite'), enabled: supportsImmersive },
+    { text: $r('app.string.material_level_gentle'), enabled: supportsImmersive },
+    { text: $r('app.string.material_level_smooth') }
+  ])
+}
 
 @ComponentV2
 export struct ThemeAppearanceSettingsView {
@@ -156,17 +172,28 @@ export struct ThemeAppearanceSettingsView {
   @Local customSerifName: string = ''
   @Local serifFontSelectRevision: number = 0
   @Local materialType: number = 100
-  @Local materialLevel: number = 10
-  @Local chatListImmersiveMaterial: boolean = false
-  @Local knowledgeListImmersiveMaterial: boolean = false
-  @Local savingChatListMaterial: boolean = false
-  @Local savingKnowledgeListMaterial: boolean = false
-  @Local forceWrappedMaterialBlur: boolean = false
-  @Local savingWrappedMaterialFallback: boolean = false
+  private navigationMaterialItems: SegmentButtonV2Items = buildNavigationMaterialItems()
+  private cardMaterialItems: SegmentButtonV2Items = new SegmentButtonV2Items([
+    { text: $r('app.string.card_material_strong'), enabled: supportsArkUiMaterialStyles() },
+    { text: $r('app.string.card_material_balanced') },
+    { text: $r('app.string.card_material_weak') }
+  ])
+  @Local pendingForceBlur: boolean | undefined = undefined
+
+  private get materialLevel(): number {
+    return getAppUiState().materialLevel
+  }
+  private get forceWrappedMaterialBlur(): boolean {
+    return this.pendingForceBlur ?? getAppUiState().forceWrappedMaterialBlur
+  }
 
   @Local currentTabIndex: number = TAB_INDEX_THEME
   @Local previewTabIndex: number = PREVIEW_TAB_INDEX_CHAT
   @Local livePreviewExpanded: boolean = false
+  @Local private preparedPreviewTabs: number[] = []
+  @Local private previewWidthVp: number = 0
+  private readonly appearanceTabsController: HdsTabsController = new HdsTabsController()
+  private tabWarmupVersion: number = 0
 
   private settingsManager = ServiceRegistry.settings()
   private themeScroller: Scroller = new Scroller()
@@ -196,10 +223,6 @@ export struct ThemeAppearanceSettingsView {
         CHAT_SERIF_FONT_CUSTOM : CHAT_SERIF_FONT_COMMON
     }
     this.materialType = this.settingsManager.getMaterialType()
-    this.materialLevel = this.settingsManager.getMaterialLevel()
-    this.chatListImmersiveMaterial = this.settingsManager.getChatListImmersiveMaterial()
-    this.knowledgeListImmersiveMaterial = this.settingsManager.getKnowledgeListImmersiveMaterial()
-    this.forceWrappedMaterialBlur = this.settingsManager.getForceWrappedMaterialBlur()
   }
 
   private getContentMaxWidth(): number {
@@ -534,54 +557,32 @@ export struct ThemeAppearanceSettingsView {
     }
   }
 
-  private async handleChatListImmersiveMaterialChanged(enabled: boolean): Promise<void> {
-    if (this.savingChatListMaterial || enabled === this.chatListImmersiveMaterial) {
-      return
-    }
-    const previous = this.chatListImmersiveMaterial
-    this.savingChatListMaterial = true
-    this.chatListImmersiveMaterial = enabled
-    try {
-      await this.settingsManager.setChatListImmersiveMaterial(enabled)
-    } catch (_error) {
-      this.chatListImmersiveMaterial = previous
-      showToast(this.getUIContext(), pickLocalizedText('材质设置保存失败，请重试', 'Could not save material settings. Try again.'))
-    } finally {
-      this.savingChatListMaterial = false
-    }
-  }
-
-  private async handleKnowledgeListImmersiveMaterialChanged(enabled: boolean): Promise<void> {
-    if (this.savingKnowledgeListMaterial || enabled === this.knowledgeListImmersiveMaterial) {
-      return
-    }
-    const previous = this.knowledgeListImmersiveMaterial
-    this.savingKnowledgeListMaterial = true
-    this.knowledgeListImmersiveMaterial = enabled
-    try {
-      await this.settingsManager.setKnowledgeListImmersiveMaterial(enabled)
-    } catch (_error) {
-      this.knowledgeListImmersiveMaterial = previous
-      showToast(this.getUIContext(), pickLocalizedText('材质设置保存失败，请重试', 'Could not save material settings. Try again.'))
-    } finally {
-      this.savingKnowledgeListMaterial = false
-    }
-  }
-
   private async handleWrappedMaterialFallbackChanged(enabled: boolean): Promise<void> {
-    if (this.savingWrappedMaterialFallback || enabled === this.forceWrappedMaterialBlur) {
+    if (this.pendingForceBlur !== undefined || enabled === this.forceWrappedMaterialBlur) {
       return
     }
-    const previous = this.forceWrappedMaterialBlur
-    this.savingWrappedMaterialFallback = true
-    this.forceWrappedMaterialBlur = enabled
+    this.pendingForceBlur = enabled
     try {
       await this.settingsManager.setForceWrappedMaterialBlur(enabled)
     } catch (_error) {
-      this.forceWrappedMaterialBlur = previous
       showToast(this.getUIContext(), pickLocalizedText('材质设置保存失败，请重试', 'Could not save material settings. Try again.'))
     } finally {
-      this.savingWrappedMaterialFallback = false
+      this.pendingForceBlur = undefined
+    }
+  }
+
+  private async selectMaterialLevel(forCards: boolean, index: number): Promise<void> {
+    const level = (forCards ? CARD_MATERIAL_PRESETS : NAVIGATION_MATERIAL_LEVELS)[index]
+    const items = forCards ? this.cardMaterialItems : this.navigationMaterialItems
+    if (level === undefined || this.forceWrappedMaterialBlur || items[index].enabled === false) return
+    try {
+      if (forCards) {
+        await this.settingsManager.setCardMaterialPreset(level)
+      } else {
+        await this.settingsManager.setMaterialLevel(level)
+      }
+    } catch (_error) {
+      showToast(this.getUIContext(), pickLocalizedText('材质设置保存失败，请重试', 'Could not save material settings. Try again.'))
     }
   }
 
@@ -589,9 +590,9 @@ export struct ThemeAppearanceSettingsView {
     if (this.forceWrappedMaterialBlur) {
       return $r('app.string.wrapped_material_status_forced')
     }
-    return isWrappedMaterialApiAvailable()
-      ? $r('app.string.wrapped_material_status_available')
-      : $r('app.string.wrapped_material_status_fallback')
+    if (!isWrappedMaterialApiAvailable()) return $r('app.string.wrapped_material_status_fallback')
+    return getArkUiHardwareLevel() !== undefined || supportsHdsNavigationMaterial() ? $r('app.string.wrapped_material_status_available') :
+      $r('app.string.wrapped_material_status_device_fallback')
   }
 
   private buildPreviewFloatingStyle(): HdsTabsFloatingStyle {
@@ -604,15 +605,13 @@ export struct ThemeAppearanceSettingsView {
         largeWidth: this.getPreviewFloatingTabBarWidth()
       },
       gradientMask: { maskColor: Color.Transparent },
-      systemMaterialEffect: getNavigationBarMaterialEffect()
+      systemMaterialEffect: getHdsSystemMaterialEffect()
     }
   }
 
   private getPreviewBottomNavigationWidth(): number {
-    if (this.windowWidthVp <= 0 || this.isDetailPaneMode()) {
-      return PREVIEW_FLOATING_TAB_MAX_CONTAINER_WIDTH
-    }
-    return Math.min(PREVIEW_FLOATING_TAB_MAX_CONTAINER_WIDTH, this.windowWidthVp - 32)
+    return this.previewWidthVp > 0 ?
+      Math.min(PREVIEW_FLOATING_TAB_MAX_CONTAINER_WIDTH, this.previewWidthVp) : PREVIEW_FLOATING_TAB_MAX_CONTAINER_WIDTH
   }
 
   private getPreviewFloatingTabHostWidth(): number {
@@ -736,6 +735,7 @@ export struct ThemeAppearanceSettingsView {
           .alignItems(HorizontalAlign.Start)
 
           Toggle({ type: ToggleType.Switch, isOn: this.isManuscriptMode() })
+            .systemMaterial(createAppImmersiveMaterial())
             .selectedColor(this.getManuscriptAccentDeep())
             .switchPointColor(Color.White)
             .onChange((enabled: boolean) => {
@@ -949,8 +949,7 @@ export struct ThemeAppearanceSettingsView {
   private FontPresetButton(label: Resource, size: number) {
     Stack({ alignContent: Alignment.TopStart }) {
       ImmersiveButtonSurface({
-        materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
+        materialFactory: () => (createAppImmersiveMaterial({
             materialColor: this.chatFontSize === size ? withColorAlpha(this.themePrimary, '26') : Color.Transparent,
             applyShadow: false,
             interactive: true,
@@ -1148,7 +1147,7 @@ export struct ThemeAppearanceSettingsView {
         .scrollable(false)
         .animationDuration(260)
         .barFloatingStyle(shouldUseDrawnNavigation() ? undefined : this.buildPreviewFloatingStyle())
-        .attributeModifier(shouldUseDrawnNavigation() ? new DrawnTabsContentModifier() : new HdsTabsBlurModifier(shouldUseWrappedMaterial()))
+        .attributeModifier(shouldUseDrawnNavigation() ? new DrawnTabsContentModifier() : new HdsTabsBlurModifier())
         .backgroundColor(Color.Transparent)
         .clip(false)
         .onChange((index: number) => {
@@ -1581,8 +1580,7 @@ export struct ThemeAppearanceSettingsView {
       })
 
       ImmersiveButtonSurface({
-        materialFactory: () => new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.REGULAR,
+        materialFactory: () => createAppImmersiveMaterial({
           materialColor: Color.Transparent,
           applyShadow: true,
           interactive: true,
@@ -1758,9 +1756,7 @@ export struct ThemeAppearanceSettingsView {
                     .fontColor($r('app.color.text_secondary'))
 
                   Slider({ value: this.chatFontSize, min: 12, max: 22, step: 1, style: SliderStyle.InSet })
-                    .systemMaterial(new uiMaterial.ImmersiveMaterial({
-                      style: uiMaterial.ImmersiveStyle.ULTRA_THIN
-                    }))
+                    .systemMaterial(createAppImmersiveMaterial())
                     .selectedColor(this.themePrimary)
                     .trackThickness(20)
                     .layoutWeight(1)
@@ -1814,7 +1810,7 @@ export struct ThemeAppearanceSettingsView {
                 .fontColor($r('app.color.text_primary'))
                 .selectedOptionFontColor(this.themePrimary)
                 .borderRadius(16)
-                .attributeModifier(new ThinSelectModifier())
+                .attributeModifier(new SelectMaterialModifier())
                 .onSelect((index: number, _value: string): void => {
                   this.handleMarkdownRendererChanged(index)
                 })
@@ -1845,7 +1841,7 @@ export struct ThemeAppearanceSettingsView {
 
               Toggle({ type: ToggleType.Switch, isOn: this.chatSerifFontEnabled })
                 .selectedColor(this.themePrimary)
-                .systemMaterial(new uiMaterial.Material())
+                .systemMaterial(createAppImmersiveMaterial())
                 .switchPointColor(Color.White)
                 .animation({ duration: 280, curve: curves.springMotion(0.35, 0.8) })
                 .enabled(!this.isManuscriptMode())
@@ -1878,7 +1874,7 @@ export struct ThemeAppearanceSettingsView {
                 .fontColor($r('app.color.text_primary'))
                 .selectedOptionFontColor(this.themePrimary)
                 .borderRadius(16)
-                .attributeModifier(new ThinSelectModifier())
+                .attributeModifier(new SelectMaterialModifier())
                 .enabled(this.chatSerifFontEnabled && !this.isManuscriptMode())
                 .opacity(this.isManuscriptMode() ? 0.45 : 1)
                 .onSelect((index: number, _value: string): void => {
@@ -1911,6 +1907,30 @@ export struct ThemeAppearanceSettingsView {
   }
 
   @Builder
+  private MaterialLevelPicker(forCards: boolean) {
+    Divider().color(getAppUiState().themeDivider)
+    Column({ space: 4 }) {
+      Text(forCards ? $r('app.string.card_material_title') : $r('app.string.material_level_title'))
+        .font(getSettingsTypography().itemTitle)
+        .fontColor(getAppUiState().themeTextPrimary)
+      Text(forCards ? $r('app.string.card_material_desc') : $r('app.string.material_level_desc'))
+        .font(getSettingsTypography().subtitle)
+        .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+        .fontColor($r('app.color.text_caption'))
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+
+    ImmersiveSegmentButton({
+      items: forCards ? this.cardMaterialItems : this.navigationMaterialItems,
+      selectedIndex: forCards ? CARD_MATERIAL_PRESETS.indexOf(getCardMaterialPreset()) :
+        NAVIGATION_MATERIAL_LEVELS.indexOf(getHdsSystemMaterialEffect().materialLevel ?? this.materialLevel),
+      onSelectIndex: (index: number): void => { this.selectMaterialLevel(forCards, index) }
+    })
+      .enabled(this.pendingForceBlur === undefined)
+  }
+
+  @Builder
   private MaterialCompatibilitySection() {
     ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
       Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
@@ -1934,9 +1954,10 @@ export struct ThemeAppearanceSettingsView {
           .layoutWeight(1)
 
           Toggle({ type: ToggleType.Switch, isOn: this.forceWrappedMaterialBlur })
+            .systemMaterial(createAppImmersiveMaterial())
             .selectedColor(this.themePrimary)
             .switchPointColor(Color.White)
-            .enabled(!this.savingWrappedMaterialFallback)
+            .enabled(this.pendingForceBlur === undefined)
             .onChange((enabled: boolean) => {
               this.handleWrappedMaterialFallbackChanged(enabled)
             })
@@ -1949,6 +1970,13 @@ export struct ThemeAppearanceSettingsView {
           .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
           .fontColor($r('app.color.text_caption'))
           .width('100%')
+
+        if (!this.forceWrappedMaterialBlur && getArkUiHardwareLevel() !== undefined) {
+          this.MaterialLevelPicker(true)
+        }
+        if (!this.forceWrappedMaterialBlur && supportsHdsNavigationMaterial()) {
+          this.MaterialLevelPicker(false)
+        }
       }
       .width('100%')
       .padding(18)
@@ -1964,75 +1992,6 @@ export struct ThemeAppearanceSettingsView {
         Column({ space: APPEARANCE_BLOCK_GAP }) {
           this.LivePreviewSection()
           this.MaterialCompatibilitySection()
-
-          ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
-            Column() {
-              Row({ space: 16 }) {
-                Column({ space: 4 }) {
-                  Text($r('app.string.chat_list_immersive_material_title'))
-                    .font(getSettingsTypography().itemTitle)
-                    .fontColor(getAppUiState().themeTextPrimary)
-                    .width('100%')
-
-                  Text($r('app.string.chat_list_immersive_material_desc'))
-                    .font(getSettingsTypography().subtitle)
-                    .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                    .fontColor($r('app.color.text_caption'))
-                    .width('100%')
-                }
-                .layoutWeight(1)
-                .alignItems(HorizontalAlign.Start)
-
-                Toggle({ type: ToggleType.Switch, isOn: this.chatListImmersiveMaterial })
-                  .selectedColor(this.themePrimary)
-                  .systemMaterial(new uiMaterial.Material())
-                  .switchPointColor(Color.White)
-                  .enabled(!this.savingChatListMaterial)
-                  .onChange((enabled: boolean) => {
-                    this.handleChatListImmersiveMaterialChanged(enabled)
-                  })
-              }
-              .width('100%')
-              .padding(18)
-              .alignItems(VerticalAlign.Center)
-
-              Divider()
-                .color(this.themePrimaryLight)
-                .margin({ left: 18, right: 18 })
-
-              Row({ space: 16 }) {
-                Column({ space: 4 }) {
-                  Text($r('app.string.knowledge_list_immersive_material_title'))
-                    .font(getSettingsTypography().itemTitle)
-                    .fontColor(getAppUiState().themeTextPrimary)
-                    .width('100%')
-
-                  Text($r('app.string.knowledge_list_immersive_material_desc'))
-                    .font(getSettingsTypography().subtitle)
-                    .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                    .fontColor($r('app.color.text_caption'))
-                    .width('100%')
-                }
-                .layoutWeight(1)
-                .alignItems(HorizontalAlign.Start)
-
-                Toggle({ type: ToggleType.Switch, isOn: this.knowledgeListImmersiveMaterial })
-                  .selectedColor(this.themePrimary)
-                  .systemMaterial(new uiMaterial.Material())
-                  .switchPointColor(Color.White)
-                  .enabled(!this.savingKnowledgeListMaterial)
-                  .onChange((enabled: boolean) => {
-                    this.handleKnowledgeListImmersiveMaterialChanged(enabled)
-                  })
-              }
-              .width('100%')
-              .padding(18)
-              .alignItems(VerticalAlign.Center)
-            }
-            .width('100%')
-            .backgroundColor(Color.Transparent)
-            .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-          }
 
           if (this.isManuscriptMode()) {
             Text(pickLocalizedText(
@@ -2074,7 +2033,7 @@ export struct ThemeAppearanceSettingsView {
           $r('app.string.appearance_tab_font'))
     }
     else {
-      this.AppearanceFloatingTab(2, $r('sys.symbol.square_stack_3d'),
+      this.AppearanceFloatingTab(2, $r('sys.symbol.circle_on_square'),
           $r('app.string.appearance_tab_material'))
     }
   }
@@ -2105,7 +2064,7 @@ export struct ThemeAppearanceSettingsView {
           }
           .width('100%')
           .height('100%')
-          .tabBar(this.AppearanceFloatingTab(2, $r('sys.symbol.square_stack_3d'),
+          .tabBar(this.AppearanceFloatingTab(2, $r('sys.symbol.circle_on_square'),
             $r('app.string.appearance_tab_material')))
         }
         .width('100%')

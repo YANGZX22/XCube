@@ -73,8 +73,7 @@ export class AppStorageKeys {
   // 材质效果
   static readonly MATERIAL_TYPE: string = 'material_type'
   static readonly MATERIAL_LEVEL: string = 'material_level'
+  static readonly CARD_MATERIAL_PRESET: string = 'card_material_preset'
   static readonly LIGHT_COLOR_MODE: string = 'light_color_mode'
-  static readonly CHAT_LIST_IMMERSIVE_MATERIAL: string = 'chat_list_immersive_material'
-  static readonly KNOWLEDGE_LIST_IMMERSIVE_MATERIAL: string = 'knowledge_list_immersive_material'
   static readonly FORCE_WRAPPED_MATERIAL_BLUR: string = 'force_wrapped_material_blur'
 }

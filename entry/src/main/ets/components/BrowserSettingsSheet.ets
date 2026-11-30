@@ -1,5 +1,5 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { getSettingsTypography, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
-import { uiMaterial } from '@kit.ArkUI'
 import { BuiltinBrowserManagerState, getBuiltinBrowserManager } from '../services/BuiltinBrowserManager'
 import { getAppUiState } from '../state/AppUiState'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
@@ -74,7 +74,7 @@ export struct BrowserSettingsSheet {
             .alignItems(HorizontalAlign.Start)
             Toggle({ type: ToggleType.Switch, isOn: this.saveCookies })
               .selectedColor(getAppUiState().themePrimary)
-              .systemMaterial(new uiMaterial.Material())
+              .systemMaterial(createAppImmersiveMaterial())
               .switchPointColor(Color.White)
               .enabled(!this.settings.changingCookies && !this.settings.clearingData)
               .onChange((enabled: boolean): void => { this.changeCookies(enabled) })
@@ -85,8 +85,7 @@ export struct BrowserSettingsSheet {
           Column({ space: 12 }) {
             ImmersiveButtonSurface({
               cornerRadius: LIST_MATERIAL_CARD_RADIUS,
-              materialFactory: () => new uiMaterial.ImmersiveMaterial({
-                style: uiMaterial.ImmersiveStyle.REGULAR,
+              materialFactory: () => createAppImmersiveMaterial({
                 materialColor: Color.Transparent,
                 applyShadow: true,
                 interactive: !this.settings.clearingData && !this.settings.changingCookies,

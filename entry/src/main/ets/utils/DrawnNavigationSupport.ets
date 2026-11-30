@@ -1,10 +1,12 @@
 import { uiMaterial } from '@kit.ArkUI'
 import { getAppUiState } from '../state/AppUiState'
 import { VisualEffectsMode } from '../models/ThemeColors'
-import { isWrappedMaterialApiAvailable, shouldUseWrappedMaterial } from './WrappedMaterialSupport'
+import { isAppMaterialEnabled, isWrappedMaterialApiAvailable } from './AppMaterial'
+
+export const DRAWN_TITLE_ACTION_SIZE: number = 40
 
 export function shouldUseDrawnNavigation(): boolean {
-  return getAppUiState().visualEffectsMode !== VisualEffectsMode.MANUSCRIPT && !shouldUseWrappedMaterial()
+  return getAppUiState().visualEffectsMode !== VisualEffectsMode.MANUSCRIPT && !isAppMaterialEnabled()
 }
 
 export function getDrawnNavigationBorder(): BorderOptions {

@@ -1,5 +1,6 @@
 import { AppStorageV2, UIUtils } from '@kit.ArkUI'
 import { AppStorageKeys } from '../config/AppStorageKeys'
+import { MaterialEffectPreset } from '../config/MaterialEffectPreset'
 import { LayoutSizeClass } from '../config/LayoutProfile'
 import { ThemeColorConfig } from '../models/ThemeColors'
 import { SettingsPagePresentationMode } from '../config/SettingsDetailPresentation'
@@ -62,10 +63,9 @@ export class AppUiState {
   @Trace chatOrderedResponseHistory: boolean = false
   @Trace ttsEnabled: boolean = true
   @Trace materialType: number = 100   // ADAPTIVE
-  @Trace materialLevel: number = 10   // ADAPTIVE
+  @Trace materialLevel: number = MaterialEffectPreset.STRONG   // HDS 导航栏
+  @Trace cardMaterialPreset: number = MaterialEffectPreset.BALANCED
   @Trace lightColorMode: string = 'default'
-  @Trace chatListImmersiveMaterial: boolean = false
-  @Trace knowledgeListImmersiveMaterial: boolean = false
   @Trace forceWrappedMaterialBlur: boolean = false
 }
 
@@ -241,14 +241,11 @@ function applyAppUiStateValue<T extends string | number | boolean>(state: AppUiS
     case AppStorageKeys.MATERIAL_LEVEL:
       state.materialLevel = value as number
       return
+    case AppStorageKeys.CARD_MATERIAL_PRESET:
+      state.cardMaterialPreset = value as number
+      return
     case AppStorageKeys.LIGHT_COLOR_MODE:
       state.lightColorMode = value as string
-      return
-    case AppStorageKeys.CHAT_LIST_IMMERSIVE_MATERIAL:
-      state.chatListImmersiveMaterial = value as boolean
-      return
-    case AppStorageKeys.KNOWLEDGE_LIST_IMMERSIVE_MATERIAL:
-      state.knowledgeListImmersiveMaterial = value as boolean
       return
     case AppStorageKeys.FORCE_WRAPPED_MATERIAL_BLUR:
       state.forceWrappedMaterialBlur = value as boolean
@@ -360,13 +357,11 @@ function createAppUiStateFromStorage(): AppUiState {
   applyAppUiStateValue(state, AppStorageKeys.MATERIAL_TYPE,
     readStorageValue<number>(AppStorageKeys.MATERIAL_TYPE, 100))
   applyAppUiStateValue(state, AppStorageKeys.MATERIAL_LEVEL,
-    readStorageValue<number>(AppStorageKeys.MATERIAL_LEVEL, 10))
+    readStorageValue<number>(AppStorageKeys.MATERIAL_LEVEL, MaterialEffectPreset.STRONG))
+  applyAppUiStateValue(state, AppStorageKeys.CARD_MATERIAL_PRESET,
+    readStorageValue<number>(AppStorageKeys.CARD_MATERIAL_PRESET, MaterialEffectPreset.BALANCED))
   applyAppUiStateValue(state, AppStorageKeys.LIGHT_COLOR_MODE,
     readStorageValue<string>(AppStorageKeys.LIGHT_COLOR_MODE, 'default'))
-  applyAppUiStateValue(state, AppStorageKeys.CHAT_LIST_IMMERSIVE_MATERIAL,
-    readStorageValue<boolean>(AppStorageKeys.CHAT_LIST_IMMERSIVE_MATERIAL, false))
-  applyAppUiStateValue(state, AppStorageKeys.KNOWLEDGE_LIST_IMMERSIVE_MATERIAL,
-    readStorageValue<boolean>(AppStorageKeys.KNOWLEDGE_LIST_IMMERSIVE_MATERIAL, false))
   applyAppUiStateValue(state, AppStorageKeys.FORCE_WRAPPED_MATERIAL_BLUR,
     readStorageValue<boolean>(AppStorageKeys.FORCE_WRAPPED_MATERIAL_BLUR, false))
   return state
@@ -438,9 +433,8 @@ export function syncAppUiStateFromStorage(): void {
   state.chatOrderedResponseHistory = freshState.chatOrderedResponseHistory
   state.materialType = freshState.materialType
   state.materialLevel = freshState.materialLevel
+  state.cardMaterialPreset = freshState.cardMaterialPreset
   state.lightColorMode = freshState.lightColorMode
-  state.chatListImmersiveMaterial = freshState.chatListImmersiveMaterial
-  state.knowledgeListImmersiveMaterial = freshState.knowledgeListImmersiveMaterial
   state.forceWrappedMaterialBlur = freshState.forceWrappedMaterialBlur
 }
 
@@ -580,12 +574,10 @@ function resolveAppUiStatePath(path: string): string {
       return 'materialType'
     case AppStorageKeys.MATERIAL_LEVEL:
       return 'materialLevel'
+    case AppStorageKeys.CARD_MATERIAL_PRESET:
+      return 'cardMaterialPreset'
     case AppStorageKeys.LIGHT_COLOR_MODE:
       return 'lightColorMode'
-    case AppStorageKeys.CHAT_LIST_IMMERSIVE_MATERIAL:
-      return 'chatListImmersiveMaterial'
-    case AppStorageKeys.KNOWLEDGE_LIST_IMMERSIVE_MATERIAL:
-      return 'knowledgeListImmersiveMaterial'
     case AppStorageKeys.FORCE_WRAPPED_MATERIAL_BLUR:
       return 'forceWrappedMaterialBlur'
     default:

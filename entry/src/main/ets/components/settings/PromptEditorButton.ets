@@ -1,8 +1,7 @@
-import { uiMaterial } from '@kit.ArkUI'
 import { getAppUiState } from '../../state/AppUiState'
 import { createButtonTouchHandler, getButtonAnimation, getButtonScale } from '../../utils/ButtonAnimationUtils'
 import { withColorAlpha } from '../../utils/ColorAlphaUtils'
-import { shouldUseWrappedMaterial, WRAPPED_MATERIAL_REGULAR, WRAPPED_MATERIAL_THIN } from '../../utils/WrappedMaterialSupport'
+import { shouldUseWrappedMaterial } from '../../utils/WrappedMaterialSupport'
 import { InteractiveMaterialButton } from '../InteractiveMaterialButton'
 
 const HORIZONTAL_PADDING = 14
@@ -18,7 +17,7 @@ export struct PromptEditorButton {
   @Param isEnabled: boolean = true
   @Param labelColor: ResourceColor | undefined = undefined
   @Param materialColor: ResourceColor = Color.Transparent
-  @Param materialStyle: uiMaterial.ImmersiveStyle = WRAPPED_MATERIAL_REGULAR
+
   @Event onActivate: () => void = () => {}
 
   @Local private measuredWidth: number = 0
@@ -48,7 +47,6 @@ export struct PromptEditorButton {
         surfaceWidth: this.measuredWidth,
         surfaceHeight: this.fillWidth ? 44 : 40,
         buttonType: ButtonType.Capsule,
-        materialStyle: this.materialStyle,
         materialColor: this.materialColor,
         interactive: this.isEnabled,
         isEnabled: this.isEnabled,
@@ -113,7 +111,6 @@ export struct SystemPromptActions {
       PromptEditorButton({
         label: $r('app.string.save'),
         fillWidth: true,
-        materialStyle: WRAPPED_MATERIAL_THIN,
         materialColor: withColorAlpha(getAppUiState().themePrimary, '26'),
         onActivate: this.onSave
       })

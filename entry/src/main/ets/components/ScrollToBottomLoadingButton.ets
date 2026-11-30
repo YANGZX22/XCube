@@ -1,5 +1,5 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
-import { uiMaterial } from '@kit.ArkUI'
 /**
  * 带 Loading 圆环旋转动效的底部居中"回到底部"按钮
  * 仅在 AI 流式生成中且用户不在底部时显示
@@ -84,8 +84,7 @@ export struct ScrollToBottomLoadingButton {
     Stack({ alignContent: Alignment.Center }) {
       Stack({ alignContent: Alignment.TopStart }) {
         ImmersiveButtonSurface({
-          materialFactory: this.isManuscriptMode ? undefined : () => (new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR,
+          materialFactory: this.isManuscriptMode ? undefined : () => (createAppImmersiveMaterial({
             materialColor: Color.Transparent,
             applyShadow: false,
             interactive: true,

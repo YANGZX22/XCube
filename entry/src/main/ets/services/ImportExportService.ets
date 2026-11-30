@@ -31,7 +31,7 @@ import {
 import { Assistant, DEFAULT_ASSISTANT_ID } from '../models/AssistantModels'
 import { DatabaseService } from './DatabaseService'
 import { AttachmentStorageService } from './AttachmentStorageService'
-import { getPreferencesService, PreferenceKeys, RETIRED_TRANSLATION_PREFERENCE_KEYS } from './PreferencesService'
+import { getPreferencesService, PreferenceKeys, RETIRED_PREFERENCE_KEYS } from './PreferencesService'
 import { getSkillService } from './SkillService'
 import { getThemeService } from './ThemeService'
 import { getSettingsManager } from '../viewmodels/SettingsManager'
@@ -40,6 +40,7 @@ import { getAppStateManager } from '../viewmodels/AppStateManager'
 import { getProviderViewModel } from '../viewmodels/ProviderViewModel'
 import { buildProviderImportOrder } from '../config/ProviderOrderUtils'
 import { AppStorageKeys } from '../config/AppStorageKeys'
+import { normalizeCardMaterialPreset, normalizeNavigationMaterialLevel } from '../config/MaterialEffectPreset'
 import { setAppUiStateValue } from '../state/AppUiState'
 
 import { normalizeReplyAnnotations, ReplyAnnotation } from '../models/ReplyAnnotation'
@@ -180,6 +181,22 @@ export interface PreferenceEntry {
   key: string
   value: string | number | boolean
   type: 'string' | 'number' | 'boolean'
+}
+
+// 旧备份只有一项材质设置。分别补齐缺失的新键，已有的独立选择优先。
+function splitLegacyMaterialLevel(entries: PreferenceEntry[]): PreferenceEntry[] {
+  const legacy = entries.find((entry: PreferenceEntry): boolean => entry.key === PreferenceKeys.LEGACY_MATERIAL_LEVEL)
+  if (legacy === undefined) return entries
+  const result = entries.filter((entry: PreferenceEntry): boolean => entry.key !== PreferenceKeys.LEGACY_MATERIAL_LEVEL)
+  if (legacy.type === 'number' && typeof legacy.value === 'number') {
+    if (!result.some((entry: PreferenceEntry): boolean => entry.key === PreferenceKeys.CARD_MATERIAL_PRESET)) {
+      result.push({ key: PreferenceKeys.CARD_MATERIAL_PRESET, value: normalizeCardMaterialPreset(legacy.value), type: 'number' })
+    }
+    if (!result.some((entry: PreferenceEntry): boolean => entry.key === PreferenceKeys.NAVIGATION_MATERIAL_LEVEL)) {
+      result.push({ key: PreferenceKeys.NAVIGATION_MATERIAL_LEVEL, value: normalizeNavigationMaterialLevel(legacy.value), type: 'number' })
+    }
+  }
+  return result
 }
 
 // 敏感偏好键（不含 API 密钥时需跳过）
@@ -508,7 +525,7 @@ export class ImportExportService {
       const keys = Array.from(allData.keys())
       const includeSecrets = this.shouldIncludeSecrets(options)
       for (const key of keys) {
-        if (RETIRED_TRANSLATION_PREFERENCE_KEYS.includes(key) ||
+        if (RETIRED_PREFERENCE_KEYS.includes(key) ||
           (!includeSecrets && SENSITIVE_PREFERENCE_KEYS.includes(key))) {
           continue
         }
@@ -534,7 +551,7 @@ export class ImportExportService {
     }
     const skills = entries.find((entry: PreferenceEntry): boolean => entry.key === PreferenceKeys.SKILL_CONFIGS_JSON)
     if (skills) skills.value = await getSkillService().exportCatalog()
-    return entries
+    return splitLegacyMaterialLevel(entries)
   }
 
   private shouldIncludeSecrets(options: ExportOptions): boolean {
@@ -1340,11 +1357,12 @@ export class ImportExportService {
     await getProviderViewModel().loadAllProviders()
   }
 
-  private async importPreferences(preferences: PreferenceEntry[]): Promise<number> {
+  private async importPreferences(entries: PreferenceEntry[]): Promise<number> {
     let restored = 0
     const preferencesService = getPreferencesService()
+    const preferences = splitLegacyMaterialLevel(entries)
     for (const entry of preferences) {
-      if (RETIRED_TRANSLATION_PREFERENCE_KEYS.includes(entry.key)) {
+      if (RETIRED_PREFERENCE_KEYS.includes(entry.key)) {
         continue
       }
       if (entry.key === PreferenceKeys.SKILL_CONFIGS_JSON && entry.type === 'string') {

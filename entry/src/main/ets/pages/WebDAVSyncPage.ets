@@ -1,3 +1,4 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { SettingsSectionHeading } from '../components/settings/SettingsSectionHeading'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from '../components/settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/ImmersiveListSurface'
@@ -5,7 +6,6 @@ import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
-import { uiMaterial } from '@kit.ArkUI'
 import { HdsNavigation, HdsNavigationTitleBarOptions, HdsNavigationTitleMode } from '@kit.UIDesignKit'
 import {
   ExportOptions,
@@ -441,8 +441,7 @@ struct WebDAVSyncPage {
         Row({ space: 12 }) {
           Stack({ alignContent: Alignment.TopStart }) {
             ImmersiveButtonSurface({
-              materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                  style: uiMaterial.ImmersiveStyle.THIN,
+              materialFactory: () => (createAppImmersiveMaterial({
                   materialColor: withColorAlpha(this.themePrimary, '26'),
                   interactive: true,
                   lightEffect: { color: undefined }
@@ -466,8 +465,7 @@ struct WebDAVSyncPage {
           .clip(false)
           Stack({ alignContent: Alignment.TopStart }) {
             ImmersiveButtonSurface({
-              materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                  style: uiMaterial.ImmersiveStyle.THIN,
+              materialFactory: () => (createAppImmersiveMaterial({
                   materialColor: withColorAlpha(this.themePrimary, '26'),
                   interactive: true,
                   lightEffect: { color: undefined }
@@ -568,8 +566,7 @@ struct WebDAVSyncPage {
 
         Stack({ alignContent: Alignment.TopStart }) {
           ImmersiveButtonSurface({
-            materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                style: uiMaterial.ImmersiveStyle.REGULAR,
+            materialFactory: () => (createAppImmersiveMaterial({
                 materialColor: Color.Transparent,
                 interactive: true,
                 lightEffect: { color: undefined }
@@ -613,8 +610,7 @@ struct WebDAVSyncPage {
 
       Stack({ alignContent: Alignment.TopStart }) {
         ImmersiveButtonSurface({
-          materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.THIN,
+          materialFactory: () => (createAppImmersiveMaterial({
             materialColor: withColorAlpha(this.themePrimary, '26'),
             interactive: true,
             lightEffect: { color: undefined }
@@ -657,8 +653,7 @@ struct WebDAVSyncPage {
 
       Stack({ alignContent: Alignment.TopStart }) {
         ImmersiveButtonSurface({
-          materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.THIN,
+          materialFactory: () => (createAppImmersiveMaterial({
             materialColor: withColorAlpha(this.themePrimary, '26'),
             interactive: true,
             lightEffect: { color: undefined }
@@ -756,8 +751,7 @@ struct WebDAVSyncPage {
         Row({ space: 12 }) {
           Stack({ alignContent: Alignment.TopStart }) {
             ImmersiveButtonSurface({
-              materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                  style: uiMaterial.ImmersiveStyle.REGULAR,
+              materialFactory: () => (createAppImmersiveMaterial({
                   materialColor: Color.Transparent,
                   interactive: true,
                   lightEffect: { color: undefined }
@@ -780,8 +774,7 @@ struct WebDAVSyncPage {
           .clip(false)
           Stack({ alignContent: Alignment.TopStart }) {
             ImmersiveButtonSurface({
-              materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                  style: uiMaterial.ImmersiveStyle.THIN,
+              materialFactory: () => (createAppImmersiveMaterial({
                   materialColor: withColorAlpha(this.themePrimary, '26'),
                   interactive: true,
                   lightEffect: { color: undefined }

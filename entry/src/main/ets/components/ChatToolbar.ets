@@ -1,3 +1,4 @@
+import { canInvertCardMaterialColors } from '../utils/AppMaterial'
 /**
  * 聊天工具栏组件
  * 包含工具选择入口、推理开关等功能按钮
@@ -20,6 +21,12 @@ import { BrowserEdgeFlowLight } from './BrowserEdgeFlowLight'
 enum ToolbarPage {
   WORKSPACE,
   BROWSER
+}
+
+interface QuickActionOptions {
+  icon: Resource
+  state: 'idle' | 'active' | 'loading'
+  onActivate: () => void
 }
 
 @ComponentV2
@@ -52,6 +59,9 @@ export struct ChatToolbar {
   @Param showHistoryAction: boolean = false
   @Param showCanvasAction: boolean = false
   @Param showPlanAction: boolean = false
+  @Param historyPreviewExpanded: boolean = false
+  @Param canvasPanelOpen: boolean = false
+  @Param planPanelOpen: boolean = false
   @Event onScrollTopAction: () => void = (): void => {}
   @Event onScrollBottomAction: () => void = (): void => {}
   @Event onHistoryAction: () => void = (): void => {}
@@ -170,10 +180,16 @@ export struct ChatToolbar {
     return page === ToolbarPage.WORKSPACE ? this.workspaceActive : this.browserActive || this.browserModelActive
   }
 
-  private getChipForegroundColor(active: boolean): ResourceColor {
+  @Computed
+  private get invertToolbarColors(): boolean {
+    return !this.isManuscriptMode && canInvertCardMaterialColors()
+  }
+
+  private getChipForegroundColor(active: boolean, icon: boolean = false): ResourceColor {
     if (active) {
       return this.themePrimary
     }
+    if (this.invertToolbarColors) return icon ? $r('sys.color.icon_secondary') : $r('sys.color.font_secondary')
     return this.isManuscriptMode ? getAppUiState().themeTextSecondary : $r('app.color.text_secondary')
   }
 
@@ -195,24 +211,34 @@ export struct ChatToolbar {
 
         if (!this.isManuscriptMode) {
           if (this.showScrollTopAction) {
-            this.QuickActionImmersiveButton($r('sys.symbol.arrow_up_to_line'), (): boolean => false,
-              (): void => this.onScrollTopAction())
+            this.QuickActionImmersiveButton({
+              icon: $r('sys.symbol.arrow_up_to_line'), state: 'idle',
+              onActivate: () => this.onScrollTopAction()
+            })
           }
           if (this.showScrollBottomAction) {
-            this.QuickActionImmersiveButton($r('sys.symbol.chevron_down'), (): boolean => this.scrollBottomActionLoading,
-              (): void => this.onScrollBottomAction())
+            this.QuickActionImmersiveButton({
+              icon: $r('sys.symbol.chevron_down'), state: this.scrollBottomActionLoading ? 'loading' : 'idle',
+              onActivate: () => this.onScrollBottomAction()
+            })
           }
           if (this.showHistoryAction) {
-            this.QuickActionImmersiveButton($r('sys.symbol.ellipsis_message'), (): boolean => false,
-              (): void => this.onHistoryAction())
+            this.QuickActionImmersiveButton({
+              icon: $r('sys.symbol.ellipsis_message'), state: this.historyPreviewExpanded ? 'active' : 'idle',
+              onActivate: () => this.onHistoryAction()
+            })
           }
           if (this.showCanvasAction) {
-            this.QuickActionImmersiveButton($r('sys.symbol.paintbrush_pointed_waveform'), (): boolean => false,
-              (): void => this.onCanvasAction())
+            this.QuickActionImmersiveButton({
+              icon: $r('sys.symbol.paintbrush_pointed_waveform'), state: this.canvasPanelOpen ? 'active' : 'idle',
+              onActivate: () => this.onCanvasAction()
+            })
           }
           if (this.showPlanAction) {
-            this.QuickActionImmersiveButton($r('sys.symbol.list_checkmark'), (): boolean => false,
-              (): void => this.onPlanAction())
+            this.QuickActionImmersiveButton({
+              icon: $r('sys.symbol.list_checkmark'), state: this.planPanelOpen ? 'active' : 'idle',
+              onActivate: () => this.onPlanAction()
+            })
           }
         }
       }
@@ -240,17 +266,18 @@ export struct ChatToolbar {
   }
 
   @Builder
-  private QuickActionImmersiveButton(icon: Resource, isLoading: () => boolean, onClick: () => void) {
+  private QuickActionImmersiveButton($$: QuickActionOptions) {
     Stack() {
       InteractiveMaterialButton({
         surfaceWidth: 36,
         surfaceHeight: 36,
         buttonType: ButtonType.Circle,
-        applyShadow: !shouldUseWrappedMaterial(),
-        onActivate: onClick
+        colorInvert: this.invertToolbarColors,
+        applyShadow: false,
+        onActivate: $$.onActivate
       }) {
         Stack({ alignContent: Alignment.Center }) {
-          if (isLoading()) {
+          if ($$.state === 'loading') {
             Progress({ value: 25, total: 100, type: ProgressType.Ring })
               .width(30)
               .height(30)
@@ -260,9 +287,10 @@ export struct ChatToolbar {
               .hitTestBehavior(HitTestMode.None)
           }
 
-          SymbolGlyph(icon)
-            .fontSize(isLoading() ? 14 : 17)
-            .fontColor([this.themePrimary])
+          SymbolGlyph($$.icon)
+            .fontSize($$.state === 'loading' ? 14 : 17)
+            .fontColor([this.invertToolbarColors && $$.state === 'idle' ?
+              $r('sys.color.icon_secondary') : this.themePrimary])
         }
         .width(36)
         .height(36)
@@ -307,7 +335,8 @@ export struct ChatToolbar {
       InteractiveMaterialButton({
         surfaceWidth: this.getToolChipWidth(),
         surfaceHeight: this.getToolbarChipBarHeight(),
-        applyShadow: !shouldUseWrappedMaterial(),
+        colorInvert: this.invertToolbarColors,
+        applyShadow: false,
         onActivate: () => {
           this.onOpenTools()
         }
@@ -322,7 +351,7 @@ export struct ChatToolbar {
     Row() {
       SymbolGlyph($r('sys.symbol.wrench_and_screwdriver'))
         .fontSize(16)
-        .fontColor([this.getChipForegroundColor(this.hasSelectedTools)])
+        .fontColor([this.getChipForegroundColor(this.hasSelectedTools, true)])
 
       Text($r('app.string.chat_toolbar_tools'))
         .fontFamily(this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : '')
@@ -561,7 +590,8 @@ export struct ChatToolbar {
       InteractiveMaterialButton({
         surfaceWidth: this.getPageChipWidth(page),
         surfaceHeight: this.getToolbarChipBarHeight(),
-        applyShadow: !shouldUseWrappedMaterial(),
+        colorInvert: this.invertToolbarColors,
+        applyShadow: false,
         onActivate: onOpen
       }) {
         this.PageChipContent(page)
@@ -578,7 +608,7 @@ export struct ChatToolbar {
       Row({ space: 4 }) {
         SymbolGlyph(page === ToolbarPage.BROWSER ? resolveToolSymbolResource('builtin_browser') : $r('sys.symbol.folder'))
           .fontSize(16)
-          .fontColor([this.getChipForegroundColor(this.isPageChipActive(page))])
+          .fontColor([this.getChipForegroundColor(this.isPageChipActive(page), true)])
         Text(page === ToolbarPage.BROWSER ? getLocalizedBuiltinToolName('builtin_browser') : $r('app.string.chat_toolbar_workspace'))
           .fontFamily(this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : '')
           .fontSize(this.isManuscriptMode ? 11.5 : 14)

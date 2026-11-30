@@ -1,6 +1,7 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { uiMaterial } from '@kit.ArkUI'
 import { IMMERSIVE_MATERIAL_SHADOW_OUTSET } from './ImmersiveMaterialBackdrop'
-import { shouldUseWrappedMaterial, WrappedMaterialModifier, WRAPPED_MATERIAL_THIN } from '../utils/WrappedMaterialSupport'
+import { shouldUseWrappedMaterial, WrappedMaterialModifier } from '../utils/WrappedMaterialSupport'
 
 // 输入内容与材质共用一个原生容器，仅开启光照；内部按钮仍有自己的材质交互。
 @ComponentV2
@@ -8,8 +9,8 @@ export struct ImmersiveInputSurface {
   @Param minSurfaceHeight: number = 52
   @Param maxSurfaceHeight: number = 132
   @Param cornerRadius: number = 24
-  @Param materialStyle: uiMaterial.ImmersiveStyle = WRAPPED_MATERIAL_THIN
   @Param applyShadow: boolean = true
+  @Param colorInvert: boolean = false
   @Param layoutWeightValue: number = 0
   @BuilderParam content: () => void
   @Local surfaceWidth: number = 0
@@ -17,6 +18,17 @@ export struct ImmersiveInputSurface {
 
   private get surfaceHeight(): number {
     return Math.max(this.minSurfaceHeight, Math.min(this.maxSurfaceHeight, this.measuredHeight))
+  }
+
+  @Computed
+  private get inputMaterial(): uiMaterial.Material | undefined {
+    return createAppImmersiveMaterial({
+      materialColor: Color.Transparent,
+      colorInvert: this.colorInvert,
+      applyShadow: this.applyShadow,
+      interactive: false,
+      lightEffect: {}
+    })
   }
 
   private interceptSurfaceTouch(event: TouchEvent): HitTestMode {
@@ -38,13 +50,7 @@ export struct ImmersiveInputSurface {
       .constraintSize({ minHeight: this.minSurfaceHeight, maxHeight: this.maxSurfaceHeight })
       .backgroundColor(Color.Transparent)
       .borderRadius(this.cornerRadius)
-      .attributeModifier(new WrappedMaterialModifier(() => new uiMaterial.ImmersiveMaterial({
-        style: this.materialStyle,
-        materialColor: Color.Transparent,
-        applyShadow: this.applyShadow,
-        interactive: false,
-        lightEffect: {}
-      }), shouldUseWrappedMaterial(), true))
+      .attributeModifier(new WrappedMaterialModifier(this.inputMaterial, true))
       .clip(false)
       .onSizeChange((_oldSize: SizeOptions, size: SizeOptions) => {
         const height = Number(size.height)
@@ -76,7 +82,7 @@ export struct ImmersiveInputSurface {
           .barHeight(this.maxSurfaceHeight + IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2)
           .width(this.surfaceWidth + IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2)
           .height(this.maxSurfaceHeight + IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2)
-          .barOverlap(true)
+          .barOverlap(false)
           .barPosition(BarPosition.End)
           .vertical(false)
           .barMode(BarMode.Fixed)

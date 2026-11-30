@@ -8,7 +8,7 @@ import { SettingsActionButton } from './settings/SettingsActionButton'
 import { getSettingsTypography } from './settings/SettingsTypography'
 import { getAppUiState } from '../state/AppUiState'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
-import { getImmersiveMenuOptions, ThinSelectModifier } from '../utils/WrappedMaterialSupport'
+import { getAppMenuOptions, SelectMaterialModifier } from '../utils/WrappedMaterialSupport'
 import { checkSkillPath, isSkillMarkdown, MAX_SKILL_BYTES, SKILL_ENTRY, SkillFile, skillFileText, skillLinkTarget } from '../utils/SkillPackage'
 
 @ObservedV2
@@ -152,7 +152,7 @@ export struct SkillDocumentsEditor {
               this.error = ''
             } },
             { value: pickLocalizedText('从文件导入', 'Import Markdown'), action: (): void => { this.pickDocuments() } }
-          ], getImmersiveMenuOptions((): void => { this.showAddMenu = false }))
+          ], getAppMenuOptions({ onDisappear: (): void => { this.showAddMenu = false } }))
         }
       }.width('100%')
       if (this.adding) {
@@ -177,7 +177,7 @@ export struct SkillDocumentsEditor {
         .selected(this.documents.findIndex((doc: SkillDraftDocument): boolean => doc.path === this.selected))
         .width('100%').height(40).borderRadius(12)
         .font({ size: 14 }).fontColor(getAppUiState().themeTextPrimary)
-        .attributeModifier(new ThinSelectModifier())
+        .attributeModifier(new SelectMaterialModifier())
         .onSelect((index: number): void => {
           if (this.documents[index]) this.selected = this.documents[index].path
         })

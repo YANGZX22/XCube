@@ -8,6 +8,8 @@ import {
 } from '@kit.UIDesignKit'
 import { getAppUiState } from '../state/AppUiState'
 import { withColorAlpha } from './ColorAlphaUtils'
+import { MaterialEffectPreset } from '../config/MaterialEffectPreset'
+import { getCardMaterialPreset } from './AppMaterial'
 import { shouldUseWrappedMaterial } from './WrappedMaterialSupport'
 import { getHdsSystemMaterialEffect } from './HdsMaterialSupport'
 import { shouldUseDrawnNavigation } from './DrawnNavigationSupport'
@@ -19,7 +21,7 @@ const TITLE_BAR_BLUR_EFFECTIVE_START_OFFSET: number = 0
 const TITLE_BAR_BLUR_EFFECTIVE_END_OFFSET: number = 20
 
 export function buildPointLightBorderEffect(sourceBright: boolean = false): uiEffect.VisualEffect | undefined {
-  if (!shouldUseWrappedMaterial()) {
+  if (!shouldUseWrappedMaterial() || getCardMaterialPreset() === MaterialEffectPreset.WEAK) {
     return undefined
   }
   return new hdsEffect.HdsEffectBuilder()
@@ -34,7 +36,7 @@ export class HdsTopNavigationBlurOptions {
   startPaddingVp: number = 0
   endPaddingVp: number = 0
   materialType: number = 100
-  materialLevel: number = 10
+  materialLevel: number = getAppUiState().materialLevel
   windowWidthVp: number = 0
   windowHeightVp: number = 0
   maskExtraHeightVp: number = 20

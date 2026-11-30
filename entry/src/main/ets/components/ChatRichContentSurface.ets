@@ -1,4 +1,4 @@
-import { uiMaterial } from '@kit.ArkUI'
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { VisualEffectsMode } from '../models/ThemeColors'
 import { getAppUiState } from '../state/AppUiState'
 import { ImmersiveMaterialBackdrop } from './ImmersiveMaterialBackdrop'
@@ -7,8 +7,7 @@ import { ImmersiveMaterialBackdrop } from './ImmersiveMaterialBackdrop'
 export function chatRichContentBackdrop(radius: number) {
   ImmersiveMaterialBackdrop({
     cornerRadius: radius,
-    materialFactory: () => new uiMaterial.ImmersiveMaterial({
-      style: uiMaterial.ImmersiveStyle.REGULAR,
+    materialFactory: () => createAppImmersiveMaterial({
       materialColor: Color.Transparent,
       interactive: false,
       lightEffect: null,

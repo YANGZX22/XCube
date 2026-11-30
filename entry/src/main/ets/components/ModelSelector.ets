@@ -2,7 +2,7 @@ import { getSettingsTypography, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings
 import { ModelFilterSearchField } from './ModelFilterSearchField'
 import { ModelListMaterialHost } from './ModelListMaterialHost'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
-import { createStaticRegularMaterial } from '../utils/WrappedMaterialSupport'
+import { createStaticMaterial } from '../utils/WrappedMaterialSupport'
 import { ModelProvider, ModelInfo } from '../models/ChatModels'
 import {
   ModelRowGroupPosition,
@@ -241,7 +241,7 @@ export struct ModelSelectorContent {
       if (this.showFavoriteFilter) {
         Stack({ alignContent: Alignment.TopStart }) {
           ImmersiveButtonSurface({
-            materialFactory: this.immersiveMaterial ? () => createStaticRegularMaterial(
+            materialFactory: this.immersiveMaterial ? () => createStaticMaterial(
               this.showFavoritesOnly ? this.favoriteFilterActiveBackground : Color.Transparent
             ) : undefined,
             cornerRadius: undefined

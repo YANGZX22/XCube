@@ -1,3 +1,4 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
 import { FileIcon } from './FileIcon'
@@ -87,7 +88,7 @@ export struct EmailKnowledgeCategory {
   }
 
   private get knowledgeListImmersiveMaterial(): boolean {
-    return !this.isManuscriptMode && getAppUiState().knowledgeListImmersiveMaterial
+    return !this.isManuscriptMode
   }
 
   private getSearchSheetMaterial(interactive: boolean = false): uiMaterial.Material {
@@ -1131,9 +1132,7 @@ export struct EmailKnowledgeCategory {
       dragBar: true,
       showClose: false,
       backgroundColor: Color.Transparent,
-      systemMaterial: new uiMaterial.ImmersiveMaterial({
-        style: uiMaterial.ImmersiveStyle.REGULAR
-      }),
+      systemMaterial: createAppImmersiveMaterial(),
       preferType: SheetType.BOTTOM,
       onDisappear: (): void => {
         this.previewLoading = false
@@ -1175,9 +1174,7 @@ export struct EmailKnowledgeCategory {
       dragBar: true,
       showClose: false,
       backgroundColor: Color.Transparent,
-      systemMaterial: new uiMaterial.ImmersiveMaterial({
-        style: uiMaterial.ImmersiveStyle.REGULAR
-      }),
+      systemMaterial: createAppImmersiveMaterial(),
       preferType: SheetType.BOTTOM,
       onDisappear: (): void => {
         this.showPreviewSheet = false

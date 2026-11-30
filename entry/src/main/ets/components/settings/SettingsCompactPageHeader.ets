@@ -5,6 +5,8 @@ import { withColorAlpha } from '../../utils/ColorAlphaUtils'
 import { PlainNavigationButtonModifier, shouldUseDrawnNavigation } from '../../utils/DrawnNavigationSupport'
 import { NavigationBackIcon } from '../NavigationBackIcon'
 
+export const SETTINGS_COMPACT_TITLE_HEIGHT: number = 56
+
 @ComponentV2
 export struct SettingsCompactTitleBarContent {
   @Param title: string | Resource = ''
@@ -22,7 +24,7 @@ export struct SettingsCompactTitleBarContent {
           .layoutWeight(1)
       }
       .width('100%')
-      .height(56)
+      .height(SETTINGS_COMPACT_TITLE_HEIGHT)
       .padding({ left: this.titleStartInset, right: this.titleEndInset })
       .alignItems(VerticalAlign.Center)
       if (shouldUseDrawnNavigation()) {
@@ -41,7 +43,7 @@ export struct SettingsCompactTitleBarContent {
       }
     }
     .width('100%')
-    .height(56)
+    .height(SETTINGS_COMPACT_TITLE_HEIGHT)
   }
 }
 

@@ -78,6 +78,9 @@ export struct ChatInputAreaSection {
   @Param showManuscriptHistory: boolean = false
   @Param showManuscriptCanvas: boolean = false
   @Param showManuscriptPlan: boolean = false
+  @Param historyPreviewExpanded: boolean = false
+  @Param canvasPanelOpen: boolean = false
+  @Param planPanelOpen: boolean = false
   @Event onManuscriptScrollTop: () => void = () => {}
   @Event onManuscriptScrollBottom: () => void = () => {}
   @Event onManuscriptHistory: () => void = () => {}
@@ -228,6 +231,9 @@ export struct ChatInputAreaSection {
           showHistoryAction: this.showManuscriptHistory,
           showCanvasAction: this.showManuscriptCanvas,
           showPlanAction: this.showManuscriptPlan,
+          historyPreviewExpanded: this.historyPreviewExpanded,
+          canvasPanelOpen: this.canvasPanelOpen,
+          planPanelOpen: this.planPanelOpen,
           onScrollTopAction: (): void => {
             this.onManuscriptScrollTop()
           },

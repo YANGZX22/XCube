@@ -1,3 +1,4 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
 import { uiMaterial } from '@kit.ArkUI'
 
@@ -37,9 +38,8 @@ export struct ImmersiveSheetHeader {
     return this.showLeading || this.showTrailing || this.showSecondaryTrailing ? 36 : 0
   }
 
-  private getActionMaterial(interactive: boolean): uiMaterial.Material {
-    return new uiMaterial.ImmersiveMaterial({
-      style: uiMaterial.ImmersiveStyle.REGULAR,
+  private getActionMaterial(interactive: boolean): uiMaterial.Material | undefined {
+    return createAppImmersiveMaterial({
       materialColor: Color.Transparent,
       applyShadow: false,
       interactive: this.materialFeedback && interactive,

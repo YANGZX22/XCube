@@ -1,5 +1,5 @@
-import { uiMaterial } from '@kit.ArkUI'
-import { shouldUseWrappedMaterial, WrappedMaterialFactory, WRAPPED_MATERIAL_THIN } from '../utils/WrappedMaterialSupport'
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { shouldUseWrappedMaterial, WrappedMaterialFactory } from '../utils/WrappedMaterialSupport'
 import { getBlurBottomShadow } from '../utils/BlurShadowUtils'
 
 export const IMMERSIVE_MATERIAL_SHADOW_OUTSET = 24
@@ -15,7 +15,6 @@ export struct ImmersiveMaterialBackdrop {
   @Param surfaceWidth: number | undefined = undefined
   @Param surfaceHeight: number | undefined = undefined
   @Param cornerRadius: number | BorderRadiuses = 20
-  @Param materialStyle: uiMaterial.ImmersiveStyle = WRAPPED_MATERIAL_THIN
   @Param materialColor: ResourceColor = Color.Transparent
   @Param applyShadow: boolean = true
   @Param materialFactory: WrappedMaterialFactory | undefined = undefined
@@ -31,8 +30,7 @@ export struct ImmersiveMaterialBackdrop {
         .width(this.surfaceWidth ?? SURFACE_LENGTH)
         .height(this.surfaceHeight ?? SURFACE_LENGTH)
         .borderRadius(this.cornerRadius)
-        .systemMaterial(this.materialFactory !== undefined ? this.materialFactory() : new uiMaterial.ImmersiveMaterial({
-          style: this.materialStyle,
+        .systemMaterial(this.materialFactory !== undefined ? this.materialFactory() : createAppImmersiveMaterial({
           materialColor: this.materialColor,
           applyShadow: this.applyShadow
         }))

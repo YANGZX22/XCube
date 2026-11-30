@@ -1,3 +1,4 @@
+import { createAppImmersiveMaterial } from '../../utils/AppMaterial'
 import { getSettingsTypography } from '../settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../ImmersiveListSurface'
 /**
@@ -6,7 +7,6 @@ import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../ImmersiveLis
  * 仅承载 includeAttachments / includeProviders / includePreferences 三个开关。
  */
 
-import { uiMaterial } from '@kit.ArkUI'
 import { getAppUiState } from '../../state/AppUiState'
 
 @ComponentV2
@@ -59,7 +59,7 @@ export struct ExportOptionsPanel {
 
       Toggle({ type: ToggleType.Switch, isOn: checked })
         .selectedColor(getAppUiState().themePrimary)
-        .systemMaterial(new uiMaterial.Material())
+        .systemMaterial(createAppImmersiveMaterial())
         .switchPointColor(Color.White)
         .onChange(onChange)
     }

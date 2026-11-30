@@ -1,5 +1,5 @@
+import { createAppImmersiveMaterial } from '../../utils/AppMaterial'
 import { ImmersiveButtonSurface } from '../ImmersiveButtonSurface'
-import { uiMaterial } from '@kit.ArkUI'
 import {
   createButtonTouchHandler,
   getButtonScale,
@@ -74,8 +74,7 @@ export struct ChatMultiSelectToolbar {
     Column({ space: 6 }) {
       Stack({ alignContent: Alignment.TopStart }) {
         ImmersiveButtonSurface({
-          materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR,
+          materialFactory: () => (createAppImmersiveMaterial({
             interactive: true,
             lightEffect: { color: undefined }
           })),
@@ -116,8 +115,7 @@ export struct ChatMultiSelectToolbar {
     Column({ space: 6 }) {
       Stack({ alignContent: Alignment.TopStart }) {
         ImmersiveButtonSurface({
-          materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR,
+          materialFactory: () => (createAppImmersiveMaterial({
             interactive: true,
             lightEffect: { color: undefined }
           })),
@@ -162,8 +160,7 @@ export struct ChatMultiSelectToolbar {
     Column({ space: 6 }) {
       Stack({ alignContent: Alignment.TopStart }) {
         ImmersiveButtonSurface({
-          materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR,
+          materialFactory: () => (createAppImmersiveMaterial({
             interactive: true,
             lightEffect: { color: undefined }
           })),
@@ -208,8 +205,7 @@ export struct ChatMultiSelectToolbar {
     Column({ space: 6 }) {
       Stack({ alignContent: Alignment.TopStart }) {
         ImmersiveButtonSurface({
-          materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR,
+          materialFactory: () => (createAppImmersiveMaterial({
             materialColor: this.hasSelection() ? this.destructiveButtonBackground : undefined,
             interactive: true,
             lightEffect: { color: undefined }

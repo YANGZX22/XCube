@@ -1,3 +1,4 @@
+import { createAppImmersiveMaterial } from '../../utils/AppMaterial'
 import { SettingsSectionHeading } from '../settings/SettingsSectionHeading'
 import { getSettingsTypography } from '../settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../ImmersiveListSurface'
@@ -8,7 +9,6 @@ import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../ImmersiveLis
  * 冲突策略仅在父级提供 hasConflicts=true 时显示。
  */
 
-import { uiMaterial } from '@kit.ArkUI'
 import { getAppUiState } from '../../state/AppUiState'
 
 export type ImportConflictStrategy = 'skip' | 'overwrite' | 'ask'
@@ -101,7 +101,7 @@ export struct ImportOptionsPanel {
 
       Toggle({ type: ToggleType.Switch, isOn: checked })
         .selectedColor(getAppUiState().themePrimary)
-        .systemMaterial(new uiMaterial.Material())
+        .systemMaterial(createAppImmersiveMaterial())
         .switchPointColor(Color.White)
         .onChange(onChange)
     }

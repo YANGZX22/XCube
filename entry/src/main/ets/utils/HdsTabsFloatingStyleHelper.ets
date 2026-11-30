@@ -1,5 +1,6 @@
 import { HdsTabsFloatingStyle, HdsBarWidthRangeOptions } from '@kit.UIDesignKit'
 import { getHdsSystemMaterialEffect } from './HdsMaterialSupport'
+import { getAppUiState } from '../state/AppUiState'
 
 const DEFAULT_BAR_WIDTH: HdsBarWidthRangeOptions = {
   smallWidth: 248,
@@ -9,7 +10,7 @@ const DEFAULT_BAR_WIDTH: HdsBarWidthRangeOptions = {
 
 export class CompactTabsFloatingStyleOptions {
   materialType: number = 100
-  materialLevel: number = 10
+  materialLevel: number = getAppUiState().materialLevel
   barSideMargin: number = 16
   barBottomMargin: number = 0
   barWidth: HdsBarWidthRangeOptions = DEFAULT_BAR_WIDTH

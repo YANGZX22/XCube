@@ -1,3 +1,4 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { getSettingsTypography, SettingsFont, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
 import {
@@ -10,7 +11,7 @@ import { InteractiveMaterialButton } from './InteractiveMaterialButton'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import { DrawnFloatingTabBar } from './DrawnFloatingTabBar'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
-import { KeyboardAvoidMode, SymbolGlyphModifier, uiMaterial } from '@kit.ArkUI'
+import { KeyboardAvoidMode, SymbolGlyphModifier } from '@kit.ArkUI'
 import {
   HdsNavigation,
   HdsNavigationMenuItemOptions,
@@ -19,7 +20,7 @@ import {
   HdsTabs
 } from '@kit.UIDesignKit'
 import { getHdsSystemMaterialEffect, HdsTabsBlurModifier, DrawnTabsContentModifier } from '../utils/HdsMaterialSupport'
-import { getStaticSheetMaterial, shouldUseWrappedMaterial, WRAPPED_MATERIAL_REGULAR } from '../utils/WrappedMaterialSupport'
+import { getStaticSheetMaterial, shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import {
   ModelProvider,
   ModelInfo,
@@ -942,6 +943,7 @@ export struct ProviderDetailPanel {
     }
     const providerId = this.provider.id
     this.getUIContext().showAlertDialog({
+      systemMaterial: createAppImmersiveMaterial(),
       title: $r('app.string.delete_provider_title'),
       message: $r('app.string.delete_provider_confirm'),
       autoCancel: true,
@@ -1227,9 +1229,7 @@ export struct ProviderDetailPanel {
         blurStyle: this.activeSheet === 'edit' || (this.activeSheet === 'picker' && shouldUseWrappedMaterial())
           ? undefined : BlurStyle.Regular,
         systemMaterial: this.activeSheet === 'edit' ?
-          new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR
-          }) : (this.activeSheet === 'picker' ? getStaticSheetMaterial() : undefined),
+          createAppImmersiveMaterial() : (this.activeSheet === 'picker' ? getStaticSheetMaterial() : undefined),
         shouldDismiss: (dismissAction: SheetDismiss) => {
           dismissAction.dismiss()
         },
@@ -1321,7 +1321,7 @@ export struct ProviderDetailPanel {
         gradientMask: { maskColor: Color.Transparent },
         systemMaterialEffect: getHdsSystemMaterialEffect()
       })
-      .attributeModifier(shouldUseDrawnNavigation() ? new DrawnTabsContentModifier() : new HdsTabsBlurModifier(shouldUseWrappedMaterial()))
+      .attributeModifier(shouldUseDrawnNavigation() ? new DrawnTabsContentModifier() : new HdsTabsBlurModifier())
       .backgroundColor(Color.Transparent)
       .clip(false)
       .onChange((index: number) => {
@@ -1659,10 +1659,11 @@ export struct ProviderDetailPanel {
                   this.openIconEditor()
                 })
                 .bindSheet($$this.showTextIconEditor, this.IconEditSheetBuilder(), {
+                  systemMaterial: createAppImmersiveMaterial(),
                   height: SheetSize.FIT_CONTENT,
                   dragBar: true,
                   showClose: false,
-                  backgroundColor: getAppUiState().themeBackground,
+                  backgroundColor: shouldUseWrappedMaterial() ? Color.Transparent : getAppUiState().themeBackground,
                   onDisappear: () => {
                     this.showTextIconEditor = false
                   }
@@ -1727,7 +1728,7 @@ export struct ProviderDetailPanel {
 
             Toggle({ type: ToggleType.Switch, isOn: this.provider?.isConnected ?? false })
               .selectedColor(this.themePrimary)
-              .systemMaterial(new uiMaterial.Material())
+              .systemMaterial(createAppImmersiveMaterial())
               .switchPointColor(Color.White)
               .onChange((isOn: boolean) => {
                 if (this.provider !== null && this.provider.isConnected !== isOn) {
@@ -1822,10 +1823,11 @@ export struct ProviderDetailPanel {
                 this.openIconEditor()
               })
               .bindSheet($$this.showTextIconEditor, this.IconEditSheetBuilder(), {
+                systemMaterial: createAppImmersiveMaterial(),
                 height: SheetSize.FIT_CONTENT,
                 dragBar: true,
                 showClose: false,
-                backgroundColor: getAppUiState().themeBackground,
+                backgroundColor: shouldUseWrappedMaterial() ? Color.Transparent : getAppUiState().themeBackground,
                 onDisappear: () => {
                   this.showTextIconEditor = false
                 }
@@ -1892,7 +1894,7 @@ export struct ProviderDetailPanel {
           // 启用开关
           Toggle({ type: ToggleType.Switch, isOn: this.provider?.isConnected ?? false })
             .selectedColor(this.themePrimary)
-            .systemMaterial(new uiMaterial.Material())
+            .systemMaterial(createAppImmersiveMaterial())
             .switchPointColor(Color.White)
             .onChange((isOn: boolean) => {
               // 只有当状态真正改变时才处理（避免重复触发）
@@ -2080,7 +2082,7 @@ export struct ProviderDetailPanel {
 
               Toggle({ type: ToggleType.Switch, isOn: this.provider.requiresApiKey })
                 .selectedColor(this.themePrimary)
-                .systemMaterial(new uiMaterial.Material())
+                .systemMaterial(createAppImmersiveMaterial())
                 .switchPointColor(Color.White)
                 .onChange((isOn: boolean) => {
                   if (this.provider !== null) {
@@ -2132,8 +2134,7 @@ export struct ProviderDetailPanel {
             // 测试按钮
             Stack({ alignContent: Alignment.TopStart }) {
               ImmersiveButtonSurface({
-                materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                  style: uiMaterial.ImmersiveStyle.REGULAR,
+                materialFactory: () => (createAppImmersiveMaterial({
                   materialColor: this.themePrimaryLight,
                   interactive: true,
                   lightEffect: { color: undefined }
@@ -2257,7 +2258,7 @@ export struct ProviderDetailPanel {
 
           Toggle({ type: ToggleType.Switch, isOn: this.showProviderCustomHeadersEditor })
             .selectedColor(this.themePrimary)
-            .systemMaterial(new uiMaterial.Material())
+            .systemMaterial(createAppImmersiveMaterial())
             .switchPointColor(Color.White)
             .onChange((isOn: boolean) => {
               this.showProviderCustomHeadersEditor = isOn
@@ -2419,7 +2420,7 @@ BalanceConfigSection() {
 
       Toggle({ type: ToggleType.Switch, isOn: this.balanceConfig.enabled })
         .selectedColor(this.themePrimary)
-        .systemMaterial(new uiMaterial.Material())
+        .systemMaterial(createAppImmersiveMaterial())
         .switchPointColor(Color.White)
         .onChange((isOn: boolean) => {
           this.updateBalanceEnabled(isOn)
@@ -2489,8 +2490,7 @@ ModelsCard() {
         if (this.provider !== null && this.provider.models.length > 0) {
           Stack({ alignContent: Alignment.TopStart }) {
             ImmersiveButtonSurface({
-              materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                style: uiMaterial.ImmersiveStyle.REGULAR,
+              materialFactory: () => (createAppImmersiveMaterial({
                 materialColor: this.isAllModelsEnabled() ? getAppUiState().themeBackground : this.themePrimaryLight,
                 interactive: true,
                 lightEffect: { color: undefined }
@@ -2532,8 +2532,7 @@ ModelsCard() {
         // 手动添加模型按钮
         Stack({ alignContent: Alignment.TopStart }) {
           ImmersiveButtonSurface({
-            materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-              style: uiMaterial.ImmersiveStyle.REGULAR,
+            materialFactory: () => (createAppImmersiveMaterial({
               materialColor: this.themePrimaryLight,
               interactive: true,
               lightEffect: { color: undefined }
@@ -2565,8 +2564,7 @@ ModelsCard() {
         // 获取模型按钮
         Stack({ alignContent: Alignment.TopStart }) {
           ImmersiveButtonSurface({
-            materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-              style: uiMaterial.ImmersiveStyle.REGULAR,
+            materialFactory: () => (createAppImmersiveMaterial({
               materialColor: this.themePrimaryLight,
               interactive: true,
               lightEffect: { color: undefined }
@@ -2640,7 +2638,6 @@ ModelsCard() {
             surfaceHeight: MODEL_FILTER_SEARCH_HEIGHT,
             cornerRadius: MODEL_FILTER_SEARCH_RADIUS,
             buttonType: ButtonType.Circle,
-            materialStyle: WRAPPED_MATERIAL_REGULAR,
             materialColor: this.themePrimaryLight,
             accessibilityLabel: pickLocalizedText('添加模型', 'Add model'),
             onActivate: (): void => {
@@ -2657,7 +2654,6 @@ ModelsCard() {
             surfaceHeight: MODEL_FILTER_SEARCH_HEIGHT,
             cornerRadius: MODEL_FILTER_SEARCH_RADIUS,
             buttonType: ButtonType.Circle,
-            materialStyle: WRAPPED_MATERIAL_REGULAR,
             accessibilityLabel: $r('app.string.cancel'),
             onActivate: (): void => {
               this.showAddModelInput = false
@@ -3073,7 +3069,7 @@ export struct ModelItemCard {
           .selectedColor(this.themePrimary)
           .width(44)
           .height(24)
-          .systemMaterial(new uiMaterial.Material())
+          .systemMaterial(createAppImmersiveMaterial())
           .switchPointColor(Color.White)
           .onChange((isOn: boolean) => {
             this.onToggle(this.model.id, isOn)

@@ -1,0 +1,126 @@
+import { ColorMetrics, LengthMetrics, SegmentButtonV2Items, TabSegmentButtonV2, uiMaterial } from '@kit.ArkUI'
+import { getAppUiState } from '../../state/AppUiState'
+import { createAppImmersiveMaterial } from '../../utils/AppMaterial'
+import { withColorAlpha } from '../../utils/ColorAlphaUtils'
+import { isWrappedMaterialApiAvailable, shouldUseWrappedMaterial } from '../../utils/WrappedMaterialSupport'
+import { IMMERSIVE_MATERIAL_SHADOW_OUTSET } from '../ImmersiveMaterialBackdrop'
+
+export const IMMERSIVE_SEGMENT_HEIGHT: number = 48
+
+function linearChannel(channel: number): number {
+  const value = channel / 255
+  return value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4)
+}
+
+@ComponentV2
+export struct ImmersiveSegmentButton {
+  @Require @Param items: SegmentButtonV2Items
+  @Require @Param selectedIndex: number
+  @Param allowMaterial: boolean = true
+  @Param accentIndicator: boolean = false
+  @Param selectedFontWeight: FontWeight | undefined = undefined
+  @Event onSelectIndex: (index: number) => void = () => {}
+  private measuredWidth: number = 0
+
+  @Computed
+  private get useMaterial(): boolean {
+    return this.allowMaterial && shouldUseWrappedMaterial()
+  }
+
+  @Computed
+  private get backgroundMaterial(): uiMaterial.Material | undefined {
+    if (!isWrappedMaterialApiAvailable()) return undefined
+    if (!this.useMaterial) return uiMaterial.Material.empty
+    return createAppImmersiveMaterial({
+      materialColor: this.accentIndicator ? Color.Transparent : withColorAlpha(getAppUiState().themePrimary, '14'),
+      colorInvert: true,
+      interactive: true,
+      lightEffect: {}
+    })
+  }
+
+  @Computed
+  private get selectedFontColor(): ResourceColor {
+    if (!this.accentIndicator) return this.useMaterial ? $r('sys.color.font_primary') : $r('sys.color.font_on_primary')
+    const color = ColorMetrics.resourceColor(getAppUiState().themePrimary)
+    const luminance = 0.2126 * linearChannel(color.red) + 0.7152 * linearChannel(color.green) +
+      0.0722 * linearChannel(color.blue)
+    const blackContrast = (luminance + 0.05) / 0.05
+    const whiteContrast = 1.05 / (luminance + 0.05)
+    return blackContrast >= whiteContrast ? Color.Black : Color.White
+  }
+
+  private interceptTouch(event: TouchEvent): HitTestMode {
+    const touch = event.changedTouches.length > 0 ? event.changedTouches[0] : event.touches[0]
+    if (touch && touch.x >= 0 && touch.x < this.measuredWidth && touch.y >= 0 && touch.y < IMMERSIVE_SEGMENT_HEIGHT) {
+      return HitTestMode.Transparent
+    }
+    return HitTestMode.BLOCK_DESCENDANTS
+  }
+
+  @Builder
+  private Segment() {
+    TabSegmentButtonV2({
+      items: this.items,
+      selectedIndex: this.selectedIndex,
+      $selectedIndex: (index: number): void => this.onSelectIndex(index),
+      itemFontColor: ColorMetrics.resourceColor($r('sys.color.font_primary')),
+      itemSelectedFontColor: ColorMetrics.resourceColor(this.selectedFontColor),
+      itemSelectedBackgroundColor: ColorMetrics.resourceColor(this.useMaterial && !this.accentIndicator ?
+        withColorAlpha(getAppUiState().themePrimary, '33') : getAppUiState().themePrimary),
+      itemSelectedFontWeight: this.selectedFontWeight,
+      itemMinHeight: LengthMetrics.vp(40),
+      buttonPadding: LengthMetrics.vp(4),
+      backgroundSystemMaterial: this.backgroundMaterial,
+      buttonBackgroundColor: ColorMetrics.resourceColor(Color.Transparent),
+      buttonBackgroundEffect: this.useMaterial ? undefined : { radius: 24, saturation: 1, brightness: 1, color: Color.Transparent },
+      enableStateAnimation: true
+    })
+      .width('100%')
+      .clip(false)
+  }
+
+  @Builder
+  private MaterialTitle() {
+    Column() {
+      this.Segment()
+    }
+    .width('100%')
+    .height('100%')
+    .padding(IMMERSIVE_MATERIAL_SHADOW_OUTSET)
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor(Color.Transparent)
+    .clip(false)
+    .hitTestBehavior(HitTestMode.Transparent)
+  }
+
+  build() {
+    if (this.useMaterial) {
+      // 原生分段按钮在 Navigation 标题栏内绘制材质，外扩空间仅用于阴影和形变。
+      Stack({ alignContent: Alignment.TopStart }) {
+        Navigation() {}
+          .title({ builder: this.MaterialTitle, height: '100%' }, {
+            backgroundColor: Color.Transparent, backgroundBlurStyle: BlurStyle.NONE
+          })
+          .titleMode(NavigationTitleMode.Mini)
+          .hideBackButton(true)
+          .hideToolBar(true)
+          .mode(NavigationMode.Stack)
+          .width(`calc(100% + ${IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2}vp)`)
+          .height(IMMERSIVE_SEGMENT_HEIGHT + IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2)
+          .position({ x: -IMMERSIVE_MATERIAL_SHADOW_OUTSET, y: -IMMERSIVE_MATERIAL_SHADOW_OUTSET })
+          .backgroundColor(Color.Transparent)
+          .clip(false)
+          .hitTestBehavior(HitTestMode.Transparent)
+      }
+      .width('100%')
+      .height(IMMERSIVE_SEGMENT_HEIGHT)
+      .clip(false)
+      .hitTestBehavior(HitTestMode.Transparent)
+      .onTouchIntercept((event: TouchEvent): HitTestMode => this.interceptTouch(event))
+      .onSizeChange((_oldSize: SizeOptions, size: SizeOptions) => { this.measuredWidth = Number(size.width) })
+    } else {
+      this.Segment()
+    }
+  }
+}

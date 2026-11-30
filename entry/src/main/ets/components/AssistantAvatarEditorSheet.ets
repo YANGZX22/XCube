@@ -1,10 +1,10 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
 import { getBlurBottomShadow } from '../utils/BlurShadowUtils'
 import { fileIo, fileUri } from '@kit.CoreFileKit'
 import { photoAccessHelper } from '@kit.MediaLibraryKit'
-import { uiMaterial } from '@kit.ArkUI'
 import {
   ASSISTANT_AVATAR_MODE_MODEL,
   ASSISTANT_AVATAR_MODE_IMAGE,
@@ -267,9 +267,7 @@ export struct AssistantAvatarEditorSheet {
           height: 400,
           showClose: false,
           backgroundColor: Color.Transparent,
-          systemMaterial: new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR
-          }),
+          systemMaterial: createAppImmersiveMaterial(),
           onDisappear: () => {
             this.showColorPicker = false
           }
@@ -383,8 +381,7 @@ export struct AssistantAvatarEditorSheet {
             }
             Stack({ alignContent: Alignment.TopStart }) {
               ImmersiveButtonSurface({
-                materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                    style: uiMaterial.ImmersiveStyle.REGULAR,
+                materialFactory: () => (createAppImmersiveMaterial({
                     materialColor: Color.Transparent,
                     applyShadow: false,
                     interactive: true,
@@ -422,8 +419,7 @@ export struct AssistantAvatarEditorSheet {
             .width('100%')
           Stack({ alignContent: Alignment.TopStart }) {
             ImmersiveButtonSurface({
-              materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                  style: uiMaterial.ImmersiveStyle.REGULAR,
+              materialFactory: () => (createAppImmersiveMaterial({
                   materialColor: this.themePrimary,
                   applyShadow: false,
                   interactive: true,
@@ -472,8 +468,7 @@ export struct AssistantAvatarEditorSheet {
           .layoutWeight(1)
         Stack({ alignContent: Alignment.TopStart }) {
           ImmersiveButtonSurface({
-            materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                style: uiMaterial.ImmersiveStyle.REGULAR,
+            materialFactory: () => (createAppImmersiveMaterial({
                 materialColor: Color.Transparent,
                 applyShadow: false,
                 interactive: true,
@@ -531,8 +526,7 @@ export struct AssistantAvatarEditorSheet {
 
         Stack({ alignContent: Alignment.TopStart }) {
           ImmersiveButtonSurface({
-            materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                style: uiMaterial.ImmersiveStyle.REGULAR,
+            materialFactory: () => (createAppImmersiveMaterial({
                 materialColor: Color.Transparent,
                 applyShadow: false,
                 interactive: true,
@@ -647,8 +641,7 @@ export struct AssistantAvatarEditorSheet {
   private SourceButton(mode: string, label: ResourceStr) {
     Stack({ alignContent: Alignment.TopStart }) {
       ImmersiveButtonSurface({
-        materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR,
+        materialFactory: () => (createAppImmersiveMaterial({
             materialColor: this.editMode === mode ? this.themePrimary : Color.Transparent,
             applyShadow: false,
             interactive: true,

@@ -1,13 +1,13 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { SettingsSectionHeading } from '../components/settings/SettingsSectionHeading'
 import { getSettingsTypography, SETTINGS_SUBTITLE_LINE_HEIGHT } from '../components/settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/ImmersiveListSurface'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import { InteractiveMaterialButton } from '../components/InteractiveMaterialButton'
-import { WRAPPED_MATERIAL_REGULAR } from '../utils/WrappedMaterialSupport'
 import { Want, bundleManager, common } from '@kit.AbilityKit'
 import { privacyManager } from '@kit.AppGalleryKit'
 import { BusinessError } from '@kit.BasicServicesKit'
-import { LengthMetricsUnit, uiMaterial } from '@kit.ArkUI'
+import { LengthMetricsUnit } from '@kit.ArkUI'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { HdsNavigation, HdsNavigationTitleBarOptions, HdsNavigationTitleMode } from '@kit.UIDesignKit'
 import { SettingsCompactTitleBarContent } from '../components/settings/SettingsCompactPageHeader'
@@ -190,7 +190,6 @@ struct AboutPage {
         surfaceWidth: LOGO_CANVAS_SIZE,
         surfaceHeight: LOGO_CANVAS_SIZE,
         cornerRadius: 22,
-        materialStyle: WRAPPED_MATERIAL_REGULAR,
         materialColor: '#17132E',
         interactive: true,
         applyShadow: false,
@@ -730,8 +729,7 @@ struct AboutPage {
       dragBar: true,
       showClose: false,
       backgroundColor: Color.Transparent,
-      systemMaterial: new uiMaterial.ImmersiveMaterial({
-        style: uiMaterial.ImmersiveStyle.REGULAR,
+      systemMaterial: createAppImmersiveMaterial({
         materialColor: Color.Transparent
       }),
       preferType: SheetType.BOTTOM,
@@ -947,6 +945,7 @@ struct AboutPage {
       return
     }
     this.getUIContext().showAlertDialog({
+      systemMaterial: createAppImmersiveMaterial(),
       title: $r('app.string.about_clear_cache_warning_title'),
       message: $r('app.string.about_clear_cache_warning_message'),
       primaryButton: {

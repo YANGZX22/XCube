@@ -1,6 +1,6 @@
+import { createAppImmersiveMaterial } from '../../utils/AppMaterial'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../ImmersiveListSurface'
 import { ImmersiveFieldSurface } from '../ImmersiveFieldSurface'
-import { uiMaterial } from '@kit.ArkUI'
 import { ToolPreviewEntry } from '../../utils/ToolPayloadSummaryUtils'
 import { getAppUiState } from '../../state/AppUiState'
 import { pickLocalizedText } from '../../utils/LocalizedTextUtils'
@@ -391,7 +391,7 @@ export struct ChatToolExecutionApprovalSheetContent {
           .width(56)
           .height(30)
           .selectedColor(this.themePrimary)
-          .systemMaterial(new uiMaterial.Material())
+          .systemMaterial(createAppImmersiveMaterial())
           .switchPointColor(Color.White)
           .onChange((isOn: boolean) => {
             onChange(isOn)

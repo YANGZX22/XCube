@@ -1,10 +1,10 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { SettingsSectionHeading } from '../components/settings/SettingsSectionHeading'
 import { getSettingsTypography } from '../components/settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/ImmersiveListSurface'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
-import { uiMaterial } from '@kit.ArkUI'
 import { picker, fileIo } from '@kit.CoreFileKit'
 import { getImportExportService, ImportOptions, ImportPreview } from '../services/ImportExportService'
 import { showSnackBar, SnackBarDisplayOptions, SnackBarTone } from '../utils/ToastUtil'
@@ -289,8 +289,7 @@ struct ImportDataPage {
 
             Stack({ alignContent: Alignment.TopStart }) {
               ImmersiveButtonSurface({
-                materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                    style: uiMaterial.ImmersiveStyle.THIN,
+                materialFactory: () => (createAppImmersiveMaterial({
                     materialColor: withColorAlpha(this.themePrimary, '26'),
                     interactive: true,
                     lightEffect: { color: undefined }
@@ -405,8 +404,7 @@ struct ImportDataPage {
           Column() {
             Stack({ alignContent: Alignment.TopStart }) {
               ImmersiveButtonSurface({
-                materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                    style: uiMaterial.ImmersiveStyle.THIN,
+                materialFactory: () => (createAppImmersiveMaterial({
                     materialColor: withColorAlpha(this.themePrimary, '26'),
                     interactive: true,
                     lightEffect: { color: undefined }

@@ -1,3 +1,4 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { uiMaterial } from '@kit.ArkUI'
 import { IMMERSIVE_MATERIAL_SHADOW_OUTSET } from './ImmersiveMaterialBackdrop'
 import { shouldUseWrappedMaterial, WrappedMaterialModifier } from '../utils/WrappedMaterialSupport'
@@ -9,7 +10,22 @@ export struct InteractiveMaterialRow {
   @Param surfaceHeight: number = 34
   @Param spacing: number = 2
   @Param horizontalPadding: number = 3
+  @Param colorInvert: boolean = false
+  @Param interactive: boolean = true
+  @Param cornerRadius: number | undefined = undefined
+  @Param applyShadow: boolean = true
   @BuilderParam content: () => void
+
+  @Computed
+  private get rowMaterial(): uiMaterial.Material | undefined {
+    return createAppImmersiveMaterial({
+      materialColor: Color.Transparent,
+      colorInvert: this.colorInvert,
+      interactive: this.interactive,
+      lightEffect: {},
+      applyShadow: this.applyShadow
+    })
+  }
 
   private interceptSurfaceTouch(event: TouchEvent): HitTestMode {
     const touch = event.changedTouches.length > 0 ? event.changedTouches[0] : event.touches[0]
@@ -30,15 +46,9 @@ export struct InteractiveMaterialRow {
       .height(this.surfaceHeight)
       .padding({ left: this.horizontalPadding, right: this.horizontalPadding })
       .alignItems(VerticalAlign.Center)
-      .borderRadius(this.surfaceHeight / 2)
+      .borderRadius(this.cornerRadius ?? this.surfaceHeight / 2)
       .backgroundColor(Color.Transparent)
-      .attributeModifier(new WrappedMaterialModifier(() => new uiMaterial.ImmersiveMaterial({
-        style: uiMaterial.ImmersiveStyle.THIN,
-        materialColor: Color.Transparent,
-        interactive: true,
-        lightEffect: {},
-        applyShadow: true
-      }), shouldUseWrappedMaterial(), true))
+      .attributeModifier(new WrappedMaterialModifier(this.rowMaterial, this.applyShadow))
       .clip(false)
     }
     .width('100%')
@@ -60,7 +70,7 @@ export struct InteractiveMaterialRow {
               .tabBar(this.MaterialBar())
           }
           .barHeight(this.surfaceHeight + IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2)
-          .barOverlap(true)
+          .barOverlap(false)
           .barPosition(BarPosition.End)
           .vertical(false)
           .barMode(BarMode.Fixed)

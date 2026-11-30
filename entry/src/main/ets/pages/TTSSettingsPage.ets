@@ -1,14 +1,15 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { SettingsSectionHeading } from '../components/settings/SettingsSectionHeading'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from '../components/settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/ImmersiveListSurface'
 import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
-import { shouldUseWrappedMaterial, ThinSelectModifier } from '../utils/WrappedMaterialSupport'
+import { shouldUseWrappedMaterial, SelectMaterialModifier } from '../utils/WrappedMaterialSupport'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
 import { ProviderIcon } from '../components/ProviderIcon'
 import { resolveLobeProviderIconUrl } from '../utils/LobeIconResolver'
-import { curves, uiMaterial } from '@kit.ArkUI'
+import { curves } from '@kit.ArkUI'
 import { HdsNavigation, HdsNavigationTitleBarOptions, HdsNavigationTitleMode } from '@kit.UIDesignKit'
 import { picker } from '@kit.CoreFileKit'
 import { AppStorageKeys } from '../config/AppStorageKeys'
@@ -504,7 +505,7 @@ struct TTSSettingsPage {
         .accessibilityText($r('app.string.tts_enabled_title'))
         .selectedColor(this.themePrimary)
         .switchPointColor(Color.White)
-        .systemMaterial(new uiMaterial.Material())
+        .systemMaterial(createAppImmersiveMaterial())
         .animation({ duration: 280, curve: curves.springMotion(0.35, 0.82) })
         .onChange((value: boolean): void => {
           this.setEnabled(value)
@@ -678,8 +679,7 @@ struct TTSSettingsPage {
 
         Stack({ alignContent: Alignment.TopStart }) {
           ImmersiveButtonSurface({
-            materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-              style: uiMaterial.ImmersiveStyle.REGULAR,
+            materialFactory: () => (createAppImmersiveMaterial({
               materialColor: Color.Transparent,
               applyShadow: false,
               interactive: true,
@@ -732,7 +732,7 @@ struct TTSSettingsPage {
           .fontColor($r('app.color.text_primary'))
           .selectedOptionFontColor(this.themePrimary)
           .borderRadius(14)
-          .attributeModifier(new ThinSelectModifier())
+          .attributeModifier(new SelectMaterialModifier())
           .enabled(this.ttsEnabled)
           .onSelect((index: number, _value: string): void => {
             if (index >= 0 && index < this.voiceIds.length) {
@@ -750,7 +750,7 @@ struct TTSSettingsPage {
           .font({ size: 13 })
           .fontColor($r('app.color.text_tertiary'))
           .borderRadius(14)
-          .attributeModifier(new ThinSelectModifier())
+          .attributeModifier(new SelectMaterialModifier())
           .enabled(false)
       }
     }
@@ -787,9 +787,7 @@ struct TTSSettingsPage {
         .blockBorderWidth(1)
         .showSteps(false)
         .showTips(false)
-        .systemMaterial(new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.ULTRA_THIN
-        }))
+        .systemMaterial(createAppImmersiveMaterial())
         .enabled(this.ttsEnabled)
         .onChange((value: number, _mode: SliderChangeMode): void => {
           this.stability = Math.round(value * 100) / 100
@@ -828,9 +826,7 @@ struct TTSSettingsPage {
         .blockBorderWidth(1)
         .showSteps(false)
         .showTips(false)
-        .systemMaterial(new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.ULTRA_THIN
-        }))
+        .systemMaterial(createAppImmersiveMaterial())
         .enabled(this.ttsEnabled)
         .onChange((value: number, _mode: SliderChangeMode): void => {
           this.similarityBoost = Math.round(value * 100) / 100
@@ -869,9 +865,7 @@ struct TTSSettingsPage {
         .blockBorderWidth(1)
         .showSteps(false)
         .showTips(false)
-        .systemMaterial(new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.ULTRA_THIN
-        }))
+        .systemMaterial(createAppImmersiveMaterial())
         .enabled(this.ttsEnabled)
         .onChange((value: number, _mode: SliderChangeMode): void => {
           this.speed = Math.round(value * 100) / 100
@@ -929,7 +923,7 @@ struct TTSSettingsPage {
           .fontColor($r('app.color.text_primary'))
           .selectedOptionFontColor(this.themePrimary)
           .borderRadius(14)
-          .attributeModifier(new ThinSelectModifier())
+          .attributeModifier(new SelectMaterialModifier())
           .enabled(this.ttsEnabled)
           .onSelect((_index: number, value: string): void => {
             this.elevenLabsModelId = value
@@ -1004,7 +998,7 @@ struct TTSSettingsPage {
         .fontColor($r('app.color.text_primary'))
         .selectedOptionFontColor(this.themePrimary)
         .borderRadius(14)
-        .attributeModifier(new ThinSelectModifier())
+        .attributeModifier(new SelectMaterialModifier())
         .enabled(this.ttsEnabled)
         .onSelect(onSelect)
     }
@@ -1089,8 +1083,7 @@ struct TTSSettingsPage {
     Row({ space: 12 }) {
       Stack({ alignContent: Alignment.TopStart }) {
         ImmersiveButtonSurface({
-          materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-              style: uiMaterial.ImmersiveStyle.THIN,
+          materialFactory: () => (createAppImmersiveMaterial({
               materialColor: Color.Transparent,
               applyShadow: false,
               interactive: true,
@@ -1134,8 +1127,7 @@ struct TTSSettingsPage {
 
       Stack({ alignContent: Alignment.TopStart }) {
         ImmersiveButtonSurface({
-          materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-              style: uiMaterial.ImmersiveStyle.THIN,
+          materialFactory: () => (createAppImmersiveMaterial({
               materialColor: withColorAlpha(this.themePrimary, '26'),
               applyShadow: false,
               interactive: true,

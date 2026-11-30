@@ -24,7 +24,7 @@ import {
   getHdsTopNavigationContentTopPadding,
   getHdsStatusBarContentColor
 } from '../utils/HdsVisualEffectUtil'
-import { createStaticRegularMaterial, getStaticSheetMaterial, shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
+import { createStaticMaterial, getStaticSheetMaterial, shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 
 let defaultModelPagePathStack: NavPathStack | null = null
 const TITLE_PROMPT_VARIABLES: PromptVariable[] = [
@@ -402,7 +402,7 @@ struct DefaultModelPage {
         })
 
         Row() {
-          ImmersiveButtonSurface({ materialFactory: () => createStaticRegularMaterial() }) {
+          ImmersiveButtonSurface({ materialFactory: () => createStaticMaterial() }) {
             Button($r('app.string.default_model_reset_prompt'), { type: ButtonType.Capsule, stateEffect: false })
               .backgroundColor(Color.Transparent)
               .height(40)

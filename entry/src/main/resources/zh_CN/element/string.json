@@ -498,7 +498,31 @@
     },
     {
       "name": "appearance_live_preview_desc",
-      "value": "修改显示模式、主题配色或字体大小时，这里会立即反映效果"
+      "value": "在示例对话中查看当前主题、字体和材质效果"
+    },
+    {
+      "name": "appearance_preview_conversation",
+      "value": "通勤读书"
+    },
+    {
+      "name": "appearance_preview_reasoning",
+      "value": "找一本每章都很短、到站时可以随手合上的书。"
+    },
+    {
+      "name": "appearance_preview_plan_question",
+      "value": "那就读《小王子》吧。第一周怎么安排比较轻松？"
+    },
+    {
+      "name": "appearance_preview_plan_answer",
+      "value": "先留出三趟车程就够了。\n\n- **周一**读第一章。看到那两幅画时，先猜猜画的是什么，再往下读。\n- **周三**接着读飞行员和小王子相遇的那段。挑一句你喜欢的对话。\n- **周五**翻回那句话，看看读过后面的故事，你会不会换一种理解。\n\n哪天车厢太挤，就把书收起来。下次从书签处继续就好。"
+    },
+    {
+      "name": "appearance_preview_notes_question",
+      "value": "我经常刚读到一半就要下车。有什么办法能让我下次马上接上？"
+    },
+    {
+      "name": "appearance_preview_notes_answer",
+      "value": "可以在书签背面留一个问题。比起抄整段原文，记下自己刚刚好奇的那件事，下次更容易想起读到哪里。\n\n> 小王子为什么对盒子里的羊这么满意？\n\n第二天上车先看这句话，再往前翻一小段。有了这个线索，就能顺着故事继续读。"
     },
     {
       "name": "appearance_tab_theme",
@@ -513,16 +537,12 @@
       "value": "材质"
     },
     {
-      "name": "chat_list_immersive_material_title",
-      "value": "对话列表页沉浸材质"
-    },
-    {
       "name": "wrapped_material_compatibility_title",
-      "value": "材质兼容性"
+      "value": "材质与兼容性"
     },
     {
       "name": "wrapped_material_force_blur_title",
-      "value": "关闭沉浸光感材质"
+      "value": "关闭沉浸光感材质（不推荐）"
     },
     {
       "name": "wrapped_material_force_blur_desc",
@@ -541,16 +561,8 @@
       "value": "无法启用沉浸光感。请将设备系统版本升级至 HarmonyOS 7.0.0 及以上版本"
     },
     {
-      "name": "chat_list_immersive_material_desc",
-      "value": "开启后对话栏使用沉浸光感材质；关闭后使用模糊以减少渲染开销"
-    },
-    {
-      "name": "knowledge_list_immersive_material_title",
-      "value": "知识库列表页沉浸材质"
-    },
-    {
-      "name": "knowledge_list_immersive_material_desc",
-      "value": "开启后知识库列表栏使用沉浸光感材质；关闭后使用模糊以减少渲染开销"
+      "name": "wrapped_material_status_device_fallback",
+      "value": "当前设备使用兼容模糊"
     },
     {
       "name": "settings_language",
@@ -2266,11 +2278,11 @@
     },
     {
       "name": "font_preview_ai_message",
-      "value": "早安！祝你拥有奇妙的一天。"
+      "value": "可以试试**《小王子》**。它的章节很短，一趟车读一两章就好，换乘时合上也容易接着读。\n\n第一章有一幅看起来像帽子的画。读到这里可以先停一下，猜猜作者原本想画什么。等读到答案，可能已经快到站了。"
     },
     {
       "name": "font_preview_user_message",
-      "value": "早安"
+      "value": "我每天坐地铁上班，单程二十分钟。有什么适合在路上读的书？"
     },
     {
       "name": "provider_add_model_placeholder",
@@ -2305,28 +2317,48 @@
       "value": "沉浸"
     },
     {
+      "name": "card_material_title",
+      "value": "卡片与按钮"
+    },
+    {
+      "name": "card_material_desc",
+      "value": "支持不同程度的沉浸光感效果。效果越强，通透质感与光效越显著。"
+    },
+    {
+      "name": "card_material_strong",
+      "value": "强"
+    },
+    {
+      "name": "card_material_balanced",
+      "value": "均衡"
+    },
+    {
+      "name": "card_material_weak",
+      "value": "弱"
+    },
+    {
       "name": "material_level_title",
-      "value": "材质级别"
+      "value": "导航栏"
     },
     {
       "name": "material_level_desc",
-      "value": "调整材质效果的强度"
-    },
-    {
-      "name": "material_level_exquisite",
-      "value": "精致"
-    },
-    {
-      "name": "material_level_gentle",
-      "value": "柔和"
-    },
-    {
-      "name": "material_level_smooth",
-      "value": "平滑"
+      "value": "选择标题栏和悬浮导航栏的材质效果。"
     },
     {
       "name": "material_level_adaptive",
       "value": "自适应"
+    },
+    {
+      "name": "material_level_exquisite",
+      "value": "精美"
+    },
+    {
+      "name": "material_level_gentle",
+      "value": "轻柔"
+    },
+    {
+      "name": "material_level_smooth",
+      "value": "流畅"
     },
     {
       "name": "light_color_mode_title",

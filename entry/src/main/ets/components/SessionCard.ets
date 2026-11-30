@@ -18,7 +18,7 @@ export struct SessionCard {
   @Param enableContextMenu: boolean = true
   @Local scaleValue: number = 1
   private get chatListImmersiveMaterial(): boolean {
-    return getAppUiState().chatListImmersiveMaterial
+    return true
   }
   private get isDarkMode(): boolean {
     return getAppUiState().isDarkMode

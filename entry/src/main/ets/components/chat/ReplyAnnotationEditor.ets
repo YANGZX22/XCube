@@ -1,7 +1,6 @@
 import { ReplyAnnotation } from '../../models/ReplyAnnotation'
 import { getAppUiState } from '../../state/AppUiState'
 import { pickLocalizedText } from '../../utils/LocalizedTextUtils'
-import { WRAPPED_MATERIAL_REGULAR } from '../../utils/WrappedMaterialSupport'
 import { ImmersiveFieldSurface } from '../ImmersiveFieldSurface'
 import { InteractiveMaterialButton } from '../InteractiveMaterialButton'
 import { getSettingsTypography } from '../settings/SettingsTypography'
@@ -43,7 +42,6 @@ export struct ReplyAnnotationEditor {
       surfaceWidth: 36,
       surfaceHeight: 36,
       buttonType: ButtonType.Circle,
-      materialStyle: WRAPPED_MATERIAL_REGULAR,
       applyShadow: true,
       accessibilityLabel: next ? pickLocalizedText('下一处注释', 'Next annotation') :
         pickLocalizedText('上一处注释', 'Previous annotation'),

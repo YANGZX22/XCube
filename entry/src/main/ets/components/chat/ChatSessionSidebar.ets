@@ -260,7 +260,7 @@ export struct ChatSessionSidebar {
   @Builder
   private SessionList() {
     Stack() {
-      ImmersiveMaterialBackdrop({ cornerRadius: 0, materialStyle: uiMaterial.ImmersiveStyle.REGULAR, applyShadow: false })
+      ImmersiveMaterialBackdrop({ cornerRadius: 0, applyShadow: false })
       HdsNavigation() {
         this.SessionListBody()
       }

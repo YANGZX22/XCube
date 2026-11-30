@@ -1,5 +1,5 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
-import { uiMaterial } from '@kit.ArkUI'
 import { getAppUiState } from '../state/AppUiState'
 
 /**
@@ -49,8 +49,7 @@ export struct MultiSelectToolbar {
     Column({ space: 5 }) {
       Stack({ alignContent: Alignment.TopStart }) {
         ImmersiveButtonSurface({
-          materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR,
+          materialFactory: () => (createAppImmersiveMaterial({
             materialColor: destructive && enabled ? this.destructiveButtonMaterialColor : undefined,
             interactive: true,
             lightEffect: { color: undefined }

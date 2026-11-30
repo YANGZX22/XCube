@@ -1,5 +1,5 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
-import { uiMaterial } from '@kit.ArkUI'
 import { MessageAttachment, AttachmentType } from '../models/ChatModels'
 import { BaseItemInfo, PhotoSource, RecentPhotoComponent, RecentPhotoOptions, photoAccessHelper } from '@kit.MediaLibraryKit'
 import { fileIo } from '@kit.CoreFileKit'
@@ -48,8 +48,7 @@ export struct ScreenshotBanner {
           Blank()
           Stack({ alignContent: Alignment.TopStart }) {
             ImmersiveButtonSurface({
-              materialFactory: this.isManuscriptMode ? undefined : () => (new uiMaterial.ImmersiveMaterial({
-                style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
+              materialFactory: this.isManuscriptMode ? undefined : () => (createAppImmersiveMaterial({
                 materialColor: Color.Transparent,
                 applyShadow: false,
                 interactive: true,

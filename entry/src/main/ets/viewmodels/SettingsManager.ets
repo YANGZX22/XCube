@@ -14,8 +14,9 @@ import {
   VisualEffectsMode
 } from '../models/ThemeColors'
 import { getThemeService } from '../services/ThemeService'
-import { setAppUiStateValue } from '../state/AppUiState'
+import { getAppUiState, setAppUiStateValue } from '../state/AppUiState'
 import { AppStorageKeys } from '../config/AppStorageKeys'
+import { MaterialEffectPreset, normalizeCardMaterialPreset, normalizeNavigationMaterialLevel } from '../config/MaterialEffectPreset'
 
 // 设置变化回调接口
 export interface SettingsChangeCallback {
@@ -47,10 +48,9 @@ export class SettingsManager {
   private chatOrderedResponseHistory: boolean = false
   private ttsEnabled: boolean = true
   private materialType: number = 100    // ADAPTIVE
-  private materialLevel: number = 10    // ADAPTIVE
+  private materialLevel: number = MaterialEffectPreset.STRONG
+  private materialLevelSave: Promise<void> = Promise.resolve()
   private lightColorMode: string = 'default'
-  private chatListImmersiveMaterial: boolean = false
-  private knowledgeListImmersiveMaterial: boolean = false
   private forceWrappedMaterialBlur: boolean = false
   private callbacks: SettingsChangeCallback[] = []
   private isInitialized: boolean = false
@@ -96,10 +96,8 @@ export class SettingsManager {
     this.chatOrderedResponseHistory = await preferencesService.getChatOrderedResponseHistory()
     this.ttsEnabled = await preferencesService.getBoolean(PreferenceKeys.TTS_ENABLED, true)
     this.materialType = await preferencesService.getMaterialType()
-    this.materialLevel = await preferencesService.getMaterialLevel()
+    await this.loadMaterialLevels()
     this.lightColorMode = await preferencesService.getLightColorMode()
-    this.chatListImmersiveMaterial = await preferencesService.getChatListImmersiveMaterial()
-    this.knowledgeListImmersiveMaterial = await preferencesService.getKnowledgeListImmersiveMaterial()
     this.forceWrappedMaterialBlur = await preferencesService.getForceWrappedMaterialBlur()
     setAppUiStateValue(AppStorageKeys.FORCE_WRAPPED_MATERIAL_BLUR, this.forceWrappedMaterialBlur)
     setAppUiStateValue(AppStorageKeys.CHAT_SERIF_FONT_ENABLED, this.chatSerifFontEnabled)
@@ -109,8 +107,6 @@ export class SettingsManager {
     setAppUiStateValue(AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND, this.chatInputEnterKeySend)
     setAppUiStateValue(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, this.chatOrderedResponseHistory)
     setAppUiStateValue(AppStorageKeys.TTS_ENABLED, this.ttsEnabled)
-    setAppUiStateValue(AppStorageKeys.CHAT_LIST_IMMERSIVE_MATERIAL, this.chatListImmersiveMaterial)
-    setAppUiStateValue(AppStorageKeys.KNOWLEDGE_LIST_IMMERSIVE_MATERIAL, this.knowledgeListImmersiveMaterial)
     this.isInitialized = true
   }
 
@@ -131,10 +127,8 @@ export class SettingsManager {
     this.chatOrderedResponseHistory = await preferencesService.getChatOrderedResponseHistory()
     this.ttsEnabled = await preferencesService.getBoolean(PreferenceKeys.TTS_ENABLED, true)
     this.materialType = await preferencesService.getMaterialType()
-    this.materialLevel = await preferencesService.getMaterialLevel()
+    await this.loadMaterialLevels()
     this.lightColorMode = await preferencesService.getLightColorMode()
-    this.chatListImmersiveMaterial = await preferencesService.getChatListImmersiveMaterial()
-    this.knowledgeListImmersiveMaterial = await preferencesService.getKnowledgeListImmersiveMaterial()
     this.forceWrappedMaterialBlur = await preferencesService.getForceWrappedMaterialBlur()
     setAppUiStateValue(AppStorageKeys.FORCE_WRAPPED_MATERIAL_BLUR, this.forceWrappedMaterialBlur)
     setAppUiStateValue(AppStorageKeys.CHAT_SERIF_FONT_ENABLED, this.chatSerifFontEnabled)
@@ -144,8 +138,6 @@ export class SettingsManager {
     setAppUiStateValue(AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND, this.chatInputEnterKeySend)
     setAppUiStateValue(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, this.chatOrderedResponseHistory)
     setAppUiStateValue(AppStorageKeys.TTS_ENABLED, this.ttsEnabled)
-    setAppUiStateValue(AppStorageKeys.CHAT_LIST_IMMERSIVE_MATERIAL, this.chatListImmersiveMaterial)
-    setAppUiStateValue(AppStorageKeys.KNOWLEDGE_LIST_IMMERSIVE_MATERIAL, this.knowledgeListImmersiveMaterial)
   }
 
   // 等待初始化完成
@@ -458,24 +450,6 @@ export class SettingsManager {
     return this.lightColorMode
   }
 
-  getChatListImmersiveMaterial(): boolean {
-    return this.chatListImmersiveMaterial
-  }
-
-  async setChatListImmersiveMaterial(enabled: boolean): Promise<void> {
-    if (this.chatListImmersiveMaterial === enabled) {
-      return
-    }
-
-    await getPreferencesService().setChatListImmersiveMaterial(enabled)
-    this.chatListImmersiveMaterial = enabled
-    setAppUiStateValue(AppStorageKeys.CHAT_LIST_IMMERSIVE_MATERIAL, enabled)
-  }
-
-  getKnowledgeListImmersiveMaterial(): boolean {
-    return this.knowledgeListImmersiveMaterial
-  }
-
   getForceWrappedMaterialBlur(): boolean {
     return this.forceWrappedMaterialBlur
   }
@@ -489,16 +463,6 @@ export class SettingsManager {
     setAppUiStateValue(AppStorageKeys.FORCE_WRAPPED_MATERIAL_BLUR, enabled)
   }
 
-  async setKnowledgeListImmersiveMaterial(enabled: boolean): Promise<void> {
-    if (this.knowledgeListImmersiveMaterial === enabled) {
-      return
-    }
-
-    await getPreferencesService().setKnowledgeListImmersiveMaterial(enabled)
-    this.knowledgeListImmersiveMaterial = enabled
-    setAppUiStateValue(AppStorageKeys.KNOWLEDGE_LIST_IMMERSIVE_MATERIAL, enabled)
-  }
-
   async setMaterialType(materialType: number): Promise<void> {
     if (this.materialType === materialType) {
       return
@@ -510,15 +474,42 @@ export class SettingsManager {
     this.notifyMaterialSettingsChanged()
   }
 
-  async setMaterialLevel(materialLevel: number): Promise<void> {
-    if (this.materialLevel === materialLevel) {
-      return
-    }
+  setMaterialLevel(materialLevel: number): Promise<void> {
+    return this.queueMaterialChange(async (): Promise<void> => {
+      const level = normalizeNavigationMaterialLevel(materialLevel)
+      if (this.materialLevel === level) return
+      await getPreferencesService().setMaterialLevel(level)
+      this.materialLevel = level
+      setAppUiStateValue(AppStorageKeys.MATERIAL_LEVEL, level)
+      this.notifyMaterialSettingsChanged()
+    })
+  }
 
-    this.materialLevel = materialLevel
-    await getPreferencesService().setMaterialLevel(materialLevel)
-    setAppUiStateValue(AppStorageKeys.MATERIAL_LEVEL, materialLevel)
-    this.notifyMaterialSettingsChanged()
+  setCardMaterialPreset(preset: number): Promise<void> {
+    return this.queueMaterialChange(async (): Promise<void> => {
+      const value = normalizeCardMaterialPreset(preset)
+      if (getAppUiState().cardMaterialPreset === value) return
+      await getPreferencesService().setCardMaterialPreset(value)
+      setAppUiStateValue(AppStorageKeys.CARD_MATERIAL_PRESET, value)
+    })
+  }
+
+  private loadMaterialLevels(): Promise<void> {
+    return this.queueMaterialChange(async (): Promise<void> => {
+      const preferences = getPreferencesService()
+      const navigation = await preferences.getMaterialLevel()
+      const cards = await preferences.getCardMaterialPreset()
+      this.materialLevel = navigation
+      setAppUiStateValue(AppStorageKeys.MATERIAL_LEVEL, navigation)
+      setAppUiStateValue(AppStorageKeys.CARD_MATERIAL_PRESET, cards)
+    })
+  }
+
+  private queueMaterialChange(change: () => Promise<void>): Promise<void> {
+    const save = this.materialLevelSave.then(change)
+    // 一次保存失败仍允许下一次切换。
+    this.materialLevelSave = save.catch((): void => {})
+    return save
   }
 
   async setLightColorMode(mode: string): Promise<void> {

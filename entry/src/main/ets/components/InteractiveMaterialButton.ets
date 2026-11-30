@@ -1,6 +1,8 @@
+import { createAppImmersiveMaterial, getCardMaterialPreset } from '../utils/AppMaterial'
+import { MaterialEffectPreset } from '../config/MaterialEffectPreset'
 import { uiMaterial } from '@kit.ArkUI'
 import { IMMERSIVE_MATERIAL_SHADOW_OUTSET } from './ImmersiveMaterialBackdrop'
-import { shouldUseWrappedMaterial, WrappedMaterialModifier, WRAPPED_MATERIAL_THIN } from '../utils/WrappedMaterialSupport'
+import { shouldUseWrappedMaterial, WrappedMaterialModifier } from '../utils/WrappedMaterialSupport'
 import { getBlurBottomShadow } from '../utils/BlurShadowUtils'
 
 // TabBar 提供材质生效区域，真正的 Button 承载材质、内容和点击。
@@ -14,14 +16,25 @@ export struct InteractiveMaterialButton {
   @Param buttonPadding: number = 0
   @Param isEnabled: boolean = true
   @Param interactive: boolean = true
-  @Param materialStyle: uiMaterial.ImmersiveStyle = WRAPPED_MATERIAL_THIN
   @Param materialColor: ResourceColor = Color.Transparent
-  @Param applyShadow: boolean = false
+  @Param colorInvert: boolean = false
+  @Param applyShadow: boolean | undefined = undefined
   @Param buttonShadow: ShadowOptions | undefined = undefined
   @Param responsePadding: number = 0
   @Param accessibilityLabel: ResourceStr = ''
   @Event onActivate: () => void = (): void => {}
   @BuilderParam content: () => void
+
+  @Computed
+  private get buttonMaterial(): uiMaterial.Material | undefined {
+    return createAppImmersiveMaterial({
+      materialColor: this.materialColor,
+      colorInvert: this.colorInvert,
+      applyShadow: this.applyShadow ?? (this.buttonShadow === undefined && getCardMaterialPreset() === MaterialEffectPreset.STRONG),
+      interactive: this.interactive,
+      lightEffect: {}
+    })
+  }
 
   private getAccessibilityLabel(): string {
     const label = this.accessibilityLabel
@@ -32,6 +45,11 @@ export struct InteractiveMaterialButton {
   private get hitPadding(): number {
     return Number.isFinite(this.responsePadding)
       ? Math.min(Math.max(this.responsePadding, 0), IMMERSIVE_MATERIAL_SHADOW_OUTSET) : 0
+  }
+
+  private get outerShadow(): ShadowOptions | undefined {
+    if (this.applyShadow === false) return this.buttonShadow ?? getBlurBottomShadow(false)
+    return this.buttonShadow ?? (this.applyShadow && !shouldUseWrappedMaterial() ? getBlurBottomShadow() : undefined)
   }
 
   private interceptSurfaceTouch(event: TouchEvent): HitTestMode {
@@ -57,15 +75,9 @@ export struct InteractiveMaterialButton {
         .padding(this.buttonPadding)
         .backgroundColor(Color.Transparent)
         .borderRadius(this.cornerRadius ?? Math.min(this.surfaceWidth, this.surfaceHeight) / 2)
-        .attributeModifier(new WrappedMaterialModifier(() => new uiMaterial.ImmersiveMaterial({
-          style: this.materialStyle,
-          materialColor: this.materialColor,
-          applyShadow: this.applyShadow,
-          interactive: this.interactive,
-          lightEffect: {}
-        }), shouldUseWrappedMaterial()))
+        .attributeModifier(new WrappedMaterialModifier(this.buttonMaterial))
         .clip(false)
-        .shadow(this.buttonShadow ?? (!shouldUseWrappedMaterial() && this.applyShadow ? getBlurBottomShadow() : undefined))
+        .shadow(this.outerShadow)
         .enabled(this.isEnabled)
         .accessibilityText(this.getAccessibilityLabel())
         .responseRegion({

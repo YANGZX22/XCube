@@ -1,4 +1,4 @@
-import { uiMaterial } from '@kit.ArkUI'
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { ImmersiveMaterialAnchor } from './ImmersiveMaterialBackdrop'
 
 // 表单输入只使用静态材质背板；原生输入留在前景，保持焦点、键盘与密码显隐行为。
@@ -22,8 +22,7 @@ export struct ImmersiveFieldSurface {
           cornerRadius: this.cornerRadius,
           // 兼容模糊沿用统一的轻量底部阴影。
           fallbackShadow: true,
-          materialFactory: () => new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.REGULAR,
+          materialFactory: () => createAppImmersiveMaterial({
             materialColor: Color.Transparent,
             applyShadow: false,
             interactive: false,

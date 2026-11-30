@@ -1,10 +1,10 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { SettingsSectionHeading } from '../components/settings/SettingsSectionHeading'
 import { getSettingsTypography, SETTINGS_SUBTITLE_LINE_HEIGHT } from '../components/settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/ImmersiveListSurface'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
-import { uiMaterial } from '@kit.ArkUI'
 import { picker, fileIo } from '@kit.CoreFileKit'
 import { ChatSession } from '../models/ChatModels'
 import { ChatViewModel } from '../viewmodels/ChatViewModel'
@@ -261,8 +261,7 @@ struct ExportDataPage {
           Column() {
             Stack({ alignContent: Alignment.TopStart }) {
               ImmersiveButtonSurface({
-                materialFactory: () => (new uiMaterial.ImmersiveMaterial({
-                    style: uiMaterial.ImmersiveStyle.THIN,
+                materialFactory: () => (createAppImmersiveMaterial({
                     materialColor: withColorAlpha(this.themePrimary, '26'),
                     interactive: true,
                     lightEffect: { color: undefined }
@@ -327,7 +326,7 @@ struct ExportDataPage {
 
             Toggle({ type: ToggleType.Switch, isOn: this.selectAll })
               .selectedColor(this.themePrimary)
-              .systemMaterial(new uiMaterial.Material())
+              .systemMaterial(createAppImmersiveMaterial())
               .switchPointColor(Color.White)
               .onChange((_value: boolean) => {
                 this.toggleSelectAll()

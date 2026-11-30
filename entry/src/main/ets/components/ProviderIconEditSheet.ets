@@ -1,3 +1,5 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
 import { fileIo, fileUri } from '@kit.CoreFileKit'
@@ -246,6 +248,7 @@ export struct ProviderIconEditSheet {
       })
         .alignSelf(ItemAlign.Center)
         .bindSheet($$this.showColorPicker, this.ColorPickerSheet(), {
+          systemMaterial: createAppImmersiveMaterial(),
           height: 400,
           showClose: false,
           onDisappear: () => {
@@ -285,7 +288,7 @@ export struct ProviderIconEditSheet {
       .padding({ left: 20, right: 20, top: 18, bottom: 28 })
     }
     .width('100%')
-    .backgroundColor(getAppUiState().themeBackground)
+    .backgroundColor(shouldUseWrappedMaterial() ? Color.Transparent : getAppUiState().themeBackground)
   }
 
   @Builder
@@ -548,6 +551,6 @@ export struct ProviderIconEditSheet {
       .padding({ left: 20, right: 20, bottom: 20 })
     }
     .width('100%')
-    .backgroundColor(getAppUiState().themeBackground)
+    .backgroundColor(shouldUseWrappedMaterial() ? Color.Transparent : getAppUiState().themeBackground)
   }
 }

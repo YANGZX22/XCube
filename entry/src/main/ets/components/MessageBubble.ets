@@ -1,3 +1,4 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { InteractiveMaterialRow } from './InteractiveMaterialRow'
 import { FileIcon } from './FileIcon'
 import { ChatRichContentSurface } from './ChatRichContentSurface'
@@ -25,9 +26,9 @@ import { ThinkingStatusIndicator } from './ThinkingStatusIndicator'
 import { ChatMarkdownRenderer } from './ChatMarkdownRenderer'
 import { ReplyStatisticsHeader } from './chat/ReplyStatisticsHeader'
 import { hilog } from '@kit.PerformanceAnalysisKit'
-import { SymbolGlyphModifier, uiMaterial } from '@kit.ArkUI'
+import { SymbolGlyphModifier } from '@kit.ArkUI'
 import { getAppUiState } from '../state/AppUiState'
-import { getThinMenuOptions } from '../utils/WrappedMaterialSupport'
+import { getAppMenuOptions } from '../utils/WrappedMaterialSupport'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { MAP_SEARCH_ROUTE_TOOL_ID, MATH_CHART_TOOL_ID } from '../config/BuiltinTools'
 import { formatBillingAmount, getMessageCacheHitPercent } from '../utils/ModelBillingUtils'
@@ -651,6 +652,7 @@ export struct MessageBubble {
       ).animation({ duration: this.isManuscriptMode ? 500 : 250, curve: Curve.EaseOut })
     )
     .bindSheet($$this.showLatexPreview, this.LatexPreviewSheet(), {
+      systemMaterial: createAppImmersiveMaterial(),
       height: '25%',
       detents: ['25%'],
       dragBar: true,
@@ -808,7 +810,7 @@ export struct MessageBubble {
           .height(this.getMessageToolbarButtonSize())
           .padding(0)
           .backgroundColor(Color.Transparent)
-          .bindMenu(this.MessageMoreMenu(), getThinMenuOptions())
+          .bindMenu(this.MessageMoreMenu(), getAppMenuOptions())
         }
         .height(this.getMessageToolbarHeight())
         .padding({ left: 3, right: 3 })
@@ -1626,7 +1628,7 @@ export struct MessageBubble {
     .height(this.getMessageToolbarButtonSize())
     .padding(0)
     .backgroundColor(Color.Transparent)
-    .bindMenu(this.MessageMoreMenu(), getThinMenuOptions())
+    .bindMenu(this.MessageMoreMenu(), getAppMenuOptions())
   }
 
   @Builder
@@ -1982,8 +1984,6 @@ export struct MessageBubble {
         .contentFontColor($r('app.color.status_error'))
         .onClick(() => { this.onDelete() })
     }
-    .backgroundColor(Color.Transparent)
-    .backgroundBlurStyle(BlurStyle.NONE)
     .borderRadius(12)
   }
 
@@ -2102,9 +2102,7 @@ export struct MessageBubble {
     .bindPopup(this.showCacheHitPopup, {
       message: this.getCacheHitText(),
       placement: Placement.Top,
-      systemMaterial: new uiMaterial.ImmersiveMaterial({
-        style: uiMaterial.ImmersiveStyle.THIN
-      }),
+      systemMaterial: createAppImmersiveMaterial(),
       onStateChange: (event) => {
         this.showCacheHitPopup = event.isVisible
       }
@@ -2126,9 +2124,7 @@ export struct MessageBubble {
       .bindPopup(this.showEstimatedCostPopup, {
         message: this.getEstimatedCostText(),
         placement: Placement.Top,
-        systemMaterial: new uiMaterial.ImmersiveMaterial({
-          style: uiMaterial.ImmersiveStyle.THIN
-        }),
+        systemMaterial: createAppImmersiveMaterial(),
         onStateChange: (event) => {
           this.showEstimatedCostPopup = event.isVisible
         }
@@ -2144,7 +2140,7 @@ export struct MessageBubble {
     .height(this.getMessageToolbarButtonSize())
     .padding(0)
     .backgroundColor(Color.Transparent)
-    .bindMenu(this.MessageMoreMenu(), getThinMenuOptions())
+    .bindMenu(this.MessageMoreMenu(), getAppMenuOptions())
   }
 
   @Computed
@@ -2906,8 +2902,7 @@ export struct MessageBubble {
             dragBar: false,
             showClose: false,
             backgroundColor: Color.Transparent,
-            systemMaterial: new uiMaterial.ImmersiveMaterial({
-              style: uiMaterial.ImmersiveStyle.REGULAR,
+            systemMaterial: createAppImmersiveMaterial({
               materialColor: Color.Transparent
             })
           })

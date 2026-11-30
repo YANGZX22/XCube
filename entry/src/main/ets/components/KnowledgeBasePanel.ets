@@ -103,7 +103,7 @@ export struct KnowledgeBasePanel {
   }
 
   private get knowledgeListImmersiveMaterial(): boolean {
-    return !this.isManuscriptMode && getAppUiState().knowledgeListImmersiveMaterial
+    return !this.isManuscriptMode
   }
 
   aboutToAppear(): void {

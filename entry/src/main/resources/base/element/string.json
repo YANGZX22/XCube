@@ -498,7 +498,31 @@
     },
     {
       "name": "appearance_live_preview_desc",
-      "value": "Changes to display mode, color theme, and font size appear here immediately"
+      "value": "See your theme, font, and material settings in a sample conversation"
+    },
+    {
+      "name": "appearance_preview_conversation",
+      "value": "Reading on the train"
+    },
+    {
+      "name": "appearance_preview_reasoning",
+      "value": "Look for short chapters that are easy to put down when the train reaches the station."
+    },
+    {
+      "name": "appearance_preview_plan_question",
+      "value": "The Little Prince it is. What would an easy first week look like?"
+    },
+    {
+      "name": "appearance_preview_plan_answer",
+      "value": "Set aside three train rides.\n\n- **Monday** — Read the first chapter. Take a guess at each drawing before turning the page.\n- **Wednesday** — Read the pilot’s first meeting with the little prince. Pick a line of dialogue you like.\n- **Friday** — Go back to that line. Does it sound different now that you know a little more of the story?\n\nIf the train is packed one morning, leave the book in your bag. Your bookmark can wait a day."
+    },
+    {
+      "name": "appearance_preview_notes_question",
+      "value": "My stop always seems to come in the middle of a scene. How can I find my place again?"
+    },
+    {
+      "name": "appearance_preview_notes_answer",
+      "value": "Leave yourself a question on the back of your bookmark. Try jotting down the thing you were curious about just before the doors opened.\n\n> Why is the little prince so pleased with the sheep in the box?\n\nOn the next ride, read your question and go back a few lines. That should be enough to bring the scene back."
     },
     {
       "name": "appearance_tab_theme",
@@ -513,16 +537,12 @@
       "value": "Materials"
     },
     {
-      "name": "chat_list_immersive_material_title",
-      "value": "Immersive Light on conversation list"
-    },
-    {
       "name": "wrapped_material_compatibility_title",
-      "value": "Materials Compatibility"
+      "value": "Materials and Compatibility"
     },
     {
       "name": "wrapped_material_force_blur_title",
-      "value": "Disable the materials"
+      "value": "Disable the materials (Not recommended)"
     },
     {
       "name": "wrapped_material_force_blur_desc",
@@ -541,16 +561,8 @@
       "value": "Failed to enable materials. Ensure that your system version is at or above HarmonyOS 7.0.0"
     },
     {
-      "name": "chat_list_immersive_material_desc",
-      "value": "When enabled, the chat list bar uses Immersive Light materials; when disabled, it uses a blur effect to reduce rendering overhead"
-    },
-    {
-      "name": "knowledge_list_immersive_material_title",
-      "value": "Immersive Light on knowledge base list"
-    },
-    {
-      "name": "knowledge_list_immersive_material_desc",
-      "value": "When enabled, the knowledge base list bar uses Immersive Light materials; when disabled, it uses a blur effect to reduce rendering overhead"
+      "name": "wrapped_material_status_device_fallback",
+      "value": "This device uses blur"
     },
     {
       "name": "settings_language",
@@ -2266,11 +2278,11 @@
     },
     {
       "name": "font_preview_ai_message",
-      "value": "Morning! Have a magical day."
+      "value": "Try **The Little Prince**. A chapter or two fits nicely into a train ride, and it’s easy to pick up again after a transfer.\n\nThe first chapter has a drawing that looks like a hat. Pause there and guess what the narrator meant to draw. By the time you find out, you might already be near your stop."
     },
     {
       "name": "font_preview_user_message",
-      "value": "Morning."
+      "value": "My train ride to work is about twenty minutes. What’s a good book for the commute?"
     },
     {
       "name": "provider_add_model_placeholder",
@@ -2305,12 +2317,36 @@
       "value": "Immersive"
     },
     {
+      "name": "card_material_title",
+      "value": "Cards and buttons"
+    },
+    {
+      "name": "card_material_desc",
+      "value": "Choose the intensity of Immersive Light. Higher levels make cards and buttons more translucent and their lighting effects more pronounced."
+    },
+    {
+      "name": "card_material_strong",
+      "value": "Strong"
+    },
+    {
+      "name": "card_material_balanced",
+      "value": "Balanced"
+    },
+    {
+      "name": "card_material_weak",
+      "value": "Weak"
+    },
+    {
       "name": "material_level_title",
-      "value": "Material Level"
+      "value": "Navigation bars"
     },
     {
       "name": "material_level_desc",
-      "value": "Adjust the intensity of the material effect"
+      "value": "Choose the material for title bars and floating tab bars."
+    },
+    {
+      "name": "material_level_adaptive",
+      "value": "Adaptive"
     },
     {
       "name": "material_level_exquisite",
@@ -2323,10 +2359,6 @@
     {
       "name": "material_level_smooth",
       "value": "Smooth"
-    },
-    {
-      "name": "material_level_adaptive",
-      "value": "Adaptive"
     },
     {
       "name": "light_color_mode_title",

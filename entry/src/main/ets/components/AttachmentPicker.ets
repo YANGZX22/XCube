@@ -6,7 +6,7 @@ import { MessageAttachment, AttachmentType } from '../models/ChatModels'
 import { util } from '@kit.ArkTS'
 import { getAttachmentStorageService } from '../services/AttachmentStorageService'
 import { getAppUiState } from '../state/AppUiState'
-import { ThinSelectModifier } from '../utils/WrappedMaterialSupport'
+import { SelectMaterialModifier } from '../utils/WrappedMaterialSupport'
 
 interface AttachmentMenuOption extends SelectOption {
   activate: () => Promise<void> | void
@@ -14,7 +14,10 @@ interface AttachmentMenuOption extends SelectOption {
 
 @ComponentV2
 export struct AttachmentPicker {
+  @Param previewOnly: boolean = false
+  @Param regularButtonDiameter: number = 40
   @Param isManuscript: boolean = false
+  @Param invertIconColor: boolean = false
   @Param pressedIconColor: ResourceColor = $r('app.color.text_secondary')
   @Event onSelectAttachments: (attachments: MessageAttachment[]) => void = () => {}
   @Event onVoiceInput: () => void = () => {}
@@ -45,43 +48,45 @@ export struct AttachmentPicker {
   ]
 
   private get buttonDiameter(): number {
-    return this.isManuscript ? 44 : 40
+    return this.isManuscript ? 44 : this.regularButtonDiameter
   }
 
   private get iconColor(): ResourceColor {
     if (this.isManuscript) {
       return this.pressed ? this.pressedIconColor : getAppUiState().themeTextSecondary
     }
-    return $r('app.color.text_secondary')
+    return this.invertIconColor ? $r('sys.color.icon_secondary') : $r('app.color.text_secondary')
   }
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      Select(this.options)
-        .selected(this.selectedIndex!!)
-        .value('')
-        .font({ size: 0 })
-        .arrowModifier(new SymbolGlyphModifier().fontColor([Color.Transparent]))
-        .width('100%')
-        .height('100%')
-        .padding(0)
-        .borderRadius(this.buttonDiameter / 2)
-        .optionWidth(OptionWidthMode.FIT_CONTENT)
-        .menuAlign(MenuAlignType.END)
-        .attributeModifier(new ThinSelectModifier('plain'))
-        .accessibilityText($r('app.string.chat_input_actions'))
-        .onTouch((event: TouchEvent): void => {
-          if (event.type === TouchType.Down) this.pressed = true
-          if (event.type === TouchType.Up || event.type === TouchType.Cancel) this.pressed = false
-        })
-        .onSelect((index: number): void => {
-          this.selectedIndex = -1
-          this.activateOption(index)
-        })
+      if (!this.previewOnly) {
+        Select(this.options)
+          .selected(this.selectedIndex!!)
+          .value('')
+          .font({ size: 0 })
+          .arrowModifier(new SymbolGlyphModifier().fontColor([Color.Transparent]))
+          .width('100%')
+          .height('100%')
+          .padding(0)
+          .borderRadius(this.buttonDiameter / 2)
+          .optionWidth(OptionWidthMode.FIT_CONTENT)
+          .menuAlign(MenuAlignType.END)
+          .attributeModifier(new SelectMaterialModifier('plain'))
+          .accessibilityText($r('app.string.chat_input_actions'))
+          .onTouch((event: TouchEvent): void => {
+            if (event.type === TouchType.Down) this.pressed = true
+            if (event.type === TouchType.Up || event.type === TouchType.Cancel) this.pressed = false
+          })
+          .onSelect((index: number): void => {
+            this.selectedIndex = -1
+            this.activateOption(index)
+          })
+      }
 
       // 加号独立居中，点击和键盘焦点交给下方的 Select。
       SymbolGlyph($r('sys.symbol.plus'))
-        .fontSize(this.isManuscript ? 18 : 20)
+        .fontSize(this.isManuscript ? 18 : this.regularButtonDiameter / 2)
         .fontColor([this.iconColor])
         .hitTestBehavior(HitTestMode.None)
         .accessibilityLevel('no')

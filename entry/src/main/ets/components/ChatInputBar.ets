@@ -21,9 +21,10 @@ import { util } from '@kit.ArkTS'
 import { SymbolGlyphModifier } from '@kit.ArkUI'
 import { getAttachmentStorageService } from '../services/AttachmentStorageService'
 import { getAppUiState } from '../state/AppUiState'
-import { getThinMenuOptions } from '../utils/WrappedMaterialSupport'
+import { canInvertCardMaterialColors } from '../utils/AppMaterial'
+import { getAppMenuOptions } from '../utils/WrappedMaterialSupport'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
-import { VisualEffectsMode } from '../models/ThemeColors'
+import { ThemeColorConfig, VisualEffectsMode } from '../models/ThemeColors'
 import {
   ensureManuscriptFonts,
   MANUSCRIPT_BODY_FONT,
@@ -104,6 +105,12 @@ export struct ChatInputBar {
   }
   private get manuscriptAccentDeep(): string {
     return getAppUiState().isDarkMode ? '#D9B274' : '#8A6228'
+  }
+  private get manuscriptModelIconColor(): string {
+    if (getAppUiState().isDarkMode) {
+      return this.modelBtnPressed ? this.manuscriptAccent : this.themePrimary
+    }
+    return this.modelBtnPressed ? this.manuscriptAccentDeep : getAppUiState().themeTextSecondary
   }
   // ========== 最近截图相关 ==========
   private recentPhotoOptions: RecentPhotoOptions = new RecentPhotoOptions()
@@ -270,11 +277,12 @@ export struct ChatInputBar {
               .width(18)
               .height(18)
               .objectFit(ImageFit.Contain)
-              .fillColor(this.modelBtnPressed ? this.manuscriptAccentDeep : getAppUiState().themeTextSecondary)
+              .supportSvg2(true)
+              .colorFilter(this.manuscriptModelIconColor)
           } else {
             SymbolGlyph($r('sys.symbol.ai_edit'))
               .fontSize(18)
-              .fontColor([this.modelBtnPressed ? this.manuscriptAccentDeep : getAppUiState().themeTextSecondary])
+              .fontColor([this.manuscriptModelIconColor])
           }
         }
         .width(44)
@@ -381,8 +389,8 @@ export struct ChatInputBar {
             this.onSend()
           }
         })
-        .bindMenu(this.showInFlightSendMenu, this.InFlightSendMenu(), getThinMenuOptions((): void => {
-          this.showInFlightSendMenu = false
+        .bindMenu(this.showInFlightSendMenu, this.InFlightSendMenu(), getAppMenuOptions({
+          onDisappear: (): void => { this.showInFlightSendMenu = false }
         }))
       }
       .width('100%')
@@ -666,8 +674,8 @@ export struct ChatInputBar {
         .scale({ x: this.sendBtnScale, y: this.sendBtnScale })
         .rotate({ angle: this.sendBtnRotation })
         .animation({ duration: 200, curve: Curve.EaseInOut })
-        .bindMenu(this.showInFlightSendMenu, this.InFlightSendMenu(), getThinMenuOptions((): void => {
-          this.showInFlightSendMenu = false
+        .bindMenu(this.showInFlightSendMenu, this.InFlightSendMenu(), getAppMenuOptions({
+          onDisappear: (): void => { this.showInFlightSendMenu = false }
         }))
       }
       .width('100%')
@@ -709,8 +717,6 @@ export struct ChatInputBar {
           this.onQueueSend()
         })
     }
-    .backgroundColor(Color.Transparent)
-    .backgroundBlurStyle(BlurStyle.NONE)
     .borderRadius(12)
   }
 
