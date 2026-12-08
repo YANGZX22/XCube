@@ -11,6 +11,11 @@ export function isPythonSandboxFileAttachmentId(attachmentId: string): boolean {
     PYTHON_SANDBOX_ATTACHMENT_ID_PATTERN.test(normalized)
 }
 
+export function isMessageImageAttachmentId(attachmentId: string): boolean {
+  const normalized = attachmentId.trim()
+  return normalized !== '' && PYTHON_SANDBOX_ATTACHMENT_ID_PATTERN.test(normalized)
+}
+
 export function isPythonSandboxImageAttachmentId(attachmentId: string): boolean {
   const normalized = attachmentId.trim()
   return normalized.startsWith(PYTHON_SANDBOX_IMAGE_ATTACHMENT_PREFIX) &&
@@ -32,6 +37,23 @@ export function parsePythonSandboxFileUrl(url: string): string {
   }
   const attachmentId = normalized.substring(PYTHON_SANDBOX_FILE_URL_PREFIX.length)
   return isPythonSandboxFileAttachmentId(attachmentId) ? attachmentId : ''
+}
+
+export function buildMessageImageUrl(attachmentId: string): string {
+  const normalized = attachmentId.trim()
+  if (!isMessageImageAttachmentId(normalized)) {
+    return ''
+  }
+  return `${PYTHON_SANDBOX_IMAGE_URL_PREFIX}${normalized}`
+}
+
+export function parseMessageImageUrl(url: string): string {
+  const normalized = url.trim()
+  if (!normalized.startsWith(PYTHON_SANDBOX_IMAGE_URL_PREFIX)) {
+    return ''
+  }
+  const attachmentId = normalized.substring(PYTHON_SANDBOX_IMAGE_URL_PREFIX.length)
+  return isMessageImageAttachmentId(attachmentId) ? attachmentId : ''
 }
 
 export function buildPythonSandboxImageUrl(attachmentId: string): string {
@@ -61,6 +83,14 @@ export function buildPythonSandboxFileMarkdown(name: string, attachmentId: strin
     return ''
   }
   return `[${escapePythonSandboxMarkdownLabel(name)}](${url})`
+}
+
+export function buildMessageImageMarkdown(name: string, attachmentId: string): string {
+  const url = buildMessageImageUrl(attachmentId)
+  if (url === '') {
+    return ''
+  }
+  return `![${escapePythonSandboxMarkdownLabel(name)}](${url})`
 }
 
 export function buildPythonSandboxImageMarkdown(name: string, attachmentId: string): string {

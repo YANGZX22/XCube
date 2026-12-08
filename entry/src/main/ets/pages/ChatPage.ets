@@ -795,7 +795,7 @@ export struct ChatPage {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined
     if (!context) return
     try {
-      this.releasePreviewWindow = enterImagePreviewWindow(context.windowStage.getMainWindowSync(), gallery.images.length > 1)
+      this.releasePreviewWindow = enterImagePreviewWindow(context.windowStage.getMainWindowSync())
     } catch (error) {
       console.warn('ChatPage', `Image preview window unavailable: ${error}`)
     }
@@ -4630,6 +4630,13 @@ export struct ChatPage {
       if (getBuiltinBrowserManager().dismissOnBack()) {
         return true
       }
+      if (this.pendingAskUserCalls.length > 0) {
+        return true
+      }
+      if (this.showImagePreview) {
+        this.closeImagePreview()
+        return true
+      }
       if (this.sessionSidebarVisible) {
         if (this.sessionSidebarSearchExpanded) this.setSidebarSearchExpanded(false)
         else this.setSessionSidebarVisible(false)
@@ -4637,13 +4644,6 @@ export struct ChatPage {
       }
       if (this.taskAlertVisible) {
         this.dismissTaskAlert()
-        return true
-      }
-      if (this.pendingAskUserCalls.length > 0) {
-        return true
-      }
-      if (this.showImagePreview) {
-        this.closeImagePreview()
         return true
       }
       if (this.isCanvasPanelOpen) {

@@ -67,7 +67,8 @@ import {
   getTimelineBarExpandAnimation
 } from '../utils/TimelineBarTransitionUtils'
 import {
-  buildPythonSandboxImageUrl,
+  buildMessageImageMarkdown,
+  buildMessageImageUrl,
   isPythonSandboxFileAttachmentId,
   isPythonSandboxImageAttachmentId,
   parsePythonSandboxFileUrl
@@ -486,8 +487,11 @@ export struct MessageBubble {
     // 路径读它们，急切计算等于每个分片白扫两遍正文和思考。
     this.readonlyMessageContentDirty = true
     this.readonlyReasoningContentDirty = true
-    this.cachedHasHtmlSegments = !this.message.isGenerating && this.hasHtmlBlocks(this.message.content)
-    this.cachedContentSegments = this.cachedHasHtmlSegments ? this.splitContentToSegments(this.message.content) : []
+    const effectiveContent = this.message.role === MessageRole.ASSISTANT
+      ? this.composeAssistantMarkdownContent(this.message.content)
+      : this.message.content
+    this.cachedHasHtmlSegments = !this.message.isGenerating && this.hasHtmlBlocks(effectiveContent)
+    this.cachedContentSegments = this.cachedHasHtmlSegments ? this.splitContentToSegments(effectiveContent) : []
     this.cachedPreviewImageEntries = this.buildImageAttachmentEntries(this.previewAttachments)
     this.cachedMessageImageEntries = this.buildImageAttachmentEntries(this.message.attachments)
     this.cachedMessageFileAttachments = this.getFileAttachments(this.message.attachments)
@@ -504,7 +508,7 @@ export struct MessageBubble {
       useRichBlockMaterial: !this.isManuscriptMode,
       allowAnnotations: this.canAnnotateReply,
       onAnnotateSelection: this.onAnnotateSelection,
-      content: this.resolvePythonSandboxImageSources(this.message.content),
+      content: this.resolveMessageImageSources(this.composeAssistantMarkdownContent(this.message.content)),
       isInputEnded: !this.message.isGenerating,
       incrementalAnalysis: this.message.isGenerating,
       chatFontSize: this.chatFontSize,
@@ -534,7 +538,7 @@ export struct MessageBubble {
   ReasoningMarkdown() {
     ChatMarkdownRenderer({
       useRichBlockMaterial: !this.isManuscriptMode,
-      content: this.resolvePythonSandboxImageSources(this.message.reasoningContent),
+      content: this.resolveMessageImageSources(this.message.reasoningContent),
       isInputEnded: !this.message.isGenerating,
       incrementalAnalysis: this.message.isGenerating,
       chatFontSize: this.chatFontSize,
@@ -568,7 +572,7 @@ export struct MessageBubble {
       useRichBlockMaterial: !this.isManuscriptMode,
       allowAnnotations: this.canAnnotateReply,
       onAnnotateSelection: this.onAnnotateSelection,
-      content: this.resolvePythonSandboxImageSources(content),
+      content: this.resolveMessageImageSources(content),
       isInputEnded: true,
       incrementalAnalysis: false,
       chatFontSize: this.chatFontSize,
@@ -857,14 +861,14 @@ export struct MessageBubble {
           this.ContextCompactionStatusBar(this.message.contextCompactionState)
         }
 
-        if (this.message.content.length === 0 &&
+        if (this.composeAssistantMarkdownContent(this.message.content).length === 0 &&
           this.message.contextCompactionState === ContextCompactionUiState.NONE &&
           (this.message.isGenerating || this.message.isSearching)) {
           Text('…')
             .fontFamily(MANUSCRIPT_BODY_FONT)
             .fontSize(15)
             .fontColor(getAppUiState().themeTextTertiary)
-        } else if (this.isPlainManuscriptContent(this.message.content)) {
+        } else if (this.isPlainManuscriptContent(this.composeAssistantMarkdownContent(this.message.content))) {
           Text(this.message.content)
             .width('100%')
             .fontFamily(MANUSCRIPT_BODY_FONT)
@@ -992,16 +996,16 @@ export struct MessageBubble {
     return this.cachedHasDisplayAttachments
   }
 
-  // 消息中持久化的是稳定的沙箱附件 URL；渲染时再解析为当前设备上的应用沙箱路径。
-  // 这样正文可以决定图片位置，同时附件仍跟随消息参与删除与缓存清理。
-  private resolvePythonSandboxImageSources(content: string): string {
+  // 输出区所有本地图片（AI 生图、Python 沙箱图等）统一使用 Markdown xcube-image:// 引用，
+  // 渲染时解析为当前设备上的应用沙箱路径或 data URI，与网络图片共用同一套 Markdown 渲染链。
+  private resolveMessageImageSources(content: string): string {
     let resolved = content
     for (let i = 0; i < this.message.attachments.length; i++) {
       const attachment = this.message.attachments[i]
-      if (!isPythonSandboxImageAttachmentId(attachment.id)) {
+      if (attachment.type !== AttachmentType.IMAGE) {
         continue
       }
-      const internalUrl = buildPythonSandboxImageUrl(attachment.id)
+      const internalUrl = buildMessageImageUrl(attachment.id)
       const imageSource = getChatAttachmentImageSource(attachment)
       if (internalUrl !== '' && imageSource !== '' && resolved.indexOf(internalUrl) >= 0) {
         resolved = resolved.split(internalUrl).join(imageSource)
@@ -1010,22 +1014,16 @@ export struct MessageBubble {
     return resolved
   }
 
-  // 新版 Python 工具会在结果中显式返回图片 Markdown；据此隐藏附件区预览。
-  // 旧版结果没有 markdown 字段，继续使用顶部附件预览，避免历史消息中的图片消失。
-  private isInlinePythonSandboxImageAttachment(attachment: MessageAttachment): boolean {
-    if (!isPythonSandboxImageAttachmentId(attachment.id)) {
+  private hasExplicitPythonSandboxImageMarkdown(attachmentId: string, internalUrl: string): boolean {
+    if (!isPythonSandboxImageAttachmentId(attachmentId)) {
       return false
-    }
-    const internalUrl = buildPythonSandboxImageUrl(attachment.id)
-    if (internalUrl !== '' && this.message.content.indexOf(internalUrl) >= 0) {
-      return true
     }
     for (let i = 0; i < this.message.toolResults.length; i++) {
       try {
         const payload = JSON.parse(this.message.toolResults[i].content) as PythonSandboxInlineImagePayload
         const images = payload.images ?? []
         for (let j = 0; j < images.length; j++) {
-          if ((images[j].attachmentId ?? '').trim() === attachment.id &&
+          if ((images[j].attachmentId ?? '').trim() === attachmentId &&
             (images[j].markdown ?? '').indexOf(internalUrl) >= 0) {
             return true
           }
@@ -1037,12 +1035,66 @@ export struct MessageBubble {
     return false
   }
 
-  // 提取图片附件并保留原始索引（用于正确映射预览索引）
+  private getAssistantAnswerMarkdownText(): string {
+    let hasContentSegment = false
+    const parts: string[] = []
+    for (let i = 0; i < this.message.responseSegments.length; i++) {
+      const segment = this.message.responseSegments[i]
+      if (segment.type === AssistantResponseSegmentType.CONTENT) {
+        hasContentSegment = true
+        parts.push(segment.content)
+      }
+    }
+    return hasContentSegment ? parts.join('\n') : this.message.content
+  }
+
+  // 兼容历史消息中仅保存在 attachments、正文尚未写入 Markdown 图片引用的助手图片：
+  // 统一转为 Markdown 图片引用渲染，不再走单独的气泡顶部图片附件区。
+  private getFallbackAssistantImageMarkdown(): string {
+    if (this.message.role !== MessageRole.ASSISTANT) {
+      return ''
+    }
+    const answerText = this.getAssistantAnswerMarkdownText()
+    const lines: string[] = []
+    for (let i = 0; i < this.message.attachments.length; i++) {
+      const attachment = this.message.attachments[i]
+      if (attachment.type !== AttachmentType.IMAGE) {
+        continue
+      }
+      const internalUrl = buildMessageImageUrl(attachment.id)
+      if (internalUrl === '' || getChatAttachmentImageSource(attachment) === '') {
+        continue
+      }
+      if (answerText.indexOf(internalUrl) >= 0) {
+        continue
+      }
+      if (this.hasExplicitPythonSandboxImageMarkdown(attachment.id, internalUrl)) {
+        continue
+      }
+      const markdown = buildMessageImageMarkdown(attachment.name || 'image', attachment.id)
+      if (markdown !== '') {
+        lines.push(markdown)
+      }
+    }
+    return lines.join('\n\n')
+  }
+
+  private composeAssistantMarkdownContent(content: string): string {
+    const fallbackImages = this.getFallbackAssistantImageMarkdown()
+    if (fallbackImages === '') {
+      return content
+    }
+    return content.trim() === '' ? fallbackImages : `${fallbackImages}\n\n${content}`
+  }
+
+  // 提取用户消息的图片附件并保留原始索引（用于正确映射预览索引）
   private buildImageAttachmentEntries(attachments: MessageAttachment[]): ImageAttachmentEntry[] {
+    if (this.message.role === MessageRole.ASSISTANT) {
+      return []
+    }
     const imageEntries: ImageAttachmentEntry[] = []
     for (let i = 0; i < attachments.length; i++) {
-      if (attachments[i].type === AttachmentType.IMAGE &&
-        !this.isInlinePythonSandboxImageAttachment(attachments[i])) {
+      if (attachments[i].type === AttachmentType.IMAGE) {
         imageEntries.push({
           attachment: attachments[i],
           originalIndex: i
@@ -1064,9 +1116,9 @@ export struct MessageBubble {
   }
 
   private hasRenderableAttachments(attachments: MessageAttachment[]): boolean {
+    const includeImages = this.message.role !== MessageRole.ASSISTANT
     for (let i = 0; i < attachments.length; i++) {
-      if ((attachments[i].type === AttachmentType.IMAGE &&
-        !this.isInlinePythonSandboxImageAttachment(attachments[i])) ||
+      if ((includeImages && attachments[i].type === AttachmentType.IMAGE) ||
         (attachments[i].type === AttachmentType.FILE &&
           !isPythonSandboxFileAttachmentId(attachments[i].id))) {
         return true
@@ -1871,37 +1923,6 @@ export struct MessageBubble {
   @Builder
   AssistantAttachments() {
     Column() {
-      if (this.getMessageImageEntries().length === 1) {
-        this.CompactSingleImage(
-          this.getMessageImageEntries()[0].attachment,
-          this.getMessageImageEntries()[0].originalIndex,
-          8
-        )
-      } else if (this.getMessageImageEntries().length > 1) {
-        Column({ space: this.compactImageGap }) {
-          ForEach(this.getMessageImageGridRows(), (rowIndex: number) => {
-            Row({ space: this.compactImageGap }) {
-              this.CompactGridImage(
-                this.getMessageImageEntries()[rowIndex * 2].attachment,
-                this.getMessageImageEntries()[rowIndex * 2].originalIndex
-              )
-
-              if (rowIndex * 2 + 1 < this.getMessageImageEntries().length) {
-                this.CompactGridImage(
-                  this.getMessageImageEntries()[rowIndex * 2 + 1].attachment,
-                  this.getMessageImageEntries()[rowIndex * 2 + 1].originalIndex
-                )
-              } else {
-                Blank()
-                  .layoutWeight(1)
-              }
-            }
-            .width(this.compactImageContainerWidth)
-          }, (rowIndex: number) => `${this.message.id}_ai_${rowIndex}`)
-        }
-        .margin({ bottom: 8 })
-      }
-
       ForEach(this.getMessageFileAttachments(), (attachment: MessageAttachment, index: number) => {
         Row() {
           FileIcon({ fileName: attachment.name, mimeType: attachment.mimeType, iconSize: 18 })
@@ -2120,6 +2141,28 @@ export struct MessageBubble {
     .bindMenu(this.MessageMoreMenu(), getAppMenuOptions())
   }
 
+  private appendLegacyImageSegmentIfNeeded(segments: AssistantResponseSegment[]): AssistantResponseSegment[] {
+    const fallbackImages = this.getFallbackAssistantImageMarkdown()
+    if (fallbackImages === '') {
+      return segments
+    }
+    const imageSegment = new AssistantResponseSegment(
+      `${this.message.id}_legacy_images`,
+      AssistantResponseSegmentType.CONTENT,
+      fallbackImages
+    )
+    const firstContentIndex = segments.findIndex((segment: AssistantResponseSegment): boolean =>
+      segment.type === AssistantResponseSegmentType.CONTENT)
+    if (firstContentIndex < 0) {
+      return [...segments, imageSegment]
+    }
+    return [
+      ...segments.slice(0, firstContentIndex),
+      imageSegment,
+      ...segments.slice(firstContentIndex)
+    ]
+  }
+
   @Computed
   private get orderedResponseSegments(): AssistantResponseSegment[] {
     if (this.message.responseSegments.length > 0) {
@@ -2131,14 +2174,14 @@ export struct MessageBubble {
         }
       }
       // 兼容升级前已经持久化完成状态、但时间线里尚无压缩节点的消息。
-      if (!hasCompactionSegment && this.message.contextCompactionState !== ContextCompactionUiState.NONE) {
-        return [new AssistantResponseSegment(
+      const baseSegments = (!hasCompactionSegment && this.message.contextCompactionState !== ContextCompactionUiState.NONE)
+        ? [new AssistantResponseSegment(
           `${this.message.id}_legacy_context_compaction`,
           AssistantResponseSegmentType.CONTEXT_COMPACTION,
           this.message.contextCompactionState
         ), ...this.message.responseSegments]
-      }
-      return this.message.responseSegments
+        : this.message.responseSegments
+      return this.appendLegacyImageSegmentIfNeeded(baseSegments)
     }
 
     // 旧消息没有时间线字段，只能按现有可恢复信息生成稳定的兼容顺序。
@@ -2176,7 +2219,7 @@ export struct MessageBubble {
         this.message.content
       ))
     }
-    return segments
+    return this.appendLegacyImageSegmentIfNeeded(segments)
   }
 
   private getUserGuidanceSegments(): AssistantResponseSegment[] {
@@ -2257,6 +2300,7 @@ export struct MessageBubble {
       '|' + (message.isGenerating ? '1' : '0') +
       '|' + message.contextCompactionState +
       '|' + (message.reasoningContent.length > 0 ? '1' : '0') +
+      '|' + (this.getFallbackAssistantImageMarkdown() !== '' ? '1' : '0') +
       '|' + (getAppUiState().chatOrderedResponseHistory ? '1' : '0') + '|'
     // 段落只看类型与"是否已有内容"：内容继续增长不会改变块结构，
     // 正文流式期间因此不会反复重算。
@@ -2508,7 +2552,7 @@ export struct MessageBubble {
       useRichBlockMaterial: !this.isManuscriptMode,
       allowAnnotations: !compact && this.canAnnotateReply,
       onAnnotateSelection: this.onAnnotateSelection,
-      content: this.resolvePythonSandboxImageSources(segment.content),
+      content: this.resolveMessageImageSources(segment.content),
       isInputEnded: !this.isActiveTimelineSegment(segment),
       incrementalAnalysis: this.isActiveTimelineSegment(segment),
       chatFontSize: this.chatFontSize,
@@ -2830,7 +2874,8 @@ export struct MessageBubble {
                 this.SearchingIndicatorInline()
               }
             } else {
-              if (this.message.content.length === 0 && this.message.reasoningContent.length === 0 &&
+              if (this.composeAssistantMarkdownContent(this.message.content).length === 0 &&
+                  this.message.reasoningContent.length === 0 &&
                   (this.message.isGenerating || this.message.isSearching)) {
                 if (this.message.isSearching) {
                   this.SearchingIndicatorInline()

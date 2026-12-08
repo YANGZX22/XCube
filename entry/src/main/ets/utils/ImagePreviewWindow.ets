@@ -11,9 +11,7 @@ export function applyImagePreviewWindowBackground(win: window.Window, themeColor
 
 class ImagePreviewWindow {
   viewers: number = 0
-  galleries: number = 0
   private hiddenBars: Set<window.SpecificSystemBar> = new Set()
-  private restoreEdgeBack: boolean = false
   private blackBackdrop: boolean = false
   private pending: Promise<void> = Promise.resolve()
 
@@ -29,12 +27,6 @@ class ImagePreviewWindow {
     else this.hiddenBars.delete(bar)
   }
 
-  private async setEdgePaging(win: window.Window, active: boolean): Promise<void> {
-    if (active === this.restoreEdgeBack || (active && !win.isGestureBackEnabled())) return
-    await win.setGestureBackEnabled(!active)
-    this.restoreEdgeBack = active
-  }
-
   sync(win: window.Window, id: number): void {
     this.pending = this.pending.then(async (): Promise<void> => {
       const active = this.viewers > 0
@@ -46,29 +38,26 @@ class ImagePreviewWindow {
           console.warn('ImagePreview', `Window background unavailable: ${error}`)
         }
       }
-      // These controls are independent. A window can support the bars without supporting edge gestures.
-      await Promise.allSettled([this.setBar(win, 'status', active), this.setBar(win, 'navigationIndicator', active),
-        this.setEdgePaging(win, this.galleries > 0)])
-      if (this.viewers === 0 && this.hiddenBars.size === 0 && !this.restoreEdgeBack && previewWindows.get(id) === this) {
+      // 保留系统边缘侧滑返回手势，只隐藏状态栏和导航条。
+      await Promise.allSettled([this.setBar(win, 'status', active), this.setBar(win, 'navigationIndicator', active)])
+      if (this.viewers === 0 && this.hiddenBars.size === 0 && previewWindows.get(id) === this) {
         previewWindows.delete(id)
       }
     })
   }
 }
 
-export function enterImagePreviewWindow(win: window.Window, multipleImages: boolean): () => void {
+export function enterImagePreviewWindow(win: window.Window): () => void {
   const id = win.getWindowProperties().id
   const state = previewWindows.get(id) ?? new ImagePreviewWindow()
   previewWindows.set(id, state)
   state.viewers++
-  if (multipleImages) state.galleries++
   state.sync(win, id)
   let released = false
   return (): void => {
     if (released) return
     released = true
     state.viewers--
-    if (multipleImages) state.galleries--
     state.sync(win, id)
   }
 }

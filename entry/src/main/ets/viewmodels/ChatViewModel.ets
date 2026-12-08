@@ -105,6 +105,7 @@ import {
   isOfficeOpenXmlDocumentAttachment
 } from '../services/DocumentAttachmentRegistryService'
 import {
+  buildMessageImageMarkdown,
   isPythonSandboxFileAttachmentId,
   isPythonSandboxImageAttachmentId
 } from '../services/PythonSandboxArtifactLink'
@@ -307,6 +308,7 @@ export class ChatViewModel {
   private currentSession: ChatSession | null = null
   // 下一次发送的分叉上下文（由 regenerate 设置，发送时消费一次后清空）
   private pendingForkContext: SendForkContext | null = null
+  private aiImageSequence: number = 0
   // 活跃请求 Map（key = requestId，支持多个并发请求）
   private activeRequests: Map<string, ActiveRequestInfo> = new Map()
   // 待持久化 AI 消息 Map（key = messageId，支持多个并发请求）
@@ -2309,7 +2311,7 @@ export class ChatViewModel {
             return
           }
           try {
-            await this.saveAIGeneratedImage(base64Data, mimeType, aiMessage, onAIMessageUpdated)
+            await this.saveAIGeneratedImage(base64Data, mimeType, aiMessage, onAIMessageUpdated, true)
           } catch (error) {
             console.error('ChatViewModel', `Failed to save AI generated image: ${JSON.stringify(error)}`)
           }
@@ -4959,7 +4961,7 @@ Use relevant facts already present in these results to answer directly. Report m
           return
         }
         try {
-          await this.saveAIGeneratedImage(base64Data, mimeType, aiMessage, onAIMessageUpdated)
+          await this.saveAIGeneratedImage(base64Data, mimeType, aiMessage, onAIMessageUpdated, true)
         } catch (error) {
           console.error('ChatViewModel', `Failed to save AI generated image: ${JSON.stringify(error)}`)
         }
@@ -5089,11 +5091,46 @@ Use relevant facts already present in these results to answer directly. Report m
     }
   }
 
+  private appendInlineImageMarkdown(
+    aiMessage: ChatMessage,
+    name: string,
+    attachmentId: string,
+    appendToResponseSegments: boolean
+  ): void {
+    const markdown = buildMessageImageMarkdown(name, attachmentId)
+    if (markdown === '') {
+      return
+    }
+    const prefix = aiMessage.content === ''
+      ? ''
+      : (aiMessage.content.endsWith('\n\n') ? '' : (aiMessage.content.endsWith('\n') ? '\n' : '\n\n'))
+    aiMessage.content += prefix + markdown
+    if (!appendToResponseSegments && aiMessage.responseSegments.length === 0) {
+      return
+    }
+    const lastSegment = aiMessage.responseSegments.length > 0
+      ? aiMessage.responseSegments[aiMessage.responseSegments.length - 1]
+      : null
+    if (lastSegment !== null && lastSegment.type === AssistantResponseSegmentType.CONTENT) {
+      const segmentPrefix = lastSegment.content === ''
+        ? ''
+        : (lastSegment.content.endsWith('\n\n') ? '' : (lastSegment.content.endsWith('\n') ? '\n' : '\n\n'))
+      lastSegment.content += segmentPrefix + markdown
+    } else {
+      aiMessage.responseSegments.push(new AssistantResponseSegment(
+        `${aiMessage.id}_${aiMessage.responseSegments.length}_${AssistantResponseSegmentType.CONTENT}`,
+        AssistantResponseSegmentType.CONTENT,
+        markdown
+      ))
+    }
+  }
+
   async saveAIGeneratedImage(
     imageData: string,
     mimeType: string,
     aiMessage: ChatMessage,
-    onAIMessageUpdated: (message: ChatMessage) => void
+    onAIMessageUpdated: (message: ChatMessage) => void,
+    appendToResponseSegments: boolean = false
   ): Promise<void> {
     let finalBase64 = imageData
     let finalMimeType = mimeType
@@ -5107,7 +5144,7 @@ Use relevant facts already present in these results to answer directly. Report m
 
     console.info('ChatViewModel', `Saving AI generated image: ${finalMimeType}, size: ${finalBase64.length}`)
 
-    const attachmentId = `ai_img_${Date.now()}`
+    const attachmentId = `ai_img_${Date.now()}_${++this.aiImageSequence}`
     const ext = this.getExtensionFromMimeType(finalMimeType)
     const fileName = `generated_${Date.now()}${ext}`
 
@@ -5130,6 +5167,7 @@ Use relevant facts already present in these results to answer directly. Report m
     }
 
     aiMessage.addAttachment(attachment)
+    this.appendInlineImageMarkdown(aiMessage, fileName, attachmentId, appendToResponseSegments)
     onAIMessageUpdated(aiMessage)
   }
 
