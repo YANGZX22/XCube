@@ -7,11 +7,16 @@ export class CodeDialogController {
   markdownUnion: string = ""
   lang: string = "code"
   text: string = ""
+  wrapLines: boolean = false
+  showLineNumbers: boolean | undefined = undefined
 
-  async openBindSheet(markdownUnion: string, lang: string, text: string) {
+  async openBindSheet(markdownUnion: string, lang: string, text: string, wrapLines: boolean = false,
+    showLineNumbers?: boolean) {
     this.markdownUnion = markdownUnion
     this.lang = lang || "code"
     this.text = text
+    this.wrapLines = wrapLines
+    this.showLineNumbers = showLineNumbers
     const sheetOptions: SheetOptions = {
       showClose: false,
       backgroundColor: "#FFF",

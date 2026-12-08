@@ -87,6 +87,10 @@ export class MarkdownController {
   @Trace private codeBlockLineHeight: ResourceStr | number = 22
   // 代码块-索引控制
   @Trace private codeBlockIdxState: boolean = false
+  // 代码块-换行显示控制
+  @Trace private codeBlockWrapState: boolean = false
+  private codeBlockWrapChangeListener: ((wrap: boolean) => void) | undefined = undefined
+  private codeBlockIdxChangeListener: ((show: boolean) => void) | undefined = undefined
   // 代码块-圆角
   @Trace private codeBlockBorderRadius: ResourceStr | number = 14
   // 代码块-自动折叠
@@ -582,14 +586,61 @@ export class MarkdownController {
    * @param codeBlockIdxState
    */
   setCodeBlockIdxState(codeBlockIdxState: boolean) {
-    animateTo({ duration: 200 }, () => {
-      this.codeBlockIdxState = codeBlockIdxState
-    })
+    if (this.codeBlockIdxState === codeBlockIdxState) {
+      return this
+    }
+    this.codeBlockIdxState = codeBlockIdxState
+    CodeBlockImpl.handleDisplayOptionsChange(this.union)
     return this
   }
 
   getCodeBlockIdxState() {
     return this.codeBlockIdxState
+  }
+
+  setCodeBlockWrapState(codeBlockWrapState: boolean) {
+    if (this.codeBlockWrapState === codeBlockWrapState) {
+      return this
+    }
+    this.codeBlockWrapState = codeBlockWrapState
+    CodeBlockImpl.handleDisplayOptionsChange(this.union)
+    return this
+  }
+
+  getCodeBlockWrapState(): boolean {
+    return this.codeBlockWrapState
+  }
+
+  setCodeBlockWrapChangeListener(listener: ((wrap: boolean) => void) | undefined) {
+    this.codeBlockWrapChangeListener = listener
+    return this
+  }
+
+  setCodeBlockIdxChangeListener(listener: ((show: boolean) => void) | undefined) {
+    this.codeBlockIdxChangeListener = listener
+    return this
+  }
+
+  notifyCodeBlockWrapChange(wrap: boolean): void {
+    const changed = this.codeBlockWrapState !== wrap
+    this.codeBlockWrapState = wrap
+    if (changed) {
+      CodeBlockImpl.handleDisplayOptionsChange(this.union)
+    }
+    if (this.codeBlockWrapChangeListener !== undefined) {
+      this.codeBlockWrapChangeListener(wrap)
+    }
+  }
+
+  notifyCodeBlockIdxChange(show: boolean): void {
+    const changed = this.codeBlockIdxState !== show
+    this.codeBlockIdxState = show
+    if (changed) {
+      CodeBlockImpl.handleDisplayOptionsChange(this.union)
+    }
+    if (this.codeBlockIdxChangeListener !== undefined) {
+      this.codeBlockIdxChangeListener(show)
+    }
   }
 
   /**

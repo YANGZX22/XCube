@@ -23,6 +23,8 @@ export struct HtmlRender {
   @State loading: boolean = false
   @State previewLoading: boolean = false
   @State poolRenderVersion: number = 0
+  @State wrapLines: boolean = false
+  @State showLineNumbers: boolean = false
   controller: WebviewController = new webview.WebviewController()
   private previewFilePath: string = ""
   private previewSignature: string = ""
@@ -34,9 +36,22 @@ export struct HtmlRender {
   private poolRequestedSrc: string = ""
   // previewSrc 就绪但暂时拿不到池 slot 时的兜底重试定时器(见 scheduleSlotAcquireRetry), 与 MermaidRender 同款。
   private slotRetryTimer: number = -1
+  private codeDisplayOptionsListener: (() => void) | null = null
 
   aboutToAppear(): void {
     this.componentAlive = true
+    const mdController = MDBaseController.getMarkdownController(this.markdownUnion)
+    this.wrapLines = mdController.getCodeBlockWrapState()
+    this.showLineNumbers = mdController.getCodeBlockIdxState()
+    this.codeDisplayOptionsListener = (): void => {
+      const controller = MDBaseController.getMarkdownController(this.markdownUnion)
+      this.wrapLines = controller.getCodeBlockWrapState()
+      this.showLineNumbers = controller.getCodeBlockIdxState()
+    }
+    getContext().eventHub.on(
+      CodeBlockImpl.getDisplayOptionsChangeEventName(this.markdownUnion),
+      this.codeDisplayOptionsListener
+    )
     if (this.isPreviewSuppressed()) {
       return
     }
@@ -46,6 +61,13 @@ export struct HtmlRender {
 
   aboutToDisappear(): void {
     this.componentAlive = false
+    if (this.codeDisplayOptionsListener) {
+      getContext().eventHub.off(
+        CodeBlockImpl.getDisplayOptionsChangeEventName(this.markdownUnion),
+        this.codeDisplayOptionsListener
+      )
+      this.codeDisplayOptionsListener = null
+    }
     this.releasePooledPreview()
     this.deletePreviewFile()
   }
@@ -253,9 +275,28 @@ export struct HtmlRender {
     }
   }
 
+  private getToggleButtonBackground(active: boolean): ResourceColor {
+    if (!active) {
+      return Color.Transparent
+    }
+    return this.isDarkTheme() ? "#363A42" : "#E2E6EC"
+  }
+
+  private getToggleIconColor(active: boolean): ResourceColor {
+    if (active) {
+      return this.isDarkTheme() ? "#F9FAFB" : "#111827"
+    }
+    return this.isDarkTheme() ? "#AEB4BC" : "#606366"
+  }
+
   private openCodeDialog() {
-    CodeDialogController.getInstance().openBindSheet(this.markdownUnion, this.base?.lang || "html",
-      this.base?.text || "")
+    CodeDialogController.getInstance().openBindSheet(
+      this.markdownUnion,
+      this.base?.lang || "html",
+      this.base?.text || "",
+      this.wrapLines,
+      this.showLineNumbers
+    )
   }
 
   private async openPreview() {
@@ -365,6 +406,46 @@ export struct HtmlRender {
           }
 
           Row({ space: 4 }) {
+            if (this.activeTab == "code") {
+              Button() {
+                SymbolGlyph($r('sys.symbol.return_down_left'))
+                  .fontSize(16)
+                  .fontColor([this.getToggleIconColor(this.wrapLines)])
+              }
+              .backgroundColor(this.getToggleButtonBackground(this.wrapLines))
+              .width(30)
+              .height(30)
+              .borderRadius(8)
+              .accessibilityText('换行显示')
+              .accessibilitySelected(this.wrapLines)
+              .onClick(() => {
+                const nextWrap = !this.wrapLines
+                this.getUIContext().animateTo({ duration: 180 }, () => {
+                  this.wrapLines = nextWrap
+                })
+                MDBaseController.getMarkdownController(this.markdownUnion).notifyCodeBlockWrapChange(nextWrap)
+              })
+
+              Button() {
+                SymbolGlyph($r('sys.symbol.list_number'))
+                  .fontSize(16)
+                  .fontColor([this.getToggleIconColor(this.showLineNumbers)])
+              }
+              .backgroundColor(this.getToggleButtonBackground(this.showLineNumbers))
+              .width(30)
+              .height(30)
+              .borderRadius(8)
+              .accessibilityText('行数显示')
+              .accessibilitySelected(this.showLineNumbers)
+              .onClick(() => {
+                const nextShow = !this.showLineNumbers
+                this.getUIContext().animateTo({ duration: 180 }, () => {
+                  this.showLineNumbers = nextShow
+                })
+                MDBaseController.getMarkdownController(this.markdownUnion).notifyCodeBlockIdxChange(nextShow)
+              })
+            }
+
             Button() {
               if (this.isDarkTheme()) {
                 Image($rawfile("imgs/plus_square_on_square_fill_w.png")).width(16.6)
@@ -471,6 +552,8 @@ export struct HtmlRender {
               lang: this.base?.lang || "html",
               autoCollapse: false,
               selectable: false,
+              wrapLines: this.wrapLines,
+              showLineNumbers: this.showLineNumbers,
               lineNumberWidth: 34,
               contentBottomPadding: 12
             })

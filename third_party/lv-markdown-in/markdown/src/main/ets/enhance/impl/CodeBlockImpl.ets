@@ -6,6 +6,7 @@ import { Logger } from '../utils/Logger';
 
 export namespace CodeBlockImpl {
   const CODE_TEXT_STYLE_EVENT_PREFIX: string = "markdown_code_text_style_change_"
+  const CODE_DISPLAY_OPTIONS_EVENT_PREFIX: string = "markdown_code_display_options_change_"
 
   export function handleBackgroundColor(them: CodeTheme) {
     if (them == "dark") {
@@ -39,6 +40,14 @@ export namespace CodeBlockImpl {
 
   export function handleTextStyleChange(markdownUnion: string) {
     getContext().eventHub.emit(getTextStyleChangeEventName(markdownUnion))
+  }
+
+  export function getDisplayOptionsChangeEventName(markdownUnion: string): string {
+    return CODE_DISPLAY_OPTIONS_EVENT_PREFIX + markdownUnion
+  }
+
+  export function handleDisplayOptionsChange(markdownUnion: string) {
+    getContext().eventHub.emit(getDisplayOptionsChangeEventName(markdownUnion))
   }
 
   export async function copyText(markdownUnion: string, text: string) {

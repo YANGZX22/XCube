@@ -10,12 +10,58 @@ export function CodeDialogBuilder() {
 
 @Component
 export struct CodeDialog {
+  @State wrapLines: boolean = false
+  @State showLineNumbers: boolean = false
+  private codeDisplayOptionsListener: (() => void) | null = null
+
+  aboutToAppear(): void {
+    const controller = CodeDialogController.getInstance()
+    const mdController = MDBaseController.getMarkdownController(this.getMarkdownUnion())
+    this.wrapLines = controller.wrapLines
+    this.showLineNumbers = controller.showLineNumbers !== undefined
+      ? controller.showLineNumbers
+      : mdController.getCodeBlockIdxState()
+    this.codeDisplayOptionsListener = (): void => {
+      const currentController = MDBaseController.getMarkdownController(this.getMarkdownUnion())
+      this.wrapLines = currentController.getCodeBlockWrapState()
+      this.showLineNumbers = currentController.getCodeBlockIdxState()
+    }
+    getContext().eventHub.on(
+      CodeBlockImpl.getDisplayOptionsChangeEventName(this.getMarkdownUnion()),
+      this.codeDisplayOptionsListener
+    )
+  }
+
+  aboutToDisappear(): void {
+    if (this.codeDisplayOptionsListener) {
+      getContext().eventHub.off(
+        CodeBlockImpl.getDisplayOptionsChangeEventName(this.getMarkdownUnion()),
+        this.codeDisplayOptionsListener
+      )
+      this.codeDisplayOptionsListener = null
+    }
+  }
+
   private getMarkdownUnion(): string {
     return CodeDialogController.getInstance().markdownUnion
   }
 
   private isDarkTheme(): boolean {
     return MDBaseController.getMarkdownController(this.getMarkdownUnion()).getCodeBlockTheme() == "dark"
+  }
+
+  private getToggleButtonBackground(active: boolean): ResourceColor {
+    if (!active) {
+      return Color.Transparent
+    }
+    return this.isDarkTheme() ? "#363A42" : "#E2E6EC"
+  }
+
+  private getToggleIconColor(active: boolean): ResourceColor {
+    if (active) {
+      return this.isDarkTheme() ? "#F9FAFB" : "#111827"
+    }
+    return this.isDarkTheme() ? "#AEB4BC" : "#606366"
   }
 
   private getCodeFontFamily(): ResourceStr {
@@ -36,6 +82,44 @@ export struct CodeDialog {
           .margin({ right: 8 })
 
         Row({ space: 4 }) {
+          Button() {
+            SymbolGlyph($r('sys.symbol.return_down_left'))
+              .fontSize(16)
+              .fontColor([this.getToggleIconColor(this.wrapLines)])
+          }
+          .backgroundColor(this.getToggleButtonBackground(this.wrapLines))
+          .width(30)
+          .height(30)
+          .borderRadius(8)
+          .accessibilityText('换行显示')
+          .accessibilitySelected(this.wrapLines)
+          .onClick(() => {
+            const nextWrap = !this.wrapLines
+            this.getUIContext().animateTo({ duration: 180 }, () => {
+              this.wrapLines = nextWrap
+            })
+            MDBaseController.getMarkdownController(this.getMarkdownUnion()).notifyCodeBlockWrapChange(nextWrap)
+          })
+
+          Button() {
+            SymbolGlyph($r('sys.symbol.list_number'))
+              .fontSize(16)
+              .fontColor([this.getToggleIconColor(this.showLineNumbers)])
+          }
+          .backgroundColor(this.getToggleButtonBackground(this.showLineNumbers))
+          .width(30)
+          .height(30)
+          .borderRadius(8)
+          .accessibilityText('行数显示')
+          .accessibilitySelected(this.showLineNumbers)
+          .onClick(() => {
+            const nextShow = !this.showLineNumbers
+            this.getUIContext().animateTo({ duration: 180 }, () => {
+              this.showLineNumbers = nextShow
+            })
+            MDBaseController.getMarkdownController(this.getMarkdownUnion()).notifyCodeBlockIdxChange(nextShow)
+          })
+
           Button() {
             if (this.isDarkTheme()) {
               Image($rawfile("imgs/plus_square_on_square_fill_w.png")).width(16.6)
@@ -80,6 +164,8 @@ export struct CodeDialog {
           lang: CodeDialogController.getInstance().lang || "code",
           autoCollapse: false,
           selectable: true,
+          wrapLines: this.wrapLines,
+          showLineNumbers: this.showLineNumbers,
           lineNumberWidth: 42,
           contentBottomPadding: 16
         })

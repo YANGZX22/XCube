@@ -55,6 +55,8 @@ export struct MermaidRender {
   @State previewError: string = ""
   @State themeVersion: number = 0
   @State poolRenderVersion: number = 0
+  @State wrapLines: boolean = false
+  @State showLineNumbers: boolean = false
   controller: WebviewController = new webview.WebviewController()
   private previewFilePath: string = ""
   private previewQueued: boolean = false
@@ -69,9 +71,22 @@ export struct MermaidRender {
   private poolSlot: WebPreviewPoolSlot | null = null
   private poolRequestedSrc: string = ""
   private mermaidThemeListener: (() => void) | null = null
+  private codeDisplayOptionsListener: (() => void) | null = null
 
   aboutToAppear(): void {
     this.componentAlive = true
+    const mdController = MDBaseController.getMarkdownController(this.markdownUnion)
+    this.wrapLines = mdController.getCodeBlockWrapState()
+    this.showLineNumbers = mdController.getCodeBlockIdxState()
+    this.codeDisplayOptionsListener = (): void => {
+      const controller = MDBaseController.getMarkdownController(this.markdownUnion)
+      this.wrapLines = controller.getCodeBlockWrapState()
+      this.showLineNumbers = controller.getCodeBlockIdxState()
+    }
+    getContext().eventHub.on(
+      CodeBlockImpl.getDisplayOptionsChangeEventName(this.markdownUnion),
+      this.codeDisplayOptionsListener
+    )
     this.mermaidThemeChangeListener()
     if (this.isPreviewSuppressed()) {
       return
@@ -85,6 +100,13 @@ export struct MermaidRender {
     if (this.mermaidThemeListener) {
       getContext().eventHub.off(markdownMermaidThemeChangeEventName, this.mermaidThemeListener)
       this.mermaidThemeListener = null
+    }
+    if (this.codeDisplayOptionsListener) {
+      getContext().eventHub.off(
+        CodeBlockImpl.getDisplayOptionsChangeEventName(this.markdownUnion),
+        this.codeDisplayOptionsListener
+      )
+      this.codeDisplayOptionsListener = null
     }
     this.releasePooledPreview()
     if (this.previewSrc.length == 0) {
@@ -368,9 +390,28 @@ export struct MermaidRender {
     }
   }
 
+  private getToggleButtonBackground(active: boolean): ResourceColor {
+    if (!active) {
+      return Color.Transparent
+    }
+    return this.isDarkTheme() ? "#363A42" : "#E2E6EC"
+  }
+
+  private getToggleIconColor(active: boolean): ResourceColor {
+    if (active) {
+      return this.isDarkTheme() ? "#F9FAFB" : "#111827"
+    }
+    return this.isDarkTheme() ? "#AEB4BC" : "#606366"
+  }
+
   private openCodeDialog() {
-    CodeDialogController.getInstance().openBindSheet(this.markdownUnion, this.base?.lang || "mermaid",
-      this.base?.text || "")
+    CodeDialogController.getInstance().openBindSheet(
+      this.markdownUnion,
+      this.base?.lang || "mermaid",
+      this.base?.text || "",
+      this.wrapLines,
+      this.showLineNumbers
+    )
   }
 
   private async openPreview() {
@@ -480,6 +521,46 @@ export struct MermaidRender {
           }
 
           Row({ space: 4 }) {
+            if (this.activeTab == "code") {
+              Button() {
+                SymbolGlyph($r('sys.symbol.return_down_left'))
+                  .fontSize(16)
+                  .fontColor([this.getToggleIconColor(this.wrapLines)])
+              }
+              .backgroundColor(this.getToggleButtonBackground(this.wrapLines))
+              .width(30)
+              .height(30)
+              .borderRadius(8)
+              .accessibilityText('换行显示')
+              .accessibilitySelected(this.wrapLines)
+              .onClick(() => {
+                const nextWrap = !this.wrapLines
+                this.getUIContext().animateTo({ duration: 180 }, () => {
+                  this.wrapLines = nextWrap
+                })
+                MDBaseController.getMarkdownController(this.markdownUnion).notifyCodeBlockWrapChange(nextWrap)
+              })
+
+              Button() {
+                SymbolGlyph($r('sys.symbol.list_number'))
+                  .fontSize(16)
+                  .fontColor([this.getToggleIconColor(this.showLineNumbers)])
+              }
+              .backgroundColor(this.getToggleButtonBackground(this.showLineNumbers))
+              .width(30)
+              .height(30)
+              .borderRadius(8)
+              .accessibilityText('行数显示')
+              .accessibilitySelected(this.showLineNumbers)
+              .onClick(() => {
+                const nextShow = !this.showLineNumbers
+                this.getUIContext().animateTo({ duration: 180 }, () => {
+                  this.showLineNumbers = nextShow
+                })
+                MDBaseController.getMarkdownController(this.markdownUnion).notifyCodeBlockIdxChange(nextShow)
+              })
+            }
+
             Button() {
               if (this.isDarkTheme()) {
                 Image($rawfile("imgs/plus_square_on_square_fill_w.png")).width(16.6)
@@ -590,6 +671,8 @@ export struct MermaidRender {
               lang: this.base?.lang || "mermaid",
               autoCollapse: false,
               selectable: false,
+              wrapLines: this.wrapLines,
+              showLineNumbers: this.showLineNumbers,
               lineNumberWidth: 34,
               contentBottomPadding: 12
             })

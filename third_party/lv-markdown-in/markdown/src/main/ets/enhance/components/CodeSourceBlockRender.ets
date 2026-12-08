@@ -16,10 +16,16 @@ export struct CodeSourceBlockRender {
   @Prop contentBottomPadding: number = 12
   @Prop actionAreaVisible: boolean = true
   @State themeVersion: number = 0
+  @State wrapLines: boolean = false
+  @State showLineNumbers: boolean = false
   private codeThemeListener: (() => void) | null = null
   private codeTextStyleListener: (() => void) | null = null
+  private codeDisplayOptionsListener: (() => void) | null = null
 
   aboutToAppear(): void {
+    const mdController = MDBaseController.getMarkdownController(this.markdownUnion)
+    this.wrapLines = mdController.getCodeBlockWrapState()
+    this.showLineNumbers = mdController.getCodeBlockIdxState()
     this.codeThemeListener = (): void => {
       this.themeVersion++
     }
@@ -30,6 +36,15 @@ export struct CodeSourceBlockRender {
     getContext().eventHub.on(
       CodeBlockImpl.getTextStyleChangeEventName(this.markdownUnion),
       this.codeTextStyleListener
+    )
+    this.codeDisplayOptionsListener = (): void => {
+      const controller = MDBaseController.getMarkdownController(this.markdownUnion)
+      this.wrapLines = controller.getCodeBlockWrapState()
+      this.showLineNumbers = controller.getCodeBlockIdxState()
+    }
+    getContext().eventHub.on(
+      CodeBlockImpl.getDisplayOptionsChangeEventName(this.markdownUnion),
+      this.codeDisplayOptionsListener
     )
   }
 
@@ -45,6 +60,13 @@ export struct CodeSourceBlockRender {
       )
       this.codeTextStyleListener = null
     }
+    if (this.codeDisplayOptionsListener) {
+      getContext().eventHub.off(
+        CodeBlockImpl.getDisplayOptionsChangeEventName(this.markdownUnion),
+        this.codeDisplayOptionsListener
+      )
+      this.codeDisplayOptionsListener = null
+    }
   }
 
   private isDarkTheme(): boolean {
@@ -59,8 +81,28 @@ export struct CodeSourceBlockRender {
     return MDBaseController.getMarkdownController(this.markdownUnion).getCodeBlockFontSize()
   }
 
+  private getToggleButtonBackground(active: boolean): ResourceColor {
+    if (!active) {
+      return Color.Transparent
+    }
+    return this.isDarkTheme() ? '#363A42' : '#E2E6EC'
+  }
+
+  private getToggleIconColor(active: boolean): ResourceColor {
+    if (active) {
+      return this.isDarkTheme() ? '#F9FAFB' : '#111827'
+    }
+    return this.isDarkTheme() ? '#AEB4BC' : '#606366'
+  }
+
   private openCodeDialog() {
-    CodeDialogController.getInstance().openBindSheet(this.markdownUnion, this.lang || 'code', this.text || '')
+    CodeDialogController.getInstance().openBindSheet(
+      this.markdownUnion,
+      this.lang || 'code',
+      this.text || '',
+      this.wrapLines,
+      this.showLineNumbers
+    )
   }
 
   build() {
@@ -72,8 +114,50 @@ export struct CodeSourceBlockRender {
           .fontFamily(this.getCodeFontFamily())
           .fontColor(this.isDarkTheme() ? '#F9FAFB' : '#cd000000')
           .fontWeight(FontWeight.Medium)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+          .margin({ right: 8 })
 
         Row({ space: 4 }) {
+          Button() {
+            SymbolGlyph($r('sys.symbol.return_down_left'))
+              .fontSize(16)
+              .fontColor([this.getToggleIconColor(this.wrapLines)])
+          }
+          .backgroundColor(this.getToggleButtonBackground(this.wrapLines))
+          .width(30)
+          .height(30)
+          .borderRadius(8)
+          .accessibilityText('换行显示')
+          .accessibilitySelected(this.wrapLines)
+          .onClick(() => {
+            const nextWrap = !this.wrapLines
+            this.getUIContext().animateTo({ duration: 180 }, () => {
+              this.wrapLines = nextWrap
+            })
+            MDBaseController.getMarkdownController(this.markdownUnion).notifyCodeBlockWrapChange(nextWrap)
+          })
+
+          Button() {
+            SymbolGlyph($r('sys.symbol.list_number'))
+              .fontSize(16)
+              .fontColor([this.getToggleIconColor(this.showLineNumbers)])
+          }
+          .backgroundColor(this.getToggleButtonBackground(this.showLineNumbers))
+          .width(30)
+          .height(30)
+          .borderRadius(8)
+          .accessibilityText('行数显示')
+          .accessibilitySelected(this.showLineNumbers)
+          .onClick(() => {
+            const nextShow = !this.showLineNumbers
+            this.getUIContext().animateTo({ duration: 180 }, () => {
+              this.showLineNumbers = nextShow
+            })
+            MDBaseController.getMarkdownController(this.markdownUnion).notifyCodeBlockIdxChange(nextShow)
+          })
+
           Button() {
             if (this.isDarkTheme()) {
               Image($rawfile('imgs/plus_square_on_square_fill_w.png')).width(16.6)
@@ -136,6 +220,8 @@ export struct CodeSourceBlockRender {
           lang: this.lang || 'code',
           autoCollapse: this.autoCollapse,
           selectable: this.selectable,
+          wrapLines: this.wrapLines,
+          showLineNumbers: this.showLineNumbers,
           selectionUnion: this.selectionUnion,
           lineNumberWidth: this.lineNumberWidth,
           contentBottomPadding: this.contentBottomPadding,

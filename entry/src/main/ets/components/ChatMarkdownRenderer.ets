@@ -8,6 +8,7 @@ import { chatMarkdownImageSpan, MarkdownImageFeedbackHost, PendingImageSpans } f
 import { AppStorageKeys } from '../config/AppStorageKeys'
 import { MarkdownRenderer } from '../services/PreferencesService'
 import { getAppUiState, observeAppUiState } from '../state/AppUiState'
+import { SettingsManager } from '../viewmodels/SettingsManager'
 import { ensureLvMarkdownCodeFont } from '../utils/LvMarkdownFontUtils'
 import { getLvMarkdownSelectionMenuOptions } from '../utils/LvMarkdownMenuUtils'
 import {
@@ -50,8 +51,19 @@ struct ChatLvMarkdownRenderer {
   private codeFontFamily: string = ensureLvMarkdownCodeFont()
   @Local private themeRefreshVersion: number = 0
   private themeObserverDisposer: (() => void) | null = null
+  private codeDisplayObserverDisposer: (() => void) | null = null
 
   aboutToAppear(): void {
+    if (this.codeDisplayObserverDisposer === null) {
+      this.codeDisplayObserverDisposer = observeAppUiState([
+        AppStorageKeys.CODE_BLOCK_WRAP_LINES,
+        AppStorageKeys.CODE_BLOCK_SHOW_LINE_NUMBERS
+      ], (): void => {
+        const state = getAppUiState()
+        this.controller.setCodeBlockWrapState(state.codeBlockWrapLines)
+        this.controller.setCodeBlockIdxState(state.codeBlockShowLineNumbers)
+      })
+    }
     if (this.paletteOverride || this.themeObserverDisposer !== null) {
       return
     }
@@ -77,6 +89,10 @@ struct ChatLvMarkdownRenderer {
   }
 
   aboutToDisappear(): void {
+    if (this.codeDisplayObserverDisposer !== null) {
+      this.codeDisplayObserverDisposer()
+      this.codeDisplayObserverDisposer = null
+    }
     if (this.themeObserverDisposer === null) {
       return
     }
@@ -171,6 +187,18 @@ struct ChatLvMarkdownRenderer {
         codeTextSize,
         getMarkdownTextLineHeight(codeTextSize, this.compact)
       )
+      .setCodeBlockWrapState(getAppUiState().codeBlockWrapLines)
+      .setCodeBlockIdxState(getAppUiState().codeBlockShowLineNumbers)
+      .setCodeBlockWrapChangeListener((wrap: boolean): void => {
+        SettingsManager.getInstance().setCodeBlockWrapLines(wrap).catch((error: Object): void => {
+          console.error('ChatMarkdownRenderer', `Failed to persist code wrap state: ${JSON.stringify(error)}`)
+        })
+      })
+      .setCodeBlockIdxChangeListener((show: boolean): void => {
+        SettingsManager.getInstance().setCodeBlockShowLineNumbers(show).catch((error: Object): void => {
+          console.error('ChatMarkdownRenderer', `Failed to persist code line-number state: ${JSON.stringify(error)}`)
+        })
+      })
       .setCodeBlockAutoCollapseEnable(false)
       .setLatexMathTextColor(latexColor)
       .setLatexMathTextSize(this.latexFontSize > 0 ? this.latexFontSize : this.chatFontSize + (this.compact ? 0 : 2))

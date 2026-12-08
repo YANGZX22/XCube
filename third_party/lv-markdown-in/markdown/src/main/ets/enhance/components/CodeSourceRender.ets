@@ -24,6 +24,8 @@ export struct CodeSourceRender {
   private mouseTracker: TextSelectionMouseTracker = new TextSelectionMouseTracker()
   private selectionMounted: boolean = false
   @Prop selectable: boolean = false
+  @Prop wrapLines: boolean = false
+  @Prop showLineNumbers: boolean | undefined = undefined
   @Prop lineNumberWidth: number = 34
   @Prop contentBottomPadding: number = 12
   @Prop contentTopPadding: number = 0
@@ -150,7 +152,15 @@ export struct CodeSourceRender {
   }
 
   private showLineNumber(): boolean {
+    if (this.showLineNumbers !== undefined) {
+      return this.showLineNumbers
+    }
     return MDBaseController.getMarkdownController(this.markdownUnion).getCodeBlockIdxState()
+  }
+
+  private getEffectiveLineNumberWidth(): number {
+    const digits = Math.max(2, this.visibleRowCount().toString().length)
+    return Math.max(this.lineNumberWidth, digits * 9 + 16)
   }
 
   private getCodeFontFamily(): ResourceStr {
@@ -182,106 +192,205 @@ export struct CodeSourceRender {
     })
   }
 
+  @Builder
+  private LineNumberGutterCell(idx: number, withRightBorder: boolean = true) {
+    Row() {
+      Text((idx + 1).toString())
+        .lineHeight(this.getCodeLineHeight())
+        .fontSize(this.getCodeFontSize())
+        .fontFamily(this.getCodeFontFamily())
+        .fontColor(this.isDarkTheme() ? '#ff6d7273' : '#606366')
+    }
+    .justifyContent(FlexAlign.End)
+    .alignItems(VerticalAlign.Top)
+    .padding({ right: 6 })
+    .constraintSize({ minHeight: this.getCodeLineHeight() })
+    .border({
+      width: {
+        top: 0,
+        left: 0,
+        bottom: 0,
+        right: withRightBorder ? 0.8 : 0
+      },
+      color: this.isDarkTheme() ? '#2cd8dfe7' : '#2c4d5053'
+    })
+    .width(this.getEffectiveLineNumberWidth())
+  }
+
+  @Builder
+  private SelectionCodeText(wrapped: boolean) {
+    Text('', { controller: this.codeController }) {
+      this.CodeSpans()
+    }
+    .id(this.selectionId)
+    .width(wrapped ? '100%' : undefined)
+    .wordBreak(wrapped ? WordBreak.BREAK_ALL : WordBreak.NORMAL)
+    .lineHeight(this.getCodeLineHeight())
+    .fontSize(this.getCodeFontSize())
+    .fontFamily(this.getCodeFontFamily())
+    .gesture(LongPressGesture().onAction((event: GestureEvent) => {
+      const finger = event.fingerList[0]
+      if (finger) TextSelectionController.getInstance(this.selectionUnion).triggerStartSelection(
+        new BlockSelectionStartInfo(this.selectionId, finger.localX, finger.localY, true, finger.globalX, finger.globalY))
+    }))
+    .onMouse((event: MouseEvent) => this.mouseTracker.handleBlockSelectionMouseEvent(this.selectionUnion, this.selectionId, event))
+    .onAppear(() => {
+      this.selectionMounted = true
+      this.registerSelectionBlock()
+    })
+    .onDisAppear(() => {
+      this.selectionMounted = false
+      this.mouseTracker.reset()
+      TextSelectionController.getInstance(this.selectionUnion).unregisterBlock(this.selectionId)
+    })
+  }
+
+  @Builder
+  private WrappedCodeContent() {
+    if (this.showLineNumber()) {
+      Column() {
+        ForEach(this.visibleRows(), (row: HighlightNode, idx: number) => {
+          Row() {
+            this.LineNumberGutterCell(idx, false)
+            Text() {
+              ForEach(row.code, (code: HighlightCode) => {
+                Span(code.text)
+                  .fontColor(code.color)
+              })
+            }
+            .layoutWeight(1)
+            .wordBreak(WordBreak.BREAK_ALL)
+            .lineHeight(this.getCodeLineHeight())
+            .fontSize(this.getCodeFontSize())
+            .fontFamily(this.getCodeFontFamily())
+            .constraintSize({ minHeight: this.getCodeLineHeight() })
+            .padding({ left: 12, right: 12 })
+            .border({
+              width: {
+                top: 0,
+                left: 0.8,
+                bottom: 0,
+                right: 0
+              },
+              color: this.isDarkTheme() ? '#2cd8dfe7' : '#2c4d5053'
+            })
+            .copyOption(this.selectable ? CopyOptions.LocalDevice : CopyOptions.None)
+            .textSelectable(this.selectable ? TextSelectableMode.SELECTABLE_FOCUSABLE : TextSelectableMode.UNSELECTABLE)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Top)
+        })
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding({ top: this.contentTopPadding, bottom: this.contentBottomPadding })
+    } else {
+      Column() {
+        if (this.selectionUnion !== '') {
+          this.SelectionCodeText(true)
+        } else if (this.selectable) {
+          Text() {
+            this.CodeSpans()
+          }
+          .width('100%')
+          .wordBreak(WordBreak.BREAK_ALL)
+          .lineHeight(this.getCodeLineHeight())
+          .fontSize(this.getCodeFontSize())
+          .fontFamily(this.getCodeFontFamily())
+          .copyOption(CopyOptions.LocalDevice)
+          .textSelectable(TextSelectableMode.SELECTABLE_FOCUSABLE)
+        } else {
+          ForEach(this.visibleRows(), (row: HighlightNode) => {
+            Text() {
+              ForEach(row.code, (code: HighlightCode) => {
+                Span(code.text)
+                  .fontColor(code.color)
+              })
+            }
+            .width('100%')
+            .wordBreak(WordBreak.BREAK_ALL)
+            .lineHeight(this.getCodeLineHeight())
+            .fontSize(this.getCodeFontSize())
+            .fontFamily(this.getCodeFontFamily())
+            .constraintSize({ minHeight: this.getCodeLineHeight() })
+          })
+        }
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding({
+        top: this.contentTopPadding,
+        left: 12,
+        right: 12,
+        bottom: this.contentBottomPadding
+      })
+    }
+  }
+
   build() {
     Column() {
-      Row() {
-        if (this.showLineNumber()) {
-          Column() {
-            ForEach(this.visibleRows(), (_row: HighlightNode, idx: number) => {
-              Row() {
-                Text(idx + 1 + '')
-                  .lineHeight(this.getCodeLineHeight())
-                  .fontSize(this.getCodeFontSize())
-                  .fontFamily(this.getCodeFontFamily())
-                  .fontColor(this.isDarkTheme() ? '#ff6d7273' : '#606366')
-              }
-              .justifyContent(FlexAlign.End)
-              .padding({ right: 6 })
-              .height(this.getCodeLineHeight())
-              .border({
-                width: {
-                  top: 0,
-                  left: 0,
-                  bottom: 0,
-                  right: 0.8
-                },
-                color: this.isDarkTheme() ? '#2cd8dfe7' : '#2c4d5053'
+      if (this.wrapLines) {
+        this.WrappedCodeContent()
+      } else {
+        Row() {
+          if (this.showLineNumber()) {
+            Column() {
+              ForEach(this.visibleRows(), (_row: HighlightNode, idx: number) => {
+                this.LineNumberGutterCell(idx)
               })
-              .width(this.lineNumberWidth)
-            })
+            }
+            .width(this.getEffectiveLineNumberWidth())
           }
-          .width(this.lineNumberWidth)
-        }
 
-        Scroll() {
-          Column() {
-            if (this.selectionUnion !== '') {
-              Text('', { controller: this.codeController }) {
-                this.CodeSpans()
-              }
-              .id(this.selectionId)
-              .lineHeight(this.getCodeLineHeight())
-              .fontSize(this.getCodeFontSize())
-              .fontFamily(this.getCodeFontFamily())
-              .gesture(LongPressGesture().onAction((event: GestureEvent) => {
-                const finger = event.fingerList[0]
-                if (finger) TextSelectionController.getInstance(this.selectionUnion).triggerStartSelection(
-                  new BlockSelectionStartInfo(this.selectionId, finger.localX, finger.localY, true, finger.globalX, finger.globalY))
-              }))
-              .onMouse((event: MouseEvent) => this.mouseTracker.handleBlockSelectionMouseEvent(this.selectionUnion, this.selectionId, event))
-              .onAppear(() => {
-                this.selectionMounted = true
-                this.registerSelectionBlock()
-              })
-              .onDisAppear(() => {
-                this.selectionMounted = false
-                this.mouseTracker.reset()
-                TextSelectionController.getInstance(this.selectionUnion).unregisterBlock(this.selectionId)
-              })
-            } else if (this.selectable) {
-              Row() {
-                Text() {
-                  this.CodeSpans()
-                }
-                .lineHeight(this.getCodeLineHeight())
-                .fontSize(this.getCodeFontSize())
-                .fontFamily(this.getCodeFontFamily())
-                .copyOption(CopyOptions.LocalDevice)
-                .textSelectable(TextSelectableMode.SELECTABLE_FOCUSABLE)
-              }
-            } else {
-              ForEach(this.visibleRows(), (row: HighlightNode) => {
+          Scroll() {
+            Column() {
+              if (this.selectionUnion !== '') {
+                this.SelectionCodeText(false)
+              } else if (this.selectable) {
                 Row() {
                   Text() {
-                    ForEach(row.code, (code: HighlightCode) => {
-                      Span(code.text)
-                        .fontColor(code.color)
-                    })
+                    this.CodeSpans()
                   }
                   .lineHeight(this.getCodeLineHeight())
                   .fontSize(this.getCodeFontSize())
                   .fontFamily(this.getCodeFontFamily())
+                  .copyOption(CopyOptions.LocalDevice)
+                  .textSelectable(TextSelectableMode.SELECTABLE_FOCUSABLE)
                 }
-                .height(this.getCodeLineHeight())
-              })
+              } else {
+                ForEach(this.visibleRows(), (row: HighlightNode) => {
+                  Row() {
+                    Text() {
+                      ForEach(row.code, (code: HighlightCode) => {
+                        Span(code.text)
+                          .fontColor(code.color)
+                      })
+                    }
+                    .lineHeight(this.getCodeLineHeight())
+                    .fontSize(this.getCodeFontSize())
+                    .fontFamily(this.getCodeFontFamily())
+                  }
+                  .height(this.getCodeLineHeight())
+                })
+              }
             }
+            .alignItems(HorizontalAlign.Start)
+            .padding({
+              left: 12,
+              right: 12,
+              bottom: this.contentBottomPadding
+            })
           }
-          .alignItems(HorizontalAlign.Start)
-          .padding({
-            left: 12,
-            right: 12,
-            bottom: this.contentBottomPadding
-          })
+          .layoutWeight(1)
+          .align(Alignment.Start)
+          .scrollable(ScrollDirection.Horizontal)
+          .edgeEffect(EdgeEffect.Spring)
+          .scrollBar(BarState.Off)
         }
-        .layoutWeight(1)
-        .align(Alignment.Start)
-        .scrollable(ScrollDirection.Horizontal)
-        .edgeEffect(EdgeEffect.Spring)
-        .scrollBar(BarState.Off)
+        .alignItems(VerticalAlign.Top)
+        .width('100%')
+        .padding({ top: this.contentTopPadding })
       }
-      .alignItems(VerticalAlign.Top)
-      .width('100%')
-      .padding({ top: this.contentTopPadding })
 
       if (this.shouldAutoCollapse() &&
         this.BASE_ROWS > MDBaseController.getMarkdownController(this.markdownUnion).getCodeBlockAutoCollapseThreshold() &&
