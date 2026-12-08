@@ -15,6 +15,7 @@ import { AppStorageKeys } from '../config/AppStorageKeys'
 
 import {
   PythonWorkspaceFileInfo,
+  PYTHON_WORKSPACE_FILE_CONFLICT,
   PYTHON_WORKSPACE_MAX_FILE_BYTES,
   PYTHON_WORKSPACE_MAX_FILES,
   PYTHON_WORKSPACE_MAX_TOTAL_BYTES,
@@ -24,6 +25,7 @@ import {
 } from '../services/PythonWorkspaceService'
 import { ServiceRegistry } from '../services/ServiceRegistry'
 import { getAppUiState, observeAppUiState } from '../state/AppUiState'
+import { SettingsManager } from '../viewmodels/SettingsManager'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { showToast } from '../utils/ToastUtil'
@@ -48,6 +50,7 @@ export interface PythonWorkspacePageParams {
 }
 
 let pythonWorkspacePagePathStack: NavPathStack | null = null
+let pythonWorkspaceBackHandler: (() => boolean) | null = null
 
 function resolvePythonWorkspacePageParams(param: Object): PythonWorkspacePageParams {
   return param as PythonWorkspacePageParams
@@ -59,6 +62,13 @@ function popPythonWorkspacePage(): boolean {
   }
   pythonWorkspacePagePathStack.pop()
   return true
+}
+
+function handlePythonWorkspaceBackPressed(): boolean {
+  if (pythonWorkspaceBackHandler !== null && pythonWorkspaceBackHandler()) {
+    return true
+  }
+  return popPythonWorkspacePage()
 }
 
 // 宽到能并排放下资源管理器和编辑器时才分栏，否则窄屏由列表推进到编辑器
@@ -75,6 +85,39 @@ class WorkspaceCodeLine {
   constructor(lineNumber: number, text: string) {
     this.lineNumber = lineNumber
     this.text = text
+  }
+}
+
+class WorkspaceCodeLineDataSource implements IDataSource {
+  private items: WorkspaceCodeLine[] = []
+  private listeners: DataChangeListener[] = []
+
+  totalCount(): number {
+    return this.items.length
+  }
+
+  getData(index: number): WorkspaceCodeLine {
+    return this.items[index]
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) {
+      this.listeners.push(listener)
+    }
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const index = this.listeners.indexOf(listener)
+    if (index >= 0) {
+      this.listeners.splice(index, 1)
+    }
+  }
+
+  replaceAll(lines: WorkspaceCodeLine[]): void {
+    this.items = lines
+    for (let i = 0; i < this.listeners.length; i++) {
+      this.listeners[i].onDataReloaded()
+    }
   }
 }
 
@@ -102,22 +145,35 @@ struct PythonWorkspacePageContent {
   @Local filterText: string = ''
   @Local collapsedDirectories: string[] = []
   @Local selectedPath: string = ''
-  @Local previewLines: WorkspaceCodeLine[] = []
-  @Local previewStartLine: number = 1
-  @Local previewEndLine: number = 0
   @Local previewTotalLines: number = 0
-  @Local previewTruncated: boolean = false
   @Local previewError: string = ''
   @Local previewKind: string = 'text'
   @Local previewFilePath: string = ''
   @Local previewLoading: boolean = false
+  @Local wrapLines: boolean = getAppUiState().workspaceCodeWrapLines
+  @Local showLineNumbers: boolean = getAppUiState().workspaceCodeShowLineNumbers
+  @Local isEditing: boolean = false
+  @Local isSaving: boolean = false
+  @Local editingContent: string = ''
+  @Local editingLineCount: number = 0
+  @Local editorViewportWidth: number = 0
+  @Local editorViewportHeight: number = 0
+  @Local previewRenderKey: number = 0
   @Local createItemName: string = ''
   @Local createItemDirectory: string = ''
   @Local createItemKind: string = 'file'
 
   private workspaceService: PythonWorkspaceService = ServiceRegistry.pythonWorkspace()
   private stopObserving: (() => void) | null = null
+  private stopObservingCodeDisplay: (() => void) | null = null
+  private codeLineDataSource: WorkspaceCodeLineDataSource = new WorkspaceCodeLineDataSource()
   private previewContent: string = ''
+  private loadedEditableContent: string = ''
+  private loadedModifiedAt: number = 0
+  private loadedHasBom: boolean = false
+  private loadedUsesCrlf: boolean = false
+  private previewUnwrappedCodeWidth: number = 0
+  private editingUnwrappedCodeWidth: number = 0
   private createItemDialogId: number = -1
   private pdfPreviewController: pdfViewManager.PdfController = new pdfViewManager.PdfController()
   private previewSequence: number = 0
@@ -140,20 +196,38 @@ struct PythonWorkspacePageContent {
     return this.px2vp(getAppUiState().topAvoidHeight)
   }
 
+  private get bottomInsetVp(): number {
+    return this.px2vp(getAppUiState().bottomAvoidHeight)
+  }
+
   private isWideLayout(): boolean {
     return getAppUiState().windowWidthVp >= WIDE_LAYOUT_MIN_WIDTH_VP
   }
 
   aboutToAppear(): void {
+    this.wrapLines = getAppUiState().workspaceCodeWrapLines
+    this.showLineNumbers = getAppUiState().workspaceCodeShowLineNumbers
+    pythonWorkspaceBackHandler = (): boolean => this.handleSystemBackPressed()
     this.stopObserving = observeAppUiState(AppStorageKeys.PYTHON_WORKSPACE_REFRESH_AT, (): void => {
       this.loadWorkspace(false)
+    })
+    this.stopObservingCodeDisplay = observeAppUiState([
+      AppStorageKeys.WORKSPACE_CODE_WRAP_LINES,
+      AppStorageKeys.WORKSPACE_CODE_SHOW_LINE_NUMBERS
+    ], (): void => {
+      const state = getAppUiState()
+      this.wrapLines = state.workspaceCodeWrapLines
+      this.showLineNumbers = state.workspaceCodeShowLineNumbers
     })
     this.loadWorkspace()
   }
 
   aboutToDisappear(): void {
+    pythonWorkspaceBackHandler = null
     this.stopObserving?.()
     this.stopObserving = null
+    this.stopObservingCodeDisplay?.()
+    this.stopObservingCodeDisplay = null
     this.closeFile()
   }
 
@@ -189,7 +263,9 @@ struct PythonWorkspacePageContent {
       this.closeFile()
       return
     }
-    if (forcePreview || previousFile?.modifiedAt !== selected.modifiedAt) this.readSelectedFile()
+    if (!this.isEditing && (forcePreview || previousFile?.modifiedAt !== selected.modifiedAt)) {
+      this.readSelectedFile()
+    }
   }
 
   private findFile(path: string): PythonWorkspaceFileInfo | null {
@@ -212,8 +288,13 @@ struct PythonWorkspacePageContent {
   }
 
   private openFile(path: string): void {
-    this.selectedPath = path
-    this.readSelectedFile()
+    if (this.selectedPath === path) {
+      return
+    }
+    this.confirmDiscardUnsavedChanges((): void => {
+      this.selectedPath = path
+      this.readSelectedFile()
+    })
   }
 
   private readSelectedFile(): void {
@@ -222,11 +303,18 @@ struct PythonWorkspacePageContent {
     this.previewFilePath = ''
     this.previewError = ''
     this.previewContent = ''
-    this.previewLines = []
-    this.previewStartLine = 1
-    this.previewEndLine = 0
+    this.loadedEditableContent = ''
+    this.loadedModifiedAt = 0
+    this.loadedHasBom = false
+    this.loadedUsesCrlf = false
+    this.editingContent = ''
+    this.editingLineCount = 0
+    this.isEditing = false
+    this.isSaving = false
     this.previewTotalLines = 0
-    this.previewTruncated = false
+    this.previewUnwrappedCodeWidth = 0
+    this.editingUnwrappedCodeWidth = 0
+    this.codeLineDataSource.replaceAll([])
     try {
       const mime = getWorkspaceMimeType(this.selectedPath)
       this.previewFilePath = this.workspaceService.getFilePath(this.sessionId, this.selectedPath)
@@ -241,17 +329,20 @@ struct PythonWorkspacePageContent {
         this.loadPdfPreview(this.pdfPreviewController, this.previewFilePath, this.previewSequence)
         return
       }
-      const result: PythonWorkspaceReadResult = this.workspaceService.readFile(this.sessionId, this.selectedPath)
+      const result: PythonWorkspaceReadResult = this.workspaceService.readFullTextFile(this.sessionId, this.selectedPath)
       if (result.binary) {
         this.previewKind = 'binary'
         return
       }
       this.previewContent = result.content
-      this.previewStartLine = result.startLine
-      this.previewEndLine = result.endLine
-      this.previewTotalLines = result.totalLines
-      this.previewTruncated = result.truncated
-      this.previewLines = this.buildCodeLines(result.content, result.startLine)
+      this.loadedModifiedAt = result.modifiedAt
+      this.loadedHasBom = result.content.startsWith('\uFEFF')
+      const withoutBom = this.loadedHasBom ? result.content.substring(1) : result.content
+      this.loadedUsesCrlf = withoutBom.indexOf('\r\n') >= 0
+      const normalizedEditable = this.loadedUsesCrlf ? withoutBom.replace(/\r\n/g, '\n') : withoutBom
+      this.loadedEditableContent = normalizedEditable
+      this.editingContent = normalizedEditable
+      this.rebuildPreviewLines(normalizedEditable)
     } catch (error) {
       this.previewError = this.stringifyError(error)
     }
@@ -289,13 +380,73 @@ struct PythonWorkspacePageContent {
     }
   }
 
-  private buildCodeLines(content: string, startLine: number): WorkspaceCodeLine[] {
-    const lines: WorkspaceCodeLine[] = []
-    const rawLines = content.split('\n')
-    for (let i = 0; i < rawLines.length; i++) {
-      lines.push(new WorkspaceCodeLine(startLine + i, rawLines[i]))
+  private computeLineDisplayUnits(text: string): number {
+    let units = 0
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i)
+      if (code === 9) {
+        units += 4
+      } else if (code > 0x7F) {
+        units += 2
+      } else {
+        units += 1
+      }
     }
-    return lines
+    return units
+  }
+
+  private computeMaxLineWidthVp(content: string): number {
+    let currentUnits = 0
+    let maxUnits = 0
+    for (let i = 0; i < content.length; i++) {
+      const code = content.charCodeAt(i)
+      if (code === 10) {
+        if (currentUnits > maxUnits) {
+          maxUnits = currentUnits
+        }
+        currentUnits = 0
+      } else if (code === 9) {
+        currentUnits += 4
+      } else if (code > 0x7F) {
+        currentUnits += 2
+      } else {
+        currentUnits += 1
+      }
+    }
+    if (currentUnits > maxUnits) {
+      maxUnits = currentUnits
+    }
+    return Math.ceil(maxUnits * (CODE_FONT_SIZE * 0.66)) + 36
+  }
+
+  private countLines(content: string): number {
+    let count = 1
+    for (let i = 0; i < content.length; i++) {
+      if (content.charCodeAt(i) === 10) {
+        count += 1
+      }
+    }
+    return count
+  }
+
+  private rebuildPreviewLines(content: string): void {
+    const rawLines = content.split('\n')
+    const lines: WorkspaceCodeLine[] = []
+    let maxUnits = 0
+    for (let i = 0; i < rawLines.length; i++) {
+      const text = rawLines[i]
+      lines.push(new WorkspaceCodeLine(i + 1, text))
+      const units = this.computeLineDisplayUnits(text)
+      if (units > maxUnits) {
+        maxUnits = units
+      }
+    }
+    this.previewTotalLines = lines.length
+    this.editingLineCount = lines.length
+    this.previewUnwrappedCodeWidth = Math.ceil(maxUnits * (CODE_FONT_SIZE * 0.66)) + 36
+    this.editingUnwrappedCodeWidth = this.previewUnwrappedCodeWidth
+    this.codeLineDataSource.replaceAll(lines)
+    this.previewRenderKey += 1
   }
 
   private closeFile(): void {
@@ -304,12 +455,221 @@ struct PythonWorkspacePageContent {
     this.previewKind = 'text'
     this.selectedPath = ''
     this.previewContent = ''
-    this.previewLines = []
-    this.previewStartLine = 1
-    this.previewEndLine = 0
+    this.loadedEditableContent = ''
+    this.loadedModifiedAt = 0
+    this.loadedHasBom = false
+    this.loadedUsesCrlf = false
+    this.editingContent = ''
+    this.editingLineCount = 0
+    this.isEditing = false
+    this.isSaving = false
     this.previewTotalLines = 0
-    this.previewTruncated = false
+    this.previewUnwrappedCodeWidth = 0
+    this.editingUnwrappedCodeWidth = 0
+    this.codeLineDataSource.replaceAll([])
     this.previewError = ''
+  }
+
+  private hasUnsavedChanges(): boolean {
+    return this.isEditing && this.editingContent !== this.loadedEditableContent
+  }
+
+  private getDisplayedLineCount(): number {
+    return this.isEditing ? this.editingLineCount : this.previewTotalLines
+  }
+
+  private getUnwrappedRowWidth(): number {
+    const gutterWidth = this.showLineNumbers ? this.getGutterWidth() : 0
+    return Math.max(this.editorViewportWidth, gutterWidth + this.previewUnwrappedCodeWidth + 24)
+  }
+
+  private getEditingUnwrappedWidth(): number {
+    return Math.max(this.editorViewportWidth, this.editingUnwrappedCodeWidth + 28)
+  }
+
+  private getEditorMinHeight(): number {
+    return Math.max(120, this.editorViewportHeight - this.bottomInsetVp - 20)
+  }
+
+  private toggleWrapLines(): void {
+    const next = !this.wrapLines
+    if (this.isEditing && !next) {
+      this.editingUnwrappedCodeWidth = this.computeMaxLineWidthVp(this.editingContent)
+    }
+    this.wrapLines = next
+    SettingsManager.getInstance().setWorkspaceCodeWrapLines(next).catch((error: Object): void => {
+      console.error('PythonWorkspacePage', `Failed to persist workspace code wrap state: ${JSON.stringify(error)}`)
+    })
+  }
+
+  private toggleShowLineNumbers(): void {
+    const next = !this.showLineNumbers
+    this.showLineNumbers = next
+    SettingsManager.getInstance().setWorkspaceCodeShowLineNumbers(next).catch((error: Object): void => {
+      console.error('PythonWorkspacePage', `Failed to persist workspace code line-number state: ${JSON.stringify(error)}`)
+    })
+  }
+
+  private enterEditMode(): void {
+    if (this.previewKind !== 'text' || this.previewError !== '' || this.selectedPath === '') {
+      return
+    }
+    this.editingContent = this.loadedEditableContent
+    this.editingLineCount = this.previewTotalLines
+    this.editingUnwrappedCodeWidth = this.previewUnwrappedCodeWidth
+    this.isEditing = true
+  }
+
+  private cancelEditMode(): void {
+    this.isEditing = false
+    this.editingContent = this.loadedEditableContent
+    this.editingLineCount = this.previewTotalLines
+    this.editingUnwrappedCodeWidth = this.previewUnwrappedCodeWidth
+  }
+
+  private requestCancelEditMode(): void {
+    this.confirmDiscardUnsavedChanges((): void => {
+      this.cancelEditMode()
+    })
+  }
+
+  private onEditingContentChanged(value: string): void {
+    this.editingContent = value
+    this.editingLineCount = this.countLines(value)
+    if (!this.wrapLines) {
+      this.editingUnwrappedCodeWidth = this.computeMaxLineWidthVp(value)
+    }
+  }
+
+  private buildContentForSave(): string {
+    const normalized = this.editingContent.replace(/\r\n/g, '\n')
+    const withLineEndings = this.loadedUsesCrlf ? normalized.replace(/\n/g, '\r\n') : normalized
+    return this.loadedHasBom ? `\uFEFF${withLineEndings}` : withLineEndings
+  }
+
+  private saveEditingFile(overwriteConflict: boolean = false): void {
+    if (!this.isEditing || this.isSaving || this.selectedPath === '') {
+      return
+    }
+    this.performSaveEditingFile(overwriteConflict).catch((error: Object): void => {
+      showToast(this.getUIContext(), this.stringifyError(error))
+    })
+  }
+
+  private async performSaveEditingFile(overwriteConflict: boolean): Promise<void> {
+    const path = this.selectedPath
+    const contentToSave = this.buildContentForSave()
+    const expectedModifiedAt = overwriteConflict ? undefined : this.loadedModifiedAt
+    this.isSaving = true
+    try {
+      const savedInfo = await this.workspaceService.runSessionExclusive(this.sessionId,
+        async (): Promise<PythonWorkspaceFileInfo> => {
+          this.workspaceService.assertSessionWritable(this.sessionId)
+          return this.workspaceService.writeFile(this.sessionId, path, contentToSave, expectedModifiedAt)
+        })
+      this.loadedModifiedAt = savedInfo.modifiedAt
+      this.loadedEditableContent = this.editingContent
+      this.previewContent = contentToSave
+      this.rebuildPreviewLines(this.editingContent)
+      this.isEditing = false
+      this.loadWorkspace(false)
+      showToast(this.getUIContext(), pickLocalizedText('已保存 (UTF-8)', 'Saved (UTF-8)'))
+    } catch (error) {
+      const message = this.stringifyError(error)
+      if (!overwriteConflict && message.includes(PYTHON_WORKSPACE_FILE_CONFLICT)) {
+        this.showSaveConflictDialog()
+        return
+      }
+      showToast(this.getUIContext(), message)
+    } finally {
+      this.isSaving = false
+    }
+  }
+
+  private showSaveConflictDialog(): void {
+    this.getUIContext().showAlertDialog({
+      systemMaterial: createAppImmersiveMaterial(),
+      title: pickLocalizedText('文件已被外部修改', 'File changed externally'),
+      message: pickLocalizedText(
+        '编辑期间该文件已被工具更新。是否仍用当前编辑内容覆盖保存？',
+        'This file was updated by a tool while you were editing. Overwrite it with your changes?'),
+      primaryButton: {
+        value: pickLocalizedText('重新加载', 'Reload'),
+        action: (): void => {
+          this.isEditing = false
+          this.loadWorkspace(true)
+        }
+      },
+      secondaryButton: {
+        value: pickLocalizedText('覆盖保存', 'Overwrite'),
+        fontColor: Color.Red,
+        action: (): void => {
+          this.saveEditingFile(true)
+        }
+      }
+    })
+  }
+
+  private confirmDiscardUnsavedChanges(onProceed: () => void): void {
+    if (!this.hasUnsavedChanges()) {
+      onProceed()
+      return
+    }
+    this.getUIContext().showAlertDialog({
+      systemMaterial: createAppImmersiveMaterial(),
+      title: pickLocalizedText('放弃未保存的修改？', 'Discard unsaved changes?'),
+      message: pickLocalizedText(
+        '当前文件有尚未保存的更改，离开后这些修改将丢失。',
+        'You have unsaved changes in this file. Leaving will discard them.'),
+      primaryButton: {
+        value: pickLocalizedText('继续编辑', 'Keep editing'),
+        action: (): void => {}
+      },
+      secondaryButton: {
+        value: pickLocalizedText('放弃修改', 'Discard'),
+        fontColor: Color.Red,
+        action: (): void => {
+          onProceed()
+        }
+      }
+    })
+  }
+
+  private requestCloseFile(): void {
+    this.confirmDiscardUnsavedChanges((): void => {
+      this.closeFile()
+    })
+  }
+
+  private requestClosePage(): void {
+    this.confirmDiscardUnsavedChanges((): void => {
+      this.onClose()
+    })
+  }
+
+  private requestRefreshWorkspace(): void {
+    this.confirmDiscardUnsavedChanges((): void => {
+      this.isEditing = false
+      this.loadWorkspace(true)
+    })
+  }
+
+  private handleSystemBackPressed(): boolean {
+    if (this.hasUnsavedChanges()) {
+      this.confirmDiscardUnsavedChanges((): void => {
+        this.cancelEditMode()
+      })
+      return true
+    }
+    if (this.isEditing) {
+      this.cancelEditMode()
+      return true
+    }
+    if (!this.isWideLayout() && this.selectedPath !== '') {
+      this.closeFile()
+      return true
+    }
+    return false
   }
 
   private toggleDirectory(path: string): void {
@@ -326,11 +686,12 @@ struct PythonWorkspacePageContent {
   }
 
   private copyPreviewContent(): void {
-    if (this.previewContent === '') {
+    const textToCopy = this.isEditing ? this.editingContent : this.previewContent
+    if (textToCopy === '') {
       return
     }
     try {
-      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.previewContent)
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, textToCopy)
       pasteboard.getSystemPasteboard().setData(data)
       showToast(this.getUIContext(), $r('app.string.copy_success'))
     } catch (error) {
@@ -403,6 +764,10 @@ struct PythonWorkspacePageContent {
     })
     this.closeCreateItemDialog()
     this.loadWorkspace()
+    if (this.createItemKind !== 'directory' && !this.hasUnsavedChanges()) {
+      this.selectedPath = path
+      this.readSelectedFile()
+    }
     showToast(this.getUIContext(), this.createItemKind === 'directory'
       ? pickLocalizedText('文件夹已创建', 'Folder created')
       : pickLocalizedText('文件已创建', 'File created'))
@@ -568,8 +933,8 @@ struct PythonWorkspacePageContent {
 
   // 行号槽宽度跟着最大行号走，位数变了也不会挤到代码
   private getGutterWidth(): number {
-    const digits = Math.max(2, this.previewEndLine.toString().length)
-    return 14 + digits * 8
+    const digits = Math.max(2, this.getDisplayedLineCount().toString().length)
+    return 18 + digits * 8
   }
 
   private getSurfaceColor(): string {
@@ -774,7 +1139,7 @@ struct PythonWorkspacePageContent {
   private TopBar() {
     Row({ space: 8 }) {
       this.IconButton($r('sys.symbol.chevron_left'), $r('app.string.action_back'), (): void => {
-        this.onClose()
+        this.requestClosePage()
       })
 
       Column({ space: 1 }) {
@@ -798,7 +1163,7 @@ struct PythonWorkspacePageContent {
 
       this.FullAccessButton()
       this.IconButton($r('sys.symbol.arrow_clockwise'), $r('app.string.tools_center_refresh'), (): void => {
-        this.loadWorkspace()
+        this.requestRefreshWorkspace()
       })
     }
     .width('100%')
@@ -1037,7 +1402,8 @@ struct PythonWorkspacePageContent {
         }
         .width('100%')
         .layoutWeight(1)
-        .padding({ left: 6, right: 6, bottom: 12 })
+        .padding({ left: 6, right: 6 })
+        .contentEndOffset(this.bottomInsetVp + 12)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
         .cachedCount(8)
@@ -1054,7 +1420,7 @@ struct PythonWorkspacePageContent {
       Row({ space: 8 }) {
         if (!this.isWideLayout()) {
           this.IconButton($r('sys.symbol.chevron_left'), $r('app.string.action_back'), (): void => {
-            this.closeFile()
+            this.requestCloseFile()
           })
         }
 
@@ -1081,10 +1447,47 @@ struct PythonWorkspacePageContent {
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
 
-        if (this.previewKind === 'text') {
-          this.IconButton($r('sys.symbol.checkmark_square_on_square'), $r('app.string.copy'), (): void => {
-            this.copyPreviewContent()
-          })
+        if (this.previewKind === 'text' && this.previewError === '') {
+          if (this.isEditing) {
+            this.IconButton($r('sys.symbol.xmark'), $r('app.string.cancel'), (): void => {
+              this.requestCancelEditMode()
+            })
+
+            Button({ type: ButtonType.Capsule }) {
+              if (this.isSaving) {
+                LoadingProgress()
+                  .width(16)
+                  .height(16)
+                  .color(Color.White)
+              } else {
+                Row({ space: 4 }) {
+                  SymbolGlyph($r('sys.symbol.checkmark'))
+                    .fontSize(14)
+                    .fontColor([Color.White])
+                  Text(pickLocalizedText('保存', 'Save'))
+                    .fontSize(12.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(Color.White)
+                }
+              }
+            }
+            .height(34)
+            .padding({ left: 12, right: 12 })
+            .backgroundColor(this.themePrimary)
+            .enabled(this.hasUnsavedChanges() && !this.isSaving)
+            .opacity(this.hasUnsavedChanges() && !this.isSaving ? 1 : 0.45)
+            .onClick((): void => {
+              this.saveEditingFile(false)
+            })
+          } else {
+            this.IconButton($r('sys.symbol.square_and_pencil'), pickLocalizedText('编辑', 'Edit'), (): void => {
+              this.enterEditMode()
+            })
+
+            this.IconButton($r('sys.symbol.checkmark_square_on_square'), $r('app.string.copy'), (): void => {
+              this.copyPreviewContent()
+            })
+          }
         }
       }
       .width('100%')
@@ -1092,62 +1495,263 @@ struct PythonWorkspacePageContent {
       .padding({ left: this.isWideLayout() ? 16 : 8, right: 10 })
       .alignItems(VerticalAlign.Center)
 
-      Row({ space: 8 }) {
+      Row({ space: 6 }) {
         Text(this.previewKind === 'text' ?
-          pickLocalizedText(`${this.previewTotalLines} 行`, `${this.previewTotalLines} lines`) :
+          pickLocalizedText(`${this.getDisplayedLineCount()} 行`, `${this.getDisplayedLineCount()} lines`) :
           getWorkspaceFileExtension(this.selectedPath).toUpperCase())
-          .fontSize(10)
+          .fontSize(10.5)
           .fontColor($r('app.color.text_tertiary'))
 
         Text(formatWorkspaceFileSize(this.getSelectedFileSize()))
-          .fontSize(10)
+          .fontSize(10.5)
           .fontColor($r('app.color.text_tertiary'))
 
-        Text(formatWorkspaceModifiedAt(this.getSelectedFileModifiedAt()))
-          .fontSize(10)
-          .fontColor($r('app.color.text_tertiary'))
+        if (!this.isEditing) {
+          Text(formatWorkspaceModifiedAt(this.getSelectedFileModifiedAt()))
+            .fontSize(10.5)
+            .fontColor($r('app.color.text_tertiary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+
+        if (this.previewKind === 'text' && this.previewError === '') {
+          Text(this.hasUnsavedChanges() ? pickLocalizedText('UTF-8 · 未保存', 'UTF-8 · Unsaved') : 'UTF-8')
+            .fontSize(10)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.hasUnsavedChanges() ? this.themePrimary : $r('app.color.text_tertiary'))
+            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+            .borderRadius(8)
+            .backgroundColor(this.hasUnsavedChanges() ? this.getSoftAccentColor() : Color.Transparent)
+            .maxLines(1)
+        }
 
         Blank().layoutWeight(1)
 
-        Text(pickLocalizedText('只读', 'Read only'))
-          .fontSize(10)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.themePrimary)
-          .padding({ left: 8, right: 8, top: 2, bottom: 2 })
-          .borderRadius(9)
-          .backgroundColor(this.getSoftAccentColor())
+        if (this.previewKind === 'text' && this.previewError === '') {
+          Row({ space: 4 }) {
+            Button({ type: ButtonType.Normal }) {
+              SymbolGlyph($r('sys.symbol.return_down_left'))
+                .fontSize(15)
+                .fontColor([this.wrapLines ? this.themePrimary : $r('app.color.text_secondary')])
+            }
+            .width(28)
+            .height(28)
+            .borderRadius(8)
+            .backgroundColor(this.wrapLines ? this.getSoftAccentColor() : Color.Transparent)
+            .accessibilityText(pickLocalizedText('换行显示', 'Word wrap'))
+            .accessibilitySelected(this.wrapLines)
+            .onClick((): void => {
+              this.toggleWrapLines()
+            })
+
+            Button({ type: ButtonType.Normal }) {
+              SymbolGlyph($r('sys.symbol.list_number'))
+                .fontSize(15)
+                .fontColor([this.showLineNumbers ? this.themePrimary : $r('app.color.text_secondary')])
+            }
+            .width(28)
+            .height(28)
+            .borderRadius(8)
+            .backgroundColor(this.showLineNumbers ? this.getSoftAccentColor() : Color.Transparent)
+            .accessibilityText(pickLocalizedText('行数显示', 'Line numbers'))
+            .accessibilitySelected(this.showLineNumbers)
+            .onClick((): void => {
+              this.toggleShowLineNumbers()
+            })
+          }
+        }
       }
       .width('100%')
-      .height(28)
-      .padding({ left: this.isWideLayout() ? 16 : 14, right: 14 })
+      .height(32)
+      .padding({ left: this.isWideLayout() ? 16 : 14, right: 10 })
       .alignItems(VerticalAlign.Center)
     }
     .width('100%')
   }
 
   @Builder
-  private CodeLineRow(line: WorkspaceCodeLine) {
+  private CodeLineRow(line: WorkspaceCodeLine, wrapped: boolean) {
     Row() {
-      Text(`${line.lineNumber}`)
-        .width(this.getGutterWidth())
-        .fontFamily('monospace')
-        .fontSize(CODE_FONT_SIZE)
-        .lineHeight(CODE_LINE_HEIGHT)
-        .fontColor($r('app.color.text_tertiary'))
-        .textAlign(TextAlign.End)
-        .padding({ right: 10 })
+      if (this.showLineNumbers) {
+        Text(`${line.lineNumber}`)
+          .width(this.getGutterWidth())
+          .fontFamily('monospace')
+          .fontSize(CODE_FONT_SIZE)
+          .lineHeight(CODE_LINE_HEIGHT)
+          .fontColor($r('app.color.text_tertiary'))
+          .textAlign(TextAlign.End)
+          .padding({ left: 6, right: 10 })
+      }
 
-      // 长行按 IDE 的自动换行处理：行号停在首行，续行自然缩在代码列里
-      Text(line.text === '' ? ' ' : line.text)
-        .layoutWeight(1)
-        .fontFamily('monospace')
-        .fontSize(CODE_FONT_SIZE)
-        .lineHeight(CODE_LINE_HEIGHT)
-        .fontColor($r('app.color.text_primary'))
+      if (wrapped) {
+        Text(line.text === '' ? ' ' : line.text)
+          .layoutWeight(1)
+          .fontFamily('monospace')
+          .fontSize(CODE_FONT_SIZE)
+          .lineHeight(CODE_LINE_HEIGHT)
+          .fontColor($r('app.color.text_primary'))
+          .wordBreak(WordBreak.BREAK_ALL)
+          .padding({ left: this.showLineNumbers ? 10 : 14, right: 14 })
+          .border(this.showLineNumbers ? {
+            width: { left: 0.5 },
+            color: this.getDividerColor()
+          } : { width: 0 })
+      } else {
+        Text(line.text === '' ? ' ' : line.text)
+          .layoutWeight(1)
+          .fontFamily('monospace')
+          .fontSize(CODE_FONT_SIZE)
+          .lineHeight(CODE_LINE_HEIGHT)
+          .fontColor($r('app.color.text_primary'))
+          .maxLines(1)
+          .padding({ left: this.showLineNumbers ? 10 : 14, right: 14 })
+          .border(this.showLineNumbers ? {
+            width: { left: 0.5 },
+            color: this.getDividerColor()
+          } : { width: 0 })
+      }
     }
     .width('100%')
     .alignItems(VerticalAlign.Top)
-    .padding({ right: 14 })
+  }
+
+  @Builder
+  private CodeTextViewer() {
+    Column() {
+      if (this.isEditing) {
+        if (this.wrapLines) {
+          Scroll() {
+            Column() {
+              TextArea({
+                text: this.editingContent,
+                placeholder: pickLocalizedText('输入 UTF-8 代码内容...', 'Enter UTF-8 code...')
+              })
+                .width('100%')
+                .constraintSize({ minHeight: this.getEditorMinHeight() })
+                .fontFamily('monospace')
+                .fontSize(CODE_FONT_SIZE)
+                .lineHeight(CODE_LINE_HEIGHT)
+                .fontColor($r('app.color.text_primary'))
+                .placeholderColor($r('app.color.text_tertiary'))
+                .caretColor(this.themePrimary)
+                .backgroundColor(Color.Transparent)
+                .borderRadius(0)
+                .textAlign(TextAlign.Start)
+                .wordBreak(WordBreak.BREAK_ALL)
+                .padding({ left: 14, right: 14, top: 0, bottom: 0 })
+                .onChange((value: string): void => {
+                  this.onEditingContentChanged(value)
+                })
+            }
+            .width('100%')
+            .padding({ top: 4, bottom: this.bottomInsetVp + 16 })
+            .alignItems(HorizontalAlign.Start)
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .scrollBar(BarState.Auto)
+          .edgeEffect(EdgeEffect.Spring)
+          .align(Alignment.TopStart)
+        } else {
+          Scroll() {
+            Scroll() {
+              Column() {
+                TextArea({
+                  text: this.editingContent,
+                  placeholder: pickLocalizedText('输入 UTF-8 代码内容...', 'Enter UTF-8 code...')
+                })
+                  .width('100%')
+                  .constraintSize({ minHeight: this.getEditorMinHeight() })
+                  .fontFamily('monospace')
+                  .fontSize(CODE_FONT_SIZE)
+                  .lineHeight(CODE_LINE_HEIGHT)
+                  .fontColor($r('app.color.text_primary'))
+                  .placeholderColor($r('app.color.text_tertiary'))
+                  .caretColor(this.themePrimary)
+                  .backgroundColor(Color.Transparent)
+                  .borderRadius(0)
+                  .textAlign(TextAlign.Start)
+                  .padding({ left: 14, right: 14, top: 0, bottom: 0 })
+                  .onChange((value: string): void => {
+                    this.onEditingContentChanged(value)
+                  })
+              }
+              .width(this.getEditingUnwrappedWidth())
+              .constraintSize({ minWidth: '100%' })
+              .padding({ top: 4, bottom: this.bottomInsetVp + 16 })
+              .alignItems(HorizontalAlign.Start)
+            }
+            .width('100%')
+            .scrollable(ScrollDirection.Horizontal)
+            .scrollBar(BarState.Auto)
+            .edgeEffect(EdgeEffect.Spring)
+            .align(Alignment.TopStart)
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .scrollBar(BarState.Auto)
+          .edgeEffect(EdgeEffect.Spring)
+          .align(Alignment.TopStart)
+        }
+      } else if (this.wrapLines) {
+        List() {
+          LazyForEach(this.codeLineDataSource, (line: WorkspaceCodeLine) => {
+            ListItem() {
+              this.CodeLineRow(line, true)
+            }
+            .focusable(false)
+            .selectable(false)
+          }, (line: WorkspaceCodeLine): string =>
+            `${this.previewRenderKey}:w:${this.showLineNumbers ? 1 : 0}:${line.lineNumber}`)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .contentStartOffset(4)
+        .contentEndOffset(this.bottomInsetVp + 16)
+        .scrollBar(BarState.Auto)
+        .edgeEffect(EdgeEffect.Spring)
+        .cachedCount(24)
+      } else {
+        Scroll() {
+          List() {
+            LazyForEach(this.codeLineDataSource, (line: WorkspaceCodeLine) => {
+              ListItem() {
+                this.CodeLineRow(line, false)
+              }
+              .focusable(false)
+              .selectable(false)
+            }, (line: WorkspaceCodeLine): string =>
+              `${this.previewRenderKey}:nw:${this.showLineNumbers ? 1 : 0}:${line.lineNumber}`)
+          }
+          .width(this.getUnwrappedRowWidth())
+          .constraintSize({ minWidth: '100%' })
+          .height('100%')
+          .contentStartOffset(4)
+          .contentEndOffset(this.bottomInsetVp + 16)
+          .scrollBar(BarState.Auto)
+          .edgeEffect(EdgeEffect.Spring)
+          .cachedCount(24)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Auto)
+        .edgeEffect(EdgeEffect.Spring)
+        .align(Alignment.TopStart)
+      }
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .onAreaChange((_oldArea: Area, newArea: Area): void => {
+      const width = Number(newArea.width)
+      if (width > 0 && Math.abs(width - this.editorViewportWidth) > 0.5) {
+        this.editorViewportWidth = width
+      }
+      const height = Number(newArea.height)
+      if (height > 0 && Math.abs(height - this.editorViewportHeight) > 0.5) {
+        this.editorViewportHeight = height
+      }
+    })
   }
 
   @Builder
@@ -1205,34 +1809,7 @@ struct PythonWorkspacePageContent {
             pickLocalizedText('此格式不提供文本预览。模型可通过 Python 或已开启的相应工具读取和处理此文件。',
               'No text preview for this format. Model tools can read and process the original file.'))
         } else {
-          List() {
-            ForEach(this.previewLines, (line: WorkspaceCodeLine) => {
-              ListItem() {
-                this.CodeLineRow(line)
-              }
-              .focusable(false)
-              .selectable(false)
-            }, (line: WorkspaceCodeLine): string => `${this.selectedPath}:${line.lineNumber}`)
-          }
-          .width('100%')
-          .layoutWeight(1)
-          .padding({ top: 10, bottom: 16 })
-          .scrollBar(BarState.Auto)
-          .edgeEffect(EdgeEffect.Spring)
-          .cachedCount(20)
-
-          if (this.previewTruncated) {
-            Text(pickLocalizedText(
-              `只读预览显示第 ${this.previewStartLine}-${this.previewEndLine} 行，共 ${this.previewTotalLines} 行；可由模型继续读取其余内容。`,
-              `Preview shows lines ${this.previewStartLine}-${this.previewEndLine} of ${this.previewTotalLines}; the model can read the rest.`
-            ))
-              .width('100%')
-              .fontSize(10.5)
-              .lineHeight(16)
-              .fontColor($r('app.color.text_tertiary'))
-              .padding({ left: 16, right: 16, top: 8, bottom: 12 })
-              .backgroundColor(this.getSoftAccentColor())
-          }
+          this.CodeTextViewer()
         }
       }
     }
@@ -1286,8 +1863,8 @@ struct PythonWorkspacePageContent {
     }
     .width('100%')
     .height('100%')
-    // NavDestination 已处理底部系统安全区；再次注入 bottomAvoidHeight 会在
-    // 代码预览下方形成一条额外空白。这里只为自绘顶栏保留状态栏避让。
+    // NavDestination 已忽略上下系统安全区，这里只为自绘顶栏保留状态栏避让，
+    // 底部由滚动容器的 contentEndOffset 避让手势条，避免代码区上下产生固定空白带。
     .padding({ top: this.topInsetVp })
     .backgroundColor(getAppUiState().themeBackground)
   }
@@ -1306,6 +1883,7 @@ export function PythonWorkspacePageBuilder(name: string, param: Object) {
   }
   .hideTitleBar(true)
   .hideBackButton(true)
+  .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
   // Overlay the chat so only the workspace participates in the vertical transition.
   .mode(NavDestinationMode.DIALOG)
   .backgroundColor(getAppUiState().themeBackground)
@@ -1313,5 +1891,5 @@ export function PythonWorkspacePageBuilder(name: string, param: Object) {
   .onReady((context: NavDestinationContext): void => {
     pythonWorkspacePagePathStack = context.pathStack
   })
-  .onBackPressed((): boolean => popPythonWorkspacePage())
+  .onBackPressed((): boolean => handlePythonWorkspaceBackPressed())
 }

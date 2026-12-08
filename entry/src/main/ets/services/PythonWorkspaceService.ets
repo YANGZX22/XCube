@@ -379,6 +379,29 @@ export class PythonWorkspaceService {
     return result
   }
 
+  // 供工作区代码查看与编辑使用：按完整 UTF-8 文本读取全部行，不应用模型工具的截断上限。
+  readFullTextFile(sessionId: string, rawPath: string): PythonWorkspaceReadResult {
+    const path = normalizePythonWorkspacePath(rawPath)
+    const bytes = this.readBytes(sessionId, path)
+    const content = decodeWorkspaceText(bytes, path)
+    const result = new PythonWorkspaceReadResult()
+    result.path = path
+    result.size = bytes.byteLength
+    result.mimeType = getWorkspaceMimeType(path)
+    result.modifiedAt = this.getFileModifiedAt(sessionId, path)
+    if (content === undefined) {
+      result.binary = true
+      return result
+    }
+    const totalLines = content.split('\n').length
+    result.content = content
+    result.startLine = 1
+    result.endLine = totalLines
+    result.totalLines = totalLines
+    result.truncated = false
+    return result
+  }
+
   listFiles(sessionId: string): PythonWorkspaceFileInfo[] {
     this.ensureReady()
     const sessionDirectory = this.getSessionDirectory(sessionId)
