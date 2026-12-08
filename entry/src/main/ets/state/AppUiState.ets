@@ -59,6 +59,10 @@ export class AppUiState {
   @Trace chatSerifFontEnabled: boolean = false
   @Trace chatSerifFontFamily: string = 'common'
   @Trace markdownRenderer: MarkdownRenderer = DEFAULT_MARKDOWN_RENDERER
+  @Trace codeBlockWrapLines: boolean = false
+  @Trace codeBlockShowLineNumbers: boolean = false
+  @Trace workspaceCodeWrapLines: boolean = false
+  @Trace workspaceCodeShowLineNumbers: boolean = false
   @Trace chatInputEnterKeySend: boolean = false
   @Trace chatOrderedResponseHistory: boolean = false
   @Trace ttsEnabled: boolean = true
@@ -229,6 +233,18 @@ function applyAppUiStateValue<T extends string | number | boolean>(state: AppUiS
     case AppStorageKeys.MARKDOWN_RENDERER:
       state.markdownRenderer = normalizeMarkdownRenderer(value as string)
       return
+    case AppStorageKeys.CODE_BLOCK_WRAP_LINES:
+      state.codeBlockWrapLines = value as boolean
+      return
+    case AppStorageKeys.CODE_BLOCK_SHOW_LINE_NUMBERS:
+      state.codeBlockShowLineNumbers = value as boolean
+      return
+    case AppStorageKeys.WORKSPACE_CODE_WRAP_LINES:
+      state.workspaceCodeWrapLines = value as boolean
+      return
+    case AppStorageKeys.WORKSPACE_CODE_SHOW_LINE_NUMBERS:
+      state.workspaceCodeShowLineNumbers = value as boolean
+      return
     case AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND:
       state.chatInputEnterKeySend = value as boolean
       return
@@ -350,6 +366,14 @@ function createAppUiStateFromStorage(): AppUiState {
     readStorageValue<string>(AppStorageKeys.CHAT_SERIF_FONT_FAMILY, 'common'))
   applyAppUiStateValue(state, AppStorageKeys.MARKDOWN_RENDERER,
     readStorageValue<string>(AppStorageKeys.MARKDOWN_RENDERER, DEFAULT_MARKDOWN_RENDERER))
+  applyAppUiStateValue(state, AppStorageKeys.CODE_BLOCK_WRAP_LINES,
+    readStorageValue<boolean>(AppStorageKeys.CODE_BLOCK_WRAP_LINES, false))
+  applyAppUiStateValue(state, AppStorageKeys.CODE_BLOCK_SHOW_LINE_NUMBERS,
+    readStorageValue<boolean>(AppStorageKeys.CODE_BLOCK_SHOW_LINE_NUMBERS, false))
+  applyAppUiStateValue(state, AppStorageKeys.WORKSPACE_CODE_WRAP_LINES,
+    readStorageValue<boolean>(AppStorageKeys.WORKSPACE_CODE_WRAP_LINES, false))
+  applyAppUiStateValue(state, AppStorageKeys.WORKSPACE_CODE_SHOW_LINE_NUMBERS,
+    readStorageValue<boolean>(AppStorageKeys.WORKSPACE_CODE_SHOW_LINE_NUMBERS, false))
   applyAppUiStateValue(state, AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND,
     readStorageValue<boolean>(AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND, false))
   applyAppUiStateValue(state, AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY,
@@ -429,6 +453,10 @@ export function syncAppUiStateFromStorage(): void {
   state.chatSerifFontEnabled = freshState.chatSerifFontEnabled
   state.chatSerifFontFamily = freshState.chatSerifFontFamily
   state.markdownRenderer = freshState.markdownRenderer
+  state.codeBlockWrapLines = freshState.codeBlockWrapLines
+  state.codeBlockShowLineNumbers = freshState.codeBlockShowLineNumbers
+  state.workspaceCodeWrapLines = freshState.workspaceCodeWrapLines
+  state.workspaceCodeShowLineNumbers = freshState.workspaceCodeShowLineNumbers
   state.chatInputEnterKeySend = freshState.chatInputEnterKeySend
   state.chatOrderedResponseHistory = freshState.chatOrderedResponseHistory
   state.materialType = freshState.materialType
@@ -566,6 +594,14 @@ function resolveAppUiStatePath(path: string): string {
       return 'chatSerifFontFamily'
     case AppStorageKeys.MARKDOWN_RENDERER:
       return 'markdownRenderer'
+    case AppStorageKeys.CODE_BLOCK_WRAP_LINES:
+      return 'codeBlockWrapLines'
+    case AppStorageKeys.CODE_BLOCK_SHOW_LINE_NUMBERS:
+      return 'codeBlockShowLineNumbers'
+    case AppStorageKeys.WORKSPACE_CODE_WRAP_LINES:
+      return 'workspaceCodeWrapLines'
+    case AppStorageKeys.WORKSPACE_CODE_SHOW_LINE_NUMBERS:
+      return 'workspaceCodeShowLineNumbers'
     case AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND:
       return 'chatInputEnterKeySend'
     case AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY:

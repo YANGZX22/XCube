@@ -100,11 +100,19 @@ export class SettingsManager {
     await this.loadMaterialLevels()
     this.lightColorMode = await preferencesService.getLightColorMode()
     this.forceWrappedMaterialBlur = await preferencesService.getForceWrappedMaterialBlur()
+    const codeBlockWrapLines = await preferencesService.getCodeBlockWrapLines()
+    const codeBlockShowLineNumbers = await preferencesService.getCodeBlockShowLineNumbers()
+    const workspaceCodeWrapLines = await preferencesService.getWorkspaceCodeWrapLines()
+    const workspaceCodeShowLineNumbers = await preferencesService.getWorkspaceCodeShowLineNumbers()
     setAppUiStateValue(AppStorageKeys.FORCE_WRAPPED_MATERIAL_BLUR, this.forceWrappedMaterialBlur)
     setAppUiStateValue(AppStorageKeys.CHAT_SERIF_FONT_ENABLED, this.chatSerifFontEnabled)
     setAppUiStateValue(AppStorageKeys.VISUAL_EFFECTS_MODE, this.visualEffectsMode)
     setAppUiStateValue(AppStorageKeys.CHAT_SERIF_FONT_FAMILY, this.chatSerifFontFamily)
     setAppUiStateValue(AppStorageKeys.MARKDOWN_RENDERER, this.markdownRenderer)
+    setAppUiStateValue(AppStorageKeys.CODE_BLOCK_WRAP_LINES, codeBlockWrapLines)
+    setAppUiStateValue(AppStorageKeys.CODE_BLOCK_SHOW_LINE_NUMBERS, codeBlockShowLineNumbers)
+    setAppUiStateValue(AppStorageKeys.WORKSPACE_CODE_WRAP_LINES, workspaceCodeWrapLines)
+    setAppUiStateValue(AppStorageKeys.WORKSPACE_CODE_SHOW_LINE_NUMBERS, workspaceCodeShowLineNumbers)
     setAppUiStateValue(AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND, this.chatInputEnterKeySend)
     setAppUiStateValue(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, this.chatOrderedResponseHistory)
     setAppUiStateValue(AppStorageKeys.TTS_ENABLED, this.ttsEnabled)
@@ -131,11 +139,19 @@ export class SettingsManager {
     await this.loadMaterialLevels()
     this.lightColorMode = await preferencesService.getLightColorMode()
     this.forceWrappedMaterialBlur = await preferencesService.getForceWrappedMaterialBlur()
+    const codeBlockWrapLines = await preferencesService.getCodeBlockWrapLines()
+    const codeBlockShowLineNumbers = await preferencesService.getCodeBlockShowLineNumbers()
+    const workspaceCodeWrapLines = await preferencesService.getWorkspaceCodeWrapLines()
+    const workspaceCodeShowLineNumbers = await preferencesService.getWorkspaceCodeShowLineNumbers()
     setAppUiStateValue(AppStorageKeys.FORCE_WRAPPED_MATERIAL_BLUR, this.forceWrappedMaterialBlur)
     setAppUiStateValue(AppStorageKeys.CHAT_SERIF_FONT_ENABLED, this.chatSerifFontEnabled)
     setAppUiStateValue(AppStorageKeys.VISUAL_EFFECTS_MODE, this.visualEffectsMode)
     setAppUiStateValue(AppStorageKeys.CHAT_SERIF_FONT_FAMILY, this.chatSerifFontFamily)
     setAppUiStateValue(AppStorageKeys.MARKDOWN_RENDERER, this.markdownRenderer)
+    setAppUiStateValue(AppStorageKeys.CODE_BLOCK_WRAP_LINES, codeBlockWrapLines)
+    setAppUiStateValue(AppStorageKeys.CODE_BLOCK_SHOW_LINE_NUMBERS, codeBlockShowLineNumbers)
+    setAppUiStateValue(AppStorageKeys.WORKSPACE_CODE_WRAP_LINES, workspaceCodeWrapLines)
+    setAppUiStateValue(AppStorageKeys.WORKSPACE_CODE_SHOW_LINE_NUMBERS, workspaceCodeShowLineNumbers)
     setAppUiStateValue(AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND, this.chatInputEnterKeySend)
     setAppUiStateValue(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, this.chatOrderedResponseHistory)
     setAppUiStateValue(AppStorageKeys.TTS_ENABLED, this.ttsEnabled)
@@ -493,6 +509,38 @@ export class SettingsManager {
       await getPreferencesService().setCardMaterialPreset(value)
       setAppUiStateValue(AppStorageKeys.CARD_MATERIAL_PRESET, value)
     })
+  }
+
+  async setCodeBlockWrapLines(enabled: boolean): Promise<void> {
+    if (getAppUiState().codeBlockWrapLines === enabled) {
+      return
+    }
+    setAppUiStateValue(AppStorageKeys.CODE_BLOCK_WRAP_LINES, enabled)
+    await getPreferencesService().setCodeBlockWrapLines(enabled)
+  }
+
+  async setCodeBlockShowLineNumbers(enabled: boolean): Promise<void> {
+    if (getAppUiState().codeBlockShowLineNumbers === enabled) {
+      return
+    }
+    setAppUiStateValue(AppStorageKeys.CODE_BLOCK_SHOW_LINE_NUMBERS, enabled)
+    await getPreferencesService().setCodeBlockShowLineNumbers(enabled)
+  }
+
+  async setWorkspaceCodeWrapLines(enabled: boolean): Promise<void> {
+    if (getAppUiState().workspaceCodeWrapLines === enabled) {
+      return
+    }
+    setAppUiStateValue(AppStorageKeys.WORKSPACE_CODE_WRAP_LINES, enabled)
+    await getPreferencesService().setWorkspaceCodeWrapLines(enabled)
+  }
+
+  async setWorkspaceCodeShowLineNumbers(enabled: boolean): Promise<void> {
+    if (getAppUiState().workspaceCodeShowLineNumbers === enabled) {
+      return
+    }
+    setAppUiStateValue(AppStorageKeys.WORKSPACE_CODE_SHOW_LINE_NUMBERS, enabled)
+    await getPreferencesService().setWorkspaceCodeShowLineNumbers(enabled)
   }
 
   private loadMaterialLevels(): Promise<void> {

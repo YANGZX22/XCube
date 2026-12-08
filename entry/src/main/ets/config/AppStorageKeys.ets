@@ -62,6 +62,10 @@ export class AppStorageKeys {
   static readonly CHAT_SERIF_FONT_ENABLED: string = 'chat_serif_font_enabled'
   static readonly CHAT_SERIF_FONT_FAMILY: string = 'chat_serif_font_family'
   static readonly MARKDOWN_RENDERER: string = 'markdown_renderer'
+  static readonly CODE_BLOCK_WRAP_LINES: string = 'code_block_wrap_lines'
+  static readonly CODE_BLOCK_SHOW_LINE_NUMBERS: string = 'code_block_show_line_numbers'
+  static readonly WORKSPACE_CODE_WRAP_LINES: string = 'workspace_code_wrap_lines'
+  static readonly WORKSPACE_CODE_SHOW_LINE_NUMBERS: string = 'workspace_code_show_line_numbers'
 
   // 聊天输入设置
   static readonly CHAT_INPUT_ENTER_KEY_SEND: string = 'chat_input_enter_key_send'
