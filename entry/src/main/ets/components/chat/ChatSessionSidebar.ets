@@ -1,12 +1,14 @@
+import { uiMaterial } from '@kit.ArkUI'
 import { HdsNavigation, HdsNavigationTitleBarOptions, HdsNavigationTitleMode, HdsSideBar } from '@kit.UIDesignKit'
 import { ChatSession } from '../../models/ChatModels'
 import { SessionFilterType } from '../../pages/index/IndexPageTypes'
 import { buildSessionGroupsForIndex, getFilteredSessionsForIndex, getSessionGroupTitle } from '../../pages/index/IndexSessionGroupHelper'
 import { rebuildSessionListGroupViewModels, SessionListGroupViewModel, SessionListItemData } from '../../pages/index/IndexSessionListDataSource'
 import { getAppUiState } from '../../state/AppUiState'
+import { createAppImmersiveMaterial } from '../../utils/AppMaterial'
 import { getSessionPreviewBodyText } from '../../utils/ChatSessionDisplayHelper'
 import { buildHdsTopNavigationTitleBarOptions, createChatTitleBarBlurOptions } from '../../utils/HdsVisualEffectUtil'
-import { getAppMenuOptions } from '../../utils/WrappedMaterialSupport'
+import { getAppMenuOptions, shouldUseWrappedMaterial } from '../../utils/WrappedMaterialSupport'
 import { ImmersiveMaterialBackdrop } from '../ImmersiveMaterialBackdrop'
 import { ChatSessionSidebarHeader, SIDEBAR_HEADER_HEIGHT } from './ChatSessionSidebarHeader'
 import { ChatSidebarNavigation, SIDEBAR_DIVIDER_HEIGHT, SIDEBAR_TAB_HEIGHT, SIDEBAR_TAB_TRAVEL } from './ChatSidebarNavigation'
@@ -16,6 +18,8 @@ const SESSION_ROW_HEIGHT: number = 58
 const GROUP_HEADING_MIN_HEIGHT: number = 36
 const STATUS_ROW_HEIGHT: number = 44
 const SIDEBAR_WIDTH: string = '75%'
+// 向左、上、下适度外扩并由父容器裁切，仅保留沉浸光感材质右侧的高光白边。
+const SIDEBAR_EDGE_OVERBLEED: number = 8
 
 @ComponentV2
 export struct ChatSessionSidebar {
@@ -286,10 +290,39 @@ export struct ChatSessionSidebar {
     })
   }
 
+  private get topBackdropOverbleed(): number {
+    return Math.ceil(Math.max(0, this.topInset)) + SIDEBAR_EDGE_OVERBLEED
+  }
+
+  private get bottomBackdropOverbleed(): number {
+    return Math.ceil(Math.max(0, this.bottomInset)) + SIDEBAR_EDGE_OVERBLEED
+  }
+
+  private createSidebarMaterial(): uiMaterial.Material | undefined {
+    // 厚度与光感统一跟随「卡片与按钮」的强 / 均衡 / 弱预设。
+    return createAppImmersiveMaterial({
+      materialColor: Color.Transparent,
+      applyShadow: false,
+      lightEffect: {}
+    })
+  }
+
   @Builder
   private SessionList() {
-    Stack() {
-      ImmersiveMaterialBackdrop({ cornerRadius: 0, applyShadow: false })
+    Stack({ alignContent: Alignment.TopStart }) {
+      Stack() {
+        ImmersiveMaterialBackdrop({
+          cornerRadius: 0,
+          applyShadow: false,
+          materialFactory: (): uiMaterial.Material | undefined => this.createSidebarMaterial()
+        })
+      }
+      .width(`calc(100% + ${SIDEBAR_EDGE_OVERBLEED}vp)`)
+      .height(`calc(100% + ${this.topBackdropOverbleed + this.bottomBackdropOverbleed}vp)`)
+      .position({ x: -SIDEBAR_EDGE_OVERBLEED, y: -this.topBackdropOverbleed })
+      .hitTestBehavior(HitTestMode.None)
+      .accessibilityLevel('no-hide-descendants')
+
       HdsNavigation() {
         this.SessionListBody()
       }
@@ -300,7 +333,11 @@ export struct ChatSessionSidebar {
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
     }
     .width('100%').height('100%').clip(true)
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+    .border(shouldUseWrappedMaterial() ? undefined : {
+      width: { right: 0.5 },
+      color: getAppUiState().isDarkMode ? '#29FFFFFF' : '#40FFFFFF'
+    })
   }
 
   @Builder
@@ -310,7 +347,7 @@ export struct ChatSessionSidebar {
       if (this.visible) {
         Button({ type: ButtonType.Normal, stateEffect: false })
           .width('100%').height('100%').borderRadius(0)
-          .backgroundColor(getAppUiState().isDarkMode ? '#99222222' : '#66454545')
+          .backgroundColor(getAppUiState().isDarkMode ? '#661A1A1A' : '#33454545')
           .accessibilityLevel('no')
           .onClick(() => this.onVisibleChange(false))
           .transition(TransitionEffect.OPACITY.animation({ duration: 180 }))
@@ -328,6 +365,7 @@ export struct ChatSessionSidebar {
       sideBarWidth: SIDEBAR_WIDTH,
       minSideBarWidth: SIDEBAR_WIDTH,
       maxSideBarWidth: SIDEBAR_WIDTH,
+      isSideBarBlur: false,
       contentAreaMask: false,
       scaleContentEnabled: false,
       sideBarColor: Color.Transparent,
