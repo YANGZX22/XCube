@@ -91,6 +91,7 @@ export struct ChatToolbar {
   @Event onPlanAction: () => void = (): void => {}
   @Local private reduceEffortMotion: boolean = false
   @Local private pickerProgress: number = 0
+  @Local private toolbarWidth: number = 0
   @Local private reasoningBarWidth: number = 0
   @Local private switchingRows: boolean = false
   private rowAnimationGeneration: number = 0
@@ -129,7 +130,7 @@ export struct ChatToolbar {
       return
     }
     this.switchingRows = true
-    // 两排先以当前透明度完成布局，再在同一帧开始交叉淡化和位移。
+    // 两排先以当前状态完成布局，再在同一帧开始交叉淡化与中心展开/收起。
     const context = this.getUIContext()
     context.postFrameCallback(new ToolbarTransitionFrame(() => {
       if (generation !== this.rowAnimationGeneration) return
@@ -254,6 +255,12 @@ export struct ChatToolbar {
     .height(this.isManuscriptMode ? MANUSCRIPT_COMPOSER_TOOLBAR_HEIGHT : 44)
     .clip(false)
     .margin({ bottom: this.isManuscriptMode ? 6 : 4 })
+    .onSizeChange((_before: SizeOptions, after: SizeOptions): void => {
+      const width = Number(after.width)
+      if (Number.isFinite(width) && width > 0) {
+        this.toolbarWidth = width
+      }
+    })
   }
 
   @Builder
@@ -328,7 +335,6 @@ export struct ChatToolbar {
     })
     .id('chat-tool-row')
     .opacity(1 - this.pickerProgress)
-    .translate({ x: -12 * this.pickerProgress })
     .visibility(this.pickerRequested && !this.switchingRows ? Visibility.Hidden : Visibility.Visible)
     .hitTestBehavior(this.pickerRequested ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
     .accessibilityLevel(this.pickerRequested ? 'no-hide-descendants' : 'auto')
@@ -666,6 +672,23 @@ export struct ChatToolbar {
     return getReasoningLevelLabel(level, this.useProviderDefault)
   }
 
+  private get targetReasoningBarWidth(): number {
+    const fallback = Math.max(0, this.toolbarWidth - this.getToolbarChipBarHeight() - 8)
+    if (this.reasoningBarWidth > 0 && (fallback <= 0 || Math.abs(this.reasoningBarWidth - fallback) <= 2)) {
+      return this.reasoningBarWidth
+    }
+    return fallback
+  }
+
+  private get currentReasoningBarWidth(): number {
+    const fullWidth = this.targetReasoningBarWidth
+    if (fullWidth <= 0) {
+      return 0
+    }
+    const minWidth = Math.min(fullWidth, this.getToolbarChipBarHeight())
+    return minWidth + (fullWidth - minWidth) * this.pickerProgress
+  }
+
   @Builder
   private ReasoningRow() {
     Row({ space: 8 }) {
@@ -683,17 +706,19 @@ export struct ChatToolbar {
         }
       }
       .id('chat-reasoning-back')
+      .scale({ x: 0.85 + 0.15 * this.pickerProgress, y: 0.85 + 0.15 * this.pickerProgress })
 
-      Stack() {
+      Stack({ alignContent: Alignment.Center }) {
         // 档位文字和图标要位于材质内才能反色，点击和拖动由选择器处理。
         InteractiveMaterialRow({
-          surfaceWidth: this.reasoningBarWidth, surfaceHeight: this.getToolbarChipBarHeight(),
+          surfaceWidth: this.currentReasoningBarWidth, surfaceHeight: this.getToolbarChipBarHeight(),
           horizontalPadding: 0, spacing: 0,
           colorInvert: this.invertToolbarColors, applyShadow: false
         }) {
           ChatReasoningPicker({
             options: this.reasoningOptions, value: this.reasoningLevel,
-            controlHeight: this.getToolbarChipBarHeight(), allowMotion: this.allowEffortMotion && this.pickerRequested,
+            controlHeight: this.getToolbarChipBarHeight(), layoutWidth: this.targetReasoningBarWidth,
+            allowMotion: this.allowEffortMotion && this.pickerRequested,
             colorInvert: this.invertToolbarColors, useProviderDefault: this.useProviderDefault,
             onSelect: (level: string) => this.onReasoningLevelChange(level)
           })
@@ -702,7 +727,10 @@ export struct ChatToolbar {
       .layoutWeight(1)
       .height(this.getToolbarChipBarHeight())
       .onSizeChange((_before: SizeOptions, after: SizeOptions): void => {
-        this.reasoningBarWidth = Number(after.width)
+        const width = Number(after.width)
+        if (Number.isFinite(width) && width > 0) {
+          this.reasoningBarWidth = width
+        }
       })
     }
     .id('chat-reasoning-row')
@@ -710,7 +738,6 @@ export struct ChatToolbar {
     .height(this.getToolbarChipBarHeight())
     .clip(false)
     .opacity(this.pickerProgress)
-    .translate({ x: 16 * (1 - this.pickerProgress) })
     .hitTestBehavior(this.pickerRequested ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
     .accessibilityLevel(this.pickerRequested ? 'auto' : 'no-hide-descendants')
   }

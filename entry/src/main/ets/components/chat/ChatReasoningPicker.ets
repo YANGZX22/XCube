@@ -1,5 +1,5 @@
 import { vibrator } from '@kit.SensorServiceKit'
-import { curves, RectShape } from '@kit.ArkUI'
+import { curves } from '@kit.ArkUI'
 import { ReasoningLevel } from '../../models/ChatModels'
 import { getAppUiState } from '../../state/AppUiState'
 import { getReasoningLevelLabel } from '../../utils/ReasoningLevelText'
@@ -21,11 +21,12 @@ export struct ChatReasoningPicker {
   @Param useProviderDefault: boolean = false
   @Param allowMotion: boolean = true
   @Require @Param controlHeight: number
+  @Param layoutWidth: number = 0
   @Event onSelect: (level: string) => void = () => {}
   @Local selected: number = 0
   @Local positionInStrip: number = 0
   @Local tracking: boolean = false
-  @Local availableWidth: number = 0
+  @Local measuredWidth: number = 0
   @Local scrubFromActive: boolean = false
   private scroller: Scroller = new Scroller()
   private dragIndex: number = 0
@@ -48,6 +49,12 @@ export struct ChatReasoningPicker {
       this.positionInStrip = index
     }
     this.revealSelection()
+  }
+
+  @Computed
+  get availableWidth(): number {
+    const width = this.layoutWidth > 0 ? this.layoutWidth : this.measuredWidth
+    return Math.max(0, width - 2 * EDGE_INSET)
   }
 
   private get gaps(): number {
@@ -187,7 +194,7 @@ export struct ChatReasoningPicker {
   }
 
   build() {
-    Column() {
+    Stack({ alignContent: Alignment.Center }) {
       if (this.options.length > 0) {
         Scroll(this.scroller) {
           Stack({ alignContent: Alignment.Start }) {
@@ -217,7 +224,7 @@ export struct ChatReasoningPicker {
           .margin({ left: EDGE_INSET, right: EDGE_INSET })
           .onSizeChange(() => this.revealSelection())
         }
-        .width('100%')
+        .width(this.layoutWidth > 0 ? this.layoutWidth : '100%')
         .height(this.controlHeight)
         .align(Alignment.Start)
         .backgroundColor(Color.Transparent)
@@ -239,7 +246,7 @@ export struct ChatReasoningPicker {
             GestureJudgeResult.REJECT : GestureJudgeResult.CONTINUE
         })
         .onSizeChange((_old: SizeOptions, size: SizeOptions) => {
-          this.availableWidth = Math.max(0, Number(size.width) - 2 * EDGE_INSET)
+          this.measuredWidth = Math.max(0, Number(size.width))
           this.revealSelection()
         })
       }
@@ -247,8 +254,9 @@ export struct ChatReasoningPicker {
     .id('reasoning-effort-picker')
     .width('100%')
     .height(this.controlHeight)
+    .borderRadius(this.controlHeight / 2)
     .backgroundColor(Color.Transparent)
-    .clipShape(new RectShape({ width: '100%', height: this.controlHeight, radius: this.controlHeight / 2 }))
+    .clip(true)
   }
 
   @Builder
