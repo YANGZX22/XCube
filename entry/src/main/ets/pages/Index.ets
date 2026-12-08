@@ -1,6 +1,7 @@
 import { OPEN_THEME_DESIGN_CHAT, THEME_DESIGN_SKILL } from '../config/BuiltinSkillIds'
 import { createSkillDraft } from '../utils/SlashCommandUtils'
-import { createAppImmersiveMaterial, isAppMaterialEnabled } from '../utils/AppMaterial'
+import { createAppImmersiveMaterial, getCardMaterialPreset, isAppMaterialEnabled } from '../utils/AppMaterial'
+import { MaterialEffectPreset } from '../config/MaterialEffectPreset'
 import { getSettingsTypography } from '../components/settings/SettingsTypography'
 import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
 import { AssistantGreetingNameField } from '../components/AssistantGreetingNameField'
@@ -309,7 +310,19 @@ struct Index {
     return getAppUiState().isDarkMode
   }
   private get fabShadowColor(): string {
-    return this.isDarkMode ? 'rgba(0, 0, 0, 0.8)' : 'rgba(15, 23, 42, 0.8)'
+    return this.isDarkMode ? 'rgba(0, 0, 0, 0.24)' : 'rgba(15, 23, 42, 0.14)'
+  }
+
+  private getFabShadow(radius: number = 14): ShadowOptions {
+    if (!shouldUseWrappedMaterial() || getCardMaterialPreset() === MaterialEffectPreset.WEAK) {
+      return getBlurFloatingActionShadow()
+    }
+    return {
+      radius: radius,
+      color: this.fabShadowColor,
+      offsetX: 0,
+      offsetY: 8
+    }
   }
   private get sessionListThemeRenderKey(): string {
     const uiState = getAppUiState()
@@ -4020,12 +4033,7 @@ struct Index {
       duration: 420,
       curve: curves.springMotion(0.75, 0.86)
     })
-    .shadow(shouldUseWrappedMaterial() ? {
-      radius: this.fabPressed ? 20 : 14,
-      color: this.fabShadowColor,
-      offsetX: 0,
-      offsetY: 8
-    } : getBlurFloatingActionShadow())
+    .shadow(this.getFabShadow(this.fabPressed ? 20 : 14))
     .onTouch(createButtonTouchHandler((pressed: boolean) => {
       this.fabPressed = pressed
     }))
@@ -4471,12 +4479,7 @@ struct Index {
         .stateEffect(false)
         .padding(0)
         .clip(false)
-        .shadow(shouldUseWrappedMaterial() ? {
-          radius: this.fabPressed ? 20 : 14,
-          color: this.fabShadowColor,
-          offsetX: 0,
-          offsetY: 8
-        } : getBlurFloatingActionShadow())
+        .shadow(this.getFabShadow(this.fabPressed ? 20 : 14))
         .onTouch(createButtonTouchHandler((pressed: boolean) => {
           this.fabPressed = pressed
         }))
@@ -5963,12 +5966,7 @@ struct Index {
         buttonType: ButtonType.Circle,
         materialColor: this.themePrimary,
         applyShadow: true,
-        buttonShadow: shouldUseWrappedMaterial() ? {
-          radius: 14,
-          color: this.fabShadowColor,
-          offsetX: 0,
-          offsetY: 8
-        } : getBlurFloatingActionShadow(),
+        buttonShadow: this.getFabShadow(14),
         onActivate: () => {
           this.fabPressed = false
           this.openChatRoute({} as ChatPageRouteParams)

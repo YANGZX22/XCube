@@ -1,4 +1,5 @@
-import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { createAppImmersiveMaterial, getCardMaterialPreset } from '../utils/AppMaterial'
+import { MaterialEffectPreset } from '../config/MaterialEffectPreset'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
 import { InteractiveMaterialButton } from './InteractiveMaterialButton'
 import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
@@ -38,7 +39,7 @@ export struct ChatFloatingImmersiveButton {
   }
 
   private getButtonShadow(): ShadowOptions {
-    if (!shouldUseWrappedMaterial()) {
+    if (!shouldUseWrappedMaterial() || getCardMaterialPreset() === MaterialEffectPreset.WEAK) {
       return this.enableShadow ? getBlurFloatingActionShadow() : getBlurBottomShadow(false)
     }
     return {
