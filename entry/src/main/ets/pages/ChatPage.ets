@@ -7,13 +7,15 @@ import { OPEN_TAB_FROM_CHAT_SIDEBAR } from './index/IndexNavigationTabs'
 import { NewChatWelcome } from '../components/chat/NewChatWelcome'
 import { getSessionsForAssistant } from '../utils/ChatSessionDisplayHelper'
 import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
+import { ImmersiveMaterialAnchor } from '../components/ImmersiveMaterialBackdrop'
 import { BuiltinBrowserState } from '../services/BuiltinBrowserService'
 import { getBuiltinBrowserManager } from '../services/BuiltinBrowserManager'
 import { BUILTIN_BROWSER_TOOL_ID } from '../services/BuiltinBrowserPolicy'
 import { sortToolsForDisplay } from '../utils/ToolDisplayOrderUtils'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
+import { ChatHistoryWheelItem, ChatHistoryWheelOverlay } from '../components/chat/ChatHistoryWheelOverlay'
 import { getBlurBottomShadow } from '../utils/BlurShadowUtils'
-import { KeyboardAvoidMode, promptAction, SymbolGlyphModifier } from '@kit.ArkUI'
+import { curves, KeyboardAvoidMode, LengthMetrics, promptAction, SymbolGlyphModifier } from '@kit.ArkUI'
 import { getPopupMaterial, getStaticSheetMaterial, shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { common } from '@kit.AbilityKit'
 import {
@@ -317,12 +319,18 @@ export struct ChatPage {
   @Local scrollPreviewMessageIndex: number = -1
   @Local isHistoryPreviewExpanded: boolean = false
   @Local isHistoryPreviewContentVisible: boolean = false
+  @Local historyWheelItems: ChatHistoryWheelItem[] = []
+  @Local historyWheelInitialIndex: number = 0
+  private pendingWheelScrollIndex: number = -1
+  private wheelScrollThrottleTimerId: number = -1
+  private lastWheelScrollAt: number = 0
   private firstVisibleListIndex: number = 0
   private lastVisibleListIndex: number = 0
   // 输入框显示状态（true=显示，false=隐藏）
   @Local isInputBarVisible: boolean = true
   @Local inputAreaHeightVp: number = 0
   @Local multiSelectToolbarHeightVp: number = 0
+  @Local chatViewportHeightVp: number = 0
   // 输入框是否处于焦点状态（用于控制预览气泡显示）
   @Local isInputFocused: boolean = false
   // 计算滚动偏移
@@ -823,6 +831,7 @@ export struct ChatPage {
     this.clearInitialBottomAlignmentRetries()
     this.clearRuntimeStateWatchdog()
     this.clearHistoryPreviewCollapseTimer()
+    this.clearWheelScrollThrottleTimer()
     this.clearScrollPreviewSyncTimer()
     this.clearScrollEventSyncTimer()
     this.clearLayoutFeedbackSyncTimers()
@@ -1245,17 +1254,39 @@ export struct ChatPage {
     return 330
   }
 
-  // Canvas 与计划面板共用这个高度，交接和布局才一致。
+  private getWorkspacePanelHostHeightVp(): number {
+    if (this.chatViewportHeightVp > 0) {
+      return this.chatViewportHeightVp
+    }
+    return this.windowHeightVp
+  }
+
+  private getWorkspacePanelBottomOffsetVp(): number {
+    if (this.isMultiSelectMode) {
+      const toolbarHeight = this.multiSelectToolbarHeightVp > 0
+        ? this.multiSelectToolbarHeightVp
+        : this.getComposerBottomAvoidHeightVp() + 64
+      return toolbarHeight + 8
+    }
+    if (this.inputAreaHeightVp > 0) {
+      // ChatInputAreaSection 顶部已自带 8vp 留白，贴合其上沿即可与顶栏下方的 8vp 间距对称。
+      return this.inputAreaHeightVp
+    }
+    return this.getFloatingRightButtonBottomOffsetVp()
+  }
+
+  // Canvas 与计划面板共用标题栏之下、输入栏与上方工具栏之上的动态高度，交接和布局才一致。
   private getCanvasPanelHeightVp(): number {
-    const top = this.getMessageListTopSpacerHeight()
-    const bottom = this.getComposerBottomAvoidHeightVp() + 24
-    const available = this.windowHeightVp - top - bottom
+    const top = this.getWorkspacePanelTopVp()
+    const bottom = this.getWorkspacePanelBottomOffsetVp()
+    const available = Math.max(0, this.getWorkspacePanelHostHeightVp() - top - bottom)
     if (this.isManuscriptMode) {
       // 手稿模式下面板更像压在稿纸上的一张便笺：占满整页会盖掉正文的版面感，
-      // 按手稿专用比例保留少量纸面。仍设最小高度，窄屏上不至于没法用。
-      return Math.max(MANUSCRIPT_PANEL_MIN_HEIGHT_VP, available * MANUSCRIPT_PANEL_HEIGHT_RATIO)
+      // 按手稿专用比例保留少量纸面，但不超过标题栏与输入栏之间的可用高度。
+      const preferred = Math.max(MANUSCRIPT_PANEL_MIN_HEIGHT_VP, available * MANUSCRIPT_PANEL_HEIGHT_RATIO)
+      return available > 0 ? Math.min(available, preferred) : MANUSCRIPT_PANEL_MIN_HEIGHT_VP
     }
-    return Math.max(260, available)
+    return available >= 180 ? available : Math.max(120, available)
   }
 
   private getWorkspacePanelTopVp(): number {
@@ -1605,37 +1636,63 @@ export struct ChatPage {
       }
 
       if (this.isCanvasMarkdownPreview) {
-        Scroll() {
-          Column() {
-            if (this.canvasDocumentContent.trim() === '') {
-              Text(pickLocalizedText('暂无内容', 'No content yet'))
-                .fontSize(14)
-                .fontColor($r('app.color.text_tertiary'))
-                .width('100%')
-            } else {
-              // AI 更新 Canvas 后切换独立分支，重新注册 Markdown 选区与复制回调。
-              if (this.canvasMarkdownRenderToggle) {
-                this.CanvasMarkdownPreviewRenderer('a')
+        if (this.isManuscriptMode) {
+          Scroll() {
+            Column() {
+              if (this.canvasDocumentContent.trim() === '') {
+                Text(pickLocalizedText('暂无内容', 'No content yet'))
+                  .fontSize(14)
+                  .fontColor($r('app.color.text_tertiary'))
+                  .width('100%')
               } else {
-                this.CanvasMarkdownPreviewRenderer('b')
+                // AI 更新 Canvas 后切换独立分支，重新注册 Markdown 选区与复制回调。
+                if (this.canvasMarkdownRenderToggle) {
+                  this.CanvasMarkdownPreviewRenderer('a')
+                } else {
+                  this.CanvasMarkdownPreviewRenderer('b')
+                }
               }
             }
+            .width('100%')
+            .padding(12)
           }
+          .layoutWeight(1)
           .width('100%')
-          .padding(12)
+          .borderRadius(0)
+          .margin({ left: 10, right: 10, bottom: 10 })
+          .backgroundColor(this.themeBackground)
+        } else {
+          ImmersiveFieldSurface({
+            cornerRadius: 14,
+            fillHeight: true,
+            layoutWeightValue: 1
+          }) {
+            Scroll() {
+              Column() {
+                if (this.canvasDocumentContent.trim() === '') {
+                  Text(pickLocalizedText('暂无内容', 'No content yet'))
+                    .fontSize(14)
+                    .fontColor($r('app.color.text_tertiary'))
+                    .width('100%')
+                } else {
+                  // AI 更新 Canvas 后切换独立分支，重新注册 Markdown 选区与复制回调。
+                  if (this.canvasMarkdownRenderToggle) {
+                    this.CanvasMarkdownPreviewRenderer('a')
+                  } else {
+                    this.CanvasMarkdownPreviewRenderer('b')
+                  }
+                }
+              }
+              .width('100%')
+              .padding(12)
+            }
+            .width('100%')
+            .height('100%')
+            .backgroundColor(Color.Transparent)
+            .borderRadius(14)
+            .clip(true)
+          }
         }
-        .layoutWeight(1)
-        .width('100%')
-        .backgroundColor(Color.Transparent)
-        .borderRadius(this.isManuscriptMode ? 0 : 14)
-        .border({
-          width: 0,
-          color: Color.Transparent
-        })
-        .margin(this.isManuscriptMode ? { left: 10, right: 10, bottom: 10 } : 0)
-        .backgroundColor(this.isManuscriptMode ? (this.isManuscriptMode ? this.themeBackground : Color.Transparent) : Color.Transparent)
-        .backdropBlur(this.isManuscriptMode ? 0 : 16)
-        .shadow(getBlurBottomShadow(!(this.isManuscriptMode)))
       } else {
         ImmersiveFieldSurface({
           cornerRadius: this.isManuscriptMode ? 0 : 14,
@@ -1676,18 +1733,24 @@ export struct ChatPage {
       if (this.isCanvasPanelOpen) {
         Row() {
           Stack({ alignContent: Alignment.TopStart }) {
+            if (!this.isManuscriptMode) {
+              ImmersiveMaterialAnchor({
+                surfaceWidth: this.getCanvasPanelWidthVp(),
+                surfaceHeight: this.getCanvasPanelHeightVp(),
+                cornerRadius: 18
+              })
+            }
             this.CanvasPanelBuilder()
           }
           .width(this.getCanvasPanelWidthVp())
           .height(this.getCanvasPanelHeightVp())
-          .backgroundColor(this.isManuscriptMode ? (this.isManuscriptMode ? this.themeSurface : Color.Transparent) : Color.Transparent)
+          .backgroundColor(this.isManuscriptMode ? this.themeSurface : Color.Transparent)
           .borderRadius(this.isManuscriptMode ? 3 : 18)
           .border({
             width: this.isManuscriptMode ? 1 : 0,
-            color: this.isManuscriptMode ? getAppUiState().themeDivider : this.themePrimary
+            color: this.isManuscriptMode ? getAppUiState().themeDivider : Color.Transparent
           })
-          .backdropBlur(this.isManuscriptMode ? 0 : 24)
-          .shadow(getBlurBottomShadow(!(this.isManuscriptMode)))
+          .clip(false)
           .transition(
             TransitionEffect.OPACITY.combine(
               TransitionEffect.translate({ x: 18 })
@@ -1698,6 +1761,7 @@ export struct ChatPage {
         .height(this.getCanvasPanelHeightVp())
         .padding({ left: 12, right: 16 })
         .justifyContent(FlexAlign.End)
+        .clip(false)
         .position({ x: 0, y: this.getWorkspacePanelTopVp() })
         .zIndex(16)
       }
@@ -1995,6 +2059,7 @@ export struct ChatPage {
     this.isHistoryPreviewExpanded = false
     this.isHistoryPreviewContentVisible = false
     this.clearHistoryPreviewCollapseTimer()
+    this.clearWheelScrollThrottleTimer()
     this.clearScrollPreviewSyncTimer()
     this.firstVisibleListIndex = 0
     this.lastVisibleListIndex = 0
@@ -4646,6 +4711,10 @@ export struct ChatPage {
         this.dismissTaskAlert()
         return true
       }
+      if (this.isHistoryPreviewExpanded) {
+        this.setHistoryPreviewExpanded(false)
+        return true
+      }
       if (this.isCanvasPanelOpen) {
         this.setCanvasPanelOpen(false)
         return true
@@ -5177,6 +5246,9 @@ export struct ChatPage {
   }
 
   private scheduleScrollPreviewIndexUpdate(firstIndex: number, lastIndex: number): void {
+    if (this.isHistoryPreviewExpanded) {
+      return
+    }
     this.pendingScrollPreviewMessageIndex = this.resolveVisibleMessageIndex(firstIndex, lastIndex)
     if (this.scrollPreviewSyncTimerId >= 0) {
       return
@@ -5246,26 +5318,217 @@ export struct ChatPage {
     return !this.showImagePreview && !this.isMultiSelectMode && !this.isEditingMessage && this.messages.length > 0
   }
 
-  private isHistoryPreviewMessageActive(index: number): boolean {
-    return index === this.scrollPreviewMessageIndex
+  private stripMarkdownForWheelPreview(text: string): string {
+    return text
+      .replace(/```[\s\S]*?```/g, ' [代码] ')
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/[#>*_`~]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
   }
 
-  private getHistoryPreviewItemBackgroundColor(index: number): string {
-    if (this.isHistoryPreviewMessageActive(index)) {
-      return this.themePrimaryLight
+  private buildHistoryWheelItems(): ChatHistoryWheelItem[] {
+    const items: ChatHistoryWheelItem[] = []
+    for (let i = 0; i < this.messages.length; i++) {
+      const message = this.messages[i]
+      const roleLabel = this.getMessageRoleLabel(message.role)
+      let headerTitle = `${roleLabel} · #${i + 1}`
+      if (message.role === MessageRole.ASSISTANT && i > 0 && this.messages[i - 1].role === MessageRole.USER) {
+        const question = this.stripMarkdownForWheelPreview(
+          this.buildMessagePreviewText(this.messages[i - 1], 48)
+        )
+        if (question !== '') {
+          headerTitle = question
+        }
+      }
+      const rawPreview = this.buildMessagePreviewText(message, 180)
+      const cleanedPreview = this.stripMarkdownForWheelPreview(rawPreview)
+      items.push(new ChatHistoryWheelItem(
+        i,
+        message.role,
+        roleLabel,
+        headerTitle,
+        cleanedPreview !== '' ? cleanedPreview : rawPreview
+      ))
     }
-    return '#00000000'
+    return items
+  }
+
+  private getInitialHistoryWheelIndex(): number {
+    if (this.messages.length <= 0) {
+      return 0
+    }
+    const active = this.resolveActiveNavigableMessageIndex()
+    if (active >= 0 && active < this.messages.length) {
+      return active
+    }
+    if (this.scrollPreviewMessageIndex >= 0 && this.scrollPreviewMessageIndex < this.messages.length) {
+      return this.scrollPreviewMessageIndex
+    }
+    return this.messages.length - 1
+  }
+
+  private isNavigableTurnMessage(message: ChatMessage): boolean {
+    return message.role === MessageRole.USER || message.role === MessageRole.ASSISTANT
+  }
+
+  private findPreviousNavigableMessageIndex(fromIndex: number): number {
+    for (let i = Math.min(fromIndex - 1, this.messages.length - 1); i >= 0; i--) {
+      if (this.isNavigableTurnMessage(this.messages[i])) {
+        return i
+      }
+    }
+    return -1
+  }
+
+  private findNextNavigableMessageIndex(fromIndex: number): number {
+    for (let i = Math.max(0, fromIndex + 1); i < this.messages.length; i++) {
+      if (this.isNavigableTurnMessage(this.messages[i])) {
+        return i
+      }
+    }
+    return -1
+  }
+
+  private getMessageAnchorLineYVp(): number {
+    return this.getMessageListTopSpacerHeight() + 8
+  }
+
+  private getMessageRectSafe(messageIndex: number): RectResult | null {
+    if (messageIndex < 0 || messageIndex >= this.messages.length) {
+      return null
+    }
+    try {
+      const rect = this.scroller.getItemRect(toListScrollIndexForMessage(messageIndex))
+      if (Number.isFinite(rect.y) && Number.isFinite(rect.height) && rect.height > 0) {
+        return rect
+      }
+    } catch (_error) {
+    }
+    return null
+  }
+
+  private resolveActiveNavigableMessageIndex(): number {
+    if (this.messages.length <= 0) {
+      return -1
+    }
+    const anchorY = this.getMessageAnchorLineYVp()
+    const firstMsg = Math.max(0, this.resolveMessageIndexFromListIndex(this.firstVisibleListIndex))
+    const lastMsg = Math.min(this.messages.length - 1, this.resolveMessageIndexFromListIndex(this.lastVisibleListIndex))
+    for (let i = firstMsg; i <= lastMsg; i++) {
+      if (!this.isNavigableTurnMessage(this.messages[i])) {
+        continue
+      }
+      const rect = this.getMessageRectSafe(i)
+      if (rect === null) {
+        return i
+      }
+      // 跳过仅在顶部标题栏后方露出一小截的上一条消息
+      if (rect.y + rect.height > anchorY + 12) {
+        return i
+      }
+    }
+    const fallback = this.scrollPreviewMessageIndex >= 0 && this.scrollPreviewMessageIndex < this.messages.length
+      ? this.scrollPreviewMessageIndex
+      : firstMsg
+    if (fallback >= 0 && fallback < this.messages.length && this.isNavigableTurnMessage(this.messages[fallback])) {
+      return fallback
+    }
+    const next = this.findNextNavigableMessageIndex(fallback)
+    return next >= 0 ? next : this.findPreviousNavigableMessageIndex(fallback)
+  }
+
+  private clearWheelScrollThrottleTimer(): void {
+    if (this.wheelScrollThrottleTimerId >= 0) {
+      clearTimeout(this.wheelScrollThrottleTimerId)
+      this.wheelScrollThrottleTimerId = -1
+    }
+    this.pendingWheelScrollIndex = -1
+  }
+
+  private scrollToMessageWithTopMargin(index: number, smooth: boolean = true, syncState: boolean = true): void {
+    if (index < 0 || index >= this.messages.length) {
+      return
+    }
+    if (index === 0) {
+      if (smooth) {
+        this.scrollToTopWithAnimation()
+      } else {
+        this.scroller.scrollToIndex(0, false, ScrollAlign.START)
+        this.getScrollUiFlow().setIsAtTop(true)
+        this.getScrollUiFlow().setIsAtBottom(this.messages.length <= 1)
+      }
+      if (syncState) {
+        this.scrollPreviewMessageIndex = 0
+      }
+      return
+    }
+    const topOffset = this.getMessageListTopSpacerHeight() + 8
+    this.scroller.scrollToIndex(
+      toListScrollIndexForMessage(index),
+      smooth,
+      ScrollAlign.START,
+      { extraOffset: LengthMetrics.vp(-topOffset) }
+    )
+    if (syncState) {
+      this.getScrollUiFlow().setIsAtTop(false)
+      this.getScrollUiFlow().setIsAtBottom(index === this.messages.length - 1 && this.isAtBottom)
+      this.scrollPreviewMessageIndex = index
+    }
+  }
+
+  private flushHistoryWheelPreviewScroll(index: number): void {
+    this.lastWheelScrollAt = Date.now()
+    // 滚轮拖拽时使用无动画瞬时定位，并避免触发 ChatPage 重渲染，保证快速滑动时列表零滞后。
+    this.scrollToMessageWithTopMargin(index, false, false)
+  }
+
+  private handleHistoryWheelPreviewMessage(index: number): void {
+    if (index < 0 || index >= this.messages.length) {
+      return
+    }
+    const now = Date.now()
+    if (now - this.lastWheelScrollAt >= 24 && this.wheelScrollThrottleTimerId < 0) {
+      this.flushHistoryWheelPreviewScroll(index)
+      return
+    }
+    this.pendingWheelScrollIndex = index
+    if (this.wheelScrollThrottleTimerId < 0) {
+      this.wheelScrollThrottleTimerId = setTimeout((): void => {
+        this.wheelScrollThrottleTimerId = -1
+        const pending = this.pendingWheelScrollIndex
+        this.pendingWheelScrollIndex = -1
+        if (pending >= 0 && pending < this.messages.length) {
+          this.flushHistoryWheelPreviewScroll(pending)
+        }
+      }, 24)
+    }
+  }
+
+  private handleHistoryWheelScrubEnd(index: number): void {
+    this.clearWheelScrollThrottleTimer()
+    if (index < 0 || index >= this.messages.length) {
+      return
+    }
+    this.scrollToMessageWithTopMargin(index, false, true)
   }
 
   private handleHistoryPreviewJumpToMessage(index: number): void {
+    this.clearWheelScrollThrottleTimer()
     if (index < 0 || index >= this.messages.length) {
       return
     }
     this.setHistoryPreviewExpanded(false)
-    this.scroller.scrollToIndex(toListScrollIndexForMessage(index), true, ScrollAlign.CENTER)
-    this.getScrollUiFlow().setIsAtTop(index === 0)
-    this.getScrollUiFlow().setIsAtBottom(index === this.messages.length - 1)
-    this.scrollPreviewMessageIndex = index
+    this.scrollToMessageWithTopMargin(index, false, true)
+  }
+
+  private handleHistoryWheelStepToMessage(index: number): void {
+    this.clearWheelScrollThrottleTimer()
+    if (index < 0 || index >= this.messages.length) {
+      return
+    }
+    this.scrollToMessageWithTopMargin(index, true, true)
   }
 
   private clearHistoryPreviewCollapseTimer(): void {
@@ -5276,168 +5539,87 @@ export struct ChatPage {
     this.historyPreviewCollapseTimerId = -1
   }
 
+  private finishHistoryPreviewCollapse(): void {
+    this.clearHistoryPreviewCollapseTimer()
+    if (!this.isHistoryPreviewExpanded) {
+      this.isHistoryPreviewContentVisible = false
+      this.historyWheelItems = []
+    }
+  }
+
   private setHistoryPreviewExpanded(expanded: boolean): void {
     if (this.isHistoryPreviewExpanded === expanded) {
       return
     }
     this.clearHistoryPreviewCollapseTimer()
+    this.clearWheelScrollThrottleTimer()
     if (expanded) {
+      if (this.isCanvasPanelOpen) {
+        this.setCanvasPanelOpen(false)
+      }
+      if (this.isPlanPanelOpen) {
+        this.setPlanPanelOpen(false)
+      }
+      this.historyWheelItems = this.buildHistoryWheelItems()
+      this.historyWheelInitialIndex = this.getInitialHistoryWheelIndex()
       this.isHistoryPreviewContentVisible = true
+      this.isHistoryPreviewExpanded = true
+      return
     }
-    this.getUIContext().animateTo({
-      duration: 260,
-      curve: Curve.FastOutSlowIn
-    }, () => {
-      this.isHistoryPreviewExpanded = expanded
-    })
-    if (!expanded) {
-      this.historyPreviewCollapseTimerId = setTimeout(() => {
-        this.historyPreviewCollapseTimerId = -1
-        if (!this.isHistoryPreviewExpanded) {
-          this.isHistoryPreviewContentVisible = false
-        }
-      }, 240)
-    }
-  }
-
-  @Builder
-  private HistoryPreviewExpandedContentBuilder() {
-    Column({ space: 8 }) {
-      Row() {
-        Column({ space: 2 }) {
-          Text(pickLocalizedText('历史概览', 'History'))
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_primary'))
-            .maxLines(1)
-          Text(pickLocalizedText(`${this.messages.length} 条消息`, `${this.messages.length} messages`))
-            .fontSize(11)
-            .fontColor($r('app.color.text_secondary'))
-            .maxLines(1)
-        }
-        .layoutWeight(1)
-
-        Button({ type: this.isManuscriptMode ? ButtonType.Normal : ButtonType.Circle,
-          stateEffect: false }) {
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(12)
-            .fontColor([this.isManuscriptMode ? this.themePrimary : $r('app.color.text_secondary')])
-        }
-        .width(this.isManuscriptMode ? MANUSCRIPT_COMPACT_BAR_HEIGHT : 30)
-        .height(this.isManuscriptMode ? MANUSCRIPT_COMPACT_BAR_HEIGHT : 30)
-        .padding(0)
-        .backgroundColor(this.isManuscriptMode ? Color.Transparent :
-          (this.isDarkMode ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)'))
-        .borderRadius(this.isManuscriptMode ? 0 : 15)
-        .border({ width: 0, color: Color.Transparent })
-        .responseRegion(this.isManuscriptMode ? { x: -4, y: -4, width: 44, height: 44 } : undefined)
-        .onClick(() => {
-          this.setHistoryPreviewExpanded(false)
-        })
-      }
-      .width('100%')
-      .height(34)
-
-      Scroll() {
-        Column({ space: 4 }) {
-          ForEach(this.messages, (message: ChatMessage, index: number) => {
-            Row({ space: 8 }) {
-              Text(`${index + 1}`)
-                .fontSize(10)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.isHistoryPreviewMessageActive(index) ? this.themePrimary : $r('app.color.text_tertiary'))
-                .width(24)
-                .height(24)
-                .textAlign(TextAlign.Center)
-                .backgroundColor(this.isHistoryPreviewMessageActive(index) ? this.themePrimaryLight : '#00000000')
-                .borderRadius(12)
-
-              Column({ space: 2 }) {
-                Text(this.getMessageRoleLabel(message.role))
-                  .fontSize(10)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.isHistoryPreviewMessageActive(index) ? this.themePrimary : $r('app.color.text_secondary'))
-                  .maxLines(1)
-
-                Text(this.buildMessagePreviewText(message, 34))
-                  .fontSize(12)
-                  .fontColor($r('app.color.text_primary'))
-                  .maxLines(2)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-              }
-              .layoutWeight(1)
-            }
-            .width('100%')
-            .padding({ left: 8, right: 8, top: 7, bottom: 7 })
-            .backgroundColor(this.getHistoryPreviewItemBackgroundColor(index))
-            .borderRadius(10)
-            .onClick(() => {
-              this.handleHistoryPreviewJumpToMessage(index)
-            })
-          }, (message: ChatMessage): string => message.id)
-        }
-        .width('100%')
-      }
-      .width('100%')
-      .height(this.getHistoryPreviewListHeightVp())
-      .scrollBar(BarState.Auto)
-      .animation({ duration: 220, curve: Curve.FastOutSlowIn })
-    }
-    .width('100%')
-    .height('100%')
-    .padding({ left: 12, right: 12, top: 12, bottom: 12 })
+    this.isHistoryPreviewExpanded = false
+    // 优先由退场动画 onFinish 通知卸载；这里保留兜底定时器，避免异常中断时残留隐藏节点。
+    this.historyPreviewCollapseTimerId = setTimeout(() => {
+      this.finishHistoryPreviewCollapse()
+    }, 600)
   }
 
   @Builder
   private HistoryPreviewFloatingBarBuilder() {
-    if (this.shouldShowHistoryPreviewFloatingBar()) {
-      if (this.isHistoryPreviewExpanded) {
-        Column()
-          .width('100%')
-          .height('100%')
-          .backgroundColor(Color.Transparent)
-          .position({ x: 0, y: 0 })
-          .zIndex(14)
-          .onClick(() => {
-            this.setHistoryPreviewExpanded(false)
-          })
-          .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: Curve.EaseOut }))
-      }
-
-      Row() {
-        if (this.isHistoryPreviewExpanded) {
-          Stack({ alignContent: Alignment.TopStart }) {
-            this.HistoryPreviewExpandedContentBuilder()
+    if (this.shouldShowHistoryPreviewFloatingBar() &&
+      (this.isHistoryPreviewExpanded || this.isHistoryPreviewContentVisible)) {
+      ChatHistoryWheelOverlay({
+        visible: this.isHistoryPreviewExpanded,
+        items: this.historyWheelItems,
+        initialIndex: this.historyWheelInitialIndex,
+        topInsetVp: this.getWorkspacePanelTopVp(),
+        bottomInsetVp: this.getWorkspacePanelBottomOffsetVp(),
+        viewportWidthVp: this.windowWidthVp,
+        viewportHeightVp: this.getWorkspacePanelHostHeightVp(),
+        onPreviewIndexChange: (index: number): void => {
+          this.handleHistoryWheelPreviewMessage(index)
+        },
+        onScrubEnd: (index: number): void => {
+          this.handleHistoryWheelScrubEnd(index)
+        },
+        onStepToIndex: (index: number): void => {
+          this.handleHistoryWheelStepToMessage(index)
+        },
+        onScrollTop: (): void => {
+          this.clearWheelScrollThrottleTimer()
+          this.handleScrollToTopRequest()
+          this.scrollPreviewMessageIndex = 0
+        },
+        onScrollBottom: (): void => {
+          this.clearWheelScrollThrottleTimer()
+          this.scrollToBottomWithAnimation()
+          if (this.messages.length > 0) {
+            this.scrollPreviewMessageIndex = this.messages.length - 1
           }
-          .width(this.getHistoryPreviewSurfaceWidthVp())
-          .height(this.getHistoryPreviewSurfaceHeightVp())
-          .backgroundColor(this.isManuscriptMode ? (this.isManuscriptMode ? this.themeSurface : Color.Transparent) : Color.Transparent)
-          .borderRadius(this.isManuscriptMode ? 3 : this.getHistoryPreviewSurfaceRadiusVp())
-          .border({
-            width: this.isManuscriptMode ? 1 : 0,
-            color: this.isManuscriptMode ? getAppUiState().themeDivider : this.themePrimary
-          })
-          .clip(true)
-          .backdropBlur(this.isManuscriptMode ? 0 : 24)
-          .shadow(getBlurBottomShadow(!(this.isManuscriptMode)))
-          .animation({ duration: 260, curve: Curve.FastOutSlowIn })
+        },
+        onSelectIndex: (index: number): void => {
+          this.handleHistoryPreviewJumpToMessage(index)
+        },
+        onClose: (): void => {
+          this.setHistoryPreviewExpanded(false)
+        },
+        onExitComplete: (): void => {
+          this.finishHistoryPreviewCollapse()
         }
-      }
-      .width('100%')
-      .padding({ right: 16 })
-      .justifyContent(FlexAlign.End)
-      .position({ x: 0, y: '100%' })
-      .translate({
-        x: 0,
-        y: this.getHistoryPreviewSurfaceTranslateY()
       })
-      .animation({ duration: 260, curve: Curve.FastOutSlowIn })
-      .zIndex(15)
-      .transition(
-        TransitionEffect.OPACITY.combine(
-          TransitionEffect.translate({ x: 12 })
-        ).animation({ duration: 180, curve: Curve.EaseOut })
-      )
+        .width('100%')
+        .height('100%')
+        .position({ x: 0, y: 0 })
+        .zIndex(15)
     }
   }
 
