@@ -22,6 +22,7 @@ import { fileIo } from '@kit.CoreFileKit'
 import { util } from '@kit.ArkTS'
 import { SymbolGlyphModifier } from '@kit.ArkUI'
 import { getAttachmentStorageService } from '../services/AttachmentStorageService'
+import { ChatInFlightSendAction, normalizeChatInFlightSendAction } from '../services/PreferencesService'
 import { getAppUiState } from '../state/AppUiState'
 import { canInvertCardMaterialColors } from '../utils/AppMaterial'
 import { getAppMenuOptions } from '../utils/WrappedMaterialSupport'
@@ -362,7 +363,7 @@ export struct ChatInputBar {
                 return
               }
               if (this.isSending) {
-                this.onQueueSend()
+                this.triggerInFlightSend()
               } else if (!this.isSendDispatching) {
                 this.onSend()
               }
@@ -418,13 +419,7 @@ export struct ChatInputBar {
         })
         .onClick(() => {
           if (this.isSending) {
-            if (!this.computeHasContent()) {
-              this.onStop()
-            } else if (this.isInFlightSendChoiceActive()) {
-              this.showInFlightSendMenu = true
-            } else if (!this.isInFlightSendChoiceActive()) {
-              this.onQueueSend()
-            }
+            this.triggerInFlightSend()
           } else if (!this.isSendDispatching && this.computeHasContent()) {
             this.onSend()
           }
@@ -627,7 +622,7 @@ export struct ChatInputBar {
               return
             }
             if (this.isSending && this.computeHasContent()) {
-              this.onQueueSend()
+              this.triggerInFlightSend()
             } else if (!this.isSendDispatching && this.computeHasContent()) {
               this.onSend()
             }
@@ -669,14 +664,7 @@ export struct ChatInputBar {
             materialColor: this.inputButtonMaterialColor,
             onActivate: () => {
               if (this.isSending) {
-                if (!this.computeHasContent()) {
-                  this.onStop()
-                } else if (this.isInFlightSendChoiceActive()) {
-                  this.showInFlightSendMenu = true
-                } else if (!this.isInFlightSendChoiceActive()) {
-                  // 回答已经结束、仅剩任务收尾时直接按默认队列发送，不再要求用户二次选择。
-                  this.onQueueSend()
-                }
+                this.triggerInFlightSend()
               } else if (this.isSendDispatching) {
                 return
               } else {
@@ -979,6 +967,36 @@ export struct ChatInputBar {
 
   private computeHasContent(): boolean {
     return this.inputText.trim() !== '' || this.attachments.length > 0 || this.annotationCount > 0
+  }
+
+  private get chatInFlightSendAction(): ChatInFlightSendAction {
+    return normalizeChatInFlightSendAction(getAppUiState().chatInFlightSendAction)
+  }
+
+  private triggerInFlightSend(): void {
+    if (!this.computeHasContent()) {
+      this.onStop()
+      return
+    }
+    const action = this.chatInFlightSendAction
+    if (action === ChatInFlightSendAction.QUEUE) {
+      this.onQueueSend()
+      return
+    }
+    if (action === ChatInFlightSendAction.STEER) {
+      if (this.isInFlightSendChoiceActive()) {
+        this.onSteerSend()
+      } else {
+        this.onQueueSend()
+      }
+      return
+    }
+    if (this.isInFlightSendChoiceActive()) {
+      this.showInFlightSendMenu = true
+    } else {
+      // 回答已经结束、仅剩任务收尾时直接按默认队列发送，不再要求用户二次选择。
+      this.onQueueSend()
+    }
   }
 
   private isInFlightSendChoiceActive(): boolean {

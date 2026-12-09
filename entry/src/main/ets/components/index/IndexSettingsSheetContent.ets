@@ -5,7 +5,12 @@ import { ImmersiveSegmentButton } from '../settings/ImmersiveSegmentButton'
 import { SegmentButtonV2Items } from '@kit.ArkUI'
 import { HandAdaptiveFollowTarget } from '../../config/HandAdaptiveSettings'
 import { VisualEffectsMode } from '../../models/ThemeColors'
-import { ThemeMode, AppLanguage } from '../../services/PreferencesService'
+import {
+  ThemeMode,
+  AppLanguage,
+  ChatInFlightSendAction,
+  DEFAULT_CHAT_INFLIGHT_SEND_ACTION
+} from '../../services/PreferencesService'
 import { SettingsSheetType } from '../../pages/index/IndexPageTypes'
 import { IndexSettingsSheetActionCallbacks } from '../../pages/index/IndexSettingsSheetCoordinator'
 import { getAppUiState } from '../../state/AppUiState'
@@ -26,6 +31,7 @@ export struct IndexSettingsSheetContent {
   @Param notifyOnFailed: boolean = true
   @Param chatInputEnterKeySend: boolean = false
   @Param chatOrderedResponseHistory: boolean = false
+  @Param chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
   @Param handAdaptiveEnabled: boolean = false
   @Param handAdaptiveFollowTarget: HandAdaptiveFollowTarget = HandAdaptiveFollowTarget.PLUS
   @Param handAdaptiveUnsupported: boolean = false
@@ -34,6 +40,36 @@ export struct IndexSettingsSheetContent {
     { text: $r('app.string.hand_adaptive_follow_taskbar') },
     { text: $r('app.string.hand_adaptive_follow_plus') }
   ])
+  private inFlightSendActionItems: SegmentButtonV2Items = new SegmentButtonV2Items([
+    { text: $r('app.string.chat_inflight_send_action_steer') },
+    { text: $r('app.string.chat_inflight_send_action_queue') },
+    { text: $r('app.string.chat_inflight_send_action_ask') }
+  ])
+
+  private getInFlightSendActionIndex(): number {
+    if (this.chatInFlightSendAction === ChatInFlightSendAction.STEER) {
+      return 0
+    }
+    if (this.chatInFlightSendAction === ChatInFlightSendAction.QUEUE) {
+      return 1
+    }
+    return 2
+  }
+
+  private selectInFlightSendAction(index: number): void {
+    let action = ChatInFlightSendAction.ASK
+    if (index === 0) {
+      action = ChatInFlightSendAction.STEER
+    } else if (index === 1) {
+      action = ChatInFlightSendAction.QUEUE
+    } else if (index !== 2) {
+      return
+    }
+    if (action === this.chatInFlightSendAction) {
+      return
+    }
+    this.callbacks.onSelectChatInFlightSendAction(action)
+  }
 
   private selectFollowTarget(index: number): void {
     if (index !== 0 && index !== 1) {
@@ -215,6 +251,33 @@ export struct IndexSettingsSheetContent {
         $r('app.string.chat_ordered_response_history_desc'), this.chatOrderedResponseHistory, (value: boolean) => {
           this.callbacks.onToggleChatOrderedResponseHistory(value)
         })
+
+      Divider().color(this.themeDivider)
+
+      Column({ space: 10 }) {
+        Column({ space: 4 }) {
+          Text($r('app.string.chat_inflight_send_action_title'))
+            .font(getSettingsTypography().itemTitle)
+            .fontColor(getAppUiState().themeTextPrimary)
+
+          Text($r('app.string.chat_inflight_send_action_desc'))
+            .font(getSettingsTypography().subtitle)
+            .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+            .fontColor($r('app.color.text_caption'))
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+
+        ImmersiveSegmentButton({
+          items: this.inFlightSendActionItems,
+          selectedIndex: this.getInFlightSendActionIndex(),
+          allowMaterial: getAppUiState().visualEffectsMode !== VisualEffectsMode.MANUSCRIPT,
+          onSelectIndex: (index: number): void => this.selectInFlightSendAction(index)
+        })
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 8, right: 8, top: 14, bottom: 12 })
     }
     .width('100%')
   }

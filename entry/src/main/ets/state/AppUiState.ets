@@ -4,7 +4,14 @@ import { MaterialEffectPreset } from '../config/MaterialEffectPreset'
 import { LayoutSizeClass } from '../config/LayoutProfile'
 import { ThemeColorConfig } from '../models/ThemeColors'
 import { SettingsPagePresentationMode } from '../config/SettingsDetailPresentation'
-import { DEFAULT_MARKDOWN_RENDERER, MarkdownRenderer, normalizeMarkdownRenderer } from '../services/PreferencesService'
+import {
+  ChatInFlightSendAction,
+  DEFAULT_CHAT_INFLIGHT_SEND_ACTION,
+  DEFAULT_MARKDOWN_RENDERER,
+  MarkdownRenderer,
+  normalizeChatInFlightSendAction,
+  normalizeMarkdownRenderer
+} from '../services/PreferencesService'
 
 const APP_UI_STATE_KEY = 'chatbox_app_ui_state'
 
@@ -65,6 +72,7 @@ export class AppUiState {
   @Trace workspaceCodeShowLineNumbers: boolean = false
   @Trace chatInputEnterKeySend: boolean = false
   @Trace chatOrderedResponseHistory: boolean = false
+  @Trace chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
   @Trace ttsEnabled: boolean = true
   @Trace materialType: number = 100   // ADAPTIVE
   @Trace materialLevel: number = MaterialEffectPreset.STRONG   // HDS 导航栏
@@ -250,6 +258,9 @@ function applyAppUiStateValue<T extends string | number | boolean>(state: AppUiS
       return
     case AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY:
       state.chatOrderedResponseHistory = value as boolean
+      return
+    case AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION:
+      state.chatInFlightSendAction = normalizeChatInFlightSendAction(value as string)
       return
     case AppStorageKeys.MATERIAL_TYPE:
       state.materialType = value as number
@@ -459,6 +470,7 @@ export function syncAppUiStateFromStorage(): void {
   state.workspaceCodeShowLineNumbers = freshState.workspaceCodeShowLineNumbers
   state.chatInputEnterKeySend = freshState.chatInputEnterKeySend
   state.chatOrderedResponseHistory = freshState.chatOrderedResponseHistory
+  state.chatInFlightSendAction = freshState.chatInFlightSendAction
   state.materialType = freshState.materialType
   state.materialLevel = freshState.materialLevel
   state.cardMaterialPreset = freshState.cardMaterialPreset
@@ -606,6 +618,8 @@ function resolveAppUiStatePath(path: string): string {
       return 'chatInputEnterKeySend'
     case AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY:
       return 'chatOrderedResponseHistory'
+    case AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION:
+      return 'chatInFlightSendAction'
     case AppStorageKeys.MATERIAL_TYPE:
       return 'materialType'
     case AppStorageKeys.MATERIAL_LEVEL:

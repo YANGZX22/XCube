@@ -36,7 +36,13 @@ import {
 import { Assistant, DEFAULT_ASSISTANT_ID } from '../models/AssistantModels'
 import { ChatViewModel } from '../viewmodels/ChatViewModel'
 import { SettingsChangeCallback } from '../viewmodels/SettingsManager'
-import { ThemeMode, AppLanguage, PreferenceKeys } from '../services/PreferencesService'
+import {
+  ThemeMode,
+  AppLanguage,
+  ChatInFlightSendAction,
+  DEFAULT_CHAT_INFLIGHT_SEND_ACTION,
+  PreferenceKeys
+} from '../services/PreferencesService'
 import { dismissActiveSnackBarOnBack, showSnackBar, SnackBarDisplayOptions, SnackBarTone } from '../utils/ToastUtil'
 import { MultiSelectToolbar } from '../components/MultiSelectToolbar'
 import { SharePreviewSheet } from '../components/SharePreviewSheet'
@@ -331,6 +337,7 @@ struct Index {
   @Local chatFontSize: number = 15
   @Local chatInputEnterKeySend: boolean = false
   @Local chatOrderedResponseHistory: boolean = false
+  @Local chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
   @Local materialType: number = 100
   private get materialLevel(): number {
     return getAppUiState().materialLevel
@@ -1002,6 +1009,10 @@ struct Index {
         this.chatOrderedResponseHistory = orderedResponseHistory
         this.syncSettingsSummaryToStorage()
       },
+      onChatInFlightSendActionChanged: (action: ChatInFlightSendAction): void => {
+        this.chatInFlightSendAction = action
+        this.syncSettingsSummaryToStorage()
+      },
       onMaterialSettingsChanged: (materialType: number, _materialLevel: number, lightColorMode: string): void => {
         this.materialType = materialType
         this.lightColorMode = lightColorMode
@@ -1023,6 +1034,7 @@ struct Index {
     this.chatFontSize = this.settingsManager.getChatFontSize()
     this.chatInputEnterKeySend = this.settingsManager.getChatInputEnterKeySend()
     this.chatOrderedResponseHistory = this.settingsManager.getChatOrderedResponseHistory()
+    this.chatInFlightSendAction = this.settingsManager.getChatInFlightSendAction()
     this.materialType = this.settingsManager.getMaterialType()
     this.lightColorMode = this.settingsManager.getLightColorMode()
     await this.loadHandAdaptiveSettings()
@@ -1170,6 +1182,7 @@ struct Index {
     this.chatFontSize = this.settingsManager.getChatFontSize()
     this.chatInputEnterKeySend = this.settingsManager.getChatInputEnterKeySend()
     this.chatOrderedResponseHistory = this.settingsManager.getChatOrderedResponseHistory()
+    this.chatInFlightSendAction = this.settingsManager.getChatInFlightSendAction()
     this.materialType = this.settingsManager.getMaterialType()
     this.lightColorMode = this.settingsManager.getLightColorMode()
     this.syncSettingsSummaryToStorage()
@@ -1188,6 +1201,7 @@ struct Index {
     setAppUiStateValue(AppStorageKeys.CHAT_FONT_SIZE, this.chatFontSize)
     setAppUiStateValue(AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND, this.chatInputEnterKeySend)
     setAppUiStateValue(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, this.chatOrderedResponseHistory)
+    setAppUiStateValue(AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION, this.chatInFlightSendAction)
     setAppUiStateValue(AppStorageKeys.MATERIAL_TYPE, this.materialType)
     setAppUiStateValue(AppStorageKeys.LIGHT_COLOR_MODE, this.lightColorMode)
   }
@@ -6235,6 +6249,7 @@ struct Index {
           notifyOnFailed: this.notifyOnFailed,
           chatInputEnterKeySend: this.chatInputEnterKeySend,
           chatOrderedResponseHistory: this.chatOrderedResponseHistory,
+          chatInFlightSendAction: this.chatInFlightSendAction,
           handAdaptiveEnabled: this.handAdaptiveEnabled,
           handAdaptiveFollowTarget: this.handAdaptiveFollowTarget,
           handAdaptiveUnsupported: this.handAdaptiveUnsupported,
@@ -6359,6 +6374,11 @@ struct Index {
       this.chatOrderedResponseHistory = value
       this.syncSettingsSummaryToStorage()
       await this.settingsManager.setChatOrderedResponseHistory(value)
+    }
+    callbacks.onSelectChatInFlightSendAction = async (action: ChatInFlightSendAction): Promise<void> => {
+      this.chatInFlightSendAction = action
+      this.syncSettingsSummaryToStorage()
+      await this.settingsManager.setChatInFlightSendAction(action)
     }
     callbacks.onOpenSystemNotificationSettings = (): void => {
       this.openSystemNotificationSettings()

@@ -1,6 +1,7 @@
 import { getSettingsTypography } from '../components/settings/SettingsTypography'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import { AppStorageKeys } from '../config/AppStorageKeys'
+import { ChatInFlightSendAction, DEFAULT_CHAT_INFLIGHT_SEND_ACTION } from '../services/PreferencesService'
 import { ServiceRegistry } from '../services/ServiceRegistry'
 import { IndexSettingsSheetContent } from '../components/index/IndexSettingsSheetContent'
 import { HdsNavigation, HdsNavigationTitleBarOptions, HdsNavigationTitleMode } from '@kit.UIDesignKit'
@@ -48,6 +49,7 @@ struct ChatInputSettingsPage {
 
   @Local chatInputEnterKeySend: boolean = false
   @Local chatOrderedResponseHistory: boolean = false
+  @Local chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
 
   private settingsManager = ServiceRegistry.settings()
   private compactScroller: Scroller = new Scroller()
@@ -63,6 +65,7 @@ struct ChatInputSettingsPage {
   private reloadSettings(): void {
     this.chatInputEnterKeySend = this.settingsManager.getChatInputEnterKeySend()
     this.chatOrderedResponseHistory = this.settingsManager.getChatOrderedResponseHistory()
+    this.chatInFlightSendAction = this.settingsManager.getChatInFlightSendAction()
   }
 
   private getContentMaxWidth(): number {
@@ -120,6 +123,18 @@ struct ChatInputSettingsPage {
         setAppUiStateValue(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, previousValue)
       }
     }
+    callbacks.onSelectChatInFlightSendAction = async (action: ChatInFlightSendAction): Promise<void> => {
+      const previousValue = this.chatInFlightSendAction
+      this.chatInFlightSendAction = action
+      setAppUiStateValue(AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION, action)
+      try {
+        await this.settingsManager.setChatInFlightSendAction(action)
+      } catch (error) {
+        console.error('ChatInputSettingsPage', `Failed to set in-flight send action: ${JSON.stringify(error)}`)
+        this.chatInFlightSendAction = previousValue
+        setAppUiStateValue(AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION, previousValue)
+      }
+    }
     return callbacks
   }
 
@@ -138,6 +153,7 @@ struct ChatInputSettingsPage {
             settingsSheetType: SettingsSheetType.CHAT_INPUT,
             chatInputEnterKeySend: this.chatInputEnterKeySend,
             chatOrderedResponseHistory: this.chatOrderedResponseHistory,
+            chatInFlightSendAction: this.chatInFlightSendAction,
             callbacks: this.buildCallbacks()
           })
         }

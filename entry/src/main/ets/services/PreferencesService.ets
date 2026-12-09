@@ -107,6 +107,7 @@ export class PreferenceKeys {
   // 聊天输入设置
   static readonly CHAT_INPUT_ENTER_KEY_SEND: string = 'chat_input_enter_key_send'
   static readonly CHAT_ORDERED_RESPONSE_HISTORY: string = 'chat_ordered_response_history'
+  static readonly CHAT_INFLIGHT_SEND_ACTION: string = 'chat_inflight_send_action'
   static readonly CANVAS_DOCUMENT_JSON: string = 'canvas_document_json'
   static readonly PLAN_JSON: string = 'plan_json'
 
@@ -191,6 +192,24 @@ export const DEFAULT_MARKDOWN_RENDERER: MarkdownRenderer = MarkdownRenderer.LV_M
 
 export function normalizeMarkdownRenderer(value: string): MarkdownRenderer {
   return value === MarkdownRenderer.CANGJIE ? MarkdownRenderer.CANGJIE : DEFAULT_MARKDOWN_RENDERER
+}
+
+export enum ChatInFlightSendAction {
+  STEER = 'steer',
+  QUEUE = 'queue',
+  ASK = 'ask'
+}
+
+export const DEFAULT_CHAT_INFLIGHT_SEND_ACTION: ChatInFlightSendAction = ChatInFlightSendAction.ASK
+
+export function normalizeChatInFlightSendAction(value: string | undefined): ChatInFlightSendAction {
+  if (value === ChatInFlightSendAction.STEER) {
+    return ChatInFlightSendAction.STEER
+  }
+  if (value === ChatInFlightSendAction.QUEUE) {
+    return ChatInFlightSendAction.QUEUE
+  }
+  return ChatInFlightSendAction.ASK
 }
 
 export function normalizeAppLanguageValue(value: string): AppLanguage {
@@ -671,6 +690,21 @@ export class PreferencesService {
 
   async setChatOrderedResponseHistory(enabled: boolean): Promise<void> {
     await this.setBoolean(PreferenceKeys.CHAT_ORDERED_RESPONSE_HISTORY, enabled)
+  }
+
+  async getChatInFlightSendAction(): Promise<ChatInFlightSendAction> {
+    const raw = await this.getString(
+      PreferenceKeys.CHAT_INFLIGHT_SEND_ACTION,
+      DEFAULT_CHAT_INFLIGHT_SEND_ACTION
+    )
+    return normalizeChatInFlightSendAction(raw)
+  }
+
+  async setChatInFlightSendAction(action: ChatInFlightSendAction): Promise<void> {
+    await this.setString(
+      PreferenceKeys.CHAT_INFLIGHT_SEND_ACTION,
+      normalizeChatInFlightSendAction(action)
+    )
   }
 
   // 获取材质类型

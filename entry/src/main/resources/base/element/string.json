@@ -662,7 +662,7 @@
     },
     {
       "name": "settings_language",
-      "value": "Languages / 语言"
+      "value": "Languages / 語言"
     },
     {
       "name": "settings_language_desc",
@@ -2107,6 +2107,26 @@
     {
       "name": "chat_ordered_response_history_desc",
       "value": "Show every reasoning, tool result, and output in generation order. When off, only the latest response is shown with tools at the top."
+    },
+    {
+      "name": "chat_inflight_send_action_title",
+      "value": "Follow-up message handling"
+    },
+    {
+      "name": "chat_inflight_send_action_desc",
+      "value": "Queue follow-up messages or steer the current run while generating."
+    },
+    {
+      "name": "chat_inflight_send_action_steer",
+      "value": "Steer"
+    },
+    {
+      "name": "chat_inflight_send_action_queue",
+      "value": "Queue"
+    },
+    {
+      "name": "chat_inflight_send_action_ask",
+      "value": "Ask each time"
     },
     {
       "name": "system_prompt_edit_title",

@@ -2073,6 +2073,26 @@
       "value": "开启后按生成顺序展示每段思考、工具结果和输出；关闭后仅展示最后回复，工具栏统一位于顶部。"
     },
     {
+      "name": "chat_inflight_send_action_title",
+      "value": "后续消息处理方式"
+    },
+    {
+      "name": "chat_inflight_send_action_desc",
+      "value": "在运行时将后续消息加入队列，或引导当前运行。"
+    },
+    {
+      "name": "chat_inflight_send_action_steer",
+      "value": "引导"
+    },
+    {
+      "name": "chat_inflight_send_action_queue",
+      "value": "排队"
+    },
+    {
+      "name": "chat_inflight_send_action_ask",
+      "value": "发送时决定"
+    },
+    {
       "name": "system_prompt_edit_title",
       "value": "系统提示词"
     },
