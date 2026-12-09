@@ -54,7 +54,7 @@ export function requiresToolApproval(config: ToolConfig, argumentsJson: string =
   }
   if (config.id === BUILTIN_BROWSER_TOOL_ID) {
     try {
-      return getBuiltinBrowserManager().requiresLaunchApproval(parseBrowserRequest(argumentsJson), sessionId)
+      return getBuiltinBrowserManager().requiresApproval(parseBrowserRequest(argumentsJson), sessionId)
     } catch (_error) {
       // Invalid requests go to the executor's validation without opening a confirmation sheet.
       return false

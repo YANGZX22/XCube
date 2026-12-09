@@ -22,6 +22,7 @@ export class BuiltinBrowserState {
   // Remains active between browser calls in one model request, unlike per-call busy.
   @Trace modelRequestActive: boolean = false
   @Trace waitingForUser: boolean = false
+  @Trace userOperated: boolean = false
   @Trace error: string = ''
   @Trace findQuery: string = ''
   @Trace findMatches: number = 0
@@ -171,6 +172,30 @@ export class BuiltinBrowserService {
     return request.action === 'open' && (this.state.sessionId === '' || url === '' || /^about:blank(?:[?#]|$)/i.test(url))
   }
 
+  canModelClose(sessionId?: string): boolean {
+    if (this.state.sessionId === '') {
+      return false
+    }
+    if (sessionId !== undefined && this.state.sessionId !== sessionId) {
+      return false
+    }
+    return this.state.owner === 'model'
+  }
+
+  requiresCloseApproval(request: BrowserRequest): boolean {
+    // 非模型接管状态下不允许关闭，由 execute 直接拒绝而不再弹审批框；
+    // 处于模型接管且用户在本次对话主动操作过浏览器时，需要用户批准后再关闭。
+    return request.action === 'close' && this.canModelClose() && this.state.userOperated
+  }
+
+  requiresApproval(request: BrowserRequest): boolean {
+    return this.requiresLaunchApproval(request) || this.requiresCloseApproval(request)
+  }
+
+  resetConversationUserOperation(): void {
+    this.state.userOperated = false
+  }
+
   showForUser(sessionId: string): void {
     if (sessionId.trim() === '') {
       throw new Error('请先打开一个会话')
@@ -179,6 +204,7 @@ export class BuiltinBrowserService {
       throw new Error('浏览器与当前会话不匹配')
     }
     if (this.state.sessionId === '') {
+      this.state.userOperated = true
       this.start(sessionId, 'idle', this.state.initialUrl, this.state.pageMode)
     }
     this.state.visible = this.requestPresentation()
@@ -235,6 +261,7 @@ export class BuiltinBrowserService {
   // Only the browser header's explicit Take over button may call this method.
   takeOver(): void {
     this.controlRevision++
+    this.state.userOperated = true
     if (this.activeRequestId !== '') {
       this.handoffPending = true
     }
@@ -319,6 +346,8 @@ export class BuiltinBrowserService {
     this.state.modelRequestActive = false
     this.handoffPending = false
     this.state.initialUrl = 'about:blank'
+    this.state.url = 'about:blank'
+    this.state.title = ''
     this.state.pageMode = 'mobile'
     this.onStateChanged()
     // Dispose immediately, including before a switch of the shared Cookie store.
@@ -343,6 +372,7 @@ export class BuiltinBrowserService {
 
   userNavigate(url: string): void {
     this.requireUserControl()
+    this.state.userOperated = true
     if (!isBrowserUrlAllowed(url)) {
       throw new Error('仅支持 http:// 和 https:// 网页')
     }
@@ -354,6 +384,7 @@ export class BuiltinBrowserService {
 
   userNavigateHistory(action: string): void {
     this.requireUserControl()
+    this.state.userOperated = true
     if (action === 'back') {
       this.host?.back()
     } else if (action === 'forward') {
@@ -365,6 +396,7 @@ export class BuiltinBrowserService {
 
   userSetPageMode(pageMode: string): void {
     this.requireUserControl()
+    this.state.userOperated = true
     if (this.changePageMode(pageMode)) {
       this.host?.reload()
     }
@@ -401,6 +433,50 @@ export class BuiltinBrowserService {
     }
   }
 
+  private executeClose(sessionId: string): BrowserExecution {
+    const response = new BrowserExecution()
+    response.result.action = 'close'
+    response.result.page_mode = this.state.pageMode
+    response.result.app_foreground = this.foreground
+    if (this.state.sessionId === '') {
+      response.result.action_executed = false
+      response.result.status = 'closed'
+      response.result.browser_visible = false
+      response.result.message = '当前对话没有打开中的浏览器，无需关闭。'
+      return response
+    }
+    if (this.state.sessionId !== sessionId) {
+      throw new Error('浏览器与当前会话不匹配')
+    }
+    if (this.state.owner !== 'model') {
+      response.result.action_executed = false
+      response.result.url = this.state.url
+      response.result.title = this.state.title
+      response.result.browser_visible = this.state.visible
+      if (this.state.owner === 'user') {
+        response.result.status = 'user_control'
+        response.result.message = '当前浏览器正由用户接管，不允许模型关闭浏览器。请保留浏览器并直接基于已有信息回答，或用 wait_for_user 等待用户交回控制权。'
+      } else if (this.state.owner === 'paused') {
+        response.result.status = 'paused'
+        response.result.message = `当前浏览器处于暂停状态（${this.state.pauseReason}），非模型接管状态，不允许关闭浏览器。`
+      } else {
+        response.result.status = 'idle'
+        response.result.message = '当前浏览器未处于模型接管状态，不允许关闭浏览器。'
+      }
+      return response
+    }
+    const closedUrl = this.state.url
+    const closedTitle = this.state.title
+    this.closeSession(sessionId)
+    response.result.action_executed = true
+    response.result.status = 'closed'
+    response.result.url = closedUrl
+    response.result.title = closedTitle
+    response.result.browser_visible = false
+    response.result.message = '已完全关闭浏览器。现在请直接基于已获取的信息回答用户。'
+    return response
+  }
+
   private isModelInControl(): boolean {
     return this.state.owner === 'model'
   }
@@ -427,6 +503,9 @@ export class BuiltinBrowserService {
     }
     if (requestCancelled()) {
       throw new Error('浏览器操作已取消')
+    }
+    if (request.action === 'close') {
+      return this.executeClose(sessionId)
     }
     if (this.state.sessionId === '') {
       if (request.action !== 'open') {

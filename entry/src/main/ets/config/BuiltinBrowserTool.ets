@@ -11,7 +11,8 @@ export class BuiltinBrowserExecutor implements ToolExecutor {
   async execute(args: string, context?: ToolExecutionContext): Promise<string> {
     if (context === undefined) throw new Error('浏览器必须绑定当前会话和请求')
     const request = parseBrowserRequest(args)
-    if (request.action !== 'read_page' && !BROWSER_INSPECTION_ACTIONS.includes(request.action) &&
+    if (request.action !== 'read_page' && request.action !== 'close' &&
+      !BROWSER_INSPECTION_ACTIONS.includes(request.action) &&
       !canOfferNativeFileInput(context, 'browser.jpg', 'image/jpeg', 0)) {
       throw new Error('浏览器需要支持图片输入的视觉模型，请在模型设置中启用视觉能力并确认供应商支持')
     }
@@ -47,7 +48,7 @@ export function createBuiltinBrowserDefinition(): ToolDefinition {
       "action": {"type": "string", "enum": ${JSON.stringify(BROWSER_ACTIONS)}},
       "url": {"type": "string", "description": "open 必填，完整 http:// 或 https:// URL"},
       "page_mode": {"type": "string", "enum": ["mobile", "desktop"], "description": "set_page_mode 必填，切换手机版/电脑版并重新加载；open 可选，不传时沿用当前模式，新标签默认 mobile"},
-      "snapshot_id": {"type": "string", "description": "find/click/scroll/type/back/forward/reload/set_page_mode 必填，使用最近一次成功截图结果的 snapshot_id。正文、元素和资源读取操作无需此参数"},
+      "snapshot_id": {"type": "string", "description": "find/click/scroll/type/back/forward/reload/set_page_mode 必填，使用最近一次成功截图结果的 snapshot_id。正文、元素、资源读取和 close 操作无需此参数"},
       "x": {"type": "number", "description": "click 必填；scroll 可选，与 y 同时提供，选择目标滚动区域内的手势起点。不传时使用截图中心。单位为截图像素，左上角为 0,0"},
       "y": {"type": "number", "description": "click 必填；scroll 可选，与 x 同时提供，尽量选目标区域中部。单位为截图像素"},
       "delta_x": {"type": "number", "minimum": -4000, "maximum": 4000, "description": "scroll 期望水平距离，截图像素，正值向右；单次滑动限制在视口内"},
@@ -86,6 +87,8 @@ export function createBuiltinBrowserDefinition(): ToolDefinition {
     '输入后检查 text_inserted 和 submit_sent。submit_sent/action_executed 只代表操作派发，不代表网页提交成功；必须看新截图确认结果。Enter 无效时按新截图 click 页面上的搜索/确认/提交按钮，文字已输入就不要再次 type 相同文字。派发异常时操作可能已发生，先确认再决定。' +
     '浏览器首次启动、关闭后重开或当前为空白页时，open 会由应用自动弹出确认框，批准后才打开网页。' +
     '用户拒绝或取消时停止此次打开，不要反复重试或改用其他操作绕过。已有非空白页面时，导航、截图、读取、查找、点击、滚动、输入和模式切换直接执行，无需为每一步另行请求确认。' +
+    '当你认为已经获得足够信息可以回答用户、不再需要继续使用浏览器时，必须主动调用 {"action":"close"} 完全关闭浏览器。' +
+    'close 仅在当前处于模型接管状态时允许执行（用户接管、暂停或空闲状态不允许关闭）；若用户在本次对话中主动操作过浏览器（例如接管页面、手动打开或操作网页），即使当前已交回模型接管，调用 close 时应用也会弹出批准弹窗询问用户；若用户拒绝关闭，应尊重用户意愿保留浏览器并直接作答，不要重复请求关闭。' +
     'wait_for_user 直接进入等待交还流程，不弹审批框。只有用户点击浏览器顶部“接管页面”按钮才进入用户控制，页面事件和输入框焦点不会自动接管。' +
     '返回聊天、隐藏浏览器或应用进入后台不会暂停模型，也不需要要求用户重新打开页面；已有用户接管状态不会因为隐藏或前后台切换而解除。任务结束属于空闲。' +
     'status=user_control 或 paused 时用 wait_for_user 等待用户点击“交给模型”或“继续模型”，不要循环尝试点击。' +

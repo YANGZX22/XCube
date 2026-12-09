@@ -10,7 +10,7 @@ import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
 import { ImmersiveMaterialAnchor } from '../components/ImmersiveMaterialBackdrop'
 import { BuiltinBrowserState } from '../services/BuiltinBrowserService'
 import { getBuiltinBrowserManager } from '../services/BuiltinBrowserManager'
-import { BUILTIN_BROWSER_TOOL_ID } from '../services/BuiltinBrowserPolicy'
+import { BUILTIN_BROWSER_TOOL_ID, parseBrowserRequest } from '../services/BuiltinBrowserPolicy'
 import { sortToolsForDisplay } from '../utils/ToolDisplayOrderUtils'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
 import { ChatHistoryWheelItem, ChatHistoryWheelOverlay } from '../components/chat/ChatHistoryWheelOverlay'
@@ -6866,10 +6866,16 @@ export struct ChatPage {
         toolId !== READ_SCHEDULE_TOOL_ID && toolId !== EMAIL_READ_TOOL_ID && toolId !== SAVED_PLACES_TOOL_ID &&
         toolId !== BUILTIN_BROWSER_TOOL_ID && toolId !== PYTHON_SANDBOX_TOOL_ID
       this.showToolExecutionApprovalRiskNotice = toolId !== OPEN_MAP_ROUTE_TOOL_ID && toolId !== EMAIL_SEND_TOOL_ID
-      this.toolExecutionApprovalMessage = toolId === BUILTIN_BROWSER_TOOL_ID ? pickLocalizedText(
-        '确认后，模型可连续查看和操作网页，包括点击、滚动、输入和导航。关闭浏览器或回到空白页后，再次打开网页会重新请求确认。',
-        'After approval, the model can view and interact with pages, including clicking, scrolling, typing and navigating. ' +
-          'Opening a page after the browser is closed or returns to a blank tab requires confirmation again.'
+      const isBrowserCloseApproval = this.isBuiltinBrowserCloseApproval(toolId, argumentsJson)
+      this.toolExecutionApprovalMessage = toolId === BUILTIN_BROWSER_TOOL_ID ? (
+        isBrowserCloseApproval ? pickLocalizedText(
+          '模型认为已获取足够信息并请求完全关闭当前对话的浏览器。你在本次对话中主动操作过浏览器，是否允许关闭？',
+          'The model has gathered enough information and wants to close this conversation\'s browser. Because you actively interacted with the browser during this conversation, allow closing it?'
+        ) : pickLocalizedText(
+          '确认后，模型可连续查看和操作网页，包括点击、滚动、输入和导航。关闭浏览器或回到空白页后，再次打开网页会重新请求确认。',
+          'After approval, the model can view and interact with pages, including clicking, scrolling, typing and navigating. ' +
+            'Opening a page after the browser is closed or returns to a blank tab requires confirmation again.'
+        )
       ) : toolId === PYTHON_SANDBOX_TOOL_ID ? pickLocalizedText(
         '允许模型在本对话的工作区下载任意文件，并运行下载的 Python 代码和兼容包。你可以随时在工作区顶部关闭完全权限。',
         'Allow the model to download any file and run downloaded Python code and compatible packages in this workspace. You can turn off Full Access in the workspace at any time.'
@@ -6878,7 +6884,7 @@ export struct ChatPage {
       if (this.showReadScheduleRangeUi) {
         this.configureReadScheduleRangeState(argumentsJson)
       }
-      this.toolExecutionApprovalTitle = this.resolveToolExecutionApprovalTitle(toolId)
+      this.toolExecutionApprovalTitle = this.resolveToolExecutionApprovalTitle(toolId, isBrowserCloseApproval)
       this.pendingToolExecutionApprovalToolCall = toolCall
       this.pendingToolExecutionApprovalToolId = toolId
       this.pendingToolExecutionApprovalResolver = resolve
@@ -6959,12 +6965,25 @@ export struct ChatPage {
     return Math.min(Math.max(Math.floor(parsed), min), max)
   }
 
-  private resolveToolExecutionApprovalTitle(toolId: string): string {
+  private isBuiltinBrowserCloseApproval(toolId: string, argumentsJson: string): boolean {
+    if (toolId !== BUILTIN_BROWSER_TOOL_ID) {
+      return false
+    }
+    try {
+      return parseBrowserRequest(argumentsJson).action === 'close'
+    } catch (_error) {
+      return false
+    }
+  }
+
+  private resolveToolExecutionApprovalTitle(toolId: string, isBrowserClose: boolean = false): string {
     if (toolId === PYTHON_SANDBOX_TOOL_ID) {
       return pickLocalizedText('允许工作区完全权限？', 'Allow Full Access to This Workspace?')
     }
     if (toolId === BUILTIN_BROWSER_TOOL_ID) {
-      return pickLocalizedText('确认使用浏览器？', 'Approve Browser Use')
+      return isBrowserClose
+        ? pickLocalizedText('确认关闭浏览器？', 'Approve Browser Close')
+        : pickLocalizedText('确认使用浏览器？', 'Approve Browser Use')
     }
     if (toolId === WRITE_SCHEDULE_TOOL_ID) {
       return pickLocalizedText('确认写入日程？', 'Approve Schedule Write')

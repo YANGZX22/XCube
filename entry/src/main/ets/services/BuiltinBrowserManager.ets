@@ -174,6 +174,11 @@ export class BuiltinBrowserManager {
     return browser === undefined ? request.action === 'open' : browser.requiresLaunchApproval(request)
   }
 
+  requiresApproval(request: BrowserRequest, sessionId: string): boolean {
+    const browser = this.sessions.get(sessionId)
+    return browser === undefined ? request.action === 'open' : browser.requiresApproval(request)
+  }
+
   async execute(request: BrowserRequest, sessionId: string, requestId: string,
     cancelled: () => boolean): Promise<BrowserExecution> {
     await this.initialize()
@@ -271,6 +276,7 @@ export class BuiltinBrowserManager {
       this.sessions.forEach((browser: BuiltinBrowserService, sessionId: string): void => {
         try {
           browser.closeSession(sessionId)
+          browser.resetConversationUserOperation()
         } catch (_error) {
           failures.push('网页')
         }

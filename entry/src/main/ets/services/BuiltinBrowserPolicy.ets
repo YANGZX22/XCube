@@ -4,7 +4,7 @@ export const BROWSER_SOURCE_LIMIT: number = 2097152
 export const BROWSER_RESOURCE_TYPES: string[] = ['script', 'stylesheet', 'image', 'font', 'media', 'document', 'request', 'other']
 export const BROWSER_ACTIONS: string[] = [
   'open', 'snapshot', 'read_page', ...BROWSER_INSPECTION_ACTIONS, 'find', 'click', 'scroll', 'type', 'back', 'forward', 'reload',
-  'set_page_mode', 'wait_for_user'
+  'set_page_mode', 'wait_for_user', 'close'
 ]
 
 export class BrowserRequest {
