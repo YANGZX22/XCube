@@ -1,5 +1,6 @@
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
+import { ImmersiveMaterialAnchor } from './ImmersiveMaterialBackdrop'
 import { MessageAttachment, AttachmentType } from '../models/ChatModels'
 import { BaseItemInfo, PhotoSource, RecentPhotoComponent, RecentPhotoOptions, photoAccessHelper } from '@kit.MediaLibraryKit'
 import { fileIo } from '@kit.CoreFileKit'
@@ -15,13 +16,11 @@ export struct ScreenshotBanner {
   @Event onAttachmentsChange: (value: MessageAttachment[]) => void = (_value: MessageAttachment[]): void => {}
   @Param hasRecentPhoto: boolean = false
   @Local dismissed: boolean = false
+  @Local bannerWidth: number = 0
   @Local bannerHeight: number = 0
   private recentPhotoOptions: RecentPhotoOptions = new RecentPhotoOptions()
   private get isManuscriptMode(): boolean {
     return getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT
-  }
-  private get themePrimary(): string {
-    return getAppUiState().themePrimary
   }
 
   aboutToAppear(): void {
@@ -39,89 +38,97 @@ export struct ScreenshotBanner {
 
   build() {
     if (this.hasRecentPhoto && !this.dismissed) {
-      Column() {
-        Row() {
-          Text($r('app.string.screenshot_banner_title'))
-            .fontSize(12)
-            .fontColor($r('app.color.text_primary'))
-            .fontWeight(FontWeight.Medium)
-          Blank()
-          Stack({ alignContent: Alignment.TopStart }) {
-            ImmersiveButtonSurface({
-              materialFactory: this.isManuscriptMode ? undefined : () => (createAppImmersiveMaterial({
-                materialColor: Color.Transparent,
-                applyShadow: false,
-                interactive: true,
-                lightEffect: { color: undefined }
-              })),
-              cornerRadius: this.isManuscriptMode ? 0 : 10
-            }) {
-              Button({ type: ButtonType.Circle, stateEffect: this.isManuscriptMode }) {
-                SymbolGlyph($r('sys.symbol.xmark'))
-                  .fontSize(9)
-                  .fontColor([$r('app.color.text_secondary')])
+      Stack({ alignContent: Alignment.TopStart }) {
+        if (!this.isManuscriptMode && this.bannerWidth > 0 && this.bannerHeight > 0) {
+          ImmersiveMaterialAnchor({
+            surfaceWidth: this.bannerWidth,
+            surfaceHeight: this.bannerHeight,
+            cornerRadius: 14
+          })
+        }
+
+        Column() {
+          Row() {
+            Text($r('app.string.screenshot_banner_title'))
+              .fontSize(12)
+              .fontColor($r('app.color.text_primary'))
+              .fontWeight(FontWeight.Medium)
+            Blank()
+            Stack({ alignContent: Alignment.TopStart }) {
+              ImmersiveButtonSurface({
+                materialFactory: this.isManuscriptMode ? undefined : () => (createAppImmersiveMaterial({
+                  materialColor: Color.Transparent,
+                  applyShadow: false,
+                  interactive: true,
+                  lightEffect: { color: undefined }
+                })),
+                cornerRadius: this.isManuscriptMode ? 0 : 10
+              }) {
+                Button({ type: ButtonType.Circle, stateEffect: this.isManuscriptMode }) {
+                  SymbolGlyph($r('sys.symbol.xmark'))
+                    .fontSize(9)
+                    .fontColor([$r('app.color.text_secondary')])
+                }
+                .width(this.isManuscriptMode ? 44 : 20)
+                .height(this.isManuscriptMode ? 44 : 20)
+                .padding(0)
+                .backgroundColor(Color.Transparent)
+                .borderRadius(this.isManuscriptMode ? 0 : 10)
+                .border({ width: 0, color: Color.Transparent })
+                .onClick(() => {
+                  this.dismiss()
+                })
               }
-              .width(this.isManuscriptMode ? 44 : 20)
-              .height(this.isManuscriptMode ? 44 : 20)
-              .padding(0)
-              .backgroundColor(Color.Transparent)
-              .borderRadius(this.isManuscriptMode ? 0 : 10)
-              .border({ width: 0, color: Color.Transparent })
-              .onClick(() => {
-                this.dismiss()
-              })
             }
+            .width(this.isManuscriptMode ? 44 : 20)
+            .height(this.isManuscriptMode ? 44 : 20)
+            .clip(false)
           }
-          .width(this.isManuscriptMode ? 44 : 20)
-          .height(this.isManuscriptMode ? 44 : 20)
-          .clip(false)
-        }
-        .width('100%')
+          .width('100%')
 
-        RecentPhotoComponent({
-          recentPhotoOptions: this.recentPhotoOptions,
-          onRecentPhotoClick: (info: BaseItemInfo): boolean => {
-            if (info && info.uri) {
-              this.addScreenshotByUri(info.uri)
-            }
-            return true
-          },
-          onRecentPhotoCheckResult: (_exists: boolean): void => {}
+          RecentPhotoComponent({
+            recentPhotoOptions: this.recentPhotoOptions,
+            onRecentPhotoClick: (info: BaseItemInfo): boolean => {
+              if (info && info.uri) {
+                this.addScreenshotByUri(info.uri)
+              }
+              return true
+            },
+            onRecentPhotoCheckResult: (_exists: boolean): void => {}
+          })
+            .width(48)
+            .height(48)
+            .borderRadius(12)
+            .clip(true)
+            .margin({ top: 8 })
+
+          Text($r('app.string.screenshot_banner_subtitle'))
+            .fontSize(10)
+            .fontColor($r('app.color.text_tertiary'))
+            .margin({ top: 6 })
+        }
+        .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+        .width(140)
+        .alignItems(HorizontalAlign.Center)
+        .backgroundColor(Color.Transparent)
+        .borderRadius(this.isManuscriptMode ? 0 : 14)
+        .border({
+          width: this.isManuscriptMode ? { top: 1, bottom: 1 } : 0,
+          color: this.isManuscriptMode ? getAppUiState().themeDivider : Color.Transparent
         })
-          .width(48)
-          .height(48)
-          .borderRadius(12)
-          .clip(true)
-          .margin({ top: 8 })
-
-        Text($r('app.string.screenshot_banner_subtitle'))
-          .fontSize(10)
-          .fontColor($r('app.color.text_tertiary'))
-          .margin({ top: 6 })
+        .clip(false)
+        .onAreaChange((_oldArea: Area, newArea: Area) => {
+          const width = Number(newArea.width)
+          const height = Number(newArea.height)
+          if (Number.isFinite(width) && width > 0 && Math.abs(width - this.bannerWidth) > 0.1) {
+            this.bannerWidth = width
+          }
+          if (Number.isFinite(height) && height > 0 && Math.abs(height - this.bannerHeight) > 0.1) {
+            this.bannerHeight = height
+          }
+        })
       }
-      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-      .width(140)
-      .alignItems(HorizontalAlign.Center)
-      .backgroundColor(Color.Transparent)
-      .borderRadius(this.isManuscriptMode ? 0 : 14)
-      .border({
-        width: this.isManuscriptMode ? { top: 1, bottom: 1 } : 0,
-        color: this.isManuscriptMode ? getAppUiState().themeDivider : this.themePrimary
-      })
       .clip(false)
-      .backdropBlur(this.isManuscriptMode ? 0 : 24)
-      .shadow({
-        radius: this.isManuscriptMode ? 0 : 20,
-        color: this.isManuscriptMode ? Color.Transparent : 'rgba(0, 0, 0, 0.12)',
-        offsetX: 0,
-        offsetY: 6
-      })
-      .onAreaChange((_oldArea: Area, newArea: Area) => {
-        let h = newArea.height
-        if (typeof h === 'number') {
-          this.bannerHeight = h
-        }
-      })
       .transition(TransitionEffect.asymmetric(
         TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.85, y: 0.85 }))
           .animation({ duration: 250, curve: Curve.EaseOut }),
