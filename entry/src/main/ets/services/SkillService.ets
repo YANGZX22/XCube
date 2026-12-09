@@ -1,4 +1,10 @@
-import { canonicalSkillId, THEME_DESIGN_SKILL } from '../config/BuiltinSkillIds'
+import {
+  canonicalSkillId,
+  isBuiltinSkillId,
+  MODEL_CONFIG_SKILL,
+  MODEL_CONFIG_UPDATED,
+  THEME_DESIGN_SKILL
+} from '../config/BuiltinSkillIds'
 import { getAppPromptLanguage } from '../utils/LocalizedTextUtils'
 import { Context } from '@kit.AbilityKit'
 import { util } from '@kit.ArkTS'
@@ -6,9 +12,24 @@ import { checkSkillPath, isSkillMarkdown, normalizeSkillBundle, packSkill, readP
   SKILL_ENTRY, SkillFile, skillFileText, skillTextFile, unpackSkill } from '../utils/SkillPackage'
 import { SkillPackageStorage } from './SkillPackageStorage'
 import { AI_THEME_PROPOSAL, aiThemeSkillDocument, AiThemeChanges, buildAiThemePalette } from '../utils/AiThemeUtils'
+import {
+  applyModelBillingUpdateToModel,
+  buildConfiguredModelsBillingSnapshot,
+  ConfiguredModelsBillingSnapshot,
+  MODEL_BILLING_LIST_ACTION,
+  MODEL_BILLING_UPDATE_ACTION,
+  MODEL_CONFIG_LIST_ACTION,
+  MODEL_CONFIG_UPDATE_ACTION,
+  ModelBillingBatchResult,
+  ModelBillingItemResult,
+  ModelBillingUpdateItem,
+  modelBillingSkillDocument
+} from '../utils/ModelBillingSkillUtils'
+import { ModelInfo, ModelProvider } from '../models/ChatModels'
 import { ThemePalette } from '../models/ThemeColors'
 import { pickPromptText } from '../utils/PromptLanguageUtils'
 import { getThemeService } from './ThemeService'
+import { getProviderViewModel } from '../viewmodels/ProviderViewModel'
 import { buildSkillSlashCommands, SlashCommandItem } from '../utils/SlashCommandUtils'
 import { getPreferencesService, PreferenceKeys, PreferencesService } from './PreferencesService'
 
@@ -54,6 +75,13 @@ interface UseSkillArgs extends AiThemeChanges {
   offset?: number
   max_chars?: number | string
   maxChars?: number | string
+  include_disabled?: boolean
+  includeDisabled?: boolean
+  updates?: ModelBillingUpdateItem[]
+  provider_id?: string
+  providerId?: string
+  model_id?: string
+  modelId?: string
 }
 
 interface SkillRecord {
@@ -86,6 +114,7 @@ class SkillSummary {
 
 class SkillReadOutput {
   current_palette?: ThemePalette
+  configured_models?: ConfiguredModelsBillingSnapshot
   ok: boolean = true
   id: string = ''
   name: string = ''
@@ -142,6 +171,7 @@ export class SkillService {
   @Trace referenceCommands: SlashCommandItem[] = []
   private static instance: SkillService | null = null
   private preferencesService: PreferencesService
+  private hostContext: Context | null = null
   private storage: SkillPackageStorage | null = null
   private pending: Promise<void> = Promise.resolve()
   private readonly defaultAppHelpContent: string = `# 应用使用帮助
@@ -189,6 +219,7 @@ export class SkillService {
   }
 
   initialize(context: Context): void {
+    this.hostContext = context
     this.storage = new SkillPackageStorage(context.filesDir + '/skill_packages')
   }
 
@@ -206,9 +237,10 @@ export class SkillService {
   async loadSkills(): Promise<SkillConfig[]> {
     const raw = await this.preferencesService.getString(PreferenceKeys.SKILL_CONFIGS_JSON, '')
     const skills = raw.trim() ? this.parseRecords(raw)
-      .filter((item: SkillRecord): boolean => canonicalSkillId(item.id) !== THEME_DESIGN_SKILL)
+      .filter((item: SkillRecord): boolean => !isBuiltinSkillId(item.id))
       .map((item: SkillRecord): SkillConfig => this.fromRecord(item)) : [this.createDefaultAppHelpSkill()]
     skills.push(this.themeDesignSkill())
+    skills.push(this.modelConfigSkill())
     this.updateReferenceNames(skills)
     return skills
   }
@@ -244,11 +276,13 @@ export class SkillService {
   }
 
   private async saveIndex(skills: SkillConfig[]): Promise<void> {
-    const records = skills.filter((skill: SkillConfig): boolean => skill.id !== THEME_DESIGN_SKILL)
+    const records = skills.filter((skill: SkillConfig): boolean => !isBuiltinSkillId(skill.id))
       .map((skill: SkillConfig): SkillRecord => this.toRecord(skill))
     await this.preferencesService.setString(PreferenceKeys.SKILL_CONFIGS_JSON, JSON.stringify(records), true)
-    this.updateReferenceNames(skills.some((skill: SkillConfig): boolean => skill.id === THEME_DESIGN_SKILL) ?
-      skills : skills.concat([this.themeDesignSkill()]))
+    const withBuiltins = skills.filter((skill: SkillConfig): boolean => !isBuiltinSkillId(skill.id))
+    withBuiltins.push(this.themeDesignSkill())
+    withBuiltins.push(this.modelConfigSkill())
+    this.updateReferenceNames(withBuiltins)
   }
 
   private themeDesignSkill(): SkillConfig {
@@ -258,13 +292,22 @@ export class SkillService {
       aiThemeSkillDocument(THEME_DESIGN_SKILL, description, language), true)
   }
 
+  private modelConfigSkill(): SkillConfig {
+    const language = getAppPromptLanguage()
+    const description = pickPromptText(language,
+      '检索并完善当前所有已配置模型的配置（最大上下文长度、计费币种、峰谷时段、缓存命中与未命中价格等）。',
+      'Look up and fill in settings for enabled models (max context length, billing currency, peak/off-peak hours, and cache-hit/miss pricing).')
+    return new SkillConfig(MODEL_CONFIG_SKILL, MODEL_CONFIG_SKILL, description,
+      modelBillingSkillDocument(MODEL_CONFIG_SKILL, description, language), true)
+  }
+
   async filesForSkill(skill: SkillConfig): Promise<SkillFile[]> {
     if (!skill.bundleKey) return [skillTextFile(SKILL_ENTRY, skill.content)]
     return unpackSkill(await this.store().read(skill.bundleKey)).files
   }
 
   async savePackage(skill: SkillConfig, files: SkillFile[]): Promise<void> {
-    if (canonicalSkillId(skill.id) === THEME_DESIGN_SKILL) throw new Error('Built-in skill')
+    if (isBuiltinSkillId(skill.id)) throw new Error('Built-in skill')
     const normalized = normalizeSkillBundle(files).files
     for (const file of normalized) {
       if (isSkillMarkdown(file.path)) skillFileText(file)
@@ -296,7 +339,7 @@ export class SkillService {
   }
 
   async setSkillEnabled(id: string, enabled: boolean): Promise<void> {
-    if (canonicalSkillId(id) === THEME_DESIGN_SKILL) return
+    if (isBuiltinSkillId(id)) return
     await this.exclusive(async (): Promise<void> => {
       const skills = await this.loadSkills()
       const skill = skills.find((item: SkillConfig): boolean => item.id === id)
@@ -309,7 +352,7 @@ export class SkillService {
   }
 
   async deleteSkill(id: string): Promise<void> {
-    if (canonicalSkillId(id) === THEME_DESIGN_SKILL) throw new Error('Built-in skill')
+    if (isBuiltinSkillId(id)) throw new Error('Built-in skill')
     await this.exclusive(async (): Promise<void> => {
       const skills = await this.loadSkills()
       const skill = skills.find((item: SkillConfig): boolean => item.id === id)
@@ -323,7 +366,7 @@ export class SkillService {
     return this.exclusive(async (): Promise<string> => {
       const records: SkillRecord[] = []
       for (const skill of await this.loadSkills()) {
-        if (skill.id === THEME_DESIGN_SKILL) continue
+        if (isBuiltinSkillId(skill.id)) continue
         const record = this.toRecord(skill)
         if (skill.bundleKey) record.archive = new util.Base64Helper().encodeToStringSync(await this.store().read(skill.bundleKey))
         record.bundleKey = ''
@@ -341,7 +384,7 @@ export class SkillService {
       const staged: string[] = []
       try {
         for (const record of records) {
-          if (canonicalSkillId(record.id) === THEME_DESIGN_SKILL) continue
+          if (isBuiltinSkillId(record.id)) continue
           const skill = this.fromRecord(record)
           if (restored.some((item: SkillConfig): boolean => item.id === skill.id)) throw new Error('Duplicate skill id')
           if (record.bundleKey && !record.archive) throw new Error('Skill backup has no archive')
@@ -373,13 +416,38 @@ export class SkillService {
         const skills = await this.getChatSkills()
         let target = canonicalSkillId((params.skill_id ?? params.skillId ?? params.id ?? params.name ?? '').trim())
         if (params.action && params.action !== 'read') {
-          if (params.action !== AI_THEME_PROPOSAL || target !== THEME_DESIGN_SKILL ||
-            !skills.some((skill: SkillConfig): boolean => skill.id === target)) throw new Error('Unavailable skill action')
-          const theme = getThemeService()
-          const palette = buildAiThemePalette(params, theme.aiTheme.palette ?? theme.getThemeInfo())
-          return JSON.stringify({ ok: true, kind: AI_THEME_PROPOSAL, palette: palette, status: 'awaiting_user_approval',
-            message: pickPromptText(getAppPromptLanguage(), '已在对话中展示预览，等待用户点击「批准并使用」。',
-              'The preview is in the chat, awaiting the user’s approval.') })
+          if (params.action === AI_THEME_PROPOSAL) {
+            if (target !== THEME_DESIGN_SKILL ||
+              !skills.some((skill: SkillConfig): boolean => skill.id === target)) throw new Error('Unavailable skill action')
+            const theme = getThemeService()
+            const palette = buildAiThemePalette(params, theme.aiTheme.palette ?? theme.getThemeInfo())
+            return JSON.stringify({ ok: true, kind: AI_THEME_PROPOSAL, palette: palette, status: 'awaiting_user_approval',
+              message: pickPromptText(getAppPromptLanguage(), '已在对话中展示预览，等待用户点击「批准并使用」。',
+                'The preview is in the chat, awaiting the user’s approval.') })
+          }
+          if (params.action === MODEL_CONFIG_LIST_ACTION || params.action === MODEL_BILLING_LIST_ACTION) {
+            if ((target !== '' && target !== MODEL_CONFIG_SKILL) ||
+              !skills.some((skill: SkillConfig): boolean => skill.id === MODEL_CONFIG_SKILL)) {
+              throw new Error('Unavailable skill action')
+            }
+            const includeDisabled = params.include_disabled === true || params.includeDisabled === true
+            const providers = await getProviderViewModel().loadAllProviders()
+            const configured = buildConfiguredModelsBillingSnapshot(providers, includeDisabled)
+            return JSON.stringify({
+              ok: true,
+              action: MODEL_CONFIG_LIST_ACTION,
+              configured_models: configured
+            })
+          }
+          if (params.action === MODEL_CONFIG_UPDATE_ACTION || params.action === MODEL_BILLING_UPDATE_ACTION) {
+            if ((target !== '' && target !== MODEL_CONFIG_SKILL) ||
+              !skills.some((skill: SkillConfig): boolean => skill.id === MODEL_CONFIG_SKILL)) {
+              throw new Error('Unavailable skill action')
+            }
+            const batchResult = await this.executeModelBillingUpdates(params)
+            return JSON.stringify(batchResult)
+          }
+          throw new Error('Unavailable skill action')
         }
         let path = (params.path ?? '').trim().replace(/^\.\//, '')
         if (!target && !path) return JSON.stringify(new SkillListOutput(skills))
@@ -421,10 +489,143 @@ export class SkillService {
           const base = theme.aiTheme.palette ?? theme.getThemeInfo()
           output.current_palette = { light: base.light, dark: base.dark }
         }
+        if (skill.id === MODEL_CONFIG_SKILL && path === SKILL_ENTRY) {
+          const providers = await getProviderViewModel().loadAllProviders()
+          output.configured_models = buildConfiguredModelsBillingSnapshot(providers, false)
+        }
         return JSON.stringify(output)
       })
     } catch (error) {
       return JSON.stringify(new SkillErrorOutput(this.stringifyError(error)))
+    }
+  }
+
+  private async executeModelBillingUpdates(params: UseSkillArgs): Promise<ModelBillingBatchResult> {
+    const rawItems: ModelBillingUpdateItem[] = Array.isArray(params.updates) ? params.updates :
+      ((params.provider_id !== undefined || params.providerId !== undefined ||
+        params.model_id !== undefined || params.modelId !== undefined)
+        ? [params as Object as ModelBillingUpdateItem]
+        : [])
+    if (rawItems.length === 0) {
+      throw new Error('updates must be a non-empty array of model billing updates')
+    }
+
+    const providerViewModel = getProviderViewModel()
+    const providers: ModelProvider[] = await providerViewModel.loadAllProviders()
+    const providerMap = new Map<string, ModelProvider>()
+    for (let i = 0; i < providers.length; i++) {
+      providerMap.set(providers[i].id, providers[i])
+    }
+
+    const dirtyProviders = new Map<string, ModelProvider>()
+    const results: ModelBillingItemResult[] = []
+    let updatedCount = 0
+    let skippedCount = 0
+    let failedCount = 0
+
+    for (let i = 0; i < rawItems.length; i++) {
+      const item = rawItems[i]
+      const providerId = `${item?.provider_id ?? item?.providerId ?? ''}`.trim()
+      const modelId = `${item?.model_id ?? item?.modelId ?? ''}`.trim()
+      if (providerId === '' || modelId === '') {
+        failedCount += 1
+        results.push({
+          provider_id: providerId,
+          model_id: modelId,
+          ok: false,
+          status: 'failed',
+          message: 'provider_id and model_id are required'
+        })
+        continue
+      }
+      const provider = providerMap.get(providerId)
+      if (provider === undefined) {
+        failedCount += 1
+        results.push({
+          provider_id: providerId,
+          model_id: modelId,
+          ok: false,
+          status: 'failed',
+          message: `Provider not found: ${providerId}`
+        })
+        continue
+      }
+      let targetModel: ModelInfo | undefined = undefined
+      for (let j = 0; j < provider.models.length; j++) {
+        if (provider.models[j].id === modelId) {
+          targetModel = provider.models[j]
+          break
+        }
+      }
+      if (targetModel === undefined) {
+        failedCount += 1
+        results.push({
+          provider_id: providerId,
+          model_id: modelId,
+          ok: false,
+          status: 'failed',
+          message: `Model not found under provider ${providerId}: ${modelId}`
+        })
+        continue
+      }
+      try {
+        const outcome = applyModelBillingUpdateToModel(targetModel, item)
+        if (outcome.changed) {
+          dirtyProviders.set(provider.id, provider)
+          updatedCount += 1
+          results.push({
+            provider_id: providerId,
+            model_id: modelId,
+            ok: true,
+            status: 'updated',
+            context_length: outcome.contextLength,
+            billing: outcome.snapshot
+          })
+        } else {
+          skippedCount += 1
+          results.push({
+            provider_id: providerId,
+            model_id: modelId,
+            ok: true,
+            status: 'skipped',
+            message: 'No configuration fields provided',
+            context_length: outcome.contextLength,
+            billing: outcome.snapshot
+          })
+        }
+      } catch (error) {
+        failedCount += 1
+        results.push({
+          provider_id: providerId,
+          model_id: modelId,
+          ok: false,
+          status: 'failed',
+          message: this.stringifyError(error as Object)
+        })
+      }
+    }
+
+    const dirtyList = Array.from(dirtyProviders.values())
+    for (let i = 0; i < dirtyList.length; i++) {
+      await providerViewModel.saveProvider(dirtyList[i])
+    }
+    if (dirtyList.length > 0 && this.hostContext !== null) {
+      this.hostContext.eventHub.emit(MODEL_CONFIG_UPDATED)
+    }
+
+    const language = getAppPromptLanguage()
+    const message = pickPromptText(
+      language,
+      `已更新 ${updatedCount} 个模型配置，跳过 ${skippedCount} 个，失败 ${failedCount} 个。`,
+      `Updated settings for ${updatedCount} ${updatedCount === 1 ? 'model' : 'models'}, skipped ${skippedCount}, failed ${failedCount}.`
+    )
+    return {
+      ok: failedCount === 0 || updatedCount > 0,
+      updated_count: updatedCount,
+      skipped_count: skippedCount,
+      failed_count: failedCount,
+      results: results,
+      message: message
     }
   }
 
@@ -434,7 +635,7 @@ export class SkillService {
 
   async getChatSkills(): Promise<SkillConfig[]> {
     const skills = await this.getEnabledSkills()
-    return await this.isToolEnabled() ? skills : skills.filter((skill: SkillConfig): boolean => skill.id === THEME_DESIGN_SKILL)
+    return await this.isToolEnabled() ? skills : skills.filter((skill: SkillConfig): boolean => isBuiltinSkillId(skill.id))
   }
 
   buildNewSkillId(name: string): string {

@@ -2029,6 +2029,14 @@
       "value": "结果: "
     },
     {
+      "name": "ai_fill_model_billing",
+      "value": "通过 AI 一键配置模型"
+    },
+    {
+      "name": "ai_fill_model_billing_short",
+      "value": "一键填写"
+    },
+    {
       "name": "match_icons",
       "value": "匹配图标"
     },

@@ -1,4 +1,4 @@
-import { canonicalSkillId, THEME_DESIGN_SKILL } from '../config/BuiltinSkillIds'
+import { canonicalSkillId, isBuiltinSkillId } from '../config/BuiltinSkillIds'
 import { pickPromptText, PromptLanguage } from './PromptLanguageUtils'
 
 export const SLASH_COMMAND_COMPACT: string = 'compact'
@@ -93,7 +93,7 @@ export function splitSkillReference(input: string, skills: SlashCommandItem[] = 
     const parts = token.slice(SKILL_PREFIX.length + 1).split(':')
     const id = canonicalSkillId(decodeSkillToken(parts[0]))
     if (!id) return undefined
-    if (id === THEME_DESIGN_SKILL) return new SlashSkillReference(token, THEME_DESIGN_SKILL, body, id)
+    if (isBuiltinSkillId(id)) return new SlashSkillReference(token, id, body, id)
     const name = parts[1] ? decodeSkillToken(parts[1]) :
       skills.find((item: SlashCommandItem): boolean => item.skillId === id)?.skillName ?? id
     return new SlashSkillReference(token, name, body, id)

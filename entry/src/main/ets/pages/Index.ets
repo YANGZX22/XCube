@@ -1,4 +1,9 @@
-import { OPEN_THEME_DESIGN_CHAT, THEME_DESIGN_SKILL } from '../config/BuiltinSkillIds'
+import {
+  MODEL_CONFIG_SKILL,
+  OPEN_MODEL_CONFIG_CHAT,
+  OPEN_THEME_DESIGN_CHAT,
+  THEME_DESIGN_SKILL
+} from '../config/BuiltinSkillIds'
 import { createSkillDraft } from '../utils/SlashCommandUtils'
 import { createAppImmersiveMaterial, getCardMaterialPreset, isAppMaterialEnabled } from '../utils/AppMaterial'
 import { MaterialEffectPreset } from '../config/MaterialEffectPreset'
@@ -603,6 +608,19 @@ struct Index {
     this.openChatRoute({ initialDraft: createSkillDraft(THEME_DESIGN_SKILL, THEME_DESIGN_SKILL) })
   }
 
+  private readonly openModelConfigChat = (): void => {
+    this.settingsReturnTabIndex = Index.TAB_SETTINGS
+    this.clearSettingsDestination(false)
+    this.openChatRoute({
+      initialDraft: createSkillDraft(
+        MODEL_CONFIG_SKILL,
+        MODEL_CONFIG_SKILL,
+        pickLocalizedText('你好👋，请帮我完善已配置的模型配置。',
+          'Hi 👋, please help me complete the settings for my configured models.')
+      )
+    })
+  }
+
   private readonly openTabFromChatSidebar = (index: number): void => {
     if (!this.compactTabs.some((tab: IndexNavigationTab): boolean => tab.index === index)) return
     this.chatTabNavStack.clear(false)
@@ -828,6 +846,7 @@ struct Index {
 
     this.getUIContext().getHostContext()?.eventHub.on(OPEN_TAB_FROM_CHAT_SIDEBAR, this.openTabFromChatSidebar)
     this.getUIContext().getHostContext()?.eventHub.on(OPEN_THEME_DESIGN_CHAT, this.openThemeDesignChat)
+    this.getUIContext().getHostContext()?.eventHub.on(OPEN_MODEL_CONFIG_CHAT, this.openModelConfigChat)
     this.openInitialChat()
     this.registerAppUiStateObservers()
     this.loadAssistants()
@@ -852,6 +871,7 @@ struct Index {
   aboutToDisappear(): void {
     this.getUIContext().getHostContext()?.eventHub.off(OPEN_TAB_FROM_CHAT_SIDEBAR, this.openTabFromChatSidebar)
     this.getUIContext().getHostContext()?.eventHub.off(OPEN_THEME_DESIGN_CHAT, this.openThemeDesignChat)
+    this.getUIContext().getHostContext()?.eventHub.off(OPEN_MODEL_CONFIG_CHAT, this.openModelConfigChat)
     this.clearTaskAlertTimer()
     this.taskAlertVisible = false
     this.unregisterAppUiStateObservers()

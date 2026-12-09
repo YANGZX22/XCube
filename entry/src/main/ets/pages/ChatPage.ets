@@ -184,7 +184,7 @@ import {
   SLASH_COMMAND_REASONING,
   SlashCommandItem
 } from '../utils/SlashCommandUtils'
-import { THEME_DESIGN_SKILL } from '../config/BuiltinSkillIds'
+import { MODEL_CONFIG_SKILL, MODEL_CONFIG_UPDATED, THEME_DESIGN_SKILL } from '../config/BuiltinSkillIds'
 import { MAX_CONVERSATION_GOAL_LENGTH } from '../utils/ConversationGoalUtils'
 import { VisualEffectsMode } from '../models/ThemeColors'
 import {
@@ -633,7 +633,16 @@ export struct ChatPage {
     return reason
   }
 
+  private readonly onModelConfigUpdated = (): void => {
+    this.refreshProviders().then((): void => {
+      this.scheduleContextUsageRefresh()
+    }).catch((error: Object): void => {
+      console.warn('ChatPage', `Failed to refresh providers after model config update: ${JSON.stringify(error)}`)
+    })
+  }
+
   aboutToAppear(): void {
+    this.getUIContext().getHostContext()?.eventHub.on(MODEL_CONFIG_UPDATED, this.onModelConfigUpdated)
     this.overlayState.onCloseGallery = (): void => this.closeImagePreview()
     this.overlayState.onAnswer = (id: string, answer: string): void => this.handleAskUserAnswer(id, answer)
     this.overlayState.onTTSTogglePause = (): void => {
@@ -825,6 +834,7 @@ export struct ChatPage {
   }
 
   aboutToDisappear(): void {
+    this.getUIContext().getHostContext()?.eventHub.off(MODEL_CONFIG_UPDATED, this.onModelConfigUpdated)
     this.overlayState.sidebarVisible = false
     getBuiltinBrowserManager().leaveSession(this.sessionId)
     this.isPageVisible = false
@@ -6506,11 +6516,21 @@ export struct ChatPage {
 
   private getForcedRequestToolIds(requiredSkillId: string | undefined, modelSupportsTools: boolean): string[] {
     const ids = this.forcedToolIdsOnce.filter((id: string): boolean => id !== KNOWLEDGE_SEARCH_TOOL_ID && id !== COMPACT_TOOL_ID)
-    const themeDesign = modelSupportsTools && this.skillSlashCommands.some((item: SlashCommandItem): boolean =>
-      item.skillId === THEME_DESIGN_SKILL) && this.messages.some((msg: ChatMessage): boolean =>
-      msg.role === MessageRole.USER && splitSkillReference(msg.content, this.skillSlashCommands)?.skillId === THEME_DESIGN_SKILL)
-    if ((requiredSkillId || themeDesign) && !this.selectedToolIds.includes(USE_SKILL_TOOL_ID) && !ids.includes(USE_SKILL_TOOL_ID)) {
+    const isSkillActiveInSession = (skillId: string): boolean =>
+      requiredSkillId === skillId ||
+      (modelSupportsTools &&
+        this.skillSlashCommands.some((item: SlashCommandItem): boolean => item.skillId === skillId) &&
+        this.messages.some((msg: ChatMessage): boolean =>
+          msg.role === MessageRole.USER && splitSkillReference(msg.content, this.skillSlashCommands)?.skillId === skillId))
+    const themeDesign = isSkillActiveInSession(THEME_DESIGN_SKILL)
+    const modelConfig = isSkillActiveInSession(MODEL_CONFIG_SKILL)
+    if ((requiredSkillId || themeDesign || modelConfig) &&
+      !this.selectedToolIds.includes(USE_SKILL_TOOL_ID) && !ids.includes(USE_SKILL_TOOL_ID)) {
       ids.push(USE_SKILL_TOOL_ID)
+    }
+    if (modelConfig && this.webSearchAvailable &&
+      !this.selectedToolIds.includes('web_search') && !ids.includes('web_search')) {
+      ids.push('web_search')
     }
     return ids
   }

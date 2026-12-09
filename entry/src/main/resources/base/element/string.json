@@ -2065,6 +2065,14 @@
       "value": "Result: "
     },
     {
+      "name": "ai_fill_model_billing",
+      "value": "Auto-Fill Model Settings"
+    },
+    {
+      "name": "ai_fill_model_billing_short",
+      "value": "Auto-Fill"
+    },
+    {
       "name": "match_icons",
       "value": "Match Icons"
     },

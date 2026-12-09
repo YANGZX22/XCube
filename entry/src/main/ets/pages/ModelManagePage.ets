@@ -1,10 +1,12 @@
-import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { canInvertCardMaterialColors, createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { getSettingsTypography, SETTINGS_SUBTITLE_LINE_HEIGHT } from '../components/settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/ImmersiveListSurface'
 import { DrawnFloatingTabBar } from '../components/DrawnFloatingTabBar'
-import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
+import { shouldUseDrawnNavigation, PlainNavigationButtonModifier } from '../utils/DrawnNavigationSupport'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
-import { SettingsCompactTitleBarContent } from '../components/settings/SettingsCompactPageHeader'
+import { InteractiveMaterialButton } from '../components/InteractiveMaterialButton'
+import { NavigationBackIcon } from '../components/NavigationBackIcon'
+import { SETTINGS_COMPACT_TITLE_HEIGHT } from '../components/settings/SettingsCompactPageHeader'
 import { SymbolGlyphModifier } from '@kit.ArkUI'
 import { ModelProvider, ModelInfo, ProviderType } from '../models/ChatModels'
 import { ProviderViewModel } from '../viewmodels/ProviderViewModel'
@@ -34,6 +36,7 @@ import {
   getHdsStatusBarContentColor
 } from '../utils/HdsVisualEffectUtil'
 import { AppStorageKeys } from '../config/AppStorageKeys'
+import { MODEL_CONFIG_UPDATED, OPEN_MODEL_CONFIG_CHAT } from '../config/BuiltinSkillIds'
 import { LayoutSizeClass } from '../config/LayoutProfile'
 import { SettingsPagePresentationMode } from '../config/SettingsDetailPresentation'
 import { isSettingsPageExpandedLayout } from '../utils/SettingsPageLayoutHelper'
@@ -45,6 +48,7 @@ import {
   reorderProvidersWithinTab
 } from '../config/ProviderOrderUtils'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
+import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 
 const MODEL_MANAGE_FLOATING_TAB_BAR_HEIGHT = 60
 const MODEL_MANAGE_FLOATING_TAB_BAR_WIDTH = 280
@@ -300,6 +304,65 @@ struct ModelManagePage {
     return this.isEmbeddedSettingsDetailPane() && this.hasExpandedDetailSelection()
   }
 
+  private openModelBillingChat(): void {
+    let enabledProviderCount = 0
+    let enabledModelCount = 0
+    for (let i = 0; i < this.allProviders.length; i++) {
+      const provider = this.allProviders[i]
+      if (!provider.isConnected) {
+        continue
+      }
+      enabledProviderCount += 1
+      for (let j = 0; j < provider.models.length; j++) {
+        if (provider.models[j].isEnabled) {
+          enabledModelCount += 1
+        }
+      }
+    }
+
+    const providerLabel = enabledProviderCount === 1
+      ? '1 enabled provider'
+      : `${enabledProviderCount} enabled providers`
+    const modelLabel = enabledModelCount === 1
+      ? '1 enabled model'
+      : `${enabledModelCount} enabled models`
+    const message = enabledModelCount > 0
+      ? pickLocalizedText(
+        `将打开一个新的对话窗口并调用 model-config 技能，读取当前 ${enabledProviderCount} 个已启用服务商的 ${enabledModelCount} 个模型，通过联网检索自动填写或更新模型配置（如最大上下文长度与计费）。`,
+        `Open a new chat with the model-config skill to read ${modelLabel} across ${providerLabel}, search online, and automatically fill in or update model settings (such as max context length and billing).`
+      )
+      : pickLocalizedText(
+        '当前暂无已启用的模型。仍可新开一个对话并调用 model-config 技能，或先启用服务商和模型后再使用。',
+        'No models are enabled yet. You can still open a new chat with the model-config skill, or enable providers and models first.'
+      )
+
+    this.getUIContext().showAlertDialog({
+      systemMaterial: createAppImmersiveMaterial(),
+      title: $r('app.string.ai_fill_model_billing'),
+      message: message,
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: $r('app.string.cancel'),
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: pickLocalizedText('前往新对话', 'Go to New Chat'),
+        fontColor: this.themePrimary,
+        action: () => {
+          this.getUIContext().getHostContext()?.eventHub.emit(OPEN_MODEL_CONFIG_CHAT)
+        }
+      }
+    })
+  }
+
+  private readonly onModelBillingUpdated = (): void => {
+    if (this.hasLoaded) {
+      this.refreshFromDatabase()
+    }
+  }
+
   aboutToAppear(): void {
     modelManageInternalBackHandler = (): boolean => {
       return this.handleInternalBackPressed()
@@ -307,6 +370,7 @@ struct ModelManagePage {
     modelManageRefreshHandler = (): void => {
       this.refreshFromCache()
     }
+    this.getUIContext().getHostContext()?.eventHub.on(MODEL_CONFIG_UPDATED, this.onModelBillingUpdated)
     if (this.layoutObserverDisposer === null) {
       this.layoutObserverDisposer = observeAppUiState(['layoutSizeClass', 'windowWidthVp', 'windowHeightVp',
         'settingsDetailPresentationMode'], (): void => {
@@ -319,6 +383,7 @@ struct ModelManagePage {
   aboutToDisappear(): void {
     modelManageInternalBackHandler = null
     modelManageRefreshHandler = null
+    this.getUIContext().getHostContext()?.eventHub.off(MODEL_CONFIG_UPDATED, this.onModelBillingUpdated)
     if (this.layoutObserverDisposer !== null) {
       this.layoutObserverDisposer()
       this.layoutObserverDisposer = null
@@ -540,6 +605,83 @@ struct ModelManagePage {
     .backgroundColor(getAppUiState().themeBackground)
   }
 
+  private getQuickFillCapsuleWidth(): number {
+    const context = this.getUIContext()
+    const text = context.getHostContext()?.resourceManager.getStringSync(
+      $r('app.string.ai_fill_model_billing_short').id
+    ) ?? ''
+    const size = context.getMeasureUtils().measureTextSize({
+      textContent: text,
+      fontSize: 13,
+      fontWeight: FontWeight.Medium
+    })
+    const iconWidth = context.px2vp(context.fp2px(15))
+    return Math.max(88, Math.ceil(context.px2vp(Number(size.width)) + iconWidth + 4 + 24))
+  }
+
+  @Builder
+  private BillingQuickFillCapsuleContent(invertColors: boolean) {
+    Row({ space: 4 }) {
+      SymbolGlyph($r('sys.symbol.AI_retouch_agent'))
+        .fontSize(15)
+        .fontColor([this.themePrimary])
+
+      Text($r('app.string.ai_fill_model_billing_short'))
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(invertColors ? $r('sys.color.font_primary') : getAppUiState().themeTextPrimary)
+        .maxLines(1)
+    }
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+    .padding({ left: 11, right: 12 })
+  }
+
+  @Builder
+  private BillingQuickFillCapsule(heightVp: number, useTitleBarSurface: boolean = false) {
+    if (!shouldUseDrawnNavigation()) {
+      InteractiveMaterialButton({
+        surfaceWidth: this.getQuickFillCapsuleWidth(),
+        surfaceHeight: heightVp,
+        cornerRadius: heightVp / 2,
+        buttonType: ButtonType.Capsule,
+        interactive: true,
+        colorInvert: useTitleBarSurface && canInvertCardMaterialColors(),
+        applyShadow: true,
+        accessibilityLabel: $r('app.string.ai_fill_model_billing'),
+        onActivate: (): void => {
+          this.openModelBillingChat()
+        }
+      }) {
+        this.BillingQuickFillCapsuleContent(useTitleBarSurface && canInvertCardMaterialColors())
+      }
+    } else if (useTitleBarSurface) {
+      Button({ type: ButtonType.Capsule, stateEffect: false }) {
+        this.BillingQuickFillCapsuleContent(false)
+      }
+      .height(heightVp)
+      .padding(0)
+      .backgroundColor(withColorAlpha(this.themePrimary, '12'))
+      .border({ width: 0.5, color: getAppUiState().isDarkMode ? '#40FFFFFF' : '#35FFFFFF' })
+      .attributeModifier(new PlainNavigationButtonModifier())
+      .accessibilityText($r('app.string.ai_fill_model_billing'))
+      .onClick(() => {
+        this.openModelBillingChat()
+      })
+    } else {
+      Button({ type: ButtonType.Capsule, stateEffect: true }) {
+        this.BillingQuickFillCapsuleContent(false)
+      }
+      .height(heightVp)
+      .padding(0)
+      .backgroundColor(this.themePrimaryLight)
+      .accessibilityText($r('app.string.ai_fill_model_billing'))
+      .onClick(() => {
+        this.openModelBillingChat()
+      })
+    }
+  }
+
   @Builder
   private DetailPaneHeader() {
     Column() {
@@ -548,6 +690,8 @@ struct ModelManagePage {
           .font(getSettingsTypography().pageTitle)
           .fontColor(getAppUiState().themeTextPrimary)
           .layoutWeight(1)
+
+        this.BillingQuickFillCapsule(36, false)
 
         Button() {
           SymbolGlyph($r('sys.symbol.wand_and_stars'))
@@ -579,19 +723,57 @@ struct ModelManagePage {
       .height(64)
       .padding({ left: 24, right: 24 })
       .alignItems(VerticalAlign.Center)
+      .clip(false)
     }
     .width('100%')
+    .clip(false)
     .backgroundColor(getAppUiState().themeBackground)
     .border({ width: { bottom: 1 }, color: getAppUiState().themePrimaryLight })
   }
 
   @Builder
   private CompactTitleStackBuilder() {
-    SettingsCompactTitleBarContent({
-      title: $r('app.string.model_manage_title'),
-      titleEndInset: 84,
-      onBack: (): void => this.handleBack()
-    })
+    Stack({ alignContent: Alignment.TopStart }) {
+      Row({ space: 8 }) {
+        Text($r('app.string.model_manage_title'))
+          .font(getSettingsTypography().pageTitle)
+          .textAlign(TextAlign.Start)
+          .fontColor(getAppUiState().themeTextPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+
+        this.BillingQuickFillCapsule(40, true)
+      }
+      .width('100%')
+      .height(SETTINGS_COMPACT_TITLE_HEIGHT)
+      .padding({
+        left: 64,
+        right: shouldUseDrawnNavigation() ? 104 : 112
+      })
+      .alignItems(VerticalAlign.Center)
+      .clip(false)
+      .hitTestBehavior(HitTestMode.Transparent)
+
+      if (shouldUseDrawnNavigation()) {
+        Button({ type: ButtonType.Circle, stateEffect: false }) {
+          NavigationBackIcon()
+        }
+        .width(40)
+        .height(40)
+        .padding(0)
+        .backgroundColor(withColorAlpha(this.themePrimary, '12'))
+        .borderRadius(20)
+        .attributeModifier(new PlainNavigationButtonModifier())
+        .position({ x: 16, y: 8 })
+        .accessibilityText($r('app.string.action_back'))
+        .onClick(() => this.handleBack())
+      }
+    }
+    .width('100%')
+    .height(SETTINGS_COMPACT_TITLE_HEIGHT)
+    .clip(false)
+    .hitTestBehavior(HitTestMode.Transparent)
   }
 
   @Builder
@@ -620,7 +802,11 @@ struct ModelManagePage {
         Text($r('app.string.model_manage_title'))
           .font(getSettingsTypography().pageTitle)
           .fontColor(getAppUiState().themeTextPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
+
+        this.BillingQuickFillCapsule(36, false)
 
         Button() {
           SymbolGlyph($r('sys.symbol.wand_and_stars'))

@@ -3285,8 +3285,56 @@ function createUseSkillToolDefinition(): ToolDefinition {
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["read", "propose_theme"],
-        "description": "默认读取技能。主题设计技能可用 propose_theme 展示待用户批准的配色。"
+        "enum": ["read", "propose_theme", "list_model_config", "update_model_config"],
+        "description": "默认读取技能。主题设计技能可用 propose_theme 展示待用户批准的配色；模型配置技能可用 list_model_config 读取已配置模型与服务商信息，或用 update_model_config 写入部分或完整配置（最大上下文长度与计费）。"
+      },
+      "include_disabled": {
+        "type": "boolean",
+        "description": "仅在 action=list_model_config 时生效。默认 false 只返回已启用服务商的已启用模型；true 时一并返回停用模型。"
+      },
+      "updates": {
+        "type": "array",
+        "description": "仅在 action=update_model_config 时生效。要更新的模型配置条目列表，每项只需传 provider_id、model_id 和已确认的字段，未确认字段可省略。",
+        "items": {
+          "type": "object",
+          "properties": {
+            "provider_id": { "type": "string", "description": "服务商 ID。" },
+            "model_id": { "type": "string", "description": "模型 ID。" },
+            "context_length": { "type": "integer", "description": "模型支持的最大上下文长度（单位 Token，正整数，如 128000、200000、1000000）。" },
+            "billing_enabled": { "type": "boolean", "description": "是否开启该模型计费。" },
+            "currency": {
+              "type": "string",
+              "enum": ["CNY", "USD", "EUR", "GBP", "JPY", "KRW"],
+              "description": "计费币种。"
+            },
+            "input_price_per_million": { "type": "number", "description": "标准模式输入（未命中缓存）单价，单位：币种/百万 Token。" },
+            "output_price_per_million": { "type": "number", "description": "标准模式输出单价，单位：币种/百万 Token。" },
+            "cache_hit_enabled": { "type": "boolean", "description": "是否开启缓存命中独立计费。" },
+            "cache_read_price_per_million": { "type": "number", "description": "标准模式缓存命中输入单价，单位：币种/百万 Token。" },
+            "time_of_use_enabled": { "type": "boolean", "description": "是否开启峰谷分时计费。" },
+            "rest_day_off_peak_enabled": { "type": "boolean", "description": "峰谷模式下法定休息日/周末是否全天按谷价。" },
+            "peak_periods": {
+              "type": "array",
+              "maxItems": 3,
+              "description": "设备本地时间的峰时段（高价时段，1-3 段，不可重叠，支持跨午夜如 08:30 到 00:30），其余时段为谷时。",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "start": { "type": "string", "description": "开始时间，HH:mm 格式（设备本地时间）。" },
+                  "end": { "type": "string", "description": "结束时间，HH:mm 格式（设备本地时间）。" }
+                },
+                "required": ["start", "end"]
+              }
+            },
+            "peak_input_price_per_million": { "type": "number", "description": "峰时输入（未命中缓存）单价，单位：币种/百万 Token。" },
+            "peak_output_price_per_million": { "type": "number", "description": "峰时输出单价，单位：币种/百万 Token。" },
+            "peak_cache_read_price_per_million": { "type": "number", "description": "峰时缓存命中输入单价，单位：币种/百万 Token。" },
+            "off_peak_input_price_per_million": { "type": "number", "description": "谷时输入（未命中缓存）单价，单位：币种/百万 Token。" },
+            "off_peak_output_price_per_million": { "type": "number", "description": "谷时输出单价，单位：币种/百万 Token。" },
+            "off_peak_cache_read_price_per_million": { "type": "number", "description": "谷时缓存命中输入单价，单位：币种/百万 Token。" }
+          },
+          "required": ["provider_id", "model_id"]
+        }
       },
       "light": {
         "type": "object",

@@ -1,4 +1,4 @@
-import { THEME_DESIGN_SKILL } from '../config/BuiltinSkillIds'
+import { isBuiltinSkillId } from '../config/BuiltinSkillIds'
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { SettingsSectionHeading } from './settings/SettingsSectionHeading'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
@@ -3702,7 +3702,7 @@ struct SkillListCardItem {
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)
 
-          if (this.skill.id === THEME_DESIGN_SKILL) {
+          if (isBuiltinSkillId(this.skill.id)) {
             Text(pickLocalizedText('内置', 'Built-in'))
               .font(getSettingsTypography().subtitle)
               .fontColor(getAppUiState().themeTextSecondary)
@@ -3726,7 +3726,7 @@ struct SkillListCardItem {
             label: pickLocalizedText('预览', 'Preview'), compact: true, buttonHeight: 30,
             onActivate: (): void => this.onPreview()
           })
-          if (this.skill.id !== THEME_DESIGN_SKILL) {
+          if (!isBuiltinSkillId(this.skill.id)) {
             SettingsActionButton({
               label: pickLocalizedText('编辑', 'Edit'), compact: true, buttonHeight: 30,
               onActivate: (): void => this.onEdit()
