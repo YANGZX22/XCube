@@ -492,9 +492,8 @@ export struct AskUserCard {
     .borderRadius(this.embedded || this.isManuscriptMode ? 0 : (this.compactMode ? 12 : 16))
     .border({
       width: this.embedded || this.surfaceProvided ? 0 :
-        (this.isManuscriptMode ? { top: 1, bottom: 1 } : (this.compactMode ? 0.5 : 1)),
-      color: this.isManuscriptMode ? getAppUiState().themeDivider :
-        (this.compactMode ? this.getCompactRailColor() : this.themePrimaryLight)
+        (this.isManuscriptMode ? { top: 1, bottom: 1 } : (this.compactMode ? 0 : 1)),
+      color: this.isManuscriptMode ? getAppUiState().themeDivider : this.themePrimaryLight
     })
     .backdropBlur(this.embedded || this.isManuscriptMode || this.surfaceProvided ? 0 : 24)
     .shadow({

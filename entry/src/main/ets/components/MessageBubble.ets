@@ -2704,10 +2704,11 @@ export struct MessageBubble {
     .width('100%')
     .borderRadius(this.isManuscriptMode ? 0 : TIMELINE_BAR_GROUP_RADIUS)
     .border({
-      width: this.getTimelineBarsForBlock(block).some((bar: TimelineBar) =>
-        bar.kind === TimelineBarKind.REASONING || bar.kind === TimelineBarKind.LEGACY_REASONING) ? 0 :
-        (this.isManuscriptMode ? { top: 1, bottom: 1 } : 0.5),
-      color: this.isManuscriptMode ? getAppUiState().themeDivider : this.getTimelineRailColor()
+      width: !this.isManuscriptMode || this.getTimelineBarsForBlock(block).some((bar: TimelineBar) =>
+        bar.kind === TimelineBarKind.REASONING || bar.kind === TimelineBarKind.LEGACY_REASONING)
+        ? 0
+        : { top: 1, bottom: 1 },
+      color: getAppUiState().themeDivider
     })
   }
 

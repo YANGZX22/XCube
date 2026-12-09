@@ -179,8 +179,8 @@ export struct SearchReferenceCard {
     .backgroundColor(Color.Transparent)
     .borderRadius(this.embedded || this.isManuscriptMode ? 0 : 12)
     .border({
-      width: this.embedded ? 0 : (this.isManuscriptMode ? { top: 1, bottom: 1 } : 0.5),
-      color: this.isManuscriptMode ? getAppUiState().themeDivider : this.getTimelineRailColor()
+      width: this.embedded || !this.isManuscriptMode ? 0 : { top: 1, bottom: 1 },
+      color: getAppUiState().themeDivider
     })
     .clip(false)
     .backdropBlur(this.embedded || this.isManuscriptMode ? 0 : 24)
