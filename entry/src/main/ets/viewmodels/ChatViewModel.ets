@@ -236,6 +236,7 @@ interface PendingAIMessageInfo {
   onUpdated: (message: ChatMessage) => void
   steeringSupported: boolean
   hasSkillTool: boolean
+  interruptReasoningForSteering?: () => boolean
 }
 
 // 重新生成分叉上下文：本次发送不创建新的用户消息，
@@ -817,6 +818,16 @@ export class ChatViewModel {
     } as PendingAIMessageInfo)
   }
 
+  private setPendingAIMessageSteeringInterrupter(
+    messageId: string,
+    interrupter: (() => boolean) | undefined
+  ): void {
+    const info = this.pendingAIMessages.get(messageId)
+    if (info !== undefined) {
+      info.interruptReasoningForSteering = interrupter
+    }
+  }
+
   submitSteeringMessage(
     sessionId: string,
     content: string,
@@ -849,6 +860,10 @@ export class ChatViewModel {
     const pending = this.pendingSteeringMessages.get(sessionId) ?? []
     pending.push(item)
     this.pendingSteeringMessages.set(sessionId, pending)
+
+    if (target.interruptReasoningForSteering !== undefined) {
+      target.interruptReasoningForSteering()
+    }
 
     const segment = new AssistantResponseSegment(
       `${target.message.id}_${target.message.responseSegments.length}_${AssistantResponseSegmentType.USER_GUIDANCE}`,
@@ -902,6 +917,39 @@ export class ChatViewModel {
       requestMessages.push(message)
     }
     return requestMessages
+  }
+
+  // 当上一条非 system 消息本身就是普通 user 消息（例如在思考阶段直接打断并注入引导，尚未产生
+  // assistant 回复）时，将引导合并到该 user 消息中，保证 Anthropic / Gemini / DeepSeek 等
+  // 严格交替角色接口不会因连续两条 user 消息报错。
+  private appendSteeringRequestMessages(
+    requestMessages: RequestMessage[],
+    steeringMessages: RequestMessage[]
+  ): void {
+    for (let i = 0; i < steeringMessages.length; i++) {
+      const steering = steeringMessages[i]
+      let lastNonSystemIndex = -1
+      for (let j = requestMessages.length - 1; j >= 0; j--) {
+        if (requestMessages[j].role !== 'system') {
+          lastNonSystemIndex = j
+          break
+        }
+      }
+      if (lastNonSystemIndex >= 0 &&
+        requestMessages[lastNonSystemIndex].role === 'user' &&
+        !requestMessages[lastNonSystemIndex].isToolResultMessage()) {
+        const target = requestMessages[lastNonSystemIndex]
+        if (steering.content !== '') {
+          target.content = target.content !== '' ? `${target.content}\n\n${steering.content}` : steering.content
+        }
+        for (let k = 0; k < steering.attachments.length; k++) {
+          target.attachments.push(steering.attachments[k])
+        }
+        target.skillPromptTokens += steering.skillPromptTokens
+      } else {
+        requestMessages.push(steering)
+      }
+    }
   }
 
   private clearPendingAIMessageIfMatches(messageId: string): void {
@@ -2135,15 +2183,18 @@ export class ChatViewModel {
       if (cancelled || this.isCancelled(cancelSnapshot)) {
         return
       }
-      for (let i = 0; i < steeringAtBoundary.length; i++) {
-        requestMessages.push(steeringAtBoundary[i])
-      }
+      this.appendSteeringRequestMessages(requestMessages, steeringAtBoundary)
 
       let hasReceivedFirstChunk = false
+      let rawContentChunkReceived = false
+      let rawReasoningChunkReceived = false
+      let roundInterruptedForSteering = false
+      let roundHttpRequest: http.HttpRequest | null = null
       let roundGeneratedContent = ''
       let roundGeneratedReasoning = ''
       let roundContentSegment: AssistantResponseSegment | null = null
       let roundReasoningSegment: AssistantResponseSegment | null = null
+      const isRoundInactive = (): boolean => cancelled || roundInterruptedForSteering || this.isCancelled(cancelSnapshot)
       const localFirstChunkThrottle = createThrottle(50)
       const localContentThrottle = createThrottle(150)
       const localReasoningThrottle = createThrottle(150)
@@ -2154,7 +2205,7 @@ export class ChatViewModel {
       }
 
       const appendRoundContent = (value: string): void => {
-        if (cancelled || value === '') {
+        if (isRoundInactive() || value === '') {
           return
         }
         roundGeneratedContent += value
@@ -2172,7 +2223,7 @@ export class ChatViewModel {
         onAIMessageUpdated(aiMessage)
       }
       const appendRoundReasoning = (value: string): void => {
-        if (cancelled || value === '') {
+        if (isRoundInactive() || value === '') {
           return
         }
         roundGeneratedReasoning += value
@@ -2210,18 +2261,64 @@ export class ChatViewModel {
       usageTracker.beginRound(requestUsage.usedTokens)
       usageTracker.applyToMessage()
       onAIMessageUpdated(aiMessage)
+      this.setPendingAIMessageSteeringInterrupter(aiMessage.id, (): boolean => {
+        if (isRoundInactive() || rawContentChunkReceived) {
+          return false
+        }
+        if (!rawReasoningChunkReceived && reasoningLevel === ReasoningLevel.OFF) {
+          return false
+        }
+        localReasoningThrottle.flush(appendRoundReasoning)
+        roundInterruptedForSteering = true
+        this.setPendingAIMessageSteeringInterrupter(aiMessage.id, undefined)
+        resetCurrentRoundThrottles()
+        this.aiApiService.resetThinkingState()
+        usageTracker.finishRound(estimateTextTokens(roundGeneratedReasoning))
+        usageTracker.applyToMessage()
+        aiMessage.content = ''
+        aiMessage.reasoningContent = ''
+        if (roundHttpRequest !== null) {
+          try {
+            roundHttpRequest.destroy()
+          } catch (_error) {}
+        }
+        console.info('ChatViewModel', 'Interrupted reasoning stream to inject user steering immediately')
+        Promise.resolve().then((): void => {
+          if (cancelled || this.isCancelled(cancelSnapshot)) {
+            return
+          }
+          startStreamingRound().catch((error: Object): void => {
+            if (cancelled || this.isCancelled(cancelSnapshot)) {
+              return
+            }
+            const message = error instanceof Error ? error.message : JSON.stringify(error)
+            console.error('ChatViewModel', `Failed to restart round after steering interrupt: ${message}`)
+            this.fillEmptyAIContentPlaceholder(aiMessage, message)
+            aiMessage.finishGeneration()
+            onAIMessageUpdated(aiMessage)
+            this.clearPendingSteeringMessages(snapshotSessionId)
+            this.clearPendingAIMessageIfMatches(aiMessage.id)
+            this.unregisterActiveRequest(requestId)
+            onError(message)
+          })
+        })
+        return true
+      })
       const httpRequest = this.startTrackedStream(requestId, () => this.aiApiService.streamChatRequest(
         apiConfig,
         requestMessages,
         modelId,
         (contentChunk: string) => {
-          if (cancelled) {
+          if (isRoundInactive()) {
             return
+          }
+          if (contentChunk !== '') {
+            rawContentChunkReceived = true
           }
           if (!hasReceivedFirstChunk) {
             localFirstChunkThrottle.throttle(contentChunk, (value: string): void => {
               appendRoundContent(value)
-              if (!cancelled) {
+              if (!isRoundInactive()) {
                 hasReceivedFirstChunk = true
               }
             })
@@ -2230,9 +2327,10 @@ export class ChatViewModel {
           }
         },
         async () => {
-          if (cancelled) {
+          if (isRoundInactive()) {
             return
           }
+          this.setPendingAIMessageSteeringInterrupter(aiMessage.id, undefined)
           flushRound()
           usageTracker.finishRound(
             estimateTextTokens(roundGeneratedContent) + estimateTextTokens(roundGeneratedReasoning)
@@ -2278,9 +2376,10 @@ export class ChatViewModel {
           onComplete()
         },
         (error: string) => {
-          if (cancelled) {
+          if (isRoundInactive()) {
             return
           }
+          this.setPendingAIMessageSteeringInterrupter(aiMessage.id, undefined)
           flushRound()
           usageTracker.finishRound(
             estimateTextTokens(roundGeneratedContent) + estimateTextTokens(roundGeneratedReasoning)
@@ -2302,12 +2401,16 @@ export class ChatViewModel {
         requestTemperature,
         requestMaxOutputTokens,
         (reasoningContent: string) => {
-          if (!cancelled) {
-            localReasoningThrottle.throttle(reasoningContent, appendRoundReasoning)
+          if (isRoundInactive()) {
+            return
           }
+          if (reasoningContent !== '') {
+            rawReasoningChunkReceived = true
+          }
+          localReasoningThrottle.throttle(reasoningContent, appendRoundReasoning)
         },
         async (base64Data: string, mimeType: string) => {
-          if (cancelled) {
+          if (isRoundInactive()) {
             return
           }
           try {
@@ -2318,6 +2421,9 @@ export class ChatViewModel {
         },
         reasoningLevel,
         (usage: UsageInfo): void => {
+          if (isRoundInactive()) {
+            return
+          }
           updateLiveInput(usage.prompt_tokens)
           usageTracker.updateCurrentRoundUsage(
             usage.prompt_tokens,
@@ -2329,6 +2435,12 @@ export class ChatViewModel {
           onAIMessageUpdated(aiMessage)
         }
       ))
+      roundHttpRequest = httpRequest
+      if (roundInterruptedForSteering) {
+        try {
+          httpRequest.destroy()
+        } catch (_error) {}
+      }
 
       const existingInfo = this.activeRequests.get(requestId)
       if (existingInfo !== undefined) {
@@ -2337,6 +2449,7 @@ export class ChatViewModel {
         this.registerActiveRequest(requestId, httpRequest, () => {
           cancelled = true
           userCancelled = true
+          this.setPendingAIMessageSteeringInterrupter(aiMessage.id, undefined)
           resetCurrentRoundThrottles()
         })
       }
@@ -3955,9 +4068,7 @@ Use relevant facts already present in these results to answer directly. Report m
     if (steeringAtRequestBoundary.length > 0) {
       this.toolExecutionService.beginToolTurn(requestId, 'main', getAppPromptLanguage())
     }
-    for (let i = 0; i < steeringAtRequestBoundary.length; i++) {
-      requestMessages.push(steeringAtRequestBoundary[i])
-    }
+    this.appendSteeringRequestMessages(requestMessages, steeringAtRequestBoundary)
 
     // 工具结果可能让同一气泡的下一轮请求突然越过阈值。此时不再让模型调用 compact，
     // 而是在发起下一轮流式请求前由应用直接压缩，并继续复用当前 aiMessage。
@@ -4072,6 +4183,9 @@ Use relevant facts already present in these results to answer directly. Report m
     }
     automaticCompactionState.mergeNextContentSegment = false
     let roundInterruptedForCompaction = false
+    let roundInterruptedForSteering = false
+    let rawContentChunkReceived = false
+    let rawReasoningChunkReceived = false
     // 工具一旦开始执行就不能再被压缩打断：中途丢弃会让已产生副作用的调用白跑一遍。
     // 这一轮的压缩改在下一轮请求前（executeToolCallLoop 开头）由应用完成。
     let roundToolExecutionStarted = false
@@ -4082,7 +4196,7 @@ Use relevant facts already present in these results to answer directly. Report m
     let roundHttpRequest: http.HttpRequest | null = null
     let maybeInterruptForAutomaticCompaction = (): void => {}
     const isRoundInactive = (): boolean => isCancelledFn() || roundInterruptedForCompaction ||
-      automaticCompactionState.roundSequence !== roundSequence
+      roundInterruptedForSteering || automaticCompactionState.roundSequence !== roundSequence
 
     const appendResponseTextSegment = (type: AssistantResponseSegmentType, content: string): void => {
       if (content === '') {
@@ -4252,8 +4366,9 @@ Use relevant facts already present in these results to answer directly. Report m
     )
 
     maybeInterruptForAutomaticCompaction = (): void => {
-      if (roundCompactionResumeStarted || roundInterruptedForCompaction || isCancelledFn() ||
-        automaticCompactionState.lastAttemptedToolCount === completedToolCount || snapshotSession === null || !compactionService.isEnabled()) {
+      if (roundCompactionResumeStarted || roundInterruptedForCompaction || roundInterruptedForSteering ||
+        isCancelledFn() || automaticCompactionState.lastAttemptedToolCount === completedToolCount ||
+        snapshotSession === null || !compactionService.isEnabled()) {
         return
       }
       // 工具已经在跑，或本会话已有一次压缩在进行：都不再从这里抢一次压缩
@@ -4297,6 +4412,7 @@ Use relevant facts already present in these results to answer directly. Report m
 
       roundCompactionResumeStarted = true
       roundInterruptedForCompaction = true
+      this.setPendingAIMessageSteeringInterrupter(aiMessage.id, undefined)
       this.beginContextCompactionUi(aiMessage)
       localFirstChunkThrottle.reset()
       localContentThrottle.reset()
@@ -4394,6 +4510,91 @@ Use relevant facts already present in these results to answer directly. Report m
     usageTracker.beginRound(estimatedRoundInput)
     usageTracker.applyToMessage()
     onAIMessageUpdated(aiMessage)
+    this.setPendingAIMessageSteeringInterrupter(aiMessage.id, (): boolean => {
+      if (isRoundInactive() || roundCompactionResumeStarted || rawContentChunkReceived ||
+        roundHasToolCallDelta || roundToolExecutionStarted) {
+        return false
+      }
+      if (!rawReasoningChunkReceived && reasoningLevel === ReasoningLevel.OFF) {
+        return false
+      }
+      localReasoningThrottle.flush((throttledReasoning: string) => {
+        if (isRoundInactive()) {
+          return
+        }
+        appendRoundReasoning(throttledReasoning)
+      })
+      roundInterruptedForSteering = true
+      this.setPendingAIMessageSteeringInterrupter(aiMessage.id, undefined)
+      localFirstChunkThrottle.reset()
+      localContentThrottle.reset()
+      localReasoningThrottle.reset()
+      setHasReceivedFirstChunk(false)
+      this.aiApiService.resetThinkingState()
+      usageTracker.finishRound(Math.max(roundGeneratedReasoningTokens, observedCompletionTokens))
+      usageTracker.applyToMessage()
+      aiMessage.content = ''
+      aiMessage.reasoningContent = ''
+      if (roundHttpRequest !== null) {
+        try {
+          roundHttpRequest.destroy()
+        } catch (_error) {}
+      }
+      console.info('ChatViewModel', 'Interrupted tool-loop reasoning stream to inject user steering immediately')
+      Promise.resolve().then((): void => {
+        if (isCancelledFn()) {
+          return
+        }
+        this.executeToolCallLoop(
+          apiConfig,
+          requestMessages,
+          modelId,
+          aiMessage,
+          onAIMessageUpdated,
+          onComplete,
+          onError,
+          tools,
+          toolCallbacks,
+          reasoningLevel,
+          requestTemperature,
+          iteration + 1,
+          webSearchCallLimit,
+          knowledgeSearchCallLimit,
+          snapshotSessionId,
+          snapshotSession,
+          shouldAutoGenerateTitle,
+          requestId,
+          isCancelledFn,
+          isUserCancelledFn,
+          isToolCancelledFn,
+          setUserCancelled,
+          getHasReceivedFirstChunk,
+          setHasReceivedFirstChunk,
+          localFirstChunkThrottle,
+          localContentThrottle,
+          localReasoningThrottle,
+          usageTracker,
+          automaticCompactionState,
+          compactionSourceMessages
+        ).catch((error: Object): void => {
+          if (isCancelledFn()) {
+            return
+          }
+          const message = error instanceof Error ? error.message : JSON.stringify(error)
+          console.error('ChatViewModel', `Failed to restart tool loop after steering interrupt: ${message}`)
+          this.fillEmptyAIContentPlaceholder(aiMessage, message)
+          aiMessage.finishGeneration()
+          aiMessage.isSearching = false
+          onAIMessageUpdated(aiMessage)
+          this.clearPendingSteeringMessages(snapshotSessionId)
+          this.clearPendingAIMessageIfMatches(aiMessage.id)
+          this.unregisterActiveRequest(requestId)
+          getSubAgentService().clearRuntime()
+          onError(message)
+        })
+      })
+      return true
+    })
     const httpRequest = this.startTrackedStream(requestId, () => this.aiApiService.streamChatRequestWithTools(
       apiConfig,
       requestMessages,
@@ -4401,6 +4602,9 @@ Use relevant facts already present in these results to answer directly. Report m
       (contentChunk: string) => {
         if (isRoundInactive()) {
           return
+        }
+        if (contentChunk !== '') {
+          rawContentChunkReceived = true
         }
         if (!getHasReceivedFirstChunk()) {
           localFirstChunkThrottle.throttle(contentChunk, (throttledContent: string) => {
@@ -4425,6 +4629,7 @@ Use relevant facts already present in these results to answer directly. Report m
         if (isRoundInactive()) {
           return
         }
+        this.setPendingAIMessageSteeringInterrupter(aiMessage.id, undefined)
         // 刷新节流器
         localContentThrottle.flush((throttledContent: string) => {
           if (isRoundInactive()) {
@@ -4444,7 +4649,7 @@ Use relevant facts already present in these results to answer directly. Report m
           }
           appendRoundContent(throttledContent)
         })
-        if (roundInterruptedForCompaction) {
+        if (roundInterruptedForCompaction || roundInterruptedForSteering) {
           return
         }
         setHasReceivedFirstChunk(false)
@@ -4832,6 +5037,7 @@ Use relevant facts already present in these results to answer directly. Report m
         if (isRoundInactive() || nativeToolInputFallbackStarted) {
           return
         }
+        this.setPendingAIMessageSteeringInterrupter(aiMessage.id, undefined)
         localContentThrottle.flush((throttledContent: string) => {
           if (isRoundInactive()) {
             return
@@ -4850,7 +5056,7 @@ Use relevant facts already present in these results to answer directly. Report m
           }
           appendRoundContent(throttledContent)
         })
-        if (roundInterruptedForCompaction) {
+        if (roundInterruptedForCompaction || roundInterruptedForSteering) {
           return
         }
         flushBufferedRoundOutput()
@@ -4949,6 +5155,9 @@ Use relevant facts already present in these results to answer directly. Report m
         if (isRoundInactive()) {
           return
         }
+        if (reasoningContent !== '') {
+          rawReasoningChunkReceived = true
+        }
         localReasoningThrottle.throttle(reasoningContent, (throttledContent: string) => {
           if (isRoundInactive()) {
             return
@@ -5007,7 +5216,7 @@ Use relevant facts already present in these results to answer directly. Report m
       }
     ))
     roundHttpRequest = httpRequest
-    if (roundInterruptedForCompaction) {
+    if (roundInterruptedForCompaction || roundInterruptedForSteering) {
       try {
         httpRequest.destroy()
       } catch (_error) {}
