@@ -8,6 +8,6 @@ export const CHAT_ATTACHMENT_PREVIEW_HEIGHT_VP: number = 80
 // AI 提示高度由文案自适应，此值仅用于首帧测量前的兜底估算。
 export const CHAT_AI_NOTICE_MIN_HEIGHT_VP: number = 24
 
-export function getChatAiNoticeExtraInsetVp(_bottomAvoidHeightVp: number): number {
-  return CHAT_AI_NOTICE_MIN_HEIGHT_VP
+export function getChatAiNoticeExtraInsetVp(bottomAvoidHeightVp: number): number {
+  return Math.max(0, CHAT_AI_NOTICE_MIN_HEIGHT_VP - bottomAvoidHeightVp)
 }

@@ -123,9 +123,15 @@ export struct ChatInputAreaSection {
     }, 0)
   }
 
-  private getBottomSpacerHeight(): number {
-    // 完整保留底部安全区高度，避免 AI 提示被底部手势条或屏幕边缘遮挡。
-    return Math.max(4, this.bottomAvoidHeight)
+  private getAiNoticeMinHeight(): number {
+    return Math.max(24, this.bottomAvoidHeight)
+  }
+
+  private getAiNoticeBottomPadding(): number {
+    if (this.bottomAvoidHeight <= 0) {
+      return 6
+    }
+    return Math.min(10, Math.max(6, Math.round(this.bottomAvoidHeight * 0.28)))
   }
 
   private toggleAiGenerationNotice(): void {
@@ -136,7 +142,7 @@ export struct ChatInputAreaSection {
 
   @Builder
   private AiGenerationNotice() {
-    // 高度随文案与系统字号自适应，隐藏时只按实测高度移出可视区，不挤动输入框和消息列表。
+    // 复用底部安全区并贴底裁剪，文案高度自适应；显隐时直接从屏幕最底部滑入滑出，不额外堆叠底部空白。
     Row() {
       Row({ space: 4 }) {
         SymbolGlyph($r('sys.symbol.AI_model'))
@@ -153,16 +159,22 @@ export struct ChatInputAreaSection {
           .constraintSize({ maxWidth: '90%' })
           .hitTestBehavior(HitTestMode.None)
       }
-      .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+      .padding({ left: 8, right: 8, top: 2, bottom: 2 })
       .alignItems(VerticalAlign.Center)
       .constraintSize({ maxWidth: '100%' })
-      .translate({ y: this.isAiNoticeHidden ? (this.aiNoticeHeightVp > 0 ? this.aiNoticeHeightVp + 8 : 36) : 0 })
+      .translate({
+        y: this.isAiNoticeHidden
+          ? Math.max(this.aiNoticeHeightVp, this.getAiNoticeMinHeight()) + 6
+          : 0
+      })
       .opacity(this.isAiNoticeHidden ? 0 : 1)
       .hitTestBehavior(HitTestMode.None)
     }
     .width('100%')
-    .padding({ top: 4, bottom: 2 })
+    .constraintSize({ minHeight: this.getAiNoticeMinHeight() })
+    .padding({ top: 2, bottom: this.getAiNoticeBottomPadding() })
     .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
     .clip(true)
     .onSizeChange((_oldSize: SizeOptions, newSize: SizeOptions): void => {
       const height = Number(newSize.height)
@@ -356,10 +368,6 @@ export struct ChatInputAreaSection {
         .hitTestBehavior(this.previewOnly ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
 
         this.AiGenerationNotice()
-
-        Column()
-          .width('100%')
-          .height(this.getBottomSpacerHeight())
       }
       .width('100%')
       .constraintSize({ maxWidth: this.getEffectiveContentMaxWidth() })
