@@ -352,11 +352,38 @@ export struct ChatNavigationTitleContent {
   @Builder
   private NavigationCapsule() {
     if (this.isManuscriptMode) {
-      Row() {
-        this.LeadingActions()
+      Row({ space: CHAT_NAVIGATION_ACTION_BUTTON_SPACE }) {
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          SymbolGlyph($r('sys.symbol.chevron_left'))
+            .fontSize(this.getActionButtonIconSize())
+            .fontColor([this.moreIconColor])
+        }
+        .width(this.getActionButtonSize())
+        .height(this.getActionButtonSize())
+        .padding(0)
+        .backgroundColor(Color.Transparent)
+        .borderRadius(0)
+        .accessibilityText($r('app.string.action_back'))
+        .onClick(() => this.onBack())
+
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          SymbolGlyph($r('sys.symbol.close_sidebar'))
+            .fontSize(this.getActionButtonIconSize())
+            .fontColor([this.moreIconColor])
+        }
+        .width(this.getActionButtonSize())
+        .height(this.getActionButtonSize())
+        .padding(0)
+        .backgroundColor(Color.Transparent)
+        .borderRadius(0)
+        .accessibilityText($r('app.string.chat_session_list'))
+        .onClick(() => this.onOpenSessionList())
       }
-      .borderRadius(this.getActionButtonSize() / 2)
-      .border({ width: 0.5, color: getAppUiState().isDarkMode ? '#44FFFFFF' : '#33000000' })
+      .height(this.getActionButtonSize())
+      .padding({ left: 2, right: 2 })
+      .borderRadius(0)
+      .border({ width: 0, color: Color.Transparent })
+      .alignItems(VerticalAlign.Center)
     } else {
       InteractiveMaterialRow({
         surfaceWidth: this.getActionButtonSize() * 2 + 1,

@@ -7,12 +7,13 @@ import { ReasoningControlMode } from '../../services/ProviderCompatibilityRegist
 import { createSkillDraft, matchSlashCommands, SlashCommandItem } from '../../utils/SlashCommandUtils'
 import { getAppUiState } from '../../state/AppUiState'
 import { VisualEffectsMode } from '../../models/ThemeColors'
-import { CHAT_AI_NOTICE_MIN_HEIGHT_VP, CHAT_COMPOSER_HORIZONTAL_INSET_VP } from '../../config/ChatLayout'
+import { CHAT_COMPOSER_HORIZONTAL_INSET_VP } from '../../config/ChatLayout'
 
 @ComponentV2
 export struct ChatInputAreaSection {
   @Param previewOnly: boolean = false
   @Local isAiNoticeHidden: boolean = false
+  @Local private aiNoticeHeightVp: number = 0
   @Param inputText: string = ''
   @Event onInputTextChange: (value: string) => void = (_value: string): void => {}
   @Param annotationCount: number = 0
@@ -123,8 +124,8 @@ export struct ChatInputAreaSection {
   }
 
   private getBottomSpacerHeight(): number {
-    // 提示优先复用原有底部留白，不再把整组输入栏向上顶一个提示高度。
-    return Math.max(0, this.bottomAvoidHeight + 4 - CHAT_AI_NOTICE_MIN_HEIGHT_VP)
+    // 完整保留底部安全区高度，避免 AI 提示被底部手势条或屏幕边缘遮挡。
+    return Math.max(4, this.bottomAvoidHeight)
   }
 
   private toggleAiGenerationNotice(): void {
@@ -135,7 +136,7 @@ export struct ChatInputAreaSection {
 
   @Builder
   private AiGenerationNotice() {
-    // 只移动/淡出标识内容，固定触发区始终保留；隐藏时不挤动输入框和消息列表。
+    // 高度随文案与系统字号自适应，隐藏时只按实测高度移出可视区，不挤动输入框和消息列表。
     Row() {
       Row({ space: 4 }) {
         SymbolGlyph($r('sys.symbol.AI_model'))
@@ -152,18 +153,23 @@ export struct ChatInputAreaSection {
           .constraintSize({ maxWidth: '90%' })
           .hitTestBehavior(HitTestMode.None)
       }
-      .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+      .padding({ left: 8, right: 8, top: 3, bottom: 3 })
       .alignItems(VerticalAlign.Center)
       .constraintSize({ maxWidth: '100%' })
-      .translate({ y: this.isAiNoticeHidden ? CHAT_AI_NOTICE_MIN_HEIGHT_VP + 8 : -2 })
+      .translate({ y: this.isAiNoticeHidden ? (this.aiNoticeHeightVp > 0 ? this.aiNoticeHeightVp + 8 : 36) : 0 })
       .opacity(this.isAiNoticeHidden ? 0 : 1)
       .hitTestBehavior(HitTestMode.None)
     }
     .width('100%')
-    .constraintSize({ minHeight: CHAT_AI_NOTICE_MIN_HEIGHT_VP })
-    .padding({ top: 4 })
+    .padding({ top: 4, bottom: 2 })
     .justifyContent(FlexAlign.Center)
     .clip(true)
+    .onSizeChange((_oldSize: SizeOptions, newSize: SizeOptions): void => {
+      const height = Number(newSize.height)
+      if (Number.isFinite(height) && height > 0 && Math.abs(height - this.aiNoticeHeightVp) > 0.5) {
+        this.aiNoticeHeightVp = height
+      }
+    })
     .accessibilityGroup(true)
     .accessibilityText($r('app.string.chat_ai_generation_notice'))
     .accessibilityDescription(this.isAiNoticeHidden ? $r('app.string.chat_ai_notice_show_hint') :
@@ -368,6 +374,5 @@ export struct ChatInputAreaSection {
       width: this.isManuscriptMode ? { top: 1 } : 0,
       color: getAppUiState().themeDivider
     })
-    .translate({ y: this.previewOnly ? 0 : (this.isManuscriptMode ? 17 : -3) })
   }
 }

@@ -1,3 +1,4 @@
+import { VisualEffectsMode } from '../../models/ThemeColors'
 import { INDEX_NAVIGATION_TABS, IndexNavigationTab } from '../../pages/index/IndexNavigationTabs'
 import { INDEX_TAB_CHAT } from '../../pages/index/IndexTabsVisibilityHelper'
 import { getAppUiState } from '../../state/AppUiState'
@@ -23,17 +24,29 @@ export struct ChatSidebarNavigation {
     return Math.min(1, 2 * this.collapseDistance / SIDEBAR_TAB_TRAVEL)
   }
 
+  private get isManuscriptMode(): boolean {
+    return getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT
+  }
+
+  private get manuscriptAccentDeep(): string {
+    return getAppUiState().isDarkMode ? '#D9B274' : '#8A6228'
+  }
+
   private tabColor(index: number): string {
-    return index === INDEX_TAB_CHAT ? getAppUiState().themePrimary : getAppUiState().themeTextPrimary
+    if (index === INDEX_TAB_CHAT) {
+      return this.isManuscriptMode ? this.manuscriptAccentDeep : getAppUiState().themePrimary
+    }
+    return getAppUiState().themeTextPrimary
   }
 
   @Builder
   private Tab(tab: IndexNavigationTab) {
-    Button({ type: ButtonType.Normal }) {
+    Button({ type: ButtonType.Normal, stateEffect: !this.isManuscriptMode }) {
       Row({ space: 8 }) {
         Stack() {
           SymbolGlyph(tab.index === INDEX_TAB_CHAT ? tab.activeIcon : tab.icon)
-            .renderingStrategy(SymbolRenderingStrategy.SINGLE).fontSize(21)
+            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+            .fontSize(this.isManuscriptMode ? 18 : 21)
             .fontColor([this.tabColor(tab.index)])
         }
         .width(ICON_WIDTH).height(ICON_WIDTH)
@@ -49,7 +62,7 @@ export struct ChatSidebarNavigation {
     }
     .id('chat_sidebar_tab_' + tab.index)
     .width(this.widthVp > 0 ? this.widthVp + (this.cellWidth - this.widthVp) * this.spread : '100%')
-    .height(SIDEBAR_TAB_HEIGHT).borderRadius(10).backgroundColor(Color.Transparent)
+    .height(SIDEBAR_TAB_HEIGHT).borderRadius(this.isManuscriptMode ? 0 : 10).backgroundColor(Color.Transparent)
     .padding({ left: 12 * (1 - this.spread) + Math.max(0, (this.cellWidth - ICON_WIDTH) / 2) * this.spread, right: 0 })
     .position({ x: tab.index * this.cellWidth * this.spread,
       y: this.collapseDistance + tab.index * SIDEBAR_TAB_HEIGHT * (1 - this.collapseDistance / SIDEBAR_TAB_TRAVEL) })
@@ -69,7 +82,7 @@ export struct ChatSidebarNavigation {
         this.widthVp = Number(current.width)
       })
       Row() {
-        Divider().strokeWidth(1).color(getAppUiState().themeDivider)
+        Divider().strokeWidth(this.isManuscriptMode ? 0.5 : 1).color(getAppUiState().themeDivider)
       }
       .width('100%').height(SIDEBAR_DIVIDER_HEIGHT).padding({ left: 12, right: 12 })
     }

@@ -1,13 +1,16 @@
 import { uiMaterial } from '@kit.ArkUI'
 import { HdsNavigation, HdsNavigationTitleBarOptions, HdsNavigationTitleMode, HdsSideBar } from '@kit.UIDesignKit'
 import { ChatSession } from '../../models/ChatModels'
+import { VisualEffectsMode } from '../../models/ThemeColors'
 import { SessionFilterType } from '../../pages/index/IndexPageTypes'
 import { buildSessionGroupsForIndex, getFilteredSessionsForIndex, getSessionGroupTitle } from '../../pages/index/IndexSessionGroupHelper'
 import { rebuildSessionListGroupViewModels, SessionListGroupViewModel, SessionListItemData } from '../../pages/index/IndexSessionListDataSource'
 import { getAppUiState } from '../../state/AppUiState'
 import { createAppImmersiveMaterial } from '../../utils/AppMaterial'
 import { getSessionPreviewBodyText } from '../../utils/ChatSessionDisplayHelper'
+import { withColorAlpha } from '../../utils/ColorAlphaUtils'
 import { buildHdsTopNavigationTitleBarOptions, createChatTitleBarBlurOptions } from '../../utils/HdsVisualEffectUtil'
+import { ensureManuscriptFonts, MANUSCRIPT_BODY_FONT, MANUSCRIPT_HEADING_FONT } from '../../utils/ManuscriptVisualUtils'
 import { getAppMenuOptions, shouldUseWrappedMaterial } from '../../utils/WrappedMaterialSupport'
 import { ImmersiveMaterialBackdrop } from '../ImmersiveMaterialBackdrop'
 import { ChatSessionSidebarHeader, SIDEBAR_HEADER_HEIGHT } from './ChatSessionSidebarHeader'
@@ -49,7 +52,20 @@ export struct ChatSessionSidebar {
   private sessions: ChatSession[] = []
   private menuAnchor: Position | undefined = undefined
 
+  private get isManuscriptMode(): boolean {
+    return getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT
+  }
+
+  private get manuscriptAccent(): string {
+    return getAppUiState().isDarkMode ? '#C99A52' : '#B68235'
+  }
+
+  private get manuscriptAccentDeep(): string {
+    return getAppUiState().isDarkMode ? '#D9B274' : '#8A6228'
+  }
+
   aboutToAppear(): void {
+    ensureManuscriptFonts()
     if (this.visible) void this.refreshSessions()
   }
 
@@ -143,12 +159,20 @@ export struct ChatSessionSidebar {
 
   @Builder
   private SessionRow(session: ChatSession, preview: string) {
-    Button({ type: ButtonType.Normal }) {
-      Row({ space: 12 }) {
+    Button({ type: ButtonType.Normal, stateEffect: !this.isManuscriptMode }) {
+      Row({ space: 10 }) {
+        if (this.isManuscriptMode && session.id === this.activeSessionId) {
+          Column()
+            .width(2)
+            .height(28)
+            .backgroundColor(this.manuscriptAccentDeep)
+        }
         Column({ space: 3 }) {
           Text(session.title || $r('app.string.widget_new_chat_name'))
             .font(getSettingsTypography().itemTitle)
-            .fontColor(getAppUiState().themeTextPrimary)
+            .fontColor(this.isManuscriptMode && session.id === this.activeSessionId
+              ? this.manuscriptAccentDeep
+              : getAppUiState().themeTextPrimary)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           if (preview !== '') {
@@ -164,12 +188,13 @@ export struct ChatSessionSidebar {
 
         if (session.isFavorite) {
           SymbolGlyph($r('sys.symbol.heart_fill')).fontSize(14)
-            .fontColor([$r('app.color.status_error')]).accessibilityText($r('app.string.menu_favorite'))
+            .fontColor([this.isManuscriptMode ? this.manuscriptAccentDeep : $r('app.color.status_error')])
+            .accessibilityText($r('app.string.menu_favorite'))
         }
         if (session.id === this.activeSessionId) {
-          SymbolGlyph($r('sys.symbol.checkmark'))
-            .fontSize(17)
-            .fontColor([getAppUiState().themePrimary])
+          SymbolGlyph(this.isManuscriptMode ? $r('sys.symbol.bookmark_fill') : $r('sys.symbol.checkmark'))
+            .fontSize(this.isManuscriptMode ? 14 : 17)
+            .fontColor([this.isManuscriptMode ? this.manuscriptAccentDeep : getAppUiState().themePrimary])
             .accessibilityLevel('no')
         }
       }
@@ -178,8 +203,10 @@ export struct ChatSessionSidebar {
     .width('100%')
     .height(SESSION_ROW_HEIGHT)
     .padding({ left: 12, right: 12 })
-    .borderRadius(10)
-    .backgroundColor(Color.Transparent)
+    .borderRadius(this.isManuscriptMode ? 0 : 10)
+    .backgroundColor(this.isManuscriptMode && session.id === this.activeSessionId
+      ? withColorAlpha(this.manuscriptAccent, getAppUiState().isDarkMode ? '1E' : '14')
+      : Color.Transparent)
     .accessibilitySelected(session.id === this.activeSessionId)
     .onClick((): void => {
       if (this.menuSessionId === '') this.onSelect(session)
@@ -214,10 +241,22 @@ export struct ChatSessionSidebar {
 
   @Builder
   private GroupHeading(key: string) {
-    Text(getSessionGroupTitle(key))
-      .font(getSettingsTypography().fieldLabel).fontColor(getAppUiState().themeTextSecondary)
-      .width('100%').padding({ left: 12, top: 14, bottom: 5 })
-      .constraintSize({ minHeight: GROUP_HEADING_MIN_HEIGHT })
+    if (this.isManuscriptMode) {
+      Text(getSessionGroupTitle(key))
+        .fontFamily(MANUSCRIPT_BODY_FONT)
+        .fontSize(11)
+        .fontWeight(FontWeight.Medium)
+        .letterSpacing(1.2)
+        .fontColor(this.manuscriptAccentDeep)
+        .width('100%')
+        .padding({ left: 12, top: 14, bottom: 5 })
+        .constraintSize({ minHeight: GROUP_HEADING_MIN_HEIGHT })
+    } else {
+      Text(getSessionGroupTitle(key))
+        .font(getSettingsTypography().fieldLabel).fontColor(getAppUiState().themeTextSecondary)
+        .width('100%').padding({ left: 12, top: 14, bottom: 5 })
+        .constraintSize({ minHeight: GROUP_HEADING_MIN_HEIGHT })
+    }
   }
 
   private getTitleBarOptions(): HdsNavigationTitleBarOptions {
@@ -228,7 +267,7 @@ export struct ChatSessionSidebar {
   }
 
   private get contentTop(): number {
-    return this.topInset + SIDEBAR_HEADER_HEIGHT + 8
+    return this.isManuscriptMode ? 4 : this.topInset + SIDEBAR_HEADER_HEIGHT + 8
   }
 
   private get emptyLabel(): Resource {
@@ -242,7 +281,8 @@ export struct ChatSessionSidebar {
     const historyHeight = this.loading || this.groups.length === 0 ? STATUS_ROW_HEIGHT :
       this.groups.reduce((height: number, group: SessionListGroupViewModel): number =>
         height + GROUP_HEADING_MIN_HEIGHT + group.dataSource.totalCount() * SESSION_ROW_HEIGHT, 0)
-    return Math.max(this.bottomInset + 8,
+    const minBottom = this.isManuscriptMode ? 12 : this.bottomInset + 8
+    return Math.max(minBottom,
       this.listHeight - this.contentTop - SIDEBAR_TAB_HEIGHT - SIDEBAR_DIVIDER_HEIGHT - historyHeight)
   }
 
@@ -264,6 +304,19 @@ export struct ChatSessionSidebar {
           }
           .divider({ strokeWidth: 0.5, color: getAppUiState().themeDivider, startMargin: 12, endMargin: 12 })
         }, (group: SessionListGroupViewModel): string => group.key)
+        if (this.isManuscriptMode) {
+          ListItem({ style: ListItemStyle.NONE }) {
+            Row() {
+              Text('❦')
+                .fontFamily(MANUSCRIPT_HEADING_FONT)
+                .fontSize(16)
+                .fontColor(this.manuscriptAccent)
+            }
+            .width('100%')
+            .justifyContent(FlexAlign.Center)
+            .padding({ top: 14, bottom: 10 })
+          }
+        }
       } else if (this.visible) {
         ListItem({ style: ListItemStyle.NONE }) {
           Stack() {
@@ -308,36 +361,103 @@ export struct ChatSessionSidebar {
   }
 
   @Builder
-  private SessionList() {
+  private ManuscriptBookmarkSidebar() {
+    // 手稿模式下弃用沉浸光感与外围投影，改为平铺通高的纸质书签面板。
     Stack({ alignContent: Alignment.TopStart }) {
-      Stack() {
-        ImmersiveMaterialBackdrop({
-          cornerRadius: 0,
-          applyShadow: false,
-          materialFactory: (): uiMaterial.Material | undefined => this.createSidebarMaterial()
-        })
+      Column() {
+        this.Header()
+        Divider()
+          .strokeWidth(0.5)
+          .color(getAppUiState().themeDivider)
+          .margin({ left: 14, right: 14 })
+        Column() {
+          this.SessionListBody()
+        }
+        .width('100%')
+        .layoutWeight(1)
       }
-      .width(`calc(100% + ${SIDEBAR_EDGE_OVERBLEED}vp)`)
-      .height(`calc(100% + ${this.topBackdropOverbleed + this.bottomBackdropOverbleed}vp)`)
-      .position({ x: -SIDEBAR_EDGE_OVERBLEED, y: -this.topBackdropOverbleed })
-      .hitTestBehavior(HitTestMode.None)
-      .accessibilityLevel('no-hide-descendants')
+      .width('100%')
+      .height('100%')
+      .padding({
+        top: this.topInset,
+        bottom: this.bottomInset,
+        left: 4,
+        right: 4
+      })
 
-      HdsNavigation() {
-        this.SessionListBody()
-      }
-      .width('100%').height('100%').backgroundColor(Color.Transparent)
-      .titleBar(this.getTitleBarOptions())
-      .titleMode(HdsNavigationTitleMode.MINI)
-      .hideBackButton(true).hideToolBar(true).mode(NavigationMode.Stack)
-      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
+      // 左侧书脊金线
+      Column()
+        .width(3)
+        .height('100%')
+        .backgroundColor(this.manuscriptAccent)
+        .hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no')
+
+      // 右侧内缩双线边栏（手稿书签压纹线）
+      Column()
+        .width(0.5)
+        .height('100%')
+        .backgroundColor(withColorAlpha(this.manuscriptAccent, getAppUiState().isDarkMode ? '38' : '44'))
+        .position({ x: '100%', y: 0 })
+        .translate({ x: -5 })
+        .hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no')
+
+      // 顶部燕尾丝带书签标
+      Polygon({ width: 12, height: 18 })
+        .points([[0, 0], [12, 0], [12, 18], [6, 12], [0, 18]])
+        .fill(this.manuscriptAccent)
+        .position({ x: '100%', y: this.topInset })
+        .translate({ x: -30 })
+        .hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no')
     }
-    .width('100%').height('100%').clip(true)
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-    .border(shouldUseWrappedMaterial() ? undefined : {
-      width: { right: 0.5 },
-      color: getAppUiState().isDarkMode ? '#29FFFFFF' : '#40FFFFFF'
+    .width('100%')
+    .height('100%')
+    .backgroundColor(getAppUiState().themeSurface)
+    .border({
+      width: { right: 1 },
+      color: withColorAlpha(this.manuscriptAccent, getAppUiState().isDarkMode ? '66' : '88')
     })
+    .clip(true)
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+  }
+
+  @Builder
+  private SessionList() {
+    if (this.isManuscriptMode) {
+      this.ManuscriptBookmarkSidebar()
+    } else {
+      Stack({ alignContent: Alignment.TopStart }) {
+        Stack() {
+          ImmersiveMaterialBackdrop({
+            cornerRadius: 0,
+            applyShadow: false,
+            materialFactory: (): uiMaterial.Material | undefined => this.createSidebarMaterial()
+          })
+        }
+        .width(`calc(100% + ${SIDEBAR_EDGE_OVERBLEED}vp)`)
+        .height(`calc(100% + ${this.topBackdropOverbleed + this.bottomBackdropOverbleed}vp)`)
+        .position({ x: -SIDEBAR_EDGE_OVERBLEED, y: -this.topBackdropOverbleed })
+        .hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no-hide-descendants')
+
+        HdsNavigation() {
+          this.SessionListBody()
+        }
+        .width('100%').height('100%').backgroundColor(Color.Transparent)
+        .titleBar(this.getTitleBarOptions())
+        .titleMode(HdsNavigationTitleMode.MINI)
+        .hideBackButton(true).hideToolBar(true).mode(NavigationMode.Stack)
+        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
+      }
+      .width('100%').height('100%').clip(true)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+      .border(shouldUseWrappedMaterial() ? undefined : {
+        width: { right: 0.5 },
+        color: getAppUiState().isDarkMode ? '#29FFFFFF' : '#40FFFFFF'
+      })
+    }
   }
 
   @Builder
@@ -347,7 +467,9 @@ export struct ChatSessionSidebar {
       if (this.visible) {
         Button({ type: ButtonType.Normal, stateEffect: false })
           .width('100%').height('100%').borderRadius(0)
-          .backgroundColor(getAppUiState().isDarkMode ? '#661A1A1A' : '#33454545')
+          .backgroundColor(this.isManuscriptMode
+            ? (getAppUiState().isDarkMode ? '#7014110E' : '#2E3B2E1E')
+            : (getAppUiState().isDarkMode ? '#661A1A1A' : '#33454545'))
           .accessibilityLevel('no')
           .onClick(() => this.onVisibleChange(false))
           .transition(TransitionEffect.OPACITY.animation({ duration: 180 }))
@@ -368,7 +490,7 @@ export struct ChatSessionSidebar {
       isSideBarBlur: false,
       contentAreaMask: false,
       scaleContentEnabled: false,
-      sideBarColor: Color.Transparent,
+      sideBarColor: this.isManuscriptMode ? getAppUiState().themeSurface : Color.Transparent,
       contentColor: getAppUiState().themeBackground,
       sideBarPanelBuilder: (): void => this.SessionList(),
       contentPanelBuilder: (): void => this.ContentPanel()

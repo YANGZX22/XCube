@@ -411,7 +411,7 @@ export struct AskUserCard {
       .width('100%')
       .height(this.compactMode ? (this.isManuscriptMode ? MANUSCRIPT_COMPACT_BAR_HEIGHT : 36) : undefined)
       .padding(this.compactMode
-        ? { left: this.isManuscriptMode ? 14 : 10, right: this.isManuscriptMode ? 14 : 10 }
+        ? { left: this.isManuscriptMode ? 0 : 10, right: this.isManuscriptMode ? 0 : 10 }
         : 0)
 
       if (!this.compactMode) {
@@ -448,7 +448,7 @@ export struct AskUserCard {
           }, (toolCall: ToolCall) => toolCall.id)
         }
         .width('100%')
-        .padding({ left: 10, right: 10, bottom: 8 })
+        .padding({ left: this.isManuscriptMode ? 0 : 10, right: this.isManuscriptMode ? 0 : 10, bottom: 8 })
         .transition(buildTimelineBarExpandTransition())
       }
 

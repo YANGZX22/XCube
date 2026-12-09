@@ -391,7 +391,7 @@ export struct ToolCallCard {
       }
       .width('100%')
       .height(this.isManuscriptMode ? MANUSCRIPT_COMPACT_BAR_HEIGHT : 36)
-      .padding({ left: this.isManuscriptMode ? 14 : 10, right: this.isManuscriptMode ? 14 : 10 })
+      .padding({ left: this.isManuscriptMode ? 0 : 10, right: this.isManuscriptMode ? 0 : 10 })
 
       // 展开的详情内容：所有调用合并在同一个展开面板里
       if (this.isExpanded && this.hasAnyResult()) {
@@ -401,7 +401,7 @@ export struct ToolCallCard {
           }, (entry: ToolCallCardEntry, index: number) => entry.toolCall.id + '_' + index.toString())
         }
         .width('100%')
-        .padding({ left: 10, right: 10, bottom: 8 })
+        .padding({ left: this.isManuscriptMode ? 0 : 10, right: this.isManuscriptMode ? 0 : 10, bottom: 8 })
         .transition(buildTimelineBarExpandTransition())
       }
     }

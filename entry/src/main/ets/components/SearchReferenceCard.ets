@@ -147,7 +147,7 @@ export struct SearchReferenceCard {
       }
       .width('100%')
       .height(36)
-      .padding({ left: 10, right: 10 })
+      .padding({ left: this.isManuscriptMode ? 0 : 10, right: this.isManuscriptMode ? 0 : 10 })
       .borderRadius(this.isManuscriptMode ? 0 : 12)
       .stateStyles({
         normal: {
@@ -171,7 +171,7 @@ export struct SearchReferenceCard {
           }, (ref: SearchReference) => ref.id)
         }
         .width('100%')
-        .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+        .padding({ left: this.isManuscriptMode ? 0 : 10, right: this.isManuscriptMode ? 0 : 10, top: 4, bottom: 4 })
         .transition(buildTimelineBarExpandTransition())
       }
     }
@@ -281,7 +281,7 @@ export struct SearchReferenceCard {
         .margin({ left: 26 })
     }
     .width('100%')
-    .padding({ top: 10, bottom: 10, left: 4, right: 4 })
+    .padding({ top: 10, bottom: 10, left: this.isManuscriptMode ? 0 : 4, right: this.isManuscriptMode ? 0 : 4 })
     .stateStyles({
       normal: {
         .backgroundColor(Color.Transparent)

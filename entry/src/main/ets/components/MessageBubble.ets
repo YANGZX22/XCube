@@ -2608,7 +2608,7 @@ export struct MessageBubble {
       }
       .width('100%')
       .height(this.isManuscriptMode ? MANUSCRIPT_COMPACT_BAR_HEIGHT : 36)
-      .padding({ left: this.isManuscriptMode ? 14 : 10, right: this.isManuscriptMode ? 14 : 10 })
+      .padding({ left: this.isManuscriptMode ? 0 : 10, right: this.isManuscriptMode ? 0 : 10 })
       .alignItems(VerticalAlign.Center)
       .onClick(() => {
         this.toggleTimelineReasoning(segment)
@@ -2619,7 +2619,7 @@ export struct MessageBubble {
           this.TimelineSegmentMarkdown(segment, true)
         }
         .width('100%')
-        .padding({ left: 10, right: 10, bottom: 8 })
+        .padding({ left: this.isManuscriptMode ? 0 : 10, right: this.isManuscriptMode ? 0 : 10, bottom: 8 })
         .transition(buildTimelineBarExpandTransition())
       }
     }
@@ -2658,7 +2658,7 @@ export struct MessageBubble {
     }
     .width('100%')
     .height(this.isManuscriptMode ? MANUSCRIPT_COMPACT_BAR_HEIGHT : 36)
-    .padding({ left: this.isManuscriptMode ? 14 : 10, right: this.isManuscriptMode ? 14 : 10 })
+    .padding({ left: this.isManuscriptMode ? 0 : 10, right: this.isManuscriptMode ? 0 : 10 })
     .alignItems(VerticalAlign.Center)
     .accessibilityText(this.getTimelineBarGroupTitle(block))
     .accessibilityDescription(this.isTimelineBarGroupExpanded(block) ?
@@ -2990,7 +2990,7 @@ export struct MessageBubble {
 
   @Builder
   ContextCompactionStatusBar(state: string) {
-    Row({ space: 8 }) {
+    Row({ space: this.isManuscriptMode ? 6 : 8 }) {
       SymbolGlyph(state === ContextCompactionUiState.COMPACTING ?
         $r('sys.symbol.doc_zipper') : $r('sys.symbol.checkmark_circle_fill'))
         .fontSize(14)
@@ -3012,7 +3012,7 @@ export struct MessageBubble {
     }
     .width('100%')
     .height(34)
-    .padding({ left: 11, right: 11 })
+    .padding({ left: this.isManuscriptMode ? 0 : 11, right: this.isManuscriptMode ? 0 : 11 })
     .margin({ bottom: 8 })
     .backgroundColor(this.isManuscriptMode ? Color.Transparent : withColorAlpha(this.themePrimary, '12'))
     .borderRadius(this.isManuscriptMode ? 0 : 10)
@@ -3042,7 +3042,7 @@ export struct MessageBubble {
         statusPulseDots()
       }
       .constraintSize({ maxWidth: 220 })
-      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+      .padding({ left: this.isManuscriptMode ? 0 : 10, right: this.isManuscriptMode ? 0 : 10, top: 5, bottom: 5 })
       .backgroundColor(this.isManuscriptMode ? Color.Transparent : this.themeAiBubble)
       .borderRadius(this.isManuscriptMode ? 0 : 14)
       .border({
@@ -3093,7 +3093,7 @@ export struct MessageBubble {
       }
       .width('100%')
       .height(this.isManuscriptMode ? MANUSCRIPT_COMPACT_BAR_HEIGHT : 36)
-      .padding({ left: this.isManuscriptMode ? 14 : 10, right: this.isManuscriptMode ? 14 : 10 })
+      .padding({ left: this.isManuscriptMode ? 0 : 10, right: this.isManuscriptMode ? 0 : 10 })
       .alignItems(VerticalAlign.Center)
       .onClick(() => {
         this.toggleReasoningExpansion()
@@ -3104,7 +3104,7 @@ export struct MessageBubble {
           this.ReasoningMarkdown()
         }
         .width('100%')
-        .padding({ left: 10, right: 10, bottom: 8 })
+        .padding({ left: this.isManuscriptMode ? 0 : 10, right: this.isManuscriptMode ? 0 : 10, bottom: 8 })
         .transition(buildTimelineBarExpandTransition())
       }
     }

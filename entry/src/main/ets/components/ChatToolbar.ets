@@ -11,6 +11,7 @@ import { getAppUiState } from '../state/AppUiState'
 import { canInvertCardMaterialColors } from '../utils/AppMaterial'
 import { FrameCallback, LengthMetrics, RectShape } from '@kit.ArkUI'
 import { accessibility } from '@kit.AccessibilityKit'
+import { vibrator } from '@kit.SensorServiceKit'
 import { ChatReasoningPicker } from './chat/ChatReasoningPicker'
 import { NavigationBackIcon } from './NavigationBackIcon'
 import { ReasoningEffortIcon } from './chat/ReasoningEffortIcon'
@@ -170,7 +171,7 @@ export struct ChatToolbar {
   }
 
   private get effortLabelSize(): number {
-    return this.isManuscriptMode ? 10 : 12
+    return this.isManuscriptMode ? 11 : 12
   }
 
   private get viewportOutsetVp(): number {
@@ -185,6 +186,7 @@ export struct ChatToolbar {
     const uiContext = this.getUIContext()
     const measure = uiContext.getMeasureUtils()
     const fontFamily = this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : ''
+    const levelFontFamily = this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : getCinzelFontFamily()
     const fontWeight = this.isReasoningEnabled() ? FontWeight.Medium : FontWeight.Regular
     const titleSize = measure.measureTextSize({
       textContent: $r('app.string.chat_toolbar_reasoning'),
@@ -196,11 +198,12 @@ export struct ChatToolbar {
     const levelSize = measure.measureTextSize({
       textContent: this.getReasoningLevelText(this.reasoningLevel),
       fontSize: this.effortLabelSize,
-      fontFamily: getCinzelFontFamily(),
+      fontFamily: levelFontFamily,
       fontWeight: fontWeight
     })
+    const iconSize = this.isManuscriptMode ? 16 : 18
     // 材质按钮需要明确尺寸；按实际字体与文案测量，另加图标、间距和内边距。
-    return Math.ceil(uiContext.px2vp(Number(titleSize.width) + Number(levelSize.width))) + 18 + 8 + 16
+    return Math.ceil(uiContext.px2vp(Number(titleSize.width) + Number(levelSize.width))) + iconSize + 8 + 16
   }
 
   private get knowledgeWorkspaceChipWidth(): number {
@@ -340,6 +343,10 @@ export struct ChatToolbar {
     .accessibilityLevel(this.pickerRequested ? 'no-hide-descendants' : 'auto')
   }
 
+  private triggerToolbarHaptic(): void {
+    vibrator.startVibration({ type: 'preset', effectId: 'haptic.slide' }, { usage: 'touch' }).catch(() => {})
+  }
+
   @Builder
   private QuickActionImmersiveButton($$: QuickActionOptions) {
     Stack() {
@@ -349,7 +356,10 @@ export struct ChatToolbar {
         buttonType: ButtonType.Circle,
         colorInvert: this.invertToolbarColors,
         applyShadow: false,
-        onActivate: $$.onActivate
+        onActivate: (): void => {
+          this.triggerToolbarHaptic()
+          $$.onActivate()
+        }
       }) {
         Stack({ alignContent: Alignment.Center }) {
           if ($$.state === 'loading') {
@@ -395,6 +405,7 @@ export struct ChatToolbar {
         .borderRadius(0)
         .border({ width: 0, color: Color.Transparent })
         .onClick(() => {
+          this.triggerToolbarHaptic()
           this.onOpenTools()
         })
       }
@@ -413,6 +424,7 @@ export struct ChatToolbar {
         colorInvert: this.invertToolbarColors,
         applyShadow: false,
         onActivate: () => {
+          this.triggerToolbarHaptic()
           this.onOpenTools()
         }
       }) {
@@ -447,7 +459,7 @@ export struct ChatToolbar {
 
   @Builder
   private ReasoningImmersiveChip() {
-    Stack() {
+    Stack({ alignContent: Alignment.Center }) {
       if (this.isManuscriptMode) {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           this.ReasoningChipContent()
@@ -456,19 +468,22 @@ export struct ChatToolbar {
         .height(this.getToolbarChipBarHeight())
         .padding(0)
         .backgroundColor(Color.Transparent)
-        .borderRadius(this.getToolbarChipBarHeight() / 2)
-        .border({
-          width: { bottom: 1 },
-          color: this.isReasoningEnabled() ? this.manuscriptAccentDeep : this.manuscriptAccent
+        .borderRadius(0)
+        .border({ width: 0, color: Color.Transparent })
+        .onClick(() => {
+          this.triggerToolbarHaptic()
+          this.onReasoningPickerChange(true)
         })
-        .onClick(() => { this.onReasoningPickerChange(true) })
       } else {
         InteractiveMaterialButton({
           surfaceWidth: this.getReasoningChipWidth(),
           surfaceHeight: this.getToolbarChipBarHeight(),
           colorInvert: this.invertToolbarColors,
           applyShadow: false,
-          onActivate: () => { this.onReasoningPickerChange(true) }
+          onActivate: () => {
+            this.triggerToolbarHaptic()
+            this.onReasoningPickerChange(true)
+          }
         }) {
           this.ReasoningChipContent()
         }
@@ -477,6 +492,12 @@ export struct ChatToolbar {
     .id('chat-reasoning-anchor')
     .width(this.getReasoningChipWidth())
     .height(this.getToolbarChipBarHeight())
+    .backgroundColor(Color.Transparent)
+    .borderRadius(this.isManuscriptMode ? this.getToolbarChipBarHeight() / 2 : 0)
+    .border(this.isManuscriptMode ? {
+      width: { bottom: 1 },
+      color: this.isReasoningEnabled() ? this.manuscriptAccentDeep : this.manuscriptAccent
+    } : { width: 0, color: Color.Transparent })
     .clip(false)
   }
 
@@ -484,7 +505,8 @@ export struct ChatToolbar {
   private ReasoningChipContent() {
     Row() {
       ReasoningEffortIcon({
-        level: this.reasoningLevel, options: this.reasoningOptions, iconSize: 18,
+        level: this.reasoningLevel, options: this.reasoningOptions,
+        iconSize: this.isManuscriptMode ? 16 : 18,
         offColor: this.getChipForegroundColor(false, true),
         animated: this.reasoningInProgress && this.allowEffortMotion && !this.pickerRequested
       })
@@ -500,7 +522,7 @@ export struct ChatToolbar {
         .margin({ left: 4 })
 
       Text(this.getReasoningLevelText(this.reasoningLevel))
-        .fontFamily(getCinzelFontFamily())
+        .fontFamily(this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : getCinzelFontFamily())
         .fontSize(this.effortLabelSize)
         .fontColor(this.getChipForegroundColor(this.isReasoningEnabled()))
         .fontWeight(this.isReasoningEnabled() ? FontWeight.Medium : FontWeight.Regular)
@@ -532,6 +554,7 @@ export struct ChatToolbar {
         .accessibilityText(this.knowledgeAccessibilityLabel)
         .onClick(() => {
           if (this.knowledgeAvailable) {
+            this.triggerToolbarHaptic()
             this.onKnowledgeToggle(!this.knowledgeEnabled)
           }
         })
@@ -556,6 +579,7 @@ export struct ChatToolbar {
           applyShadow: false,
           onActivate: () => {
             if (this.knowledgeAvailable) {
+              this.triggerToolbarHaptic()
               this.onKnowledgeToggle(!this.knowledgeEnabled)
             }
           }
@@ -606,7 +630,10 @@ export struct ChatToolbar {
         .backgroundColor(Color.Transparent)
         .borderRadius(0)
         .border({ width: 0, color: Color.Transparent })
-        .onClick(onOpen)
+        .onClick((): void => {
+          this.triggerToolbarHaptic()
+          onOpen()
+        })
       }
       .width(this.getPageChipWidth(page))
       .height(this.getToolbarChipBarHeight())
@@ -622,7 +649,10 @@ export struct ChatToolbar {
         surfaceHeight: this.getToolbarChipBarHeight(),
         colorInvert: this.invertToolbarColors,
         applyShadow: false,
-        onActivate: onOpen
+        onActivate: (): void => {
+          this.triggerToolbarHaptic()
+          onOpen()
+        }
       }) {
         this.PageChipContent(page)
       }
@@ -692,36 +722,88 @@ export struct ChatToolbar {
   @Builder
   private ReasoningRow() {
     Row({ space: 8 }) {
-      Stack() {
-        InteractiveMaterialButton({
-          surfaceWidth: this.getToolbarChipBarHeight(),
-          surfaceHeight: this.getToolbarChipBarHeight(),
-          buttonType: ButtonType.Circle,
-          colorInvert: this.invertToolbarColors,
-          applyShadow: false,
-          accessibilityLabel: $r('app.string.action_back'),
-          onActivate: () => this.onReasoningPickerChange(false)
-        }) {
-          NavigationBackIcon()
+      Stack({ alignContent: Alignment.Center }) {
+        if (this.isManuscriptMode) {
+          Button({ type: ButtonType.Normal, stateEffect: false }) {
+            SymbolGlyph($r('sys.symbol.chevron_left'))
+              .fontSize(15)
+              .fontColor([this.manuscriptAccentDeep])
+          }
+          .width(this.getToolbarChipBarHeight())
+          .height(this.getToolbarChipBarHeight())
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .borderRadius(0)
+          .border({ width: 0, color: Color.Transparent })
+          .accessibilityText(pickLocalizedText('返回', 'Back'))
+          .onClick((): void => {
+            this.triggerToolbarHaptic()
+            this.onReasoningPickerChange(false)
+          })
+        } else {
+          InteractiveMaterialButton({
+            surfaceWidth: this.getToolbarChipBarHeight(),
+            surfaceHeight: this.getToolbarChipBarHeight(),
+            buttonType: ButtonType.Circle,
+            colorInvert: this.invertToolbarColors,
+            applyShadow: false,
+            accessibilityLabel: $r('app.string.action_back'),
+            onActivate: (): void => {
+              this.triggerToolbarHaptic()
+              this.onReasoningPickerChange(false)
+            }
+          }) {
+            NavigationBackIcon()
+          }
         }
       }
       .id('chat-reasoning-back')
+      .width(this.getToolbarChipBarHeight())
+      .height(this.getToolbarChipBarHeight())
+      .backgroundColor(Color.Transparent)
+      .borderRadius(this.isManuscriptMode ? this.getToolbarChipBarHeight() / 2 : 0)
+      .border(this.isManuscriptMode ? {
+        width: { bottom: 1 },
+        color: this.manuscriptAccent
+      } : { width: 0, color: Color.Transparent })
       .scale({ x: 0.85 + 0.15 * this.pickerProgress, y: 0.85 + 0.15 * this.pickerProgress })
 
       Stack({ alignContent: Alignment.Center }) {
-        // 档位文字和图标要位于材质内才能反色，点击和拖动由选择器处理。
-        InteractiveMaterialRow({
-          surfaceWidth: this.currentReasoningBarWidth, surfaceHeight: this.getToolbarChipBarHeight(),
-          horizontalPadding: 0, spacing: 0,
-          colorInvert: this.invertToolbarColors, applyShadow: false
-        }) {
-          ChatReasoningPicker({
-            options: this.reasoningOptions, value: this.reasoningLevel,
-            controlHeight: this.getToolbarChipBarHeight(), layoutWidth: this.targetReasoningBarWidth,
-            allowMotion: this.allowEffortMotion && this.pickerRequested,
-            colorInvert: this.invertToolbarColors, useProviderDefault: this.useProviderDefault,
-            onSelect: (level: string) => this.onReasoningLevelChange(level)
+        if (this.isManuscriptMode) {
+          Stack({ alignContent: Alignment.Center }) {
+            ChatReasoningPicker({
+              options: this.reasoningOptions, value: this.reasoningLevel,
+              controlHeight: this.getToolbarChipBarHeight(), layoutWidth: this.targetReasoningBarWidth,
+              allowMotion: this.allowEffortMotion && this.pickerRequested,
+              colorInvert: false, useProviderDefault: this.useProviderDefault,
+              manuscriptMode: true,
+              onSelect: (level: string) => this.onReasoningLevelChange(level)
+            })
+          }
+          .width(this.currentReasoningBarWidth)
+          .height(this.getToolbarChipBarHeight())
+          .backgroundColor(Color.Transparent)
+          .borderRadius(this.getToolbarChipBarHeight() / 2)
+          .border({
+            width: { bottom: 1 },
+            color: this.manuscriptAccent
           })
+          .clip(true)
+        } else {
+          // 档位文字和图标要位于材质内才能反色，点击和拖动由选择器处理。
+          InteractiveMaterialRow({
+            surfaceWidth: this.currentReasoningBarWidth, surfaceHeight: this.getToolbarChipBarHeight(),
+            horizontalPadding: 0, spacing: 0,
+            colorInvert: this.invertToolbarColors, applyShadow: false
+          }) {
+            ChatReasoningPicker({
+              options: this.reasoningOptions, value: this.reasoningLevel,
+              controlHeight: this.getToolbarChipBarHeight(), layoutWidth: this.targetReasoningBarWidth,
+              allowMotion: this.allowEffortMotion && this.pickerRequested,
+              colorInvert: this.invertToolbarColors, useProviderDefault: this.useProviderDefault,
+              onSelect: (level: string) => this.onReasoningLevelChange(level)
+            })
+          }
         }
       }
       .layoutWeight(1)

@@ -5,6 +5,7 @@ import { getAppUiState } from '../../state/AppUiState'
 import { getReasoningLevelLabel } from '../../utils/ReasoningLevelText'
 import { getCinzelFontFamily } from '../../utils/ChatSerifFontUtils'
 import { withColorAlpha } from '../../utils/ColorAlphaUtils'
+import { MANUSCRIPT_BODY_FONT } from '../../utils/ManuscriptVisualUtils'
 import { ReasoningEffortIcon } from './ReasoningEffortIcon'
 
 const MIN_CELL = 44
@@ -20,6 +21,7 @@ export struct ChatReasoningPicker {
   @Param colorInvert: boolean = false
   @Param useProviderDefault: boolean = false
   @Param allowMotion: boolean = true
+  @Param manuscriptMode: boolean = false
   @Require @Param controlHeight: number
   @Param layoutWidth: number = 0
   @Event onSelect: (level: string) => void = () => {}
@@ -51,10 +53,30 @@ export struct ChatReasoningPicker {
     this.revealSelection()
   }
 
+  private get edgeInset(): number {
+    return this.manuscriptMode ? 0 : EDGE_INSET
+  }
+
+  private get labelFontSize(): number {
+    return this.manuscriptMode ? 11.5 : LABEL_SIZE
+  }
+
+  private get labelFontFamily(): string {
+    return this.manuscriptMode ? MANUSCRIPT_BODY_FONT : getCinzelFontFamily()
+  }
+
+  private get manuscriptAccent(): string {
+    return getAppUiState().isDarkMode ? '#C99A52' : '#B68235'
+  }
+
+  private get manuscriptAccentDeep(): string {
+    return getAppUiState().isDarkMode ? '#D9B274' : '#8A6228'
+  }
+
   @Computed
   get availableWidth(): number {
     const width = this.layoutWidth > 0 ? this.layoutWidth : this.measuredWidth
-    return Math.max(0, width - 2 * EDGE_INSET)
+    return Math.max(0, width - 2 * this.edgeInset)
   }
 
   private get gaps(): number {
@@ -66,8 +88,8 @@ export struct ChatReasoningPicker {
     const context = this.getUIContext()
     return this.options.map((level: string) => {
       const size = context.getMeasureUtils().measureTextSize({
-        textContent: getReasoningLevelLabel(level, this.useProviderDefault), fontSize: LABEL_SIZE,
-        fontFamily: getCinzelFontFamily(), fontWeight: FontWeight.Medium
+        textContent: getReasoningLevelLabel(level, this.useProviderDefault), fontSize: this.labelFontSize,
+        fontFamily: this.labelFontFamily, fontWeight: FontWeight.Medium
       })
       const room = this.options.length === 2 ? (this.availableWidth - GAP) / 2 : this.availableWidth
       return Math.min(Math.max(0, room - MIN_CELL),
@@ -169,7 +191,7 @@ export struct ChatReasoningPicker {
     this.dragCell = this.cellWidth
     this.dragExtra = this.expansion(this.selected)
     this.dragOverflows = this.overflows
-    this.dragOrigin = event.touches[0].x - EDGE_INSET + (this.scroller.currentOffset()?.xOffset ?? 0)
+    this.dragOrigin = event.touches[0].x - this.edgeInset + (this.scroller.currentOffset()?.xOffset ?? 0)
     const activeLeft = this.dragIndex * (this.dragCell + GAP)
     this.scrubFromActive = this.dragOrigin >= activeLeft && this.dragOrigin <= activeLeft + this.dragCell + this.dragExtra
     this.browsingOverflow = this.dragOverflows && !this.scrubFromActive
@@ -201,15 +223,22 @@ export struct ChatReasoningPicker {
             Row() {}
               .id('reasoning-selection-highlight')
               .width(this.cellWidth + this.expandedWidth)
-              .height(this.controlHeight - 2 * EDGE_INSET)
-              .borderRadius(this.controlHeight / 2 - EDGE_INSET)
-              .linearGradient({
+              .height(this.manuscriptMode ? this.controlHeight : this.controlHeight - 2 * EDGE_INSET)
+              .borderRadius(this.manuscriptMode ? this.controlHeight / 2 : this.controlHeight / 2 - EDGE_INSET)
+              .backgroundColor(this.manuscriptMode
+                ? withColorAlpha(this.manuscriptAccent, getAppUiState().isDarkMode ? '1F' : '14')
+                : Color.Transparent)
+              .linearGradient(this.manuscriptMode ? undefined : {
                 direction: GradientDirection.Right,
                 colors: [[withColorAlpha(getAppUiState().themePrimary, '19'), 0],
                   [withColorAlpha(getAppUiState().themePrimary, '2B'), 0.5],
                   [withColorAlpha(getAppUiState().themePrimary, '19'), 1]]
               })
-              .clip(true)
+              .border(this.manuscriptMode ? {
+                width: { bottom: 1.5 },
+                color: this.manuscriptAccentDeep
+              } : { width: 0, color: Color.Transparent })
+              .clip(!this.manuscriptMode)
               .translate({ x: this.positionInStrip * (this.cellWidth + GAP) })
               .hitTestBehavior(HitTestMode.None)
               .accessibilityLevel('no')
@@ -221,7 +250,7 @@ export struct ChatReasoningPicker {
           }
           .width(this.contentWidth)
           .height(this.controlHeight)
-          .margin({ left: EDGE_INSET, right: EDGE_INSET })
+          .margin({ left: this.edgeInset, right: this.edgeInset })
           .onSizeChange(() => this.revealSelection())
         }
         .width(this.layoutWidth > 0 ? this.layoutWidth : '100%')
@@ -265,16 +294,20 @@ export struct ChatReasoningPicker {
       Row() {
         ReasoningEffortIcon({
           level: level, options: this.options,
-          iconSize: Math.min(24, this.controlHeight - 2 * EDGE_INSET),
-          offColor: this.colorInvert ? $r('sys.color.icon_secondary') : $r('app.color.text_secondary'),
+          iconSize: this.manuscriptMode ? 16 : Math.min(24, this.controlHeight - 2 * EDGE_INSET),
+          offColor: this.manuscriptMode
+            ? getAppUiState().themeTextSecondary
+            : (this.colorInvert ? $r('sys.color.icon_secondary') : $r('app.color.text_secondary')),
           animated: !this.tracking && index === this.selected && this.allowMotion
         })
         Row() {
           Text(getReasoningLevelLabel(level, this.useProviderDefault))
-            .fontFamily(getCinzelFontFamily())
-            .fontSize(LABEL_SIZE)
+            .fontFamily(this.labelFontFamily)
+            .fontSize(this.labelFontSize)
             .fontWeight(FontWeight.Medium)
-            .fontColor(this.colorInvert ? $r('sys.color.font_primary') : $r('app.color.text_primary'))
+            .fontColor(this.manuscriptMode
+              ? (index === this.selected ? getAppUiState().themePrimary : getAppUiState().themeTextSecondary)
+              : (this.colorInvert ? $r('sys.color.font_primary') : $r('app.color.text_primary')))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width(Math.max(0, (this.labelWidths[index] ?? 0) - 8))
