@@ -128,6 +128,14 @@ export function createMapSearchRouteToolDefinition(): ToolDefinition {
         "type": "boolean",
         "description": "是否补充候选地点详情。需要比较评分、电话、营业时间时设为 true，最多补充前 5 个。"
       },
+      "show_map": {
+        "type": "boolean",
+        "description": "是否在输出区域展示地图卡片。默认 true。若用户只是查询距离、耗时、评分、电话、营业时间等纯文字信息，不需要查看地图位置或路线图时设为 false；需要直观查看地点分布、周边位置或路线走向时设为 true。"
+      },
+      "highlight_route_index": {
+        "type": "number",
+        "description": "可选，仅 action=plan_route 且 show_map=true 时有效。指定地图卡片默认加粗高亮的路线编号（从 1 开始，对应 routes[].index），默认 1；其余备选路线会以浅色细线同时绘出。"
+      },
       "language": {
         "type": "string",
         "description": "Map Kit 返回语言，默认 zh_CN。"
@@ -159,6 +167,8 @@ export function createMapSearchRouteToolDefinition(): ToolDefinition {
       '同一个端点只用一种定位方式：给了 destination_latitude/destination_longitude 就不要再给 destination；' +
       '给了 origin_latitude/origin_longitude 就不要再给 origin 或 use_current_location=true。\n' +
       '推荐地点时先搜索候选并根据返回的距离、评分、营业信息做比较；不要虚构未返回的信息。' +
+      '通过 show_map 控制是否在输出区域展示地图卡片（默认 true）：若只是查询两点距离、耗时或地点文本信息而不需要展示地图，设 show_map=false；需要看位置分布或路线图时设 show_map=true。' +
+      '当 action=plan_route 且 show_map=true 时，地图会绘出 drawnRouteIndices 中的全部备选路线，并加粗高亮 highlightedRouteIndex 对应的路线（默认 1，与 routes[].index 一致）；回答中若提及地图上加粗的路线，请直接依据返回的 highlightedRouteIndex 和 drawnRouteIndices 说明，不要猜测，也可提示用户点开地图卡片自由切换查看各备选方案。' +
       '仅在用户明确涉及当前位置、附近或从这里出发时设置 use_current_location=true。工具只返回规划结果，不会自动打开地图应用。',
     parameters
   ))

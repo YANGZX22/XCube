@@ -91,6 +91,10 @@ export interface MapSearchRouteRequest {
   limit?: number | string
   includeDetails?: boolean | string
   include_details?: boolean | string
+  showMap?: boolean | string
+  show_map?: boolean | string
+  highlightRouteIndex?: number | string
+  highlight_route_index?: number | string
   language?: string
 }
 
@@ -159,6 +163,9 @@ export class MapSearchRouteResult {
   places: MapPlaceResult[] = []
   travelMode: string = ''
   routes: MapRouteAlternative[] = []
+  showMap: boolean = true
+  highlightedRouteIndex: number = 0
+  drawnRouteIndices: number[] = []
   visualToken: string = ''
 }
 
@@ -190,6 +197,14 @@ export class MapVisualPlace extends MapVisualCoordinate {
   }
 }
 
+export class MapVisualRoute {
+  index: number = 1
+  distanceMeters: number = 0
+  durationSeconds: number = 0
+  hasTolls: boolean | undefined = undefined
+  points: MapVisualCoordinate[] = []
+}
+
 export class MapVisualizationData {
   token: string = ''
   action: string = ''
@@ -202,6 +217,8 @@ export class MapVisualizationData {
   origin: MapVisualPlace | null = null
   destination: MapVisualPlace | null = null
   places: MapVisualPlace[] = []
+  highlightedRouteIndex: number = 1
+  routes: MapVisualRoute[] = []
   routePoints: MapVisualCoordinate[] = []
   distanceMeters: number = 0
   durationSeconds: number = 0
@@ -249,6 +266,45 @@ export function normalizeMapAction(value: string | undefined): string {
   return MAP_ACTION_SEARCH
 }
 
+export function shouldDisplayMapResult(toolResultContent: string): boolean {
+  const trimmed = toolResultContent.trim()
+  if (trimmed === '') {
+    return false
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as MapSearchRouteResult
+    if (parsed.ok === false || parsed.showMap === false) {
+      return false
+    }
+    return true
+  } catch (_error) {
+    return false
+  }
+}
+
+export function shouldDisplayCurrentLocationOnMap(data: MapVisualizationData | null | undefined): boolean {
+  if (data === null || data === undefined) {
+    return false
+  }
+  return data.showCurrentLocation === true && data.usedCurrentLocation === true
+}
+
+export function resolveHighlightedRouteIndex(
+  availableIndices: number[],
+  requestedIndex: number | undefined
+): number {
+  if (availableIndices.length === 0) {
+    return 0
+  }
+  if (requestedIndex !== undefined && Number.isFinite(requestedIndex)) {
+    const normalized = Math.floor(requestedIndex)
+    if (availableIndices.includes(normalized)) {
+      return normalized
+    }
+  }
+  return availableIndices[0]
+}
+
 export function buildImmediateDrivingRouteParams(
   origin: mapCommon.LatLng,
   destination: mapCommon.LatLng,
@@ -290,6 +346,9 @@ export class MapKitService {
   getVisualizationJson(toolResultContent: string): string {
     try {
       const result = JSON.parse(toolResultContent) as MapSearchRouteResult
+      if (result.showMap === false) {
+        return ''
+      }
       const cached = result.visualToken !== '' ? this.visualizationCache.get(result.visualToken) : undefined
       if (cached !== undefined) {
         return cached
@@ -535,45 +594,41 @@ export class MapKitService {
     for (let i = 0; i < visibleSites.length; i++) {
       places.push(this.toPlaceResult(visibleSites[i]))
     }
+    const showMap = this.readBoolean(request.showMap ?? request.show_map, true)
     const result = new MapSearchRouteResult()
     result.action = MAP_ACTION_SEARCH
     result.query = query
     result.usedCurrentLocation = didUseCurrentLocation
     result.places = places
+    result.showMap = showMap
     result.summary = places.length === 0
       ? `未找到与“${query}”相关的地点`
       : `找到 ${places.length} 个与“${query}”相关的地点（总匹配数 ${totalCount}）`
-    const visualization = new MapVisualizationData()
-    visualization.action = MAP_ACTION_SEARCH
-    visualization.summary = result.summary
-    visualization.query = query
-    visualization.usedCurrentLocation = didUseCurrentLocation
-    let displayCurrentLocation: ResolvedCoordinate | null = didUseCurrentLocation ? center : null
-    if (displayCurrentLocation === null) {
-      try {
-        displayCurrentLocation = await this.getCurrentMapCoordinate()
-      } catch (error) {
-        console.warn('MapKitService', `Current location is unavailable for map display: ${JSON.stringify(error)}`)
+    if (showMap) {
+      const visualization = new MapVisualizationData()
+      visualization.action = MAP_ACTION_SEARCH
+      visualization.summary = result.summary
+      visualization.query = query
+      visualization.usedCurrentLocation = didUseCurrentLocation
+      if (didUseCurrentLocation && center !== null) {
+        visualization.showCurrentLocation = true
+        visualization.currentLocation = this.toVisualPlace(center.location, '当前位置', '')
       }
+      if (center !== null) {
+        visualization.origin = this.toVisualPlace(
+          center.location,
+          didUseCurrentLocation ? '当前位置' : '搜索中心',
+          ''
+        )
+      }
+      for (let i = 0; i < places.length; i++) {
+        visualization.places.push(this.toVisualPlaceFromResult(places[i]))
+      }
+      if (places.length > 0) {
+        visualization.destination = this.toVisualPlaceFromResult(places[0])
+      }
+      result.visualToken = this.cacheVisualization(visualization)
     }
-    if (displayCurrentLocation !== null) {
-      visualization.showCurrentLocation = true
-      visualization.currentLocation = this.toVisualPlace(displayCurrentLocation.location, '当前位置', '')
-    }
-    if (center !== null) {
-      visualization.origin = this.toVisualPlace(
-        center.location,
-        didUseCurrentLocation ? '当前位置' : '搜索中心',
-        ''
-      )
-    }
-    for (let i = 0; i < places.length; i++) {
-      visualization.places.push(this.toVisualPlaceFromResult(places[i]))
-    }
-    if (places.length > 0) {
-      visualization.destination = this.toVisualPlaceFromResult(places[0])
-    }
-    result.visualToken = this.cacheVisualization(visualization)
     return result
   }
 
@@ -653,44 +708,73 @@ export class MapKitService {
       ? this.toPlaceResult(destination.site)
       : this.toCoordinatePlaceResult(destination.coordinate.location,
         this.resolvePlaceName(destination, destinationText))
+    const showMap = this.readBoolean(request.showMap ?? request.show_map, true)
+    const requestedHighlightIndex = this.readNumber(request.highlightRouteIndex ?? request.highlight_route_index)
     const result = new MapSearchRouteResult()
     result.action = MAP_ACTION_ROUTE
     result.usedCurrentLocation = didUseCurrentLocation
     result.destination = destinationResult
     result.travelMode = travelMode
     result.routes = routes
+    result.showMap = showMap
     result.summary = routes.length === 0
       ? `未找到前往“${destinationResult.name}”的可用路线`
       : `已规划 ${routes.length} 条前往“${destinationResult.name}”的${this.travelModeLabel(travelMode)}路线`
-    const visualization = new MapVisualizationData()
-    visualization.action = MAP_ACTION_ROUTE
-    visualization.summary = result.summary
-    visualization.travelMode = travelMode
-    visualization.usedCurrentLocation = didUseCurrentLocation
-    let displayCurrentLocation: ResolvedCoordinate | null = didUseCurrentLocation ? origin.coordinate : null
-    if (displayCurrentLocation === null) {
-      try {
-        displayCurrentLocation = await this.getCurrentMapCoordinate()
-      } catch (error) {
-        console.warn('MapKitService', `Current location is unavailable for map display: ${JSON.stringify(error)}`)
+    if (showMap) {
+      const visualization = new MapVisualizationData()
+      visualization.action = MAP_ACTION_ROUTE
+      visualization.summary = result.summary
+      visualization.travelMode = travelMode
+      visualization.usedCurrentLocation = didUseCurrentLocation
+      if (didUseCurrentLocation) {
+        visualization.showCurrentLocation = true
+        visualization.currentLocation = this.toVisualPlace(origin.coordinate.location, '当前位置', '')
       }
+      visualization.origin = this.toVisualPlace(
+        origin.coordinate.location,
+        didUseCurrentLocation ? '当前位置' : this.resolvePlaceName(origin, originText || '起点'),
+        origin.site?.formatAddress || ''
+      )
+      visualization.destination = this.toVisualPlaceFromResult(destinationResult)
+      const visualRoutes: MapVisualRoute[] = []
+      const drawnIndices: number[] = []
+      for (let i = 0; i < routeResult.routes.length && i < routes.length; i++) {
+        const points = this.collectRoutePoints(routeResult.routes[i])
+        if (points.length <= 1) {
+          continue
+        }
+        const visualRoute = new MapVisualRoute()
+        visualRoute.index = routes[i].index
+        visualRoute.distanceMeters = routes[i].distanceMeters
+        visualRoute.durationSeconds = routes[i].durationInTrafficSeconds ?? routes[i].durationSeconds
+        visualRoute.hasTolls = routes[i].hasTolls
+        visualRoute.points = points
+        visualRoutes.push(visualRoute)
+        drawnIndices.push(visualRoute.index)
+      }
+      if (visualRoutes.length > 0) {
+        const highlightedIndex = resolveHighlightedRouteIndex(drawnIndices, requestedHighlightIndex)
+        let highlightedRoute = visualRoutes[0]
+        for (let i = 0; i < visualRoutes.length; i++) {
+          if (visualRoutes[i].index === highlightedIndex) {
+            highlightedRoute = visualRoutes[i]
+            break
+          }
+        }
+        visualization.routes = visualRoutes
+        visualization.highlightedRouteIndex = highlightedRoute.index
+        visualization.routePoints = highlightedRoute.points
+        visualization.distanceMeters = highlightedRoute.distanceMeters
+        visualization.durationSeconds = highlightedRoute.durationSeconds
+        result.highlightedRouteIndex = highlightedRoute.index
+        result.drawnRouteIndices = drawnIndices
+      } else if (routes.length > 0) {
+        visualization.highlightedRouteIndex = routes[0].index
+        visualization.distanceMeters = routes[0].distanceMeters
+        visualization.durationSeconds = routes[0].durationInTrafficSeconds ?? routes[0].durationSeconds
+      }
+      result.visualToken = this.cacheVisualization(visualization)
     }
-    if (displayCurrentLocation !== null) {
-      visualization.showCurrentLocation = true
-      visualization.currentLocation = this.toVisualPlace(displayCurrentLocation.location, '当前位置', '')
-    }
-    visualization.origin = this.toVisualPlace(
-      origin.coordinate.location,
-      didUseCurrentLocation ? '当前位置' : this.resolvePlaceName(origin, originText || '起点'),
-      origin.site?.formatAddress || ''
-    )
-    visualization.destination = this.toVisualPlaceFromResult(destinationResult)
-    if (routeResult.routes.length > 0) {
-      visualization.routePoints = this.collectRoutePoints(routeResult.routes[0])
-      visualization.distanceMeters = routes[0].distanceMeters
-      visualization.durationSeconds = routes[0].durationInTrafficSeconds ?? routes[0].durationSeconds
-    }
-    result.visualToken = this.cacheVisualization(visualization)
     return result
   }
 
@@ -962,8 +1046,17 @@ export class MapKitService {
     }
     const routes = result.routes || []
     if (routes.length > 0) {
-      data.distanceMeters = routes[0].distanceMeters
-      data.durationSeconds = routes[0].durationInTrafficSeconds ?? routes[0].durationSeconds
+      const highlightedIndex = result.highlightedRouteIndex > 0 ? result.highlightedRouteIndex : routes[0].index
+      let highlighted = routes[0]
+      for (let i = 0; i < routes.length; i++) {
+        if (routes[i].index === highlightedIndex) {
+          highlighted = routes[i]
+          break
+        }
+      }
+      data.highlightedRouteIndex = highlighted.index
+      data.distanceMeters = highlighted.distanceMeters
+      data.durationSeconds = highlighted.durationInTrafficSeconds ?? highlighted.durationSeconds
     }
     return data
   }

@@ -38,6 +38,10 @@ interface RawMapToolArguments {
   limit?: number | string
   includeDetails?: boolean | string
   include_details?: boolean | string
+  showMap?: boolean | string
+  show_map?: boolean | string
+  highlightRouteIndex?: number | string
+  highlight_route_index?: number | string
   language?: string
   center_latitude?: number | string
   center_longitude?: number | string

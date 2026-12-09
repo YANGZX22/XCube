@@ -1,8 +1,10 @@
 import { getAppUiState } from '../../state/AppUiState'
 import {
   getMapKitService,
+  MAP_ACTION_ROUTE,
   MapSearchRouteResult,
-  MapVisualizationData
+  MapVisualizationData,
+  shouldDisplayCurrentLocationOnMap
 } from '../../services/MapKitService'
 import { pickLocalizedText } from '../../utils/LocalizedTextUtils'
 import { MapVisualizationView } from './MapVisualizationView'
@@ -41,9 +43,21 @@ export struct MapResultCard {
     }
   }
 
+  private shouldShowCurrentLocation(): boolean {
+    return shouldDisplayCurrentLocationOnMap(this.visualization)
+  }
+
   private getTitle(): string {
-    if (this.visualization.destination !== null && this.visualization.destination.name.trim() !== '') {
-      return this.visualization.destination.name
+    const destinationName = this.visualization.destination !== null ?
+      (this.visualization.destination.name || '').trim() : ''
+    if (this.visualization.action === MAP_ACTION_ROUTE && !this.shouldShowCurrentLocation()) {
+      const originName = this.visualization.origin !== null ? (this.visualization.origin.name || '').trim() : ''
+      if (originName !== '' && originName !== '起点' && originName !== '当前位置' && destinationName !== '') {
+        return `${originName} → ${destinationName}`
+      }
+    }
+    if (destinationName !== '') {
+      return destinationName
     }
     if ((this.result.query || '').trim() !== '') {
       return this.result.query
@@ -76,6 +90,13 @@ export struct MapResultCard {
 
   private getRouteMeta(): string {
     const parts: string[] = []
+    const visualRoutes = this.visualization.routes || []
+    if (this.visualization.action === MAP_ACTION_ROUTE && visualRoutes.length > 1) {
+      const highlightedIndex = this.visualization.highlightedRouteIndex > 0
+        ? this.visualization.highlightedRouteIndex
+        : visualRoutes[0].index
+      parts.push(pickLocalizedText(`高亮方案 ${highlightedIndex}`, `Route ${highlightedIndex}`))
+    }
     const distance = this.formatDistance(this.visualization.distanceMeters)
     const duration = this.formatDuration(this.visualization.durationSeconds)
     if (distance !== '') {
@@ -84,7 +105,7 @@ export struct MapResultCard {
     if (duration !== '') {
       parts.push(duration)
     }
-    if (this.visualization.showCurrentLocation) {
+    if (this.shouldShowCurrentLocation()) {
       parts.push(pickLocalizedText('含实时位置', 'Live location'))
     }
     return parts.join(' · ')
@@ -102,7 +123,7 @@ export struct MapResultCard {
           .width('100%')
           .height(184)
 
-        if (this.visualization.showCurrentLocation) {
+        if (this.shouldShowCurrentLocation()) {
           Row({ space: 4 }) {
             SymbolGlyph($r('sys.symbol.location_north_up_right'))
               .fontSize(11)

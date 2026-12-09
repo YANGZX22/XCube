@@ -26,6 +26,7 @@ import { AskUserCard } from './AskUserCard'
 import { HtmlPreviewCard } from './HtmlPreviewCard'
 import { VChartCard } from './VChartCard'
 import { MapResultCard } from './map/MapResultCard'
+import { shouldDisplayMapResult } from '../services/MapKitService'
 import { statusPulseDots, TypingDots } from './TypingDots'
 import { ThinkingStatusIndicator } from './ThinkingStatusIndicator'
 import { ChatMarkdownRenderer } from './ChatMarkdownRenderer'
@@ -1456,6 +1457,9 @@ export struct MessageBubble {
       }
       const toolResult = this.findToolResultForCall(toolCall.id)
       if (toolResult === null || toolResult.isError || toolResult.content.trim() === '') {
+        continue
+      }
+      if (!shouldDisplayMapResult(toolResult.content)) {
         continue
       }
       payloads.push(new MessageMapPayload(toolCall.id, toolResult.content))

@@ -4,12 +4,16 @@ import { image } from '@kit.ImageKit'
 import {
   MapVisualCoordinate,
   MapVisualizationData,
-  MapVisualPlace
+  MapVisualPlace,
+  MapVisualRoute,
+  shouldDisplayCurrentLocationOnMap
 } from '../../services/MapKitService'
 import { getAppUiState } from '../../state/AppUiState'
 
 const DEFAULT_MAP_CENTER: mapCommon.LatLng = { latitude: 39.9042, longitude: 116.4074 }
 const ROUTE_COLOR: number = 0xFF7A68F0
+const SECONDARY_ROUTE_COLOR_LIGHT: number = 0x667A68F0
+const SECONDARY_ROUTE_COLOR_DARK: number = 0x809B8CFF
 const MARKER_WIDTH_VP: number = 28
 const MARKER_HEIGHT_VP: number = 35
 
@@ -20,6 +24,7 @@ export struct MapVisualizationView {
   @Param followMode: boolean = false
   @Param followRequestId: number = 0
   @Param overviewRequestId: number = 0
+  @Param selectedRouteIndex: number = 0
   @Param controlsTopInsetVp: number = 0
   @Param controlsBottomInsetVp: number = 0
   @Event onMapGesture: () => void = (): void => {}
@@ -29,6 +34,7 @@ export struct MapVisualizationView {
   private mapController: map.MapComponentController | null = null
   private mapEventManager: map.MapEventManager | null = null
   private cameraMoveStartCallback: ((reason: number) => void) | null = null
+  private routePolylines: Map<number, map.MapPolyline> = new Map<number, map.MapPolyline>()
   private markerPixelMap: image.PixelMap | null = null
   private fitRouteTimer: number = -1
 
@@ -38,14 +44,14 @@ export struct MapVisualizationView {
     this.mapOptions = {
       position: {
         target: center,
-        zoom: this.data.routePoints.length > 0 ? 13 : 15
+        zoom: this.resolveVisualRoutes().length > 0 ? 13 : 15
       },
       rotateGesturesEnabled: !this.compact,
       scrollGesturesEnabled: true,
       zoomGesturesEnabled: true,
       tiltGesturesEnabled: !this.compact,
       zoomControlsEnabled: false,
-      myLocationControlsEnabled: !this.compact && this.data.showCurrentLocation,
+      myLocationControlsEnabled: !this.compact && this.shouldShowCurrentLocation(),
       compassControlsEnabled: true,
       scaleControlsEnabled: !this.compact,
       padding: this.getControlsPadding(),
@@ -68,7 +74,7 @@ export struct MapVisualizationView {
       clearTimeout(this.fitRouteTimer)
       this.fitRouteTimer = -1
     }
-    if (this.mapController !== null && this.data.showCurrentLocation) {
+    if (this.mapController !== null && this.shouldShowCurrentLocation()) {
       try {
         this.mapController.setMyLocationEnabled(false)
       } catch (_error) {
@@ -79,6 +85,7 @@ export struct MapVisualizationView {
     }
     this.mapEventManager = null
     this.cameraMoveStartCallback = null
+    this.routePolylines.clear()
     if (this.markerPixelMap !== null) {
       this.markerPixelMap.release().catch((error: Error): void => {
         console.warn('MapVisualizationView', `Failed to release marker PixelMap: ${JSON.stringify(error)}`)
@@ -90,7 +97,7 @@ export struct MapVisualizationView {
 
   @Monitor('followMode')
   onFollowModeChange(): void {
-    if (this.mapController === null || !this.data.showCurrentLocation) {
+    if (this.mapController === null || !this.shouldShowCurrentLocation()) {
       return
     }
     this.applyLocationStyle(this.mapController).catch((error: Error): void => {
@@ -125,6 +132,80 @@ export struct MapVisualizationView {
     }
   }
 
+  @Monitor('selectedRouteIndex')
+  onSelectedRouteIndexChange(): void {
+    if (this.mapController === null || this.routePolylines.size === 0) {
+      return
+    }
+    this.applyRoutePolylineStyles()
+  }
+
+  private resolveVisualRoutes(): MapVisualRoute[] {
+    const rawRoutes = this.data.routes || []
+    const validRoutes: MapVisualRoute[] = []
+    for (let i = 0; i < rawRoutes.length; i++) {
+      if (rawRoutes[i].points !== undefined && rawRoutes[i].points.length > 1) {
+        validRoutes.push(rawRoutes[i])
+      }
+    }
+    if (validRoutes.length > 0) {
+      return validRoutes
+    }
+    if (this.data.routePoints !== undefined && this.data.routePoints.length > 1) {
+      const legacy = new MapVisualRoute()
+      legacy.index = this.data.highlightedRouteIndex > 0 ? this.data.highlightedRouteIndex : 1
+      legacy.distanceMeters = this.data.distanceMeters
+      legacy.durationSeconds = this.data.durationSeconds
+      legacy.points = this.data.routePoints
+      return [legacy]
+    }
+    return []
+  }
+
+  private resolveActiveRouteIndex(routes: MapVisualRoute[]): number {
+    if (routes.length === 0) {
+      return 0
+    }
+    if (this.selectedRouteIndex > 0) {
+      for (let i = 0; i < routes.length; i++) {
+        if (routes[i].index === this.selectedRouteIndex) {
+          return this.selectedRouteIndex
+        }
+      }
+    }
+    if (this.data.highlightedRouteIndex > 0) {
+      for (let i = 0; i < routes.length; i++) {
+        if (routes[i].index === this.data.highlightedRouteIndex) {
+          return this.data.highlightedRouteIndex
+        }
+      }
+    }
+    return routes[0].index
+  }
+
+  private getSecondaryRouteColor(): number {
+    return getAppUiState().isDarkMode ? SECONDARY_ROUTE_COLOR_DARK : SECONDARY_ROUTE_COLOR_LIGHT
+  }
+
+  private getRouteLineWidth(highlighted: boolean): number {
+    if (this.compact) {
+      return highlighted ? 8 : 5
+    }
+    return highlighted ? 13 : 8
+  }
+
+  private applyRoutePolylineStyles(): void {
+    const routes = this.resolveVisualRoutes()
+    const activeIndex = this.resolveActiveRouteIndex(routes)
+    const secondaryColor = this.getSecondaryRouteColor()
+    this.routePolylines.forEach((polyline: map.MapPolyline, routeIndex: number): void => {
+      const isHighlighted = routeIndex === activeIndex
+      polyline.setColor(isHighlighted ? ROUTE_COLOR : secondaryColor)
+      polyline.setWidth(this.getRouteLineWidth(isHighlighted))
+      polyline.setZIndex(isHighlighted ? 2 : 1)
+    })
+  }
+
   private getControlsPadding(): mapCommon.Padding {
     if (this.compact) {
       return { left: 0, top: 0, right: 0, bottom: 0 }
@@ -149,11 +230,15 @@ export struct MapVisualizationView {
     }
   }
 
+  private shouldShowCurrentLocation(): boolean {
+    return shouldDisplayCurrentLocationOnMap(this.data)
+  }
+
   private resolveInitialCenter(): mapCommon.LatLng {
     if (this.data.origin !== null) {
       return this.toLatLng(this.data.origin)
     }
-    if (this.data.currentLocation !== null) {
+    if (this.shouldShowCurrentLocation() && this.data.currentLocation !== null) {
       return this.toLatLng(this.data.currentLocation)
     }
     if (this.data.destination !== null) {
@@ -179,22 +264,42 @@ export struct MapVisualizationView {
       this.mapEventManager.on('cameraMoveStart', this.cameraMoveStartCallback)
     }
     controller.setCompassControlsEnabled(true)
-    controller.setMyLocationControlsEnabled(!this.compact && this.data.showCurrentLocation)
+    controller.setMyLocationControlsEnabled(!this.compact && this.shouldShowCurrentLocation())
     controller.setPadding(this.getControlsPadding())
-    if (this.data.routePoints.length > 1) {
-      const routePoints: mapCommon.LatLng[] = []
-      for (let i = 0; i < this.data.routePoints.length; i++) {
-        routePoints.push(this.toLatLng(this.data.routePoints[i]))
+    const visualRoutes = this.resolveVisualRoutes()
+    if (visualRoutes.length > 0) {
+      const activeIndex = this.resolveActiveRouteIndex(visualRoutes)
+      const secondaryColor = this.getSecondaryRouteColor()
+      const orderedRoutes: MapVisualRoute[] = []
+      for (let i = 0; i < visualRoutes.length; i++) {
+        if (visualRoutes[i].index !== activeIndex) {
+          orderedRoutes.push(visualRoutes[i])
+        }
       }
-      await controller.addPolyline({
-        points: routePoints,
-        color: ROUTE_COLOR,
-        width: this.compact ? 8 : 12,
-        startCap: mapCommon.CapStyle.ROUND,
-        endCap: mapCommon.CapStyle.ROUND,
-        jointType: mapCommon.JointType.ROUND,
-        clickable: false
-      })
+      for (let i = 0; i < visualRoutes.length; i++) {
+        if (visualRoutes[i].index === activeIndex) {
+          orderedRoutes.push(visualRoutes[i])
+        }
+      }
+      for (let i = 0; i < orderedRoutes.length; i++) {
+        const route = orderedRoutes[i]
+        const routePoints: mapCommon.LatLng[] = []
+        for (let j = 0; j < route.points.length; j++) {
+          routePoints.push(this.toLatLng(route.points[j]))
+        }
+        const isHighlighted = route.index === activeIndex
+        const polyline = await controller.addPolyline({
+          points: routePoints,
+          color: isHighlighted ? ROUTE_COLOR : secondaryColor,
+          width: this.getRouteLineWidth(isHighlighted),
+          zIndex: isHighlighted ? 2 : 1,
+          startCap: mapCommon.CapStyle.ROUND,
+          endCap: mapCommon.CapStyle.ROUND,
+          jointType: mapCommon.JointType.ROUND,
+          clickable: false
+        })
+        this.routePolylines.set(route.index, polyline)
+      }
     }
 
     if (this.data.origin !== null && !this.data.usedCurrentLocation) {
@@ -209,7 +314,7 @@ export struct MapVisualizationView {
       await this.addPlaceMarker(controller, this.data.destination, '目的地')
     }
 
-    if (this.data.showCurrentLocation) {
+    if (this.shouldShowCurrentLocation()) {
       await this.applyLocationStyle(controller)
       controller.setMyLocationEnabled(true)
     }
@@ -326,7 +431,7 @@ export struct MapVisualizationView {
   }
 
   private async followCurrentLocation(): Promise<void> {
-    if (this.mapController === null || !this.data.showCurrentLocation) {
+    if (this.mapController === null || !this.shouldShowCurrentLocation()) {
       return
     }
     this.mapController.setMyLocationEnabled(true)
@@ -384,13 +489,16 @@ export struct MapVisualizationView {
 
   private collectVisiblePoints(): mapCommon.LatLng[] {
     const points: mapCommon.LatLng[] = []
-    for (let i = 0; i < this.data.routePoints.length; i++) {
-      points.push(this.toLatLng(this.data.routePoints[i]))
+    const visualRoutes = this.resolveVisualRoutes()
+    for (let i = 0; i < visualRoutes.length; i++) {
+      for (let j = 0; j < visualRoutes[i].points.length; j++) {
+        points.push(this.toLatLng(visualRoutes[i].points[j]))
+      }
     }
-    if (points.length === 0 && this.data.origin !== null) {
+    if (this.data.origin !== null) {
       points.push(this.toLatLng(this.data.origin))
     }
-    if (this.data.currentLocation !== null) {
+    if (this.shouldShowCurrentLocation() && this.data.currentLocation !== null) {
       points.push(this.toLatLng(this.data.currentLocation))
     }
     if (this.data.destination !== null) {

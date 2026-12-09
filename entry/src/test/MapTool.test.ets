@@ -5,10 +5,14 @@ import {
   MAP_ACTION_ROUTE,
   MAP_ACTION_SEARCH,
   MapRouteAlternative,
+  MapSearchRouteResult,
   MapVisualizationData,
   NonRetryableMapError,
   normalizeMapAction,
   normalizeMapTravelMode,
+  resolveHighlightedRouteIndex,
+  shouldDisplayCurrentLocationOnMap,
+  shouldDisplayMapResult,
   shouldRetryMapOperation
 } from '../main/ets/services/MapKitService'
 import { formatToolExecutionError, requiresToolApproval } from '../main/ets/services/ToolExecutionService'
@@ -109,6 +113,8 @@ export default function mapToolTest() {
       expect(searchSchema.includes('center_latitude')).assertTrue()
       expect(searchSchema.includes('origin_latitude')).assertTrue()
       expect(searchSchema.includes('destination_longitude')).assertTrue()
+      expect(searchSchema.includes('show_map')).assertTrue()
+      expect(searchSchema.includes('highlight_route_index')).assertTrue()
       expect(searchSchema.includes('"center":{"type":"object"')).assertFalse()
       expect(openSchema.includes('destination_latitude')).assertTrue()
       expect(openSchema.includes('origin_longitude')).assertTrue()
@@ -230,6 +236,52 @@ export default function mapToolTest() {
       const visualization = JSON.parse(getMapKitService().getVisualizationJson(content)) as MapVisualizationData
       expect(visualization.destination?.name).assertEqual('测试咖啡店')
       expect(visualization.places.length).assertEqual(1)
+      expect(shouldDisplayMapResult(content)).assertTrue()
+    })
+
+    it('supports_show_map_toggle_for_output_area', 0, () => {
+      const hiddenRequest = parseMapSearchRouteToolArguments(
+        '{"action":"plan_route","origin":"北京站","destination":"首都国际机场","show_map":false}'
+      )
+      expect(hiddenRequest.show_map).assertEqual(false)
+
+      const hiddenResult = new MapSearchRouteResult()
+      hiddenResult.action = MAP_ACTION_ROUTE
+      hiddenResult.showMap = false
+      hiddenResult.summary = '已规划 1 条路线'
+      const hiddenJson = JSON.stringify(hiddenResult)
+      expect(shouldDisplayMapResult(hiddenJson)).assertFalse()
+      expect(getMapKitService().getVisualizationJson(hiddenJson)).assertEqual('')
+
+      const shownResult = new MapSearchRouteResult()
+      shownResult.action = MAP_ACTION_ROUTE
+      shownResult.showMap = true
+      expect(shouldDisplayMapResult(JSON.stringify(shownResult))).assertTrue()
+    })
+
+    it('hides_current_location_when_route_or_search_did_not_use_current_location', 0, () => {
+      const remoteRoute = new MapVisualizationData()
+      remoteRoute.action = MAP_ACTION_ROUTE
+      remoteRoute.usedCurrentLocation = false
+      remoteRoute.showCurrentLocation = true
+      expect(shouldDisplayCurrentLocationOnMap(remoteRoute)).assertFalse()
+
+      const fromHereRoute = new MapVisualizationData()
+      fromHereRoute.action = MAP_ACTION_ROUTE
+      fromHereRoute.usedCurrentLocation = true
+      fromHereRoute.showCurrentLocation = true
+      expect(shouldDisplayCurrentLocationOnMap(fromHereRoute)).assertTrue()
+    })
+
+    it('resolves_highlighted_route_index_for_multi_route_maps', 0, () => {
+      const request = parseMapSearchRouteToolArguments(
+        '{"action":"plan_route","origin":"尖沙咀","destination":"香港大学站","highlight_route_index":2}'
+      )
+      expect(request.highlight_route_index).assertEqual(2)
+      expect(resolveHighlightedRouteIndex([1, 2, 3], 2)).assertEqual(2)
+      expect(resolveHighlightedRouteIndex([1, 2, 3], undefined)).assertEqual(1)
+      expect(resolveHighlightedRouteIndex([1, 2, 3], 9)).assertEqual(1)
+      expect(resolveHighlightedRouteIndex([], 1)).assertEqual(0)
     })
   })
 }
