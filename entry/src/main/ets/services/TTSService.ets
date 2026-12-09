@@ -6,7 +6,21 @@ import { http } from '@kit.NetworkKit'
 import { media } from '@kit.MediaKit'
 import { util } from '@kit.ArkTS'
 import { getPreferencesService, PreferenceKeys } from './PreferencesService'
+import { getDatabaseService, ProviderConfig } from './DatabaseService'
+import { getEffectiveApiKey } from '../config/PresetProviders'
 import { readMiMoVoiceSample } from './MiMoVoiceSampleService'
+import { DeepSeekProviderCredential, resolveConfiguredDeepSeekApiKey } from '../utils/DeepSeekWebSearchUtils'
+import {
+  buildDeepSeekTTSEndpoint,
+  buildDeepSeekTTSRequest,
+  DEEPSEEK_TTS_VOICES,
+  DeepSeekTTSSettings,
+  DEFAULT_DEEPSEEK_TTS_BASE_URL,
+  DEFAULT_DEEPSEEK_TTS_VOICE,
+  normalizeDeepSeekTTSVoice,
+  normalizeWavAudioAndMeasureMs,
+  parseWavDurationMs
+} from '../utils/DeepSeekTTSUtils'
 import {
   buildMiMoTTSEndpoint,
   buildMiMoTTSRequest,
@@ -21,12 +35,16 @@ import {
 export enum TTSEngineType {
   LOCAL = 'local',
   ELEVENLABS = 'elevenlabs',
-  MIMO = 'mimo'
+  MIMO = 'mimo',
+  DEEPSEEK = 'deepseek'
 }
 
 export function normalizeTTSEngine(engine: string): TTSEngineType {
   if (engine === TTSEngineType.MIMO) {
     return TTSEngineType.MIMO
+  }
+  if (engine === TTSEngineType.DEEPSEEK) {
+    return TTSEngineType.DEEPSEEK
   }
   return engine === TTSEngineType.ELEVENLABS ? TTSEngineType.ELEVENLABS : TTSEngineType.LOCAL
 }
@@ -37,11 +55,104 @@ export const DEFAULT_ELEVENLABS_STABILITY: number = 0.5
 export const DEFAULT_ELEVENLABS_SIMILARITY_BOOST: number = 0.75
 export const DEFAULT_ELEVENLABS_SPEED: number = 1.0
 
+// 首段短切块保证快速起播，后续切块适中并提前预取，避免长对话播报跟不上或触发单次长度上限。
+const ELEVENLABS_FIRST_CHUNK_MAX_CHARS: number = 220
+const ELEVENLABS_NEXT_CHUNK_MAX_CHARS: number = 800
+const MIMO_FIRST_CHUNK_MAX_CHARS: number = 180
+const MIMO_NEXT_CHUNK_MAX_CHARS: number = 450
+const DEEPSEEK_FIRST_CHUNK_MAX_CHARS: number = 220
+const DEEPSEEK_NEXT_CHUNK_MAX_CHARS: number = 650
+const API_PREFETCH_MAX_CONCURRENCY: number = 2
+const API_CHUNK_RETRY_DELAY_MS: number = 600
+
+// 临时音频缓存默认配置：保存在应用 cacheDir 下，重复播报同一消息直接复用本地缓存，不重复消耗额度。
+export const DEFAULT_TTS_CACHE_ENABLED: boolean = true
+export const DEFAULT_TTS_CACHE_MAX_SIZE_MB: number = 50
+export const DEFAULT_TTS_CACHE_RETENTION_HOURS: number = 24
+export const TTS_CACHE_SIZE_OPTIONS_MB: number[] = [20, 50, 100, 200, 500]
+export const TTS_CACHE_RETENTION_OPTIONS_HOURS: number[] = [6, 24, 72, 168, 720]
+const TTS_CACHE_DIR_NAME: string = 'xcube_tts_cache'
+const BYTES_PER_MB: number = 1024 * 1024
+const MS_PER_HOUR: number = 60 * 60 * 1000
+
+export class TTSCacheStats {
+  fileCount: number
+  totalBytes: number
+
+  constructor(fileCount: number, totalBytes: number) {
+    this.fileCount = fileCount
+    this.totalBytes = totalBytes
+  }
+}
+
+class CachedAudioEntry {
+  cacheKey: string
+  path: string
+  sizeBytes: number
+  lastAccessMs: number
+  ephemeral: boolean
+  durationMs: number
+
+  constructor(
+    cacheKey: string,
+    path: string,
+    sizeBytes: number,
+    lastAccessMs: number,
+    ephemeral: boolean = false,
+    durationMs: number = 0
+  ) {
+    this.cacheKey = cacheKey
+    this.path = path
+    this.sizeBytes = sizeBytes
+    this.lastAccessMs = lastAccessMs
+    this.ephemeral = ephemeral
+    this.durationMs = durationMs
+  }
+}
+
+export class TTSPlaybackProgress {
+  currentTimeMs: number = 0
+  durationMs: number = 0
+  progress: number = 0
+  chunkIndex: number = 0
+  chunkCount: number = 1
+  loadedChunkCount: number = 0
+  isPaused: boolean = false
+  isLoading: boolean = false
+  canSeek: boolean = false
+  isDurationEstimated: boolean = false
+
+  constructor(
+    currentTimeMs: number = 0,
+    durationMs: number = 0,
+    progress: number = 0,
+    chunkIndex: number = 0,
+    chunkCount: number = 1,
+    isPaused: boolean = false,
+    isLoading: boolean = false,
+    canSeek: boolean = false,
+    isDurationEstimated: boolean = false,
+    loadedChunkCount: number = 0
+  ) {
+    this.currentTimeMs = currentTimeMs
+    this.durationMs = durationMs
+    this.progress = progress
+    this.chunkIndex = chunkIndex
+    this.chunkCount = chunkCount
+    this.loadedChunkCount = loadedChunkCount
+    this.isPaused = isPaused
+    this.isLoading = isLoading
+    this.canSeek = canSeek
+    this.isDurationEstimated = isDurationEstimated
+  }
+}
+
 // TTS事件回调接口
 export interface TTSCallback {
   onStart: () => void
   onComplete: () => void
   onError: (error: string) => void
+  onProgress?: (progress: TTSPlaybackProgress) => void
 }
 
 class TTSSettingsSnapshot {
@@ -55,6 +166,10 @@ class TTSSettingsSnapshot {
   elevenLabsSimilarityBoost: number = DEFAULT_ELEVENLABS_SIMILARITY_BOOST
   elevenLabsSpeed: number = DEFAULT_ELEVENLABS_SPEED
   mimo: MiMoTTSSettings = new MiMoTTSSettings()
+  deepseek: DeepSeekTTSSettings = new DeepSeekTTSSettings()
+  cacheEnabled: boolean = DEFAULT_TTS_CACHE_ENABLED
+  cacheMaxSizeMb: number = DEFAULT_TTS_CACHE_MAX_SIZE_MB
+  cacheRetentionHours: number = DEFAULT_TTS_CACHE_RETENTION_HOURS
 }
 
 class ElevenLabsVoiceSettingsPayload {
@@ -118,14 +233,31 @@ export class TTSService {
   private activeEngine: TTSEngineType = TTSEngineType.LOCAL
   private localStopPromise: Promise<void> | null = null
 
-  private apiRequest: http.HttpRequest | null = null
+  private activeApiRequests: Set<http.HttpRequest> = new Set<http.HttpRequest>()
   private apiPlayer: media.AVPlayer | null = null
   private apiAudioFile: fileIo.File | null = null
-  private apiAudioPath: string = ''
   private apiChunks: string[] = []
+  private apiChunkEstimatedMs: number[] = []
+  private apiChunkActualMs: number[] = []
+  private apiChunkLoadedFlags: boolean[] = []
+  private apiInFlightChunkCount: number = 0
   private apiChunkIndex: number = 0
+  private apiChunkCurrentMs: number = 0
+  private apiChunkDurationMs: number = 0
+  private apiIsPaused: boolean = false
+  private apiIsLoadingChunk: boolean = false
+  private apiPendingSeekRatio: number = -1
+  private apiPlaySessionVersion: number = 0
   private apiStartNotified: boolean = false
   private apiSettings: TTSSettingsSnapshot | null = null
+  private apiVoiceSampleHash: string = ''
+  private apiChunkPromises: Map<number, Promise<CachedAudioEntry>> = new Map<number, Promise<CachedAudioEntry>>()
+  private apiProtectedCacheKeys: Set<string> = new Set<string>()
+  private apiEphemeralPaths: Set<string> = new Set<string>()
+  private audioCacheInitialized: boolean = false
+  private audioCacheIndex: Map<string, CachedAudioEntry> = new Map<string, CachedAudioEntry>()
+  private cacheMaxBytes: number = DEFAULT_TTS_CACHE_MAX_SIZE_MB * BYTES_PER_MB
+  private cacheMaxAgeMs: number = DEFAULT_TTS_CACHE_RETENTION_HOURS * MS_PER_HOUR
   private voiceListRequest: http.HttpRequest | null = null
 
   // 保存上下文；本地朗读引擎按需初始化，避免用户选择 API 时仍启动系统朗读控件。
@@ -261,7 +393,36 @@ export class TTSService {
       await this.speakWithMiMo(processedText, settings, requestToken)
       return
     }
+    if (settings.engine === TTSEngineType.DEEPSEEK) {
+      await this.speakWithDeepSeek(processedText, settings, requestToken)
+      return
+    }
     await this.speakWithLocalReader(processedText, requestToken)
+  }
+
+  async resolveConfiguredDeepSeekProviderApiKey(): Promise<string> {
+    try {
+      const providerId = await getPreferencesService().getCurrentProviderId()
+      const providers = await getDatabaseService().getAllProviders()
+      const credentials: DeepSeekProviderCredential[] = []
+      for (let i = 0; i < providers.length; i++) {
+        const provider: ProviderConfig = providers[i]
+        credentials.push(new DeepSeekProviderCredential(
+          provider.id,
+          provider.type,
+          provider.baseUrl,
+          getEffectiveApiKey(provider.id, provider.apiKey),
+          provider.isEnabled
+        ))
+      }
+      return resolveConfiguredDeepSeekApiKey(providerId, credentials)
+    } catch (_error) {
+      return ''
+    }
+  }
+
+  async hasConfiguredDeepSeekApiKey(): Promise<boolean> {
+    return (await this.resolveConfiguredDeepSeekProviderApiKey()) !== ''
   }
 
   private async loadSettings(): Promise<TTSSettingsSnapshot> {
@@ -270,6 +431,19 @@ export class TTSService {
     settings.enabled = await prefs.getBoolean(PreferenceKeys.TTS_ENABLED, true)
     const engine = await prefs.getString(PreferenceKeys.TTS_ENGINE, TTSEngineType.LOCAL)
     settings.engine = normalizeTTSEngine(engine)
+    settings.cacheEnabled = await prefs.getBoolean(PreferenceKeys.TTS_CACHE_ENABLED, DEFAULT_TTS_CACHE_ENABLED)
+    settings.cacheMaxSizeMb = Math.round(this.clamp(
+      await prefs.getNumber(PreferenceKeys.TTS_CACHE_MAX_SIZE_MB, DEFAULT_TTS_CACHE_MAX_SIZE_MB),
+      10,
+      1024
+    ))
+    settings.cacheRetentionHours = Math.round(this.clamp(
+      await prefs.getNumber(PreferenceKeys.TTS_CACHE_RETENTION_HOURS, DEFAULT_TTS_CACHE_RETENTION_HOURS),
+      1,
+      720
+    ))
+    this.cacheMaxBytes = settings.cacheMaxSizeMb * BYTES_PER_MB
+    this.cacheMaxAgeMs = settings.cacheRetentionHours * MS_PER_HOUR
     if (settings.engine === TTSEngineType.MIMO) {
       settings.mimo.baseUrl = await prefs.getString(PreferenceKeys.MIMO_TTS_BASE_URL, DEFAULT_MIMO_TTS_BASE_URL)
       settings.mimo.apiKey = await prefs.getString(PreferenceKeys.MIMO_TTS_API_KEY, '')
@@ -277,6 +451,25 @@ export class TTSService {
         await prefs.getString(PreferenceKeys.MIMO_TTS_MODEL, MiMoTTSModel.PRESET))
       settings.mimo.voice = await prefs.getString(PreferenceKeys.MIMO_TTS_VOICE, DEFAULT_MIMO_TTS_VOICE)
       settings.mimo.voiceDescription = await prefs.getString(PreferenceKeys.MIMO_TTS_VOICE_DESCRIPTION, '')
+      return settings
+    }
+    if (settings.engine === TTSEngineType.DEEPSEEK) {
+      settings.deepseek.useConfiguredProvider = await prefs.getBoolean(
+        PreferenceKeys.DEEPSEEK_TTS_USE_CONFIGURED_PROVIDER,
+        true
+      )
+      settings.deepseek.baseUrl = await prefs.getString(
+        PreferenceKeys.DEEPSEEK_TTS_BASE_URL,
+        DEFAULT_DEEPSEEK_TTS_BASE_URL
+      )
+      settings.deepseek.apiKey = await prefs.getString(PreferenceKeys.DEEPSEEK_TTS_API_KEY, '')
+      settings.deepseek.voiceId = normalizeDeepSeekTTSVoice(
+        await prefs.getString(PreferenceKeys.DEEPSEEK_TTS_VOICE_ID, DEFAULT_DEEPSEEK_TTS_VOICE)
+      )
+      settings.deepseek.filterMarkdown = await prefs.getBoolean(
+        PreferenceKeys.DEEPSEEK_TTS_FILTER_MARKDOWN,
+        true
+      )
       return settings
     }
     settings.elevenLabsBaseUrl = await prefs.getString(
@@ -341,6 +534,9 @@ export class TTSService {
           this.isReading = true
           if (this.currentCallback !== null) {
             this.currentCallback.onStart()
+            if (this.currentCallback.onProgress !== undefined) {
+              this.currentCallback.onProgress(new TTSPlaybackProgress(0, 0, 0, 0, 1, false, false, false))
+            }
           }
         } else if (state.state === ReadStateCode.PAUSED || state.state === ReadStateCode.COMPLETED) {
           this.finishCurrentRequest()
@@ -402,12 +598,14 @@ export class TTSService {
       return
     }
 
-    // 4,500 字符兼容 Eleven v3 的 5,000 字符限制，并预留前后文参数空间。
-    this.apiChunks = this.splitTextForApi(text, 4500)
-    this.apiChunkIndex = 0
-    this.apiStartNotified = false
-    this.apiSettings = settings
-    await this.generateAndPlayCurrentChunk(requestToken)
+    this.ensureAudioCacheInitialized()
+    this.initApiChunkTracking(
+      this.splitTextProgressive(text, ELEVENLABS_FIRST_CHUNK_MAX_CHARS, ELEVENLABS_NEXT_CHUNK_MAX_CHARS),
+      settings,
+      ''
+    )
+    this.emitApiProgress()
+    await this.playChunkAtIndex(0, requestToken, 1)
   }
 
   private async speakWithMiMo(text: string, settings: TTSSettingsSnapshot, requestToken: number): Promise<void> {
@@ -418,12 +616,14 @@ export class TTSService {
       if (settings.mimo.model === MiMoTTSModel.VOICE_CLONE && this.context !== null) {
         settings.mimo.voiceSample = readMiMoVoiceSample(this.context)
       }
-      // Keep individual generations short for responsive playback of long replies.
-      this.apiChunks = this.splitTextForApi(text, 1000)
-      this.apiChunkIndex = 0
-      this.apiStartNotified = false
-      this.apiSettings = settings
-      await this.generateAndPlayCurrentChunk(requestToken)
+      this.ensureAudioCacheInitialized()
+      this.initApiChunkTracking(
+        this.splitTextProgressive(text, MIMO_FIRST_CHUNK_MAX_CHARS, MIMO_NEXT_CHUNK_MAX_CHARS),
+        settings,
+        settings.mimo.voiceSample !== '' ? this.hashText64Hex(settings.mimo.voiceSample) : ''
+      )
+      this.emitApiProgress()
+      await this.playChunkAtIndex(0, requestToken, 1)
     } catch (error) {
       if (requestToken === this.activeRequestToken) {
         this.failCurrentRequest(error instanceof Error ? error.message : JSON.stringify(error))
@@ -431,33 +631,479 @@ export class TTSService {
     }
   }
 
-  private async generateAndPlayCurrentChunk(requestToken: number): Promise<void> {
-    if (requestToken !== this.activeRequestToken || this.apiSettings === null) {
+  private async speakWithDeepSeek(text: string, settings: TTSSettingsSnapshot, requestToken: number): Promise<void> {
+    try {
+      if (settings.deepseek.useConfiguredProvider) {
+        const providerKey = await this.resolveConfiguredDeepSeekProviderApiKey()
+        if (requestToken !== this.activeRequestToken) {
+          return
+        }
+        if (providerKey === '') {
+          throw new Error('未检测到已配置的 DeepSeek API Key，请先在服务商中配置 DeepSeek 或关闭复用开关手动填写')
+        }
+        settings.deepseek.apiKey = providerKey
+        // 自动复用服务商密钥时固定请求 DeepSeek 官方端点，避免将官方密钥转发至自定义域名。
+        settings.deepseek.baseUrl = DEFAULT_DEEPSEEK_TTS_BASE_URL
+      } else if (settings.deepseek.apiKey.trim() === '') {
+        throw new Error('请先在播报设置中填写 DeepSeek API Key')
+      }
+      if (!DEEPSEEK_TTS_VOICES.includes(normalizeDeepSeekTTSVoice(settings.deepseek.voiceId))) {
+        settings.deepseek.voiceId = DEFAULT_DEEPSEEK_TTS_VOICE
+      }
+      this.ensureAudioCacheInitialized()
+      this.initApiChunkTracking(
+        this.splitTextProgressive(text, DEEPSEEK_FIRST_CHUNK_MAX_CHARS, DEEPSEEK_NEXT_CHUNK_MAX_CHARS),
+        settings,
+        ''
+      )
+      this.emitApiProgress()
+      await this.playChunkAtIndex(0, requestToken, 1)
+    } catch (error) {
+      if (requestToken === this.activeRequestToken) {
+        this.failCurrentRequest(error instanceof Error ? error.message : JSON.stringify(error))
+      }
+    }
+  }
+
+  private initApiChunkTracking(chunks: string[], settings: TTSSettingsSnapshot, voiceSampleHash: string): void {
+    const speed = settings.engine === TTSEngineType.ELEVENLABS ? settings.elevenLabsSpeed : 1.0
+    this.apiChunks = chunks
+    this.apiChunkEstimatedMs = chunks.map((chunk: string): number => this.estimateChunkDurationMs(chunk, speed))
+    this.apiChunkActualMs = chunks.map((): number => 0)
+    this.apiChunkLoadedFlags = chunks.map((): boolean => false)
+    this.apiInFlightChunkCount = 0
+    this.apiChunkIndex = 0
+    this.apiChunkCurrentMs = 0
+    this.apiChunkDurationMs = 0
+    this.apiIsPaused = false
+    this.apiIsLoadingChunk = true
+    this.apiPendingSeekRatio = -1
+    this.apiPlaySessionVersion += 1
+    this.apiStartNotified = false
+    this.apiSettings = settings
+    this.apiVoiceSampleHash = voiceSampleHash
+    this.apiChunkPromises.clear()
+    this.apiProtectedCacheKeys.clear()
+    this.cleanupEphemeralAudioFiles()
+
+    // 若部分或全部分段已命中本地缓存，启动时即读取真实音频时长，直接得到更准确的总时长与比例。
+    if (settings.cacheEnabled) {
+      for (let i = 0; i < chunks.length; i++) {
+        const cacheKey = this.buildChunkCacheKey(i, settings)
+        const cached = this.getCachedAudio(cacheKey)
+        if (cached !== null) {
+          this.apiProtectedCacheKeys.add(cacheKey)
+          this.apiChunkLoadedFlags[i] = true
+          const durationMs = this.ensureEntryDurationMs(cached)
+          if (durationMs > 0) {
+            this.apiChunkActualMs[i] = durationMs
+          }
+        }
+      }
+    }
+  }
+
+  private estimateChunkDurationMs(chunk: string, speed: number): number {
+    const normalizedSpeed = this.clamp(speed, 0.7, 1.5)
+    let estimatedMs = 0
+    for (let i = 0; i < chunk.length; i++) {
+      const code = chunk.charCodeAt(i)
+      if ((code >= 0x4E00 && code <= 0x9FFF) || (code >= 0x3400 && code <= 0x4DBF) ||
+        (code >= 0x3040 && code <= 0x30FF) || (code >= 0xAC00 && code <= 0xD7AF)) {
+        estimatedMs += 235
+      } else if (code === 0x0A || code === 0x3002 || code === 0xFF01 || code === 0xFF1F ||
+        code === 0x2E || code === 0x21 || code === 0x3F) {
+        estimatedMs += 300
+      } else if (code === 0xFF0C || code === 0xFF1B || code === 0x3001 || code === 0x2C || code === 0x3B) {
+        estimatedMs += 140
+      } else if (code > 0x20) {
+        estimatedMs += 72
+      } else {
+        estimatedMs += 24
+      }
+    }
+    return Math.max(1200, Math.round(estimatedMs / normalizedSpeed))
+  }
+
+  private getEstimatedDurationScale(): number {
+    let actualSum = 0
+    let estimatedSum = 0
+    for (let i = 0; i < this.apiChunkActualMs.length && i < this.apiChunkEstimatedMs.length; i++) {
+      if (this.apiChunkActualMs[i] > 0 && this.apiChunkEstimatedMs[i] > 0) {
+        actualSum += this.apiChunkActualMs[i]
+        estimatedSum += this.apiChunkEstimatedMs[i]
+      }
+    }
+    if (estimatedSum <= 0 || actualSum <= 0) {
+      return 1
+    }
+    return this.clamp(actualSum / estimatedSum, 0.5, 2.0)
+  }
+
+  private getEffectiveChunkDurationMs(index: number, scale: number): number {
+    if (index < 0 || index >= this.apiChunks.length) {
+      return 0
+    }
+    if (index < this.apiChunkActualMs.length && this.apiChunkActualMs[index] > 0) {
+      return this.apiChunkActualMs[index]
+    }
+    const base = index < this.apiChunkEstimatedMs.length ? this.apiChunkEstimatedMs[index] : 1200
+    return Math.max(1000, Math.round(base * scale))
+  }
+
+  private hasEstimatedChunksRemaining(): boolean {
+    for (let i = 0; i < this.apiChunkActualMs.length; i++) {
+      if (this.apiChunkActualMs[i] <= 0) {
+        return true
+      }
+    }
+    return this.apiChunkActualMs.length === 0
+  }
+
+  private recordChunkActualDuration(chunkIndex: number, durationMs: number, requestToken: number): void {
+    if (requestToken !== this.activeRequestToken || durationMs <= 0 ||
+      chunkIndex < 0 || chunkIndex >= this.apiChunkActualMs.length) {
       return
     }
-    if (this.apiChunkIndex >= this.apiChunks.length) {
-      this.finishCurrentRequest()
+    const rounded = Math.round(durationMs)
+    if (Math.abs(this.apiChunkActualMs[chunkIndex] - rounded) < 50) {
+      return
+    }
+    this.apiChunkActualMs[chunkIndex] = rounded
+    if (chunkIndex === this.apiChunkIndex) {
+      this.apiChunkDurationMs = rounded
+    }
+    this.emitApiProgress()
+  }
+
+  private getLoadedChunkCount(): number {
+    let count = 0
+    for (let i = 0; i < this.apiChunkLoadedFlags.length; i++) {
+      if (this.apiChunkLoadedFlags[i]) {
+        count += 1
+      }
+    }
+    return count
+  }
+
+  private markChunkLoaded(chunkIndex: number, durationMs: number, requestToken: number): void {
+    if (requestToken !== this.activeRequestToken ||
+      chunkIndex < 0 || chunkIndex >= this.apiChunkLoadedFlags.length) {
+      return
+    }
+    this.apiChunkLoadedFlags[chunkIndex] = true
+    if (durationMs > 0 && chunkIndex < this.apiChunkActualMs.length) {
+      const rounded = Math.round(durationMs)
+      this.apiChunkActualMs[chunkIndex] = rounded
+      if (chunkIndex === this.apiChunkIndex) {
+        this.apiChunkDurationMs = rounded
+      }
+    }
+    this.emitApiProgress()
+  }
+
+  private emitApiProgress(): void {
+    const callback = this.currentCallback
+    if (callback === null || callback.onProgress === undefined) {
+      return
+    }
+    const scale = this.getEstimatedDurationScale()
+    let totalDurationMs = 0
+    let prefixDurationMs = 0
+    for (let i = 0; i < this.apiChunks.length; i++) {
+      const chunkDur = this.getEffectiveChunkDurationMs(i, scale)
+      totalDurationMs += chunkDur
+      if (i < this.apiChunkIndex) {
+        prefixDurationMs += chunkDur
+      }
+    }
+
+    const currentChunkDur = this.getEffectiveChunkDurationMs(this.apiChunkIndex, scale)
+    let inChunkCurrentMs = 0
+    if (this.apiIsLoadingChunk && this.apiPendingSeekRatio >= 0) {
+      inChunkCurrentMs = Math.round(currentChunkDur * this.clamp(this.apiPendingSeekRatio, 0, 1))
+    } else if (this.apiChunkDurationMs > 0) {
+      const chunkRatio = this.clamp(this.apiChunkCurrentMs / this.apiChunkDurationMs, 0, 1)
+      inChunkCurrentMs = Math.round(currentChunkDur * chunkRatio)
+    } else {
+      inChunkCurrentMs = Math.min(this.apiChunkCurrentMs, currentChunkDur)
+    }
+
+    const overallCurrentMs = Math.min(totalDurationMs, prefixDurationMs + inChunkCurrentMs)
+    const overallProgress = totalDurationMs > 0 ? this.clamp(overallCurrentMs / totalDurationMs, 0, 1) : 0
+    callback.onProgress(new TTSPlaybackProgress(
+      overallCurrentMs,
+      totalDurationMs,
+      overallProgress,
+      this.apiChunkIndex,
+      Math.max(1, this.apiChunks.length),
+      this.apiIsPaused,
+      this.apiIsLoadingChunk,
+      true,
+      this.hasEstimatedChunksRemaining(),
+      this.getLoadedChunkCount()
+    ))
+  }
+
+  pause(): void {
+    if (this.activeEngine === TTSEngineType.LOCAL || this.apiPlayer === null || this.apiIsPaused) {
+      return
+    }
+    this.apiIsPaused = true
+    this.emitApiProgress()
+    this.apiPlayer.pause().catch((error: Error): void => {
+      console.warn('TTSService', `AVPlayer pause failed: ${error.message}`)
+    })
+  }
+
+  resume(): void {
+    if (this.activeEngine === TTSEngineType.LOCAL || this.apiPlayer === null || !this.apiIsPaused) {
+      return
+    }
+    this.apiIsPaused = false
+    this.emitApiProgress()
+    this.apiPlayer.play().catch((error: Error): void => {
+      console.warn('TTSService', `AVPlayer resume failed: ${error.message}`)
+    })
+  }
+
+  togglePause(): void {
+    if (this.apiIsPaused) {
+      this.resume()
+    } else {
+      this.pause()
+    }
+  }
+
+  seekToProgress(ratio: number): void {
+    if (this.activeEngine === TTSEngineType.LOCAL || this.apiChunks.length === 0 || this.apiSettings === null) {
+      return
+    }
+    const clamped = this.clamp(ratio, 0, 1)
+    const scale = this.getEstimatedDurationScale()
+    let totalDurationMs = 0
+    for (let i = 0; i < this.apiChunks.length; i++) {
+      totalDurationMs += this.getEffectiveChunkDurationMs(i, scale)
+    }
+
+    let targetChunkIndex = 0
+    let inChunkRatio = clamped
+    if (this.apiChunks.length > 1 && totalDurationMs > 0) {
+      const targetTotalMs = clamped * totalDurationMs
+      let accMs = 0
+      targetChunkIndex = this.apiChunks.length - 1
+      inChunkRatio = 1
+      for (let i = 0; i < this.apiChunks.length; i++) {
+        const chunkDur = this.getEffectiveChunkDurationMs(i, scale)
+        if (targetTotalMs <= accMs + chunkDur || i === this.apiChunks.length - 1) {
+          targetChunkIndex = i
+          inChunkRatio = chunkDur > 0 ? this.clamp((targetTotalMs - accMs) / chunkDur, 0, 1) : 0
+          break
+        }
+        accMs += chunkDur
+      }
+    }
+
+    if (targetChunkIndex === this.apiChunkIndex && this.apiPlayer !== null && !this.apiIsLoadingChunk) {
+      if (this.apiChunkDurationMs > 0) {
+        const targetMs = Math.round(this.apiChunkDurationMs * inChunkRatio)
+        this.apiChunkCurrentMs = targetMs
+        this.emitApiProgress()
+        try {
+          this.apiPlayer.seek(targetMs)
+        } catch (error) {
+          console.warn('TTSService', `AVPlayer seek failed: ${JSON.stringify(error)}`)
+        }
+        return
+      }
+      this.apiPendingSeekRatio = inChunkRatio
+      this.emitApiProgress()
       return
     }
 
-    const previousText = this.apiChunkIndex > 0 ? this.apiChunks[this.apiChunkIndex - 1] : ''
-    const nextText = this.apiChunkIndex + 1 < this.apiChunks.length ? this.apiChunks[this.apiChunkIndex + 1] : ''
+    // 跨段跳转：切到目标分段并定位到段内对应位置。
+    this.apiPendingSeekRatio = inChunkRatio
+    this.apiChunkIndex = targetChunkIndex
+    this.apiChunkCurrentMs = 0
+    this.apiChunkDurationMs = targetChunkIndex < this.apiChunkActualMs.length ? this.apiChunkActualMs[targetChunkIndex] : 0
+    this.apiIsLoadingChunk = true
+    this.emitApiProgress()
+    void this.playChunkAtIndex(targetChunkIndex, this.activeRequestToken)
+  }
+
+  private schedulePrefetch(fromIndex: number, requestToken: number, maxStarts: number = API_PREFETCH_MAX_CONCURRENCY): void {
+    if (requestToken !== this.activeRequestToken || this.apiSettings === null || maxStarts <= 0) {
+      return
+    }
+    const total = this.apiChunks.length
+    if (total <= 0) {
+      return
+    }
+    const startIndex = Math.max(0, Math.min(total - 1, fromIndex))
+    let started = 0
+    // 优先预取当前播放段及之后尚未加载的分段，再补齐前面（如用户先跳转到了后段）。
+    for (let step = 0; step < total; step++) {
+      if (this.apiInFlightChunkCount >= API_PREFETCH_MAX_CONCURRENCY || started >= maxStarts) {
+        break
+      }
+      const index = (startIndex + step) % total
+      if (!this.apiChunkLoadedFlags[index] && !this.apiChunkPromises.has(index)) {
+        started += 1
+        this.ensureChunkAudio(index, requestToken).catch((): void => {
+          // 后台预取失败时不立即中断当前段，待真正播放该段时再处理或重试。
+          if (requestToken === this.activeRequestToken) {
+            this.apiChunkPromises.delete(index)
+          }
+        })
+      }
+    }
+  }
+
+  private ensureChunkAudio(chunkIndex: number, requestToken: number): Promise<CachedAudioEntry> {
+    const existing = this.apiChunkPromises.get(chunkIndex)
+    if (existing !== undefined) {
+      return existing
+    }
+    const task = this.loadOrFetchChunkAudio(chunkIndex, requestToken)
+    this.apiChunkPromises.set(chunkIndex, task)
+    return task
+  }
+
+  private async loadOrFetchChunkAudio(chunkIndex: number, requestToken: number): Promise<CachedAudioEntry> {
+    const settings = this.apiSettings
+    if (requestToken !== this.activeRequestToken || settings === null ||
+      chunkIndex < 0 || chunkIndex >= this.apiChunks.length) {
+      throw new Error('朗读请求已取消')
+    }
+
+    const cacheKey = this.buildChunkCacheKey(chunkIndex, settings)
+    if (settings.cacheEnabled) {
+      this.apiProtectedCacheKeys.add(cacheKey)
+      const cached = this.getCachedAudio(cacheKey)
+      if (cached !== null) {
+        const cachedDurationMs = this.ensureEntryDurationMs(cached)
+        this.markChunkLoaded(chunkIndex, cachedDurationMs, requestToken)
+        this.schedulePrefetch(this.apiChunkIndex + 1, requestToken)
+        return cached
+      }
+    }
+
+    const chunkText = this.apiChunks[chunkIndex]
+    const previousText = chunkIndex > 0 ? this.apiChunks[chunkIndex - 1] : ''
+    const nextText = chunkIndex + 1 < this.apiChunks.length ? this.apiChunks[chunkIndex + 1] : ''
+
+    this.apiInFlightChunkCount += 1
     try {
-      const audio = this.apiSettings.engine === TTSEngineType.MIMO ?
-        await this.requestMiMoAudio(this.apiChunks[this.apiChunkIndex], this.apiSettings.mimo, requestToken) :
-        await this.requestElevenLabsAudio(
-          this.apiChunks[this.apiChunkIndex],
-          previousText,
-          nextText,
-          this.apiSettings,
-          requestToken
-        )
-      if (requestToken !== this.activeRequestToken) {
+      let lastError: Error | null = null
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (requestToken !== this.activeRequestToken) {
+          throw new Error('朗读请求已取消')
+        }
+        try {
+          let audio: ArrayBuffer
+          let measuredDurationMs = 0
+          let fileExt = '.mp3'
+          if (settings.engine === TTSEngineType.MIMO) {
+            audio = await this.requestMiMoAudio(chunkText, settings.mimo, requestToken)
+            measuredDurationMs = this.parseMp3DurationMs(audio)
+          } else if (settings.engine === TTSEngineType.DEEPSEEK) {
+            const rawWav = await this.requestDeepSeekAudio(chunkText, settings.deepseek, requestToken)
+            const normalized = normalizeWavAudioAndMeasureMs(rawWav)
+            audio = normalized.audio
+            measuredDurationMs = normalized.durationMs
+            fileExt = '.wav'
+          } else {
+            audio = await this.requestElevenLabsAudio(chunkText, previousText, nextText, settings, requestToken)
+            measuredDurationMs = this.parseMp3DurationMs(audio)
+          }
+          if (settings.cacheEnabled) {
+            // 已拉回的有效音频即使此时刚好被停止也写入缓存，避免再次点击重复消耗额度。
+            const saved = this.writeAudioToCache(cacheKey, audio, requestToken, measuredDurationMs, fileExt)
+            this.pruneAudioCache()
+            if (requestToken !== this.activeRequestToken) {
+              throw new Error('朗读请求已取消')
+            }
+            this.markChunkLoaded(chunkIndex, measuredDurationMs, requestToken)
+            return saved
+          }
+          if (requestToken !== this.activeRequestToken) {
+            throw new Error('朗读请求已取消')
+          }
+          const ephemeral = this.writeEphemeralAudio(chunkIndex, audio, requestToken, measuredDurationMs, fileExt)
+          this.markChunkLoaded(chunkIndex, measuredDurationMs, requestToken)
+          return ephemeral
+        } catch (error) {
+          if (requestToken !== this.activeRequestToken) {
+            throw new Error('朗读请求已取消')
+          }
+          const errObj = error instanceof Error ? error : new Error(JSON.stringify(error))
+          lastError = errObj
+          if (attempt === 0 && this.shouldRetryApiChunkError(errObj.message)) {
+            await this.delay(API_CHUNK_RETRY_DELAY_MS)
+            continue
+          }
+          throw errObj
+        }
+      }
+      throw lastError ?? new Error('朗读音频合成失败')
+    } finally {
+      if (requestToken === this.activeRequestToken) {
+        this.apiInFlightChunkCount = Math.max(0, this.apiInFlightChunkCount - 1)
+        this.schedulePrefetch(this.apiChunkIndex + 1, requestToken)
+      }
+    }
+  }
+
+  private shouldRetryApiChunkError(message: string): boolean {
+    if (message.includes('已取消') || message.includes('未通过审核') || message.includes('长度限制') ||
+      message.includes('(400)') || message.includes('(401)') || message.includes('(403)') ||
+      message.includes('(404)') || message.includes('(422)')) {
+      return false
+    }
+    return true
+  }
+
+  private delay(ms: number): Promise<void> {
+    return new Promise<void>((resolve: () => void): void => {
+      setTimeout((): void => resolve(), ms)
+    })
+  }
+
+  private async playChunkAtIndex(
+    chunkIndex: number,
+    requestToken: number,
+    initialPrefetchCount: number = API_PREFETCH_MAX_CONCURRENCY
+  ): Promise<void> {
+    if (requestToken !== this.activeRequestToken || this.apiSettings === null) {
+      return
+    }
+    if (chunkIndex >= this.apiChunks.length) {
+      await this.releaseApiResources(this.apiPlayer, this.apiAudioFile)
+      this.apiPlayer = null
+      this.apiAudioFile = null
+      if (requestToken === this.activeRequestToken) {
+        this.finishCurrentRequest()
+      }
+      return
+    }
+
+    this.apiChunkIndex = chunkIndex
+    this.apiChunkCurrentMs = 0
+    this.apiChunkDurationMs = chunkIndex < this.apiChunkActualMs.length ? this.apiChunkActualMs[chunkIndex] : 0
+    this.apiIsLoadingChunk = true
+    this.apiPlaySessionVersion += 1
+    const playVersion = this.apiPlaySessionVersion
+    this.emitApiProgress()
+    const currentTask = this.ensureChunkAudio(chunkIndex, requestToken)
+    this.schedulePrefetch(chunkIndex + 1, requestToken, initialPrefetchCount)
+    try {
+      const audioEntry = await currentTask
+      if (requestToken !== this.activeRequestToken || playVersion !== this.apiPlaySessionVersion) {
         return
       }
-      await this.playApiAudio(audio, requestToken)
+      await this.playCachedApiAudio(audioEntry, requestToken, playVersion)
     } catch (error) {
-      if (requestToken !== this.activeRequestToken) {
+      if (requestToken !== this.activeRequestToken || playVersion !== this.apiPlaySessionVersion) {
         return
       }
       const message = error instanceof Error ? error.message : JSON.stringify(error)
@@ -473,7 +1119,7 @@ export class TTSService {
     requestToken: number
   ): Promise<ArrayBuffer> {
     const request = http.createHttp()
-    this.apiRequest = request
+    this.activeApiRequests.add(request)
 
     const voiceSettings = new ElevenLabsVoiceSettingsPayload(
       settings.elevenLabsStability,
@@ -503,10 +1149,10 @@ export class TTSService {
         expectDataType: http.HttpDataType.ARRAY_BUFFER
       })
 
-      if (requestToken !== this.activeRequestToken) {
-        throw new Error('朗读请求已取消')
-      }
       if (response.responseCode < 200 || response.responseCode >= 300) {
+        if (requestToken !== this.activeRequestToken) {
+          throw new Error('朗读请求已取消')
+        }
         const detail = this.decodeResponseBody(response.result)
         if (detail !== '') {
           throw new Error(`ElevenLabs 请求失败 (${response.responseCode}): ${detail}`)
@@ -527,9 +1173,7 @@ export class TTSService {
       const err = error as BusinessError
       throw new Error(`ElevenLabs 请求失败: ${err.message ?? JSON.stringify(error)}`)
     } finally {
-      if (this.apiRequest === request) {
-        this.apiRequest = null
-      }
+      this.activeApiRequests.delete(request)
       try {
         request.destroy()
       } catch (_error) {}
@@ -543,7 +1187,7 @@ export class TTSService {
   ): Promise<ArrayBuffer> {
     const payload = buildMiMoTTSRequest(text, settings)
     const request = http.createHttp()
-    this.apiRequest = request
+    this.activeApiRequests.add(request)
     try {
       const response = await request.request(buildMiMoTTSEndpoint(settings.baseUrl), {
         method: http.RequestMethod.POST,
@@ -557,10 +1201,10 @@ export class TTSService {
         readTimeout: 180000,
         expectDataType: http.HttpDataType.STRING
       })
-      if (requestToken !== this.activeRequestToken) {
-        throw new Error('朗读请求已取消')
-      }
       if (response.responseCode < 200 || response.responseCode >= 300) {
+        if (requestToken !== this.activeRequestToken) {
+          throw new Error('朗读请求已取消')
+        }
         const detail = this.decodeResponseBody(response.result)
         throw new Error(`MiMo TTS 请求失败 (${response.responseCode})${detail === '' ? '' : `: ${detail}`}`)
       }
@@ -578,142 +1222,278 @@ export class TTSService {
       const err = error as BusinessError
       throw new Error(`MiMo TTS 请求失败: ${err.message ?? JSON.stringify(error)}`)
     } finally {
-      if (this.apiRequest === request) {
-        this.apiRequest = null
-      }
+      this.activeApiRequests.delete(request)
       try {
         request.destroy()
       } catch (_error) {}
     }
   }
 
-  private async playApiAudio(audio: ArrayBuffer, requestToken: number): Promise<void> {
+  private async requestDeepSeekAudio(
+    text: string,
+    settings: DeepSeekTTSSettings,
+    requestToken: number
+  ): Promise<ArrayBuffer> {
+    const payload = buildDeepSeekTTSRequest(text, settings)
+    const request = http.createHttp()
+    this.activeApiRequests.add(request)
+    try {
+      const response = await request.request(buildDeepSeekTTSEndpoint(settings.baseUrl), {
+        method: http.RequestMethod.POST,
+        header: {
+          'Content-Type': 'application/json',
+          'Accept': 'audio/wav',
+          'Authorization': `Bearer ${settings.apiKey.trim()}`
+        },
+        extraData: JSON.stringify(payload),
+        connectTimeout: 15000,
+        readTimeout: 180000,
+        expectDataType: http.HttpDataType.ARRAY_BUFFER
+      })
+      if (response.responseCode < 200 || response.responseCode >= 300) {
+        if (requestToken !== this.activeRequestToken) {
+          throw new Error('朗读请求已取消')
+        }
+        const detail = this.decodeResponseBody(response.result)
+        throw new Error(`DeepSeek TTS 请求失败 (${response.responseCode})${detail === '' ? '' : `: ${detail}`}`)
+      }
+      if (!(response.result instanceof ArrayBuffer) || response.result.byteLength <= 0) {
+        throw new Error('DeepSeek TTS 未返回有效音频')
+      }
+      return response.result
+    } catch (error) {
+      if (requestToken !== this.activeRequestToken) {
+        throw new Error('朗读请求已取消')
+      }
+      if (error instanceof Error && error.message.startsWith('DeepSeek TTS')) {
+        throw error
+      }
+      const err = error as BusinessError
+      throw new Error(`DeepSeek TTS 请求失败: ${err.message ?? JSON.stringify(error)}`)
+    } finally {
+      this.activeApiRequests.delete(request)
+      try {
+        request.destroy()
+      } catch (_error) {}
+    }
+  }
+
+  private async playCachedApiAudio(
+    entry: CachedAudioEntry,
+    requestToken: number,
+    playVersion: number
+  ): Promise<void> {
     if (this.context === null) {
       throw new Error('应用上下文不可用')
     }
-
-    const path = `${this.context.cacheDir}/xcube_tts_${requestToken}_${Date.now()}_${this.apiChunkIndex}.mp3`
-    const outputFile = fileIo.openSync(
-      path,
-      fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC
-    )
-    try {
-      fileIo.writeSync(outputFile.fd, audio)
-    } catch (error) {
-      this.deleteFileSafely(path)
-      throw new Error((error as BusinessError).message ?? JSON.stringify(error))
-    } finally {
-      fileIo.closeSync(outputFile)
-    }
-
-    if (requestToken !== this.activeRequestToken) {
-      this.deleteFileSafely(path)
+    if (requestToken !== this.activeRequestToken || playVersion !== this.apiPlaySessionVersion) {
       return
     }
 
     let sourceFile: fileIo.File
     try {
-      sourceFile = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY)
+      sourceFile = fileIo.openSync(entry.path, fileIo.OpenMode.READ_ONLY)
     } catch (error) {
-      this.deleteFileSafely(path)
+      // 缓存文件若被系统清理，移除索引并报错。
+      this.audioCacheIndex.delete(entry.cacheKey)
       throw new Error((error as BusinessError).message ?? JSON.stringify(error))
     }
-    let player: media.AVPlayer
+
+    // 复用同一个 AVPlayer 实例切换下一段音频，减少段间创建与释放延迟。
+    const existingPlayer = this.apiPlayer
+    if (existingPlayer !== null) {
+      try {
+        await existingPlayer.reset()
+        if (requestToken !== this.activeRequestToken ||
+          playVersion !== this.apiPlaySessionVersion ||
+          existingPlayer !== this.apiPlayer) {
+          this.closeFileSafely(sourceFile)
+          return
+        }
+        const previousFile = this.apiAudioFile
+        this.apiAudioFile = sourceFile
+        this.closeFileSafely(previousFile)
+        existingPlayer.fdSrc = {
+          fd: sourceFile.fd,
+          offset: 0,
+          length: entry.sizeBytes
+        }
+        return
+      } catch (_resetError) {
+        const stalePlayer = this.apiPlayer
+        const staleFile = this.apiAudioFile
+        this.apiPlayer = null
+        this.apiAudioFile = null
+        await this.releaseApiResources(stalePlayer, staleFile)
+        if (requestToken !== this.activeRequestToken || playVersion !== this.apiPlaySessionVersion) {
+          this.closeFileSafely(sourceFile)
+          return
+        }
+      }
+    }
+
+    let createdPlayer: media.AVPlayer
     try {
-      player = await media.createAVPlayer()
+      createdPlayer = await media.createAVPlayer()
     } catch (error) {
-      fileIo.closeSync(sourceFile)
-      this.deleteFileSafely(path)
+      this.closeFileSafely(sourceFile)
       throw new Error((error as BusinessError).message ?? JSON.stringify(error))
     }
-    if (requestToken !== this.activeRequestToken) {
-      fileIo.closeSync(sourceFile)
-      this.deleteFileSafely(path)
-      await player.release()
+    if (requestToken !== this.activeRequestToken || playVersion !== this.apiPlaySessionVersion) {
+      this.closeFileSafely(sourceFile)
+      await createdPlayer.release().catch(() => {})
       return
     }
 
-    this.apiAudioPath = path
     this.apiAudioFile = sourceFile
-    this.apiPlayer = player
+    this.apiPlayer = createdPlayer
 
-    player.on('error', (error: BusinessError) => {
-      if (player !== this.apiPlayer || requestToken !== this.activeRequestToken) {
+    createdPlayer.on('error', (error: BusinessError) => {
+      if (createdPlayer !== this.apiPlayer || requestToken !== this.activeRequestToken) {
         return
       }
       this.failCurrentRequest(`音频播放失败: ${error.message}`)
     })
-    player.on('stateChange', (state: media.AVPlayerState, _reason: media.StateChangeReason) => {
-      if (player !== this.apiPlayer || requestToken !== this.activeRequestToken) {
+    createdPlayer.on('durationUpdate', (duration: number) => {
+      if (createdPlayer !== this.apiPlayer || requestToken !== this.activeRequestToken) {
+        return
+      }
+      if (Number.isFinite(duration) && duration > 0) {
+        this.apiChunkDurationMs = duration
+        this.recordChunkActualDuration(this.apiChunkIndex, duration, requestToken)
+        this.emitApiProgress()
+      }
+    })
+    createdPlayer.on('timeUpdate', (time: number) => {
+      if (createdPlayer !== this.apiPlayer || requestToken !== this.activeRequestToken) {
+        return
+      }
+      if (Number.isFinite(time) && time >= 0) {
+        this.apiChunkCurrentMs = time
+        this.emitApiProgress()
+      }
+    })
+    createdPlayer.on('seekDone', (seekDoneTime: number) => {
+      if (createdPlayer !== this.apiPlayer || requestToken !== this.activeRequestToken) {
+        return
+      }
+      if (Number.isFinite(seekDoneTime) && seekDoneTime >= 0) {
+        this.apiChunkCurrentMs = seekDoneTime
+        this.emitApiProgress()
+      }
+    })
+    createdPlayer.on('stateChange', (state: media.AVPlayerState, _reason: media.StateChangeReason) => {
+      if (createdPlayer !== this.apiPlayer || requestToken !== this.activeRequestToken) {
         return
       }
       if (state === 'initialized') {
-        player.prepare().catch((error: Error): void => {
-          if (player === this.apiPlayer && requestToken === this.activeRequestToken) {
+        createdPlayer.prepare().catch((error: Error): void => {
+          if (createdPlayer === this.apiPlayer && requestToken === this.activeRequestToken) {
             this.failCurrentRequest(`音频准备失败: ${error.message}`)
           }
         })
       } else if (state === 'prepared') {
-        player.play().catch((error: Error): void => {
-          if (player === this.apiPlayer && requestToken === this.activeRequestToken) {
+        if (Number.isFinite(createdPlayer.duration) && createdPlayer.duration > 0) {
+          this.apiChunkDurationMs = createdPlayer.duration
+          this.recordChunkActualDuration(this.apiChunkIndex, createdPlayer.duration, requestToken)
+        }
+        if (this.apiPendingSeekRatio >= 0 && this.apiChunkDurationMs > 0) {
+          const targetMs = Math.round(this.apiChunkDurationMs * this.clamp(this.apiPendingSeekRatio, 0, 1))
+          this.apiPendingSeekRatio = -1
+          this.apiChunkCurrentMs = targetMs
+          try {
+            createdPlayer.seek(targetMs)
+          } catch (_seekError) {}
+        } else {
+          this.apiPendingSeekRatio = -1
+        }
+        if (this.apiIsPaused) {
+          this.apiIsLoadingChunk = false
+          this.emitApiProgress()
+          return
+        }
+        createdPlayer.play().catch((error: Error): void => {
+          if (createdPlayer === this.apiPlayer && requestToken === this.activeRequestToken) {
             this.failCurrentRequest(`音频播放失败: ${error.message}`)
           }
         })
       } else if (state === 'playing') {
         this.isReading = true
+        this.apiIsPaused = false
+        this.apiIsLoadingChunk = false
         if (!this.apiStartNotified && this.currentCallback !== null) {
           this.apiStartNotified = true
           this.currentCallback.onStart()
         }
+        this.emitApiProgress()
+        this.schedulePrefetch(this.apiChunkIndex + 1, requestToken)
+      } else if (state === 'paused') {
+        this.apiIsPaused = true
+        this.emitApiProgress()
       } else if (state === 'completed') {
-        this.finishApiChunk(player, requestToken)
+        this.finishApiChunk(createdPlayer, requestToken)
       }
     })
 
-    player.fdSrc = {
+    createdPlayer.fdSrc = {
       fd: sourceFile.fd,
       offset: 0,
-      length: audio.byteLength
+      length: entry.sizeBytes
     }
   }
 
   private finishApiChunk(player: media.AVPlayer, requestToken: number): void {
-    if (player !== this.apiPlayer) {
+    if (player !== this.apiPlayer || requestToken !== this.activeRequestToken) {
       return
     }
-    this.apiPlayer = null
-    const audioFile = this.apiAudioFile
-    const audioPath = this.apiAudioPath
-    this.apiAudioFile = null
-    this.apiAudioPath = ''
-
-    this.releaseApiResources(player, audioFile, audioPath).then((): void => {
-      if (requestToken !== this.activeRequestToken) {
-        return
-      }
-      this.apiChunkIndex += 1
-      this.generateAndPlayCurrentChunk(requestToken)
-    })
+    const nextIndex = this.apiChunkIndex + 1
+    if (nextIndex >= this.apiChunks.length) {
+      this.apiPlayer = null
+      const audioFile = this.apiAudioFile
+      this.apiAudioFile = null
+      this.releaseApiResources(player, audioFile).then((): void => {
+        if (requestToken === this.activeRequestToken) {
+          this.finishCurrentRequest()
+        }
+      })
+      return
+    }
+    void this.playChunkAtIndex(nextIndex, requestToken)
   }
 
   private async releaseApiResources(
     player: media.AVPlayer | null,
-    audioFile: fileIo.File | null,
-    audioPath: string
+    audioFile: fileIo.File | null
   ): Promise<void> {
     if (player !== null) {
       try {
         player.off('stateChange')
         player.off('error')
+        player.off('durationUpdate')
+        player.off('timeUpdate')
+        player.off('seekDone')
         await player.release()
       } catch (_error) {}
     }
-    if (audioFile !== null) {
-      try {
-        fileIo.closeSync(audioFile)
-      } catch (_error) {}
+    this.closeFileSafely(audioFile)
+  }
+
+  private closeFileSafely(file: fileIo.File | null): void {
+    if (file === null) {
+      return
     }
-    this.deleteFileSafely(audioPath)
+    try {
+      fileIo.closeSync(file)
+    } catch (_error) {}
+  }
+
+  private cancelActiveApiRequests(): void {
+    this.activeApiRequests.forEach((request: http.HttpRequest): void => {
+      try {
+        request.destroy()
+      } catch (_error) {}
+    })
+    this.activeApiRequests.clear()
   }
 
   // 停止本地或 API 播报。
@@ -726,8 +1506,22 @@ export class TTSService {
     this.currentCallback = null
     this.currentReadId = ''
     this.apiChunks = []
+    this.apiChunkEstimatedMs = []
+    this.apiChunkActualMs = []
+    this.apiChunkLoadedFlags = []
+    this.apiInFlightChunkCount = 0
     this.apiChunkIndex = 0
+    this.apiChunkCurrentMs = 0
+    this.apiChunkDurationMs = 0
+    this.apiIsPaused = false
+    this.apiIsLoadingChunk = false
+    this.apiPendingSeekRatio = -1
+    this.apiPlaySessionVersion += 1
     this.apiSettings = null
+    this.apiVoiceSampleHash = ''
+    this.apiChunkPromises.clear()
+    this.apiProtectedCacheKeys.clear()
+    this.cleanupEphemeralAudioFiles()
 
     if (shouldStopLocalReader) {
       const stopPromise = TextReader.stop().catch((error: Error): void => {
@@ -740,20 +1534,13 @@ export class TTSService {
         }
       })
     }
-    if (this.apiRequest !== null) {
-      try {
-        this.apiRequest.destroy()
-      } catch (_error) {}
-      this.apiRequest = null
-    }
+    this.cancelActiveApiRequests()
 
     const player = this.apiPlayer
     const audioFile = this.apiAudioFile
-    const audioPath = this.apiAudioPath
     this.apiPlayer = null
     this.apiAudioFile = null
-    this.apiAudioPath = ''
-    this.releaseApiResources(player, audioFile, audioPath)
+    void this.releaseApiResources(player, audioFile)
   }
 
   getReadingStatus(): boolean {
@@ -789,8 +1576,22 @@ export class TTSService {
     this.isReading = false
     this.currentReadId = ''
     this.apiChunks = []
+    this.apiChunkEstimatedMs = []
+    this.apiChunkActualMs = []
+    this.apiChunkLoadedFlags = []
+    this.apiInFlightChunkCount = 0
     this.apiChunkIndex = 0
+    this.apiChunkCurrentMs = 0
+    this.apiChunkDurationMs = 0
+    this.apiIsPaused = false
+    this.apiIsLoadingChunk = false
+    this.apiPendingSeekRatio = -1
+    this.apiPlaySessionVersion += 1
     this.apiSettings = null
+    this.apiVoiceSampleHash = ''
+    this.apiChunkPromises.clear()
+    this.apiProtectedCacheKeys.clear()
+    this.cleanupEphemeralAudioFiles()
     const callback = this.currentCallback
     this.currentCallback = null
     if (callback !== null) {
@@ -804,26 +1605,472 @@ export class TTSService {
     const callback = this.currentCallback
     this.currentCallback = null
     this.apiChunks = []
+    this.apiChunkEstimatedMs = []
+    this.apiChunkActualMs = []
+    this.apiChunkLoadedFlags = []
+    this.apiInFlightChunkCount = 0
     this.apiChunkIndex = 0
+    this.apiChunkCurrentMs = 0
+    this.apiChunkDurationMs = 0
+    this.apiIsPaused = false
+    this.apiIsLoadingChunk = false
+    this.apiPendingSeekRatio = -1
+    this.apiPlaySessionVersion += 1
     this.apiSettings = null
+    this.apiVoiceSampleHash = ''
+    this.apiChunkPromises.clear()
+    this.apiProtectedCacheKeys.clear()
+    this.cleanupEphemeralAudioFiles()
 
-    if (this.apiRequest !== null) {
-      try {
-        this.apiRequest.destroy()
-      } catch (_error) {}
-      this.apiRequest = null
-    }
+    this.cancelActiveApiRequests()
     const player = this.apiPlayer
     const audioFile = this.apiAudioFile
-    const audioPath = this.apiAudioPath
     this.apiPlayer = null
     this.apiAudioFile = null
-    this.apiAudioPath = ''
-    this.releaseApiResources(player, audioFile, audioPath)
+    void this.releaseApiResources(player, audioFile)
 
     if (callback !== null) {
       callback.onError(message)
     }
+  }
+
+  private getAudioCacheDir(): string {
+    if (this.context === null) {
+      return ''
+    }
+    return `${this.context.cacheDir}/${TTS_CACHE_DIR_NAME}`
+  }
+
+  private ensureAudioCacheInitialized(): void {
+    const cacheDir = this.getAudioCacheDir()
+    if (cacheDir === '') {
+      return
+    }
+    try {
+      if (!fileIo.accessSync(cacheDir)) {
+        fileIo.mkdirSync(cacheDir, true)
+      }
+    } catch (_error) {
+      try {
+        fileIo.mkdirSync(cacheDir, true)
+      } catch (_mkdirError) {
+        return
+      }
+    }
+    if (this.audioCacheInitialized) {
+      return
+    }
+    this.audioCacheInitialized = true
+    this.audioCacheIndex.clear()
+
+    // 清理旧版本遗留的散落临时文件。
+    if (this.context !== null) {
+      try {
+        const rootFiles = fileIo.listFileSync(this.context.cacheDir)
+        for (let i = 0; i < rootFiles.length; i++) {
+          const name = rootFiles[i]
+          if (name.startsWith('xcube_tts_') && name.endsWith('.mp3')) {
+            this.deleteFileSafely(`${this.context.cacheDir}/${name}`)
+          }
+        }
+      } catch (_error) {}
+    }
+
+    // 扫描并重建临时音频缓存索引，同时清理未写完的 .tmp 文件。
+    try {
+      const files = fileIo.listFileSync(cacheDir)
+      for (let i = 0; i < files.length; i++) {
+        const name = files[i]
+        const fullPath = `${cacheDir}/${name}`
+        if (!name.endsWith('.mp3') && !name.endsWith('.wav')) {
+          this.deleteFileSafely(fullPath)
+          continue
+        }
+        try {
+          const stat = fileIo.statSync(fullPath)
+          if (stat.size <= 0) {
+            this.deleteFileSafely(fullPath)
+            continue
+          }
+          const cacheKey = name.substring(0, name.length - 4)
+          const mtimeMs = stat.mtime > 1000000000000 ? stat.mtime : stat.mtime * 1000
+          this.audioCacheIndex.set(cacheKey, new CachedAudioEntry(cacheKey, fullPath, stat.size, mtimeMs))
+        } catch (_statError) {
+          this.deleteFileSafely(fullPath)
+        }
+      }
+      this.pruneAudioCache()
+    } catch (_error) {}
+  }
+
+  private buildChunkCacheKey(chunkIndex: number, settings: TTSSettingsSnapshot): string {
+    const chunkText = this.apiChunks[chunkIndex]
+    let signature = ''
+    if (settings.engine === TTSEngineType.MIMO) {
+      signature = [
+        'mimo',
+        'v1',
+        buildMiMoTTSEndpoint(settings.mimo.baseUrl),
+        settings.mimo.model,
+        settings.mimo.voice.trim(),
+        settings.mimo.voiceDescription.trim(),
+        this.apiVoiceSampleHash,
+        chunkText
+      ].join('|')
+    } else if (settings.engine === TTSEngineType.DEEPSEEK) {
+      signature = [
+        'deepseek',
+        'v1',
+        buildDeepSeekTTSEndpoint(settings.deepseek.baseUrl),
+        normalizeDeepSeekTTSVoice(settings.deepseek.voiceId),
+        settings.deepseek.filterMarkdown ? '1' : '0',
+        chunkText
+      ].join('|')
+    } else {
+      signature = [
+        'elevenlabs',
+        'v1',
+        this.buildElevenLabsEndpoint(settings.elevenLabsBaseUrl, settings.elevenLabsVoiceId),
+        settings.elevenLabsModelId.trim(),
+        settings.elevenLabsStability.toFixed(3),
+        settings.elevenLabsSimilarityBoost.toFixed(3),
+        settings.elevenLabsSpeed.toFixed(3),
+        chunkText
+      ].join('|')
+    }
+    return `tts_${this.hashText64Hex(signature)}`
+  }
+
+  private hashText64Hex(input: string): string {
+    let h1 = 0x811c9dc5
+    let h2 = 0x9e3779b9
+    for (let i = 0; i < input.length; i++) {
+      const code = input.charCodeAt(i)
+      h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0
+      h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b) >>> 0
+    }
+    return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}_${input.length.toString(16)}`
+  }
+
+  private getCachedAudio(cacheKey: string): CachedAudioEntry | null {
+    const entry = this.audioCacheIndex.get(cacheKey)
+    if (entry === undefined) {
+      return null
+    }
+    const now = Date.now()
+    if (now - entry.lastAccessMs > this.cacheMaxAgeMs) {
+      this.audioCacheIndex.delete(cacheKey)
+      this.deleteFileSafely(entry.path)
+      return null
+    }
+    try {
+      if (!fileIo.accessSync(entry.path)) {
+        this.audioCacheIndex.delete(cacheKey)
+        return null
+      }
+      const stat = fileIo.statSync(entry.path)
+      if (stat.size <= 0) {
+        this.audioCacheIndex.delete(cacheKey)
+        this.deleteFileSafely(entry.path)
+        return null
+      }
+      entry.sizeBytes = stat.size
+      entry.lastAccessMs = now
+      return entry
+    } catch (_error) {
+      this.audioCacheIndex.delete(cacheKey)
+      return null
+    }
+  }
+
+  private ensureEntryDurationMs(entry: CachedAudioEntry): number {
+    if (entry.durationMs > 0) {
+      return entry.durationMs
+    }
+    if (entry.sizeBytes <= 0 || entry.sizeBytes > 24 * 1024 * 1024) {
+      return 0
+    }
+    let file: fileIo.File | null = null
+    try {
+      file = fileIo.openSync(entry.path, fileIo.OpenMode.READ_ONLY)
+      const buffer = new ArrayBuffer(entry.sizeBytes)
+      const readLen = fileIo.readSync(file.fd, buffer)
+      if (readLen > 0) {
+        const sliced = readLen === entry.sizeBytes ? buffer : buffer.slice(0, readLen)
+        const parsed = entry.path.endsWith('.wav') ? parseWavDurationMs(sliced) : this.parseMp3DurationMs(sliced)
+        if (parsed > 0) {
+          entry.durationMs = parsed
+          return parsed
+        }
+      }
+    } catch (_error) {
+    } finally {
+      this.closeFileSafely(file)
+    }
+    return 0
+  }
+
+  // 解析 MP3 帧头累加真实音频时长（兼容 CBR / VBR 与 MPEG 1/2/2.5），无需创建原生播放器即可秒得准确时长。
+  private parseMp3DurationMs(buffer: ArrayBuffer): number {
+    const bytes = new Uint8Array(buffer)
+    const length = bytes.length
+    if (length < 16) {
+      return 0
+    }
+
+    let pos = 0
+    if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33 && length >= 10) {
+      const id3Size = ((bytes[6] & 0x7F) << 21) | ((bytes[7] & 0x7F) << 14) |
+        ((bytes[8] & 0x7F) << 7) | (bytes[9] & 0x7F)
+      const footerSize = (bytes[5] & 0x10) !== 0 ? 10 : 0
+      pos = 10 + id3Size + footerSize
+      if (pos >= length) {
+        return 0
+      }
+    }
+
+    const sampleRatesMpeg1: number[] = [44100, 48000, 32000]
+    const sampleRatesMpeg2: number[] = [22050, 24000, 16000]
+    const sampleRatesMpeg25: number[] = [11025, 12000, 8000]
+    const bitratesMpeg1L3: number[] = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+    const bitratesMpeg1L2: number[] = [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384]
+    const bitratesMpeg1L1: number[] = [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448]
+    const bitratesMpeg2L23: number[] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+    const bitratesMpeg2L1: number[] = [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256]
+
+    let totalMs = 0
+    let frameCount = 0
+
+    while (pos + 4 <= length) {
+      if (bytes[pos] !== 0xFF || (bytes[pos + 1] & 0xE0) !== 0xE0) {
+        pos += 1
+        continue
+      }
+      const versionBits = (bytes[pos + 1] >> 3) & 0x03
+      const layerBits = (bytes[pos + 1] >> 1) & 0x03
+      const bitrateIndex = (bytes[pos + 2] >> 4) & 0x0F
+      const sampleRateIndex = (bytes[pos + 2] >> 2) & 0x03
+      const padding = (bytes[pos + 2] >> 1) & 0x01
+
+      if (versionBits === 1 || layerBits === 0 || bitrateIndex === 0 || bitrateIndex === 15 || sampleRateIndex === 3) {
+        pos += 1
+        continue
+      }
+
+      let sampleRate = 0
+      if (versionBits === 3) {
+        sampleRate = sampleRatesMpeg1[sampleRateIndex]
+      } else if (versionBits === 2) {
+        sampleRate = sampleRatesMpeg2[sampleRateIndex]
+      } else {
+        sampleRate = sampleRatesMpeg25[sampleRateIndex]
+      }
+
+      let bitrateKbps = 0
+      if (versionBits === 3) {
+        if (layerBits === 1) {
+          bitrateKbps = bitratesMpeg1L3[bitrateIndex]
+        } else if (layerBits === 2) {
+          bitrateKbps = bitratesMpeg1L2[bitrateIndex]
+        } else {
+          bitrateKbps = bitratesMpeg1L1[bitrateIndex]
+        }
+      } else {
+        bitrateKbps = layerBits === 3 ? bitratesMpeg2L1[bitrateIndex] : bitratesMpeg2L23[bitrateIndex]
+      }
+
+      if (sampleRate <= 0 || bitrateKbps <= 0) {
+        pos += 1
+        continue
+      }
+
+      const samplesPerFrame = layerBits === 3 ? 384 : (layerBits === 2 ? 1152 : (versionBits === 3 ? 1152 : 576))
+      const bitrateBps = bitrateKbps * 1000
+      const frameLength = layerBits === 3
+        ? Math.floor((12 * bitrateBps / sampleRate + padding) * 4)
+        : Math.floor(((samplesPerFrame / 8) * bitrateBps) / sampleRate) + padding
+
+      if (frameLength < 4 || pos + frameLength > length) {
+        if (frameCount > 0) {
+          break
+        }
+        pos += 1
+        continue
+      }
+
+      totalMs += (samplesPerFrame * 1000) / sampleRate
+      frameCount += 1
+      pos += frameLength
+    }
+
+    return frameCount >= 2 && totalMs > 0 ? Math.round(totalMs) : 0
+  }
+
+  private writeAudioToCache(
+    cacheKey: string,
+    audio: ArrayBuffer,
+    requestToken: number,
+    durationMs: number = 0,
+    fileExt: string = '.mp3'
+  ): CachedAudioEntry {
+    const cacheDir = this.getAudioCacheDir()
+    if (cacheDir === '') {
+      throw new Error('应用上下文不可用')
+    }
+    try {
+      if (!fileIo.accessSync(cacheDir)) {
+        fileIo.mkdirSync(cacheDir, true)
+      }
+    } catch (_error) {
+      fileIo.mkdirSync(cacheDir, true)
+    }
+
+    const finalPath = `${cacheDir}/${cacheKey}${fileExt}`
+    const tmpPath = `${cacheDir}/${cacheKey}.tmp_${requestToken}_${Date.now()}`
+    const outputFile = fileIo.openSync(
+      tmpPath,
+      fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC
+    )
+    try {
+      fileIo.writeSync(outputFile.fd, audio)
+    } catch (error) {
+      this.closeFileSafely(outputFile)
+      this.deleteFileSafely(tmpPath)
+      throw new Error((error as BusinessError).message ?? JSON.stringify(error))
+    }
+    this.closeFileSafely(outputFile)
+
+    try {
+      fileIo.renameSync(tmpPath, finalPath)
+    } catch (error) {
+      this.deleteFileSafely(tmpPath)
+      throw new Error((error as BusinessError).message ?? JSON.stringify(error))
+    }
+
+    const entry = new CachedAudioEntry(cacheKey, finalPath, audio.byteLength, Date.now(), false, durationMs)
+    this.audioCacheIndex.set(cacheKey, entry)
+    return entry
+  }
+
+  private writeEphemeralAudio(
+    chunkIndex: number,
+    audio: ArrayBuffer,
+    requestToken: number,
+    durationMs: number = 0,
+    fileExt: string = '.mp3'
+  ): CachedAudioEntry {
+    const cacheDir = this.getAudioCacheDir()
+    if (cacheDir === '') {
+      throw new Error('应用上下文不可用')
+    }
+    try {
+      if (!fileIo.accessSync(cacheDir)) {
+        fileIo.mkdirSync(cacheDir, true)
+      }
+    } catch (_error) {
+      fileIo.mkdirSync(cacheDir, true)
+    }
+
+    const tempPath = `${cacheDir}/ephemeral_${requestToken}_${chunkIndex}_${Date.now()}${fileExt}.tmp`
+    const outputFile = fileIo.openSync(
+      tempPath,
+      fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC
+    )
+    try {
+      fileIo.writeSync(outputFile.fd, audio)
+    } catch (error) {
+      this.closeFileSafely(outputFile)
+      this.deleteFileSafely(tempPath)
+      throw new Error((error as BusinessError).message ?? JSON.stringify(error))
+    }
+    this.closeFileSafely(outputFile)
+    this.apiEphemeralPaths.add(tempPath)
+    return new CachedAudioEntry('', tempPath, audio.byteLength, Date.now(), true, durationMs)
+  }
+
+  private cleanupEphemeralAudioFiles(): void {
+    this.apiEphemeralPaths.forEach((path: string): void => {
+      this.deleteFileSafely(path)
+    })
+    this.apiEphemeralPaths.clear()
+  }
+
+  private pruneAudioCache(): void {
+    const now = Date.now()
+    let totalBytes = 0
+    const candidates: CachedAudioEntry[] = []
+
+    this.audioCacheIndex.forEach((entry: CachedAudioEntry, key: string): void => {
+      if (!this.apiProtectedCacheKeys.has(key) && now - entry.lastAccessMs > this.cacheMaxAgeMs) {
+        this.audioCacheIndex.delete(key)
+        this.deleteFileSafely(entry.path)
+        return
+      }
+      totalBytes += entry.sizeBytes
+      if (!this.apiProtectedCacheKeys.has(key)) {
+        candidates.push(entry)
+      }
+    })
+
+    if (totalBytes <= this.cacheMaxBytes) {
+      return
+    }
+    candidates.sort((a: CachedAudioEntry, b: CachedAudioEntry): number => a.lastAccessMs - b.lastAccessMs)
+    for (let i = 0; i < candidates.length && totalBytes > this.cacheMaxBytes; i++) {
+      const victim = candidates[i]
+      this.audioCacheIndex.delete(victim.cacheKey)
+      this.deleteFileSafely(victim.path)
+      totalBytes -= victim.sizeBytes
+    }
+  }
+
+  getAudioCacheStats(context?: common.Context): TTSCacheStats {
+    if (context !== undefined && this.context === null) {
+      this.context = context
+    }
+    this.ensureAudioCacheInitialized()
+    this.pruneAudioCache()
+    let fileCount = 0
+    let totalBytes = 0
+    this.audioCacheIndex.forEach((entry: CachedAudioEntry, key: string): void => {
+      try {
+        if (!fileIo.accessSync(entry.path)) {
+          this.audioCacheIndex.delete(key)
+          return
+        }
+        fileCount += 1
+        totalBytes += entry.sizeBytes
+      } catch (_error) {
+        this.audioCacheIndex.delete(key)
+      }
+    })
+    return new TTSCacheStats(fileCount, totalBytes)
+  }
+
+  applyCacheLimits(maxSizeMb: number, retentionHours: number, context?: common.Context): TTSCacheStats {
+    if (context !== undefined && this.context === null) {
+      this.context = context
+    }
+    const clampedMb = Math.round(this.clamp(maxSizeMb, 10, 1024))
+    const clampedHours = Math.round(this.clamp(retentionHours, 1, 720))
+    this.cacheMaxBytes = clampedMb * BYTES_PER_MB
+    this.cacheMaxAgeMs = clampedHours * MS_PER_HOUR
+    return this.getAudioCacheStats(context)
+  }
+
+  clearAudioCache(context?: common.Context): TTSCacheStats {
+    if (context !== undefined && this.context === null) {
+      this.context = context
+    }
+    this.ensureAudioCacheInitialized()
+    this.audioCacheIndex.forEach((entry: CachedAudioEntry, key: string): void => {
+      if (this.apiProtectedCacheKeys.has(key)) {
+        return
+      }
+      this.audioCacheIndex.delete(key)
+      this.deleteFileSafely(entry.path)
+    })
+    return this.getAudioCacheStats(context)
   }
 
   private buildElevenLabsEndpoint(baseUrl: string, voiceId: string): string {
@@ -860,22 +2107,37 @@ export class TTSService {
     return ''
   }
 
-  private splitTextForApi(text: string, maxLength: number): string[] {
+  private splitTextProgressive(text: string, firstMaxLength: number, nextMaxLength: number): string[] {
     const chunks: string[] = []
     let remaining = text.trim()
-    while (remaining.length > maxLength) {
+    while (remaining.length > 0) {
+      const maxLength = chunks.length === 0 ? firstMaxLength : nextMaxLength
+      if (remaining.length <= maxLength) {
+        chunks.push(remaining)
+        break
+      }
       const candidate = remaining.substring(0, maxLength)
-      const minBreakIndex = Math.floor(maxLength * 0.55)
-      const separators: string[] = ['\n\n', '\n', '。', '！', '？', '. ', '! ', '? ', '；', '; ', '，', ', ']
+      const minBreakIndex = Math.floor(maxLength * 0.45)
+      const separatorTiers: string[][] = [
+        ['\n\n'],
+        ['\n'],
+        ['。', '！', '？', '. ', '! ', '? '],
+        ['；', '; '],
+        ['，', ', '],
+        [' ']
+      ]
       let breakIndex = -1
       let separatorLength = 0
 
-      for (let i = 0; i < separators.length; i++) {
-        const separator = separators[i]
-        const index = candidate.lastIndexOf(separator)
-        if (index >= minBreakIndex && index > breakIndex) {
-          breakIndex = index
-          separatorLength = separator.length
+      for (let tier = 0; tier < separatorTiers.length && breakIndex < 0; tier++) {
+        const separators = separatorTiers[tier]
+        for (let i = 0; i < separators.length; i++) {
+          const separator = separators[i]
+          const index = candidate.lastIndexOf(separator)
+          if (index >= minBreakIndex && index > breakIndex) {
+            breakIndex = index
+            separatorLength = separator.length
+          }
         }
       }
       if (breakIndex < 0) {
@@ -889,9 +2151,6 @@ export class TTSService {
         chunks.push(chunk)
       }
       remaining = remaining.substring(endIndex).trim()
-    }
-    if (remaining !== '') {
-      chunks.push(remaining)
     }
     return chunks
   }

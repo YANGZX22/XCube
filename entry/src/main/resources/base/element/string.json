@@ -2969,6 +2969,14 @@
       "value": "Preset voices, voice design and cloning"
     },
     {
+      "name": "tts_engine_deepseek",
+      "value": "DeepSeek TTS"
+    },
+    {
+      "name": "tts_engine_deepseek_desc",
+      "value": "Reuse configured DeepSeek API key with automatic language detection"
+    },
+    {
       "name": "tts_mimo_config",
       "value": "MiMo TTS API"
     },

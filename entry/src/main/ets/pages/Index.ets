@@ -1867,7 +1867,9 @@ struct Index {
         })
 
       if (this.chatOverlays.page &&
-        (this.chatOverlays.page.gallery !== null || this.chatOverlays.page.questions.length > 0)) {
+        (this.chatOverlays.page.gallery !== null ||
+          this.chatOverlays.page.questions.length > 0 ||
+          this.chatOverlays.page.ttsBarVisible)) {
         ChatWindowOverlay({
           page: this.chatOverlays.page,
           topInset: this.getUIContext().px2vp(this.topAvoidHeight),

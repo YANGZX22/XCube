@@ -4,6 +4,7 @@ import { getAppUiState } from '../state/AppUiState'
 @ComponentV2
 struct StatusPulseDot {
   @Require @Param delayMs: number
+  @Param dotColor: ResourceColor = ''
   @Local private strength: number = 0.29
   private started: boolean = false
 
@@ -23,18 +24,18 @@ struct StatusPulseDot {
     Circle()
       .width(3)
       .height(3)
-      .fill(getAppUiState().themePrimary)
+      .fill(this.dotColor !== '' ? this.dotColor : getAppUiState().themePrimary)
       .opacity(this.strength)
       .onSizeChange((): void => { this.start() })
   }
 }
 
 @Builder
-export function statusPulseDots(leftMargin: number = 0) {
+export function statusPulseDots(leftMargin: number = 0, dotColor: ResourceColor = '') {
   if (!getAppUiState().appInBackground) {
     Row({ space: 2 }) {
       ForEach([0, 180, 360], (delay: number) => {
-        StatusPulseDot({ delayMs: delay })
+        StatusPulseDot({ delayMs: delay, dotColor: dotColor })
       }, (delay: number) => delay.toString())
     }
     .margin({ left: leftMargin })

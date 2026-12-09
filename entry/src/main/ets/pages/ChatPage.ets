@@ -50,7 +50,7 @@ import { AppStateManager } from '../viewmodels/AppStateManager'
 import { WebSearchService } from '../services/WebSearchService'
 import { DefaultModelService } from '../services/DefaultModelService'
 import { PreferenceKeys, PreferencesService } from '../services/PreferencesService'
-import { getTTSService, TTSService } from '../services/TTSService'
+import { getTTSService, TTSPlaybackProgress, TTSService } from '../services/TTSService'
 import { McpService } from '../services/McpService'
 import { SkillService } from '../services/SkillService'
 import { ToolRegistry } from '../services/ToolRegistry'
@@ -541,6 +541,8 @@ export struct ChatPage {
   private chatTaskOrchestrator = ServiceRegistry.chatTaskOrchestrator()
   private ttsService: TTSService = getTTSService()
   private ttsRequestGeneration: number = 0
+  @Local private ttsProgress: TTSPlaybackProgress = new TTSPlaybackProgress()
+  @Local private ttsBarCollapsed: boolean = false
   // 当前服务商配置
   @Local private currentProvider: ModelProvider | null = null
   private sessionId: string = ''
@@ -634,6 +636,24 @@ export struct ChatPage {
   aboutToAppear(): void {
     this.overlayState.onCloseGallery = (): void => this.closeImagePreview()
     this.overlayState.onAnswer = (id: string, answer: string): void => this.handleAskUserAnswer(id, answer)
+    this.overlayState.onTTSTogglePause = (): void => {
+      this.ttsService.togglePause()
+    }
+    this.overlayState.onTTSSeek = (ratio: number): void => {
+      this.ttsService.seekToProgress(ratio)
+    }
+    this.overlayState.onTTSStop = (): void => {
+      this.handleTTSStop()
+    }
+    this.overlayState.onTTSToggleCollapse = (): void => {
+      this.getUIContext().animateTo({
+        curve: curves.springMotion(0.34, 0.86),
+        expectedFrameRateRange: { min: 60, max: 120, expected: 120 }
+      }, (): void => {
+        this.ttsBarCollapsed = !this.ttsBarCollapsed
+        this.overlayState.ttsBarCollapsed = this.ttsBarCollapsed
+      })
+    }
     ensureManuscriptFonts()
     if (this.routeParams === null && this.routeParamsSeed !== null) {
       this.routeParams = this.routeParamsSeed
@@ -4670,7 +4690,14 @@ export struct ChatPage {
       Stack() {
         this.ChatWithSidebar()
       }.width('100%').height('100%')
-        .onAreaChange((_old: Area, area: Area): void => { this.overlayState.chatArea = area })
+        .onAreaChange((_old: Area, area: Area): void => {
+          this.overlayState.chatArea = area
+          const height = this.readMeasuredAreaHeight(area)
+          if (height > 0 && Math.abs(height - this.chatViewportHeightVp) > 0.5) {
+            this.chatViewportHeightVp = height
+          }
+          this.syncTTSOverlayState()
+        })
     }
     .titleBar(this.getTitleBarOptions())
     .titleMode(HdsNavDestinationTitleMode.MINI)
@@ -7029,6 +7056,9 @@ export struct ChatPage {
 
     this.setTTSLoadingMessageId(messageId)
     this.setSpeakingMessageId('')
+    this.ttsProgress = new TTSPlaybackProgress(0, 0, 0, 0, 1, false, true, false)
+    this.ttsBarCollapsed = false
+    this.syncTTSOverlayState()
 
     try {
       // 页面恢复后重新绑定有效 Context，避免仅依赖 aboutToAppear 的时序。
@@ -7048,6 +7078,14 @@ export struct ChatPage {
           // 收到音频并开始播放后，加载图标才切换为暂停。
           this.setSpeakingMessageId(messageId)
           this.setTTSLoadingMessageId('')
+          this.syncTTSOverlayState()
+        },
+        onProgress: (progress: TTSPlaybackProgress) => {
+          if (requestGeneration !== this.ttsRequestGeneration) {
+            return
+          }
+          this.ttsProgress = progress
+          this.syncTTSOverlayState()
         },
         onComplete: () => {
           if (requestGeneration !== this.ttsRequestGeneration) {
@@ -7088,9 +7126,27 @@ export struct ChatPage {
     setAppUiStateValue(AppStorageKeys.SPEAKING_MESSAGE_ID, messageId)
   }
 
+  @Monitor('isHistoryPreviewExpanded', 'isCanvasPanelOpen')
+  private onOverlayObstructionChanged(): void {
+    this.syncTTSOverlayState()
+  }
+
+  private syncTTSOverlayState(): void {
+    const active = this.ttsLoadingMessageId !== '' || this.speakingMessageId !== ''
+    this.overlayState.ttsBarVisible = active && !this.isHistoryPreviewExpanded && !this.isCanvasPanelOpen
+    this.overlayState.ttsProgress = this.ttsProgress
+    this.overlayState.ttsBarCollapsed = this.ttsBarCollapsed
+    this.overlayState.ttsBarTopOffsetVp = this.getMessageListContentTopSpacerHeight() +
+      (this.isManuscriptMode ? 4 : 6)
+    this.overlayState.ttsBarMaxWidthVp = this.getChatContentMaxWidth()
+  }
+
   private clearTTSMessageState(): void {
     this.setTTSLoadingMessageId('')
     this.setSpeakingMessageId('')
+    this.ttsProgress = new TTSPlaybackProgress()
+    this.ttsBarCollapsed = false
+    this.syncTTSOverlayState()
   }
 
   private setSessionSidebarVisible(visible: boolean): void {

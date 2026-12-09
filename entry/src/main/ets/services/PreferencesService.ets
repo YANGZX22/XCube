@@ -126,6 +126,14 @@ export class PreferenceKeys {
   static readonly MIMO_TTS_VOICE: string = 'mimo_tts_voice'
   static readonly MIMO_TTS_VOICE_DESCRIPTION: string = 'mimo_tts_voice_description'
   static readonly MIMO_TTS_VOICE_SAMPLE_NAME: string = 'mimo_tts_voice_sample_name'
+  static readonly DEEPSEEK_TTS_USE_CONFIGURED_PROVIDER: string = 'deepseek_tts_use_configured_provider'
+  static readonly DEEPSEEK_TTS_BASE_URL: string = 'deepseek_tts_base_url'
+  static readonly DEEPSEEK_TTS_API_KEY: string = 'deepseek_tts_api_key'
+  static readonly DEEPSEEK_TTS_VOICE_ID: string = 'deepseek_tts_voice_id'
+  static readonly DEEPSEEK_TTS_FILTER_MARKDOWN: string = 'deepseek_tts_filter_markdown'
+  static readonly TTS_CACHE_ENABLED: string = 'tts_cache_enabled'
+  static readonly TTS_CACHE_MAX_SIZE_MB: string = 'tts_cache_max_size_mb'
+  static readonly TTS_CACHE_RETENTION_HOURS: string = 'tts_cache_retention_hours'
 
   // 材质效果
   static readonly MATERIAL_TYPE: string = 'material_type'

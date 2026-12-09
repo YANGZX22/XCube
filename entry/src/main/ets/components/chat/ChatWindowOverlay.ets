@@ -1,7 +1,10 @@
+import { curves } from '@kit.ArkUI'
 import { ToolCall } from '../../models/ChatModels'
 import { ChatImageGallery } from '../../utils/ChatImageGallery'
+import { TTSPlaybackProgress } from '../../services/TTSService'
 import { AskUserPromptSurface } from '../AskUserPromptSurface'
 import { ImagePreview } from '../ImagePreview'
+import { ChatTTSProgressBar } from './ChatTTSProgressBar'
 
 @ObservedV2
 export class ChatPageOverlayState {
@@ -9,8 +12,17 @@ export class ChatPageOverlayState {
   @Trace questions: ToolCall[] = []
   @Trace sidebarVisible: boolean = false
   @Trace chatArea: Area | null = null
+  @Trace ttsBarVisible: boolean = false
+  @Trace ttsProgress: TTSPlaybackProgress = new TTSPlaybackProgress()
+  @Trace ttsBarCollapsed: boolean = false
+  @Trace ttsBarTopOffsetVp: number = 0
+  @Trace ttsBarMaxWidthVp: number = 520
   onCloseGallery: () => void = () => {}
   onAnswer: (id: string, answer: string) => void = () => {}
+  onTTSTogglePause: () => void = () => {}
+  onTTSSeek: (ratio: number) => void = (_ratio: number) => {}
+  onTTSStop: () => void = () => {}
+  onTTSToggleCollapse: () => void = () => {}
 }
 
 // Each Index window hosts overlays for its currently visible chat destination.
@@ -26,9 +38,41 @@ export struct ChatWindowOverlay {
   @Param bottomInset: number = 0
   @Local private originX: number = 0
   @Local private originY: number = 0
+  @Local private originMeasured: boolean = false
+
+  private get effectiveOriginY(): number {
+    return this.originMeasured ? this.originY : (this.page.gallery === null ? this.topInset : 0)
+  }
 
   build() {
     Stack() {
+      if (this.page.ttsBarVisible && !this.page.sidebarVisible && this.page.gallery === null) {
+        Column() {
+          ChatTTSProgressBar({
+            progress: this.page.ttsProgress,
+            collapsed: this.page.ttsBarCollapsed,
+            maxWidthVp: this.page.ttsBarMaxWidthVp,
+            onTogglePause: (): void => this.page.onTTSTogglePause(),
+            onSeek: (ratio: number): void => this.page.onTTSSeek(ratio),
+            onStop: (): void => this.page.onTTSStop(),
+            onToggleCollapse: (): void => this.page.onTTSToggleCollapse()
+          })
+        }
+        .width(this.page.chatArea?.width ?? '100%')
+        .padding({ left: 16, right: 16 })
+        .position({
+          x: this.page.chatArea ? Number(this.page.chatArea.globalPosition.x) - this.originX : 0,
+          y: (this.page.chatArea ? Number(this.page.chatArea.globalPosition.y) - this.effectiveOriginY : 0) +
+            this.page.ttsBarTopOffsetVp
+        })
+        .hitTestBehavior(HitTestMode.Transparent)
+        .zIndex(60)
+        .transition(
+          TransitionEffect.OPACITY
+            .combine(TransitionEffect.translate({ y: -10 }))
+            .animation({ curve: curves.springMotion(0.35, 0.86) })
+        )
+      }
       if (this.page.gallery !== null) {
         ImagePreview({
           images: this.page.gallery.images, currentIndex: this.page.gallery.index,
@@ -63,6 +107,7 @@ export struct ChatWindowOverlay {
     .onAreaChange((_old: Area, area: Area): void => {
       this.originX = Number(area.globalPosition.x)
       this.originY = Number(area.globalPosition.y)
+      this.originMeasured = true
     })
     .hitTestBehavior(this.page.gallery ? HitTestMode.BLOCK_HIERARCHY : HitTestMode.Transparent)
   }
