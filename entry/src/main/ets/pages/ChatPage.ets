@@ -646,13 +646,8 @@ export struct ChatPage {
       this.handleTTSStop()
     }
     this.overlayState.onTTSToggleCollapse = (): void => {
-      this.getUIContext().animateTo({
-        curve: curves.springMotion(0.34, 0.86),
-        expectedFrameRateRange: { min: 60, max: 120, expected: 120 }
-      }, (): void => {
-        this.ttsBarCollapsed = !this.ttsBarCollapsed
-        this.overlayState.ttsBarCollapsed = this.ttsBarCollapsed
-      })
+      this.ttsBarCollapsed = !this.ttsBarCollapsed
+      this.overlayState.ttsBarCollapsed = this.ttsBarCollapsed
     }
     ensureManuscriptFonts()
     if (this.routeParams === null && this.routeParamsSeed !== null) {

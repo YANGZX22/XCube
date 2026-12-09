@@ -55,7 +55,14 @@ export struct ChatWindowOverlay {
             onTogglePause: (): void => this.page.onTTSTogglePause(),
             onSeek: (ratio: number): void => this.page.onTTSSeek(ratio),
             onStop: (): void => this.page.onTTSStop(),
-            onToggleCollapse: (): void => this.page.onTTSToggleCollapse()
+            onToggleCollapse: (): void => {
+              this.getUIContext().animateTo({
+                curve: curves.springMotion(0.38, 0.76),
+                expectedFrameRateRange: { min: 60, max: 120, expected: 120 }
+              }, (): void => {
+                this.page.onTTSToggleCollapse()
+              })
+            }
           })
         }
         .width(this.page.chatArea?.width ?? '100%')
