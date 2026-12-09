@@ -2915,12 +2915,6 @@ export struct MessageBubble {
             }
           }
           .width('100%')
-          .onClick(() => {
-            if (!this.isMultiSelectMode &&
-              (this.ttsLoadingMessageId === this.message.id || this.speakingMessageId === this.message.id)) {
-              this.onTTSStop()
-            }
-          })
           .bindSheet($$this.showSubAgentPreviewSheet, this.SubAgentPreviewSheet(), {
             height: '75%',
             detents: ['75%', '100%'],
