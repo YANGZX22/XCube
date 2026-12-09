@@ -29,6 +29,75 @@ function findInvitationUrl(notes: string): string {
   return ''
 }
 
+function extractVersionLogSection(rawBody: string): string {
+  const normalized = rawBody.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+  const lines = normalized.split('\n')
+  let sectionLevel = 0
+  let sectionStart = -1
+  let sectionEnd = lines.length
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim()
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+?)\s*#*$/)
+    if (!headingMatch) {
+      continue
+    }
+    const level = headingMatch[1].length
+    const title = headingMatch[2].replace(/[:：]+$/, '').trim()
+    if (sectionStart < 0) {
+      if (/^version\s+log$/i.test(title)) {
+        sectionLevel = level
+        sectionStart = i + 1
+      }
+    } else if (level <= sectionLevel) {
+      sectionEnd = i
+      break
+    }
+  }
+
+  if (sectionStart < 0) {
+    return normalized
+  }
+  return lines.slice(sectionStart, sectionEnd).join('\n').trim()
+}
+
+function formatReleaseNotesPlainText(markdown: string): string {
+  const rawLines = markdown.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n')
+  const formattedLines: string[] = []
+
+  for (let i = 0; i < rawLines.length; i++) {
+    let line = rawLines[i].trim()
+    // 跳过 GitHub Alert 标记行（如 > [!Note]）和纯 HTML 徽章行
+    if (/^>\s*\[![^\]]+\]\s*$/i.test(line)) {
+      continue
+    }
+    line = line.replace(/^>\s?/, '')
+    line = line.replace(/<[^>]+>/g, '')
+    line = line.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    line = line.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    line = line.replace(/^#{1,6}\s+/, '')
+    line = line.replace(/^[-*+]\s+/, '• ')
+    line = line.replace(/\*\*([^*]+)\*\*/g, '$1')
+    line = line.replace(/__([^_]+)__/g, '$1')
+    line = line.replace(/~~([^~]+)~~/g, '$1')
+    line = line.replace(/`([^`]+)`/g, '$1')
+    line = line.trim()
+
+    if (line === '') {
+      if (formattedLines.length > 0 && formattedLines[formattedLines.length - 1] !== '') {
+        formattedLines.push('')
+      }
+      continue
+    }
+    formattedLines.push(line)
+  }
+
+  while (formattedLines.length > 0 && formattedLines[formattedLines.length - 1] === '') {
+    formattedLines.pop()
+  }
+  return formattedLines.join('\n')
+}
+
 export class AppUpdateInfo {
   hasUpdate: boolean = false
   latestVersion: string = ''
@@ -44,10 +113,11 @@ export class AppUpdateInfo {
     if (result.latestVersion === '') {
       throw new Error('GitHub release response does not contain a version tag')
     }
+    const rawBody = (payload.body ?? '').trim()
     result.releaseName = (payload.name ?? '').trim()
-    result.releaseNotes = (payload.body ?? '').trim()
+    result.invitationUrl = findInvitationUrl(rawBody)
+    result.releaseNotes = formatReleaseNotesPlainText(extractVersionLogSection(rawBody))
     result.releaseUrl = `${XCUBE_RELEASES_URL}/tag/${encodeURIComponent(tag)}`
-    result.invitationUrl = findInvitationUrl(result.releaseNotes)
     result.hasUpdate = isAppVersionNewer(result.latestVersion, currentVersion)
     return result
   }

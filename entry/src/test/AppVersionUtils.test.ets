@@ -43,5 +43,27 @@ export default function appVersionUtilsTest() {
       expect(release.releaseUrl).assertEqual('https://github.com/YANGZX22/XCube/releases/tag/v2.2.0')
       expect(release.hasUpdate).assertTrue()
     })
+
+    it('extracts_version_log_body_and_strips_markdown_for_update_dialog', 0, () => {
+      const inviteUrl = 'https://appgallery.huawei.com/link/invite-test-wap?taskId=abc&invitationCode=xyz'
+      const body = [
+        '> [!Note]',
+        '> Release banner text',
+        '',
+        '# XCube v2.2.0',
+        `  <a href="${inviteUrl}"><img src="https://img.shields.io/badge/download-2.2.0-CF0A2C" alt="" /></a>`,
+        '',
+        '## Version Log',
+        '- **First**: Support `UTF-8` editing and [links](https://example.com).',
+        '- Second item.',
+        '',
+        '## Full Changelog',
+        'https://github.com/YANGZX22/XCube/compare/v2.1.1...v2.2.0'
+      ].join('\r\n')
+
+      const release = AppUpdateInfo.fromRelease({ tag_name: 'v2.2.0', body }, '2.1.1')
+      expect(release.invitationUrl).assertEqual(inviteUrl)
+      expect(release.releaseNotes).assertEqual('• First: Support UTF-8 editing and links.\n• Second item.')
+    })
   })
 }
