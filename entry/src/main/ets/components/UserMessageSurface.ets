@@ -29,7 +29,7 @@ export struct UserMessageSurface {
       .backgroundColor(Color.Transparent)
       .borderRadius(BUBBLE_CORNERS)
       .clip(true)
-      .constraintSize({ maxWidth: '75%' })
+      .constraintSize({ minWidth: 36, minHeight: 28, maxWidth: '75%' })
       .border({
         width: this.isEditing ? 2 : (this.isSelected ? 1.2 : 0.5),
         color: this.isEditing ? '#FFFFFF' :
@@ -38,10 +38,10 @@ export struct UserMessageSurface {
       .onSizeChange((_oldSize: SizeOptions, size: SizeOptions): void => {
         const width = Number(size.width)
         const height = Number(size.height)
-        if (Number.isFinite(width) && width > 0 && Math.abs(width - this.widthVp) > 0.1) {
+        if (Number.isFinite(width) && width >= 0 && Math.abs(width - this.widthVp) > 0.1) {
           this.widthVp = width
         }
-        if (Number.isFinite(height) && height > 0 && Math.abs(height - this.heightVp) > 0.1) {
+        if (Number.isFinite(height) && height >= 0 && Math.abs(height - this.heightVp) > 0.1) {
           this.heightVp = height
         }
       })

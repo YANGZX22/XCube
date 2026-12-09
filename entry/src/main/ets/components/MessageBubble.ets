@@ -712,6 +712,18 @@ export struct MessageBubble {
         .width(this.isManuscriptMode ? '100%' : undefined)
         .textAlign(this.isManuscriptMode ? TextAlign.End : TextAlign.Start)
         .alignSelf(this.isManuscriptMode ? ItemAlign.End : ItemAlign.Start)
+    } else if (guidance === undefined && this.isEditing && !this.hasDisplayAttachments()) {
+      Text($r('app.string.input_placeholder'))
+        .fontFamily(this.chatBubbleTypeface)
+        .fontSize(this.isManuscriptMode ? 15 : this.chatFontSize)
+        .fontStyle(this.isManuscriptMode ? FontStyle.Italic : FontStyle.Normal)
+        .fontColor(this.isManuscriptMode || getAppUiState().colorTheme === ColorTheme.AI ?
+          getAppUiState().themeTextPrimary : $r('app.color.text_primary'))
+        .opacity(0.45)
+        .lineHeight(this.isManuscriptMode ? 25 : Math.round(this.chatFontSize * 1.4))
+        .width(this.isManuscriptMode ? '100%' : undefined)
+        .textAlign(this.isManuscriptMode ? TextAlign.End : TextAlign.Start)
+        .alignSelf(this.isManuscriptMode ? ItemAlign.End : ItemAlign.Start)
     }
   }
 
