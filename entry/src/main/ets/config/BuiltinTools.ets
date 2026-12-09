@@ -3286,11 +3286,34 @@ function createUseSkillToolDefinition(): ToolDefinition {
       "action": {
         "type": "string",
         "enum": ["read", "propose_theme", "list_model_config", "update_model_config"],
-        "description": "默认读取技能。主题设计技能可用 propose_theme 展示待用户批准的配色；模型配置技能可用 list_model_config 读取已配置模型与服务商信息，或用 update_model_config 写入部分或完整配置（最大上下文长度与计费）。"
+        "description": "默认读取技能。主题设计技能可用 propose_theme 展示待用户批准的配色；模型配置技能可用 list_model_config 读取已配置服务商与模型信息，或用 update_model_config 写入部分或完整配置（最大上下文长度、模型计费与服务商余额查询）。"
       },
       "include_disabled": {
         "type": "boolean",
         "description": "仅在 action=list_model_config 时生效。默认 false 只返回已启用服务商的已启用模型；true 时一并返回停用模型。"
+      },
+      "provider_updates": {
+        "type": "array",
+        "description": "仅在 action=update_model_config 时生效。要更新的服务商余额查询配置列表（复用服务商 apiKey 的 Bearer 鉴权 GET 请求）。",
+        "items": {
+          "type": "object",
+          "properties": {
+            "provider_id": { "type": "string", "description": "服务商 ID。" },
+            "balance_config": {
+              "type": "object",
+              "description": "余额查询字段，所有字段均可部分更新。",
+              "properties": {
+                "enabled": { "type": "boolean", "description": "是否开启余额查询。" },
+                "url": { "type": "string", "description": "可选查询基址（如 https://api.deepseek.com）；留空则沿用服务商 base_url。" },
+                "api_path": { "type": "string", "description": "余额接口路径，如 /user/balance。" },
+                "balance_json_path": { "type": "string", "description": "响应 JSON 中余额字段路径（仅支持点与整数下标，如 balance_infos[0].total_balance）。" },
+                "currency": { "type": "string", "description": "固定币种文本（当 currency_json_path 为空或取不到值时使用，如 CNY、USD）。" },
+                "currency_json_path": { "type": "string", "description": "响应 JSON 中币种字段路径（优先于 currency，如 balance_infos[0].currency；无币种字段时传空字符串）。" }
+              }
+            }
+          },
+          "required": ["provider_id"]
+        }
       },
       "updates": {
         "type": "array",

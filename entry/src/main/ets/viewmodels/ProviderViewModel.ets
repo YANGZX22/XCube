@@ -209,6 +209,7 @@ export class ProviderViewModel {
     target.brandColor = source.brandColor
     target.isPreset = source.isPreset
     target.iconSymbol = source.iconSymbol
+    target.balanceConfigJson = source.balanceConfigJson
   }
 
   // 测试服务商连接

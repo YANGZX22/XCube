@@ -328,8 +328,8 @@ struct ModelManagePage {
       : `${enabledModelCount} enabled models`
     const message = enabledModelCount > 0
       ? pickLocalizedText(
-        `将打开一个新的对话窗口并调用 model-config 技能，读取当前 ${enabledProviderCount} 个已启用服务商的 ${enabledModelCount} 个模型，通过联网检索自动填写或更新模型配置（如最大上下文长度与计费）。`,
-        `Open a new chat with the model-config skill to read ${modelLabel} across ${providerLabel}, search online, and automatically fill in or update model settings (such as max context length and billing).`
+        `将打开一个新的对话窗口并调用 model-config 技能，读取当前 ${enabledProviderCount} 个已启用服务商的 ${enabledModelCount} 个模型，通过联网检索自动填写或更新配置（如最大上下文长度、计费与余额查询）。`,
+        `Open a new chat with the model-config skill to read ${modelLabel} across ${providerLabel}, search online, and automatically fill in or update settings (such as max context length, billing, and balance query).`
       )
       : pickLocalizedText(
         '当前暂无已启用的模型。仍可新开一个对话并调用 model-config 技能，或先启用服务商和模型后再使用。',

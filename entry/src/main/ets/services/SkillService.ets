@@ -14,6 +14,7 @@ import { SkillPackageStorage } from './SkillPackageStorage'
 import { AI_THEME_PROPOSAL, aiThemeSkillDocument, AiThemeChanges, buildAiThemePalette } from '../utils/AiThemeUtils'
 import {
   applyModelBillingUpdateToModel,
+  applyProviderBalanceUpdate,
   buildConfiguredModelsBillingSnapshot,
   ConfiguredModelsBillingSnapshot,
   MODEL_BILLING_LIST_ACTION,
@@ -23,7 +24,10 @@ import {
   ModelBillingBatchResult,
   ModelBillingItemResult,
   ModelBillingUpdateItem,
-  modelBillingSkillDocument
+  modelBillingSkillDocument,
+  ProviderBalanceConfigInput,
+  ProviderConfigItemResult,
+  ProviderConfigUpdateItem
 } from '../utils/ModelBillingSkillUtils'
 import { ModelInfo, ModelProvider } from '../models/ChatModels'
 import { ThemePalette } from '../models/ThemeColors'
@@ -78,10 +82,16 @@ interface UseSkillArgs extends AiThemeChanges {
   include_disabled?: boolean
   includeDisabled?: boolean
   updates?: ModelBillingUpdateItem[]
+  provider_updates?: ProviderConfigUpdateItem[]
+  providerUpdates?: ProviderConfigUpdateItem[]
+  balance_updates?: ProviderConfigUpdateItem[]
+  balanceUpdates?: ProviderConfigUpdateItem[]
   provider_id?: string
   providerId?: string
   model_id?: string
   modelId?: string
+  balance_config?: ProviderBalanceConfigInput
+  balanceConfig?: ProviderBalanceConfigInput
 }
 
 interface SkillRecord {
@@ -295,8 +305,8 @@ export class SkillService {
   private modelConfigSkill(): SkillConfig {
     const language = getAppPromptLanguage()
     const description = pickPromptText(language,
-      '检索并完善当前所有已配置模型的配置（最大上下文长度、计费币种、峰谷时段、缓存命中与未命中价格等）。',
-      'Look up and fill in settings for enabled models (max context length, billing currency, peak/off-peak hours, and cache-hit/miss pricing).')
+      '检索并完善当前所有已配置服务商与模型的配置（最大上下文长度、余额查询、计费币种、峰谷时段、缓存命中与未命中价格等）。',
+      'Look up and fill in settings for enabled providers and models (max context length, balance query, billing currency, peak/off-peak hours, and cache-hit/miss pricing).')
     return new SkillConfig(MODEL_CONFIG_SKILL, MODEL_CONFIG_SKILL, description,
       modelBillingSkillDocument(MODEL_CONFIG_SKILL, description, language), true)
   }
@@ -502,12 +512,23 @@ export class SkillService {
 
   private async executeModelBillingUpdates(params: UseSkillArgs): Promise<ModelBillingBatchResult> {
     const rawItems: ModelBillingUpdateItem[] = Array.isArray(params.updates) ? params.updates :
-      ((params.provider_id !== undefined || params.providerId !== undefined ||
-        params.model_id !== undefined || params.modelId !== undefined)
+      ((params.model_id !== undefined || params.modelId !== undefined)
         ? [params as Object as ModelBillingUpdateItem]
         : [])
-    if (rawItems.length === 0) {
-      throw new Error('updates must be a non-empty array of model billing updates')
+    const rawProviderItems: ProviderConfigUpdateItem[] = Array.isArray(params.provider_updates)
+      ? params.provider_updates
+      : (Array.isArray(params.providerUpdates)
+        ? params.providerUpdates
+        : (Array.isArray(params.balance_updates)
+          ? params.balance_updates
+          : (Array.isArray(params.balanceUpdates)
+            ? params.balanceUpdates
+            : ((params.balance_config !== undefined || params.balanceConfig !== undefined) &&
+              (params.provider_id !== undefined || params.providerId !== undefined)
+              ? [params as Object as ProviderConfigUpdateItem]
+              : []))))
+    if (rawItems.length === 0 && rawProviderItems.length === 0) {
+      throw new Error('Provide updates and/or provider_updates')
     }
 
     const providerViewModel = getProviderViewModel()
@@ -605,6 +626,67 @@ export class SkillService {
       }
     }
 
+    const providerResults: ProviderConfigItemResult[] = []
+    let providerUpdatedCount = 0
+    let providerSkippedCount = 0
+    let providerFailedCount = 0
+
+    for (let i = 0; i < rawProviderItems.length; i++) {
+      const item = rawProviderItems[i]
+      const providerId = `${item?.provider_id ?? item?.providerId ?? ''}`.trim()
+      if (providerId === '') {
+        providerFailedCount += 1
+        providerResults.push({
+          provider_id: providerId,
+          ok: false,
+          status: 'failed',
+          message: 'provider_id is required'
+        })
+        continue
+      }
+      const provider = providerMap.get(providerId)
+      if (provider === undefined) {
+        providerFailedCount += 1
+        providerResults.push({
+          provider_id: providerId,
+          ok: false,
+          status: 'failed',
+          message: `Provider not found: ${providerId}`
+        })
+        continue
+      }
+      try {
+        const outcome = applyProviderBalanceUpdate(provider, item)
+        if (outcome.changed) {
+          dirtyProviders.set(provider.id, provider)
+          providerUpdatedCount += 1
+          providerResults.push({
+            provider_id: providerId,
+            ok: true,
+            status: 'updated',
+            balance_config: outcome.snapshot
+          })
+        } else {
+          providerSkippedCount += 1
+          providerResults.push({
+            provider_id: providerId,
+            ok: true,
+            status: 'skipped',
+            message: 'No balance configuration fields provided',
+            balance_config: outcome.snapshot
+          })
+        }
+      } catch (error) {
+        providerFailedCount += 1
+        providerResults.push({
+          provider_id: providerId,
+          ok: false,
+          status: 'failed',
+          message: this.stringifyError(error as Object)
+        })
+      }
+    }
+
     const dirtyList = Array.from(dirtyProviders.values())
     for (let i = 0; i < dirtyList.length; i++) {
       await providerViewModel.saveProvider(dirtyList[i])
@@ -614,17 +696,29 @@ export class SkillService {
     }
 
     const language = getAppPromptLanguage()
-    const message = pickPromptText(
-      language,
-      `已更新 ${updatedCount} 个模型配置，跳过 ${skippedCount} 个，失败 ${failedCount} 个。`,
-      `Updated settings for ${updatedCount} ${updatedCount === 1 ? 'model' : 'models'}, skipped ${skippedCount}, failed ${failedCount}.`
-    )
+    const totalFailed = failedCount + providerFailedCount
+    const totalUpdated = updatedCount + providerUpdatedCount
+    const message = rawProviderItems.length > 0
+      ? pickPromptText(
+        language,
+        `已更新 ${updatedCount} 个模型配置、${providerUpdatedCount} 个服务商余额配置，跳过 ${skippedCount + providerSkippedCount} 项，失败 ${totalFailed} 项。`,
+        `Updated settings for ${updatedCount} ${updatedCount === 1 ? 'model' : 'models'} and ${providerUpdatedCount} ${providerUpdatedCount === 1 ? 'provider balance config' : 'provider balance configs'}, skipped ${skippedCount + providerSkippedCount}, failed ${totalFailed}.`
+      )
+      : pickPromptText(
+        language,
+        `已更新 ${updatedCount} 个模型配置，跳过 ${skippedCount} 个，失败 ${failedCount} 个。`,
+        `Updated settings for ${updatedCount} ${updatedCount === 1 ? 'model' : 'models'}, skipped ${skippedCount}, failed ${failedCount}.`
+      )
     return {
-      ok: failedCount === 0 || updatedCount > 0,
+      ok: totalFailed === 0 || totalUpdated > 0,
       updated_count: updatedCount,
       skipped_count: skippedCount,
       failed_count: failedCount,
       results: results,
+      provider_updated_count: providerUpdatedCount,
+      provider_skipped_count: providerSkippedCount,
+      provider_failed_count: providerFailedCount,
+      provider_results: providerResults,
       message: message
     }
   }

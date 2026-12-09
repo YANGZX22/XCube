@@ -80,7 +80,7 @@ export class ProviderBalanceService {
         apiPath: apiPath.trim() !== '' ? apiPath : defaults.apiPath,
         balanceJsonPath: balanceJsonPath.trim() !== '' ? balanceJsonPath : defaults.balanceJsonPath,
         currency: obj.currency ?? '',
-        currencyJsonPath: currencyJsonPath.trim() !== '' ? currencyJsonPath : defaults.currencyJsonPath
+        currencyJsonPath: obj.currencyJsonPath !== undefined ? currencyJsonPath : defaults.currencyJsonPath
       }
     } catch (e) {
       console.error('ProviderBalanceService', `parseConfig failed: ${JSON.stringify(e)}`)
