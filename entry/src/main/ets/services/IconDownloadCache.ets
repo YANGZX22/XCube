@@ -237,6 +237,32 @@ export class IconDownloadCache {
     }
   }
 
+  // 清空图标缓存目录与内存索引，返回释放的字节数
+  clearCache(): number {
+    this.memoryIndex.clear()
+    if (this.cacheDir === '') {
+      return 0
+    }
+    let freedBytes = 0
+    try {
+      const entries = fileIo.listFileSync(this.cacheDir)
+      for (let i = 0; i < entries.length; i++) {
+        const filePath = `${this.cacheDir}/${entries[i]}`
+        try {
+          const stat = fileIo.statSync(filePath)
+          if (stat.isFile()) {
+            const size = stat.size
+            fileIo.unlinkSync(filePath)
+            freedBytes += size
+          }
+        } catch (_entryErr) {
+        }
+      }
+    } catch (_err) {
+    }
+    return freedBytes
+  }
+
   // 简单字符串哈希，生成 hex 字符串作为文件名
   private hashUrl(url: string): string {
     let hash: number = 0

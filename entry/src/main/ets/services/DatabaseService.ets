@@ -2,6 +2,7 @@ import { skillReferenceText } from '../utils/SlashCommandUtils'
 import { parseReplyAnnotations, ReplyAnnotation } from '../models/ReplyAnnotation'
 import { getBuiltinBrowserManager } from './BuiltinBrowserManager'
 import { relationalStore } from '@kit.ArkData'
+import { fileIo } from '@kit.CoreFileKit'
 import { Context } from '@kit.AbilityKit'
 import {
   ChatMessage,
@@ -69,6 +70,12 @@ export class AttachmentCacheCleanupResult {
   scannedFiles: number = 0
   deletedFiles: number = 0
   failedFiles: number = 0
+  freedBytes: number = 0
+}
+
+export class OrphanedCacheSizeEstimate {
+  attachmentBytes: number = 0
+  workspaceBytes: number = 0
 }
 
 class AttachmentRegistryRemoval {
@@ -2045,8 +2052,14 @@ export class DatabaseService {
         this.isRegisteredAttachmentFilePath(filePath)) {
         continue
       }
+      let fileSize = 0
+      try {
+        fileSize = fileIo.statSync(filePath).size
+      } catch (_statErr) {
+      }
       if (await attachmentStorage.deleteAttachment(filePath)) {
         result.deletedFiles++
+        result.freedBytes += fileSize
       } else {
         result.failedFiles++
       }
@@ -2062,11 +2075,92 @@ export class DatabaseService {
       result.scannedFiles += workspaceResult.scannedFiles
       result.deletedFiles += workspaceResult.deletedFiles
       result.failedFiles += workspaceResult.failedFiles
+      result.freedBytes += workspaceResult.freedBytes
     } catch (error) {
       console.error('DatabaseService', `Failed to clean Python workspace cache: ${JSON.stringify(error)}`)
       result.failedFiles++
     }
     return result
+  }
+
+  async estimateOrphanedCacheBytes(): Promise<OrphanedCacheSizeEstimate> {
+    const estimate = new OrphanedCacheSizeEstimate()
+    try {
+      await this.waitForInitialization()
+      const store = this.rdbStore
+      const attachmentStorage = getAttachmentStorageService()
+      const asOfMs = Date.now()
+      if (store !== null && attachmentStorage.isReady()) {
+        const storedFilePaths = attachmentStorage.listManagedAttachmentFiles()
+        if (storedFilePaths.length > 0) {
+          const referencedPaths = await this.collectAllReferencedAttachmentFilePaths(store)
+          for (let i = 0; i < storedFilePaths.length; i++) {
+            const filePath = storedFilePaths[i]
+            if (!attachmentStorage.isOldEnoughForCacheCleanup(filePath, asOfMs)) {
+              continue
+            }
+            const normalizedPath = filePath.trim()
+            if (referencedPaths.has(normalizedPath) || this.isRegisteredAttachmentFilePath(filePath)) {
+              continue
+            }
+            try {
+              estimate.attachmentBytes += fileIo.statSync(filePath).size
+            } catch (_statErr) {
+            }
+          }
+        }
+      }
+      const sessions = await this.getAllSessions(false)
+      const sessionIds: string[] = []
+      for (let i = 0; i < sessions.length; i++) {
+        sessionIds.push(sessions[i].id)
+      }
+      estimate.workspaceBytes = getPythonWorkspaceService().estimateOrphanedWorkspacesBytes(sessionIds, asOfMs)
+    } catch (error) {
+      console.warn('DatabaseService', `Failed to estimate orphaned cache bytes: ${JSON.stringify(error)}`)
+    }
+    return estimate
+  }
+
+  private async collectAllReferencedAttachmentFilePaths(store: relationalStore.RdbStore): Promise<Set<string>> {
+    const referenced = new Set<string>()
+    const attachmentResultSet = await store.querySql(
+      `SELECT DISTINCT a.file_path AS file_path
+       FROM ${TableNames.ATTACHMENTS} a
+       INNER JOIN ${TableNames.MESSAGES} m ON m.id = a.message_id
+       INNER JOIN ${TableNames.SESSIONS} s ON s.id = m.session_id
+       WHERE COALESCE(a.file_path, '') <> ''`
+    )
+    try {
+      const pathIdx = attachmentResultSet.getColumnIndex('file_path')
+      while (attachmentResultSet.goToNextRow()) {
+        const path = (attachmentResultSet.getString(pathIdx) || '').trim()
+        if (path !== '') {
+          referenced.add(path)
+        }
+      }
+    } finally {
+      attachmentResultSet.close()
+    }
+
+    const sessionResultSet = await store.querySql(
+      `SELECT draft_attachments_json FROM ${TableNames.SESSIONS} WHERE draft_attachments_json <> ''`
+    )
+    try {
+      const draftIdx = sessionResultSet.getColumnIndex('draft_attachments_json')
+      while (sessionResultSet.goToNextRow()) {
+        const draftAttachments = this.parseDraftAttachments(sessionResultSet.getString(draftIdx) || '')
+        for (let i = 0; i < draftAttachments.length; i++) {
+          const path = draftAttachments[i].filePath.trim()
+          if (path !== '') {
+            referenced.add(path)
+          }
+        }
+      }
+    } finally {
+      sessionResultSet.close()
+    }
+    return referenced
   }
 
   // 获取所有会话

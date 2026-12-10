@@ -15,7 +15,7 @@ import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/ImmersiveListSurface'
 import { getBlurBottomShadow, getBlurFloatingActionShadow } from '../utils/BlurShadowUtils'
 import { curves, SymbolGlyphModifier } from '@kit.ArkUI'
-import { ConfigurationConstant, common } from '@kit.AbilityKit'
+import { ConfigurationConstant, common, bundleManager } from '@kit.AbilityKit'
 import { notificationManager } from '@kit.NotificationKit'
 import { motion } from '@kit.MultimodalAwarenessKit'
 import { BusinessError } from '@kit.BasicServicesKit'
@@ -46,11 +46,14 @@ import {
   AppLanguage,
   ChatInFlightSendAction,
   DEFAULT_CHAT_INFLIGHT_SEND_ACTION,
-  PreferenceKeys
+  PreferenceKeys,
+  getPreferencesService
 } from '../services/PreferencesService'
 import { dismissActiveSnackBarOnBack, showSnackBar, SnackBarDisplayOptions, SnackBarTone } from '../utils/ToastUtil'
 import { MultiSelectToolbar } from '../components/MultiSelectToolbar'
 import { SharePreviewSheet } from '../components/SharePreviewSheet'
+import { WhatsNewSheet, WHATS_NEW_TARGET_VERSION } from '../components/WhatsNewSheet'
+import { THEME_SETTINGS_TAB_FONT, ThemeModeSettingsRouteParams } from './ThemeModeSettingsPage'
 import { ProviderBalanceSheet, BalanceSheetState } from '../components/ProviderBalanceSheet'
 import { ColorTheme, ThemeColorConfig, VisualEffectsMode } from '../models/ThemeColors'
 import { ServiceRegistry } from '../services/ServiceRegistry'
@@ -85,7 +88,14 @@ import { ManuscriptTopArcButton } from '../components/index/ManuscriptTopArcButt
 import { ChatMultiSelectToolbar } from '../components/chat/ChatMultiSelectToolbar'
 import { ChatFloatingImmersiveButton } from '../components/ChatFloatingImmersiveButton'
 import { InteractiveMaterialButton } from '../components/InteractiveMaterialButton'
-import { getStaticSheetMaterial, getAppMenuOptions, shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
+import {
+  APP_MENU_BORDER_RADIUS,
+  APP_MENU_ITEM_FONT,
+  createMenuSymbolIcon,
+  getStaticSheetMaterial,
+  getAppMenuOptions,
+  shouldUseWrappedMaterial
+} from '../utils/WrappedMaterialSupport'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { ImmersiveTaskAlertBanner } from '../components/ImmersiveTaskAlertBanner'
 import { PyodideWebHost } from '../components/PyodideWebHost'
@@ -211,7 +221,9 @@ struct Index {
   private taskAlertSessionId: string = ''
   private taskAlertTimerId: number = -1
   @Local knowledgeUploadRequestTick: number = 0
+  @Local knowledgeEmailImportRequestTick: number = 0
   @Local knowledgeRefreshRequestTick: number = 0
+  @Local showKnowledgeImportMenu: boolean = false
   @Local private knowledgeUpdateIconX: number = -1
   @Local private knowledgeUsageIconX: number = -1
   @Local private knowledgeActionCenterY: number = -1
@@ -250,6 +262,9 @@ struct Index {
   @Local showSettingsSheet: boolean = false
   @Local activeSettingsSheetType: SettingsSheetType = SettingsSheetType.NONE
   @Local showSystemPromptSheet: boolean = false
+  @Local showWhatsNewSheet: boolean = false
+  @Local whatsNewVersionName: string = WHATS_NEW_TARGET_VERSION
+  private whatsNewTimerId: number = -1
   @Local customSystemPrompt: string = ''
   @Local searchText: string = ''
   @Local isSearchExpanded: boolean = false
@@ -342,6 +357,7 @@ struct Index {
   @Local chatFontSize: number = 15
   @Local chatInputEnterKeySend: boolean = false
   @Local chatOrderedResponseHistory: boolean = false
+  @Local chatPasteLongTextAsAttachment: boolean = true
   @Local chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
   @Local materialType: number = 100
   private get materialLevel(): number {
@@ -581,6 +597,9 @@ struct Index {
   private switchToTab(index: number, shouldEnsureSettingsSplitLanding: boolean = true): void {
     if (index !== Index.TAB_SETTINGS) {
       this.dismissSettingsSheetForNavigation()
+    }
+    if (index !== Index.TAB_KNOWLEDGE) {
+      this.showKnowledgeImportMenu = false
     }
     this.currentTabIndex = index
     if (index === Index.TAB_CHAT) {
@@ -856,6 +875,7 @@ struct Index {
     this.refreshKnowledgeRerankSelection()
     this.registerSettingsCallback()
     this.handleInAppTaskAlertPayload(this.inAppTaskAlertPayload)
+    this.checkAndPresentWhatsNewSheet()
   }
 
   onPageShow(): void {
@@ -873,6 +893,10 @@ struct Index {
     this.getUIContext().getHostContext()?.eventHub.off(OPEN_THEME_DESIGN_CHAT, this.openThemeDesignChat)
     this.getUIContext().getHostContext()?.eventHub.off(OPEN_MODEL_CONFIG_CHAT, this.openModelConfigChat)
     this.clearTaskAlertTimer()
+    if (this.whatsNewTimerId !== -1) {
+      clearTimeout(this.whatsNewTimerId)
+      this.whatsNewTimerId = -1
+    }
     this.taskAlertVisible = false
     this.unregisterAppUiStateObservers()
     this.unsubscribeHoldingHand()
@@ -893,6 +917,10 @@ struct Index {
     }
     if (this.taskAlertVisible) {
       this.dismissTaskAlert()
+      return true
+    }
+    if (this.showWhatsNewSheet) {
+      this.showWhatsNewSheet = false
       return true
     }
     // 如果分享预览弹窗打开，关闭弹窗
@@ -1029,6 +1057,10 @@ struct Index {
         this.chatOrderedResponseHistory = orderedResponseHistory
         this.syncSettingsSummaryToStorage()
       },
+      onChatPasteLongTextAsAttachmentChanged: (enabled: boolean): void => {
+        this.chatPasteLongTextAsAttachment = enabled
+        this.syncSettingsSummaryToStorage()
+      },
       onChatInFlightSendActionChanged: (action: ChatInFlightSendAction): void => {
         this.chatInFlightSendAction = action
         this.syncSettingsSummaryToStorage()
@@ -1054,6 +1086,7 @@ struct Index {
     this.chatFontSize = this.settingsManager.getChatFontSize()
     this.chatInputEnterKeySend = this.settingsManager.getChatInputEnterKeySend()
     this.chatOrderedResponseHistory = this.settingsManager.getChatOrderedResponseHistory()
+    this.chatPasteLongTextAsAttachment = this.settingsManager.getChatPasteLongTextAsAttachment()
     this.chatInFlightSendAction = this.settingsManager.getChatInFlightSendAction()
     this.materialType = this.settingsManager.getMaterialType()
     this.lightColorMode = this.settingsManager.getLightColorMode()
@@ -1202,6 +1235,7 @@ struct Index {
     this.chatFontSize = this.settingsManager.getChatFontSize()
     this.chatInputEnterKeySend = this.settingsManager.getChatInputEnterKeySend()
     this.chatOrderedResponseHistory = this.settingsManager.getChatOrderedResponseHistory()
+    this.chatPasteLongTextAsAttachment = this.settingsManager.getChatPasteLongTextAsAttachment()
     this.chatInFlightSendAction = this.settingsManager.getChatInFlightSendAction()
     this.materialType = this.settingsManager.getMaterialType()
     this.lightColorMode = this.settingsManager.getLightColorMode()
@@ -1221,6 +1255,7 @@ struct Index {
     setAppUiStateValue(AppStorageKeys.CHAT_FONT_SIZE, this.chatFontSize)
     setAppUiStateValue(AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND, this.chatInputEnterKeySend)
     setAppUiStateValue(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, this.chatOrderedResponseHistory)
+    setAppUiStateValue(AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT, this.chatPasteLongTextAsAttachment)
     setAppUiStateValue(AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION, this.chatInFlightSendAction)
     setAppUiStateValue(AppStorageKeys.MATERIAL_TYPE, this.materialType)
     setAppUiStateValue(AppStorageKeys.LIGHT_COLOR_MODE, this.lightColorMode)
@@ -1646,6 +1681,30 @@ struct Index {
     this.refreshSessionListProjection()
   }
 
+  private confirmDeleteSession(sessionId: string): void {
+    const target = this.sessions.find((session: ChatSession): boolean => session.id === sessionId)
+    const title = target?.title?.trim() ?? ''
+    this.getUIContext().showAlertDialog({
+      title: $r('app.string.delete_chat'),
+      message: title !== '' ? $r('app.string.delete_named_chat_confirm', title) : $r('app.string.delete_session_confirm'),
+      systemMaterial: createAppImmersiveMaterial(),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: $r('app.string.cancel'),
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: $r('app.string.delete'),
+        fontColor: $r('app.color.status_error'),
+        action: async () => {
+          await this.deleteSession(sessionId)
+        }
+      }
+    })
+  }
+
   async deleteSession(sessionId: string): Promise<void> {
     await this.chatViewModel.deleteSession(sessionId)
     this.sessions = this.sessions.filter((session: ChatSession): boolean => session.id !== sessionId)
@@ -1898,6 +1957,23 @@ struct Index {
           blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
           systemMaterial: getStaticSheetMaterial(),
           preferType: SheetType.BOTTOM
+        })
+
+      Column()
+        .width(0)
+        .height(0)
+        .bindSheet($$this.showWhatsNewSheet, this.WhatsNewSheetBuilder(), {
+          height: SheetSize.FIT_CONTENT,
+          dragBar: true,
+          showClose: false,
+          backgroundColor: shouldUseWrappedMaterial() ? Color.Transparent : this.themeBackground,
+          blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
+          systemMaterial: createAppImmersiveMaterial(),
+          preferType: SheetType.BOTTOM,
+          maskColor: '#66000000',
+          onDisappear: () => {
+            this.showWhatsNewSheet = false
+          }
         })
 
       if (this.chatOverlays.page &&
@@ -2374,7 +2450,7 @@ struct Index {
       return
     }
     if (this.currentTabIndex === Index.TAB_KNOWLEDGE) {
-      this.requestKnowledgeUpload()
+      this.showKnowledgeImportMenu = true
       return
     }
     if (this.currentTabIndex !== Index.TAB_CHAT) {
@@ -2423,6 +2499,17 @@ struct Index {
         })
     )
     .accessibilityDescription($r('app.string.navigation_collapse_hint'))
+    .bindMenu(
+      this.currentTabIndex === Index.TAB_KNOWLEDGE && this.showKnowledgeImportMenu,
+      this.KnowledgeImportMenu(),
+      getAppMenuOptions({
+        placement: this.shouldPlaceCompactMiniBarOnLeft() ? Placement.TopLeft : Placement.TopRight,
+        offset: { x: 0, y: -8 },
+        onDisappear: (): void => {
+          this.showKnowledgeImportMenu = false
+        }
+      })
+    )
   }
 
   private compactFloatingStyle(width: number): HdsTabsFloatingStyle {
@@ -2855,7 +2942,7 @@ struct Index {
         content: {
           label: $r('app.string.filter_favorite'),
           icon: this.buildCompactChatTitleBarMenuIcon(
-            this.isFavoriteFilterActive() ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'),
+            this.isFavoriteFilterActive() ? $r('sys.symbol.archivebox_fill') : $r('sys.symbol.archivebox'),
             this.isFavoriteFilterActive() || this.isManuscriptMode() ? this.themePrimary :
               $r('app.color.text_primary')
           ),
@@ -3362,8 +3449,38 @@ struct Index {
     this.knowledgeUploadRequestTick += 1
   }
 
+  private requestKnowledgeEmailImport(): void {
+    this.knowledgeEmailImportRequestTick += 1
+  }
+
   private requestKnowledgeRefresh(): void {
     this.knowledgeRefreshRequestTick += 1
+  }
+
+  @Builder
+  private KnowledgeImportMenu() {
+    Menu() {
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.envelope')),
+        content: $r('app.string.knowledge_import_email')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick(() => {
+          this.showKnowledgeImportMenu = false
+          this.requestKnowledgeEmailImport()
+        })
+
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.folder')),
+        content: $r('app.string.knowledge_import_local')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick(() => {
+          this.showKnowledgeImportMenu = false
+          this.requestKnowledgeUpload()
+        })
+    }
+    .borderRadius(APP_MENU_BORDER_RADIUS)
   }
 
   private showKnowledgeUsageInfo(): void {
@@ -4012,6 +4129,7 @@ struct Index {
   private KnowledgeTabScrollableContent() {
     KnowledgeBasePanel({
       uploadRequestTick: this.knowledgeUploadRequestTick,
+      emailImportRequestTick: this.knowledgeEmailImportRequestTick,
       refreshRequestTick: this.knowledgeRefreshRequestTick,
       listScroller: this.knowledgeScroller,
       topSpacerHeight: this.getKnowledgeContentTopPadding(),
@@ -4075,8 +4193,15 @@ struct Index {
     }))
     .onClick(() => {
       this.fabPressed = false
-      this.requestKnowledgeUpload()
+      this.showKnowledgeImportMenu = true
     })
+    .bindMenu(this.showKnowledgeImportMenu, this.KnowledgeImportMenu(), getAppMenuOptions({
+      placement: this.shouldPlaceFabOnLeft() ? Placement.TopLeft : Placement.TopRight,
+      offset: { x: 0, y: -8 },
+      onDisappear: (): void => {
+        this.showKnowledgeImportMenu = false
+      }
+    }))
   }
 
   @Builder
@@ -4900,28 +5025,27 @@ struct Index {
   private AssistantCardMoreMenu(assistant: Assistant) {
     Menu() {
       MenuItem({
-        startIcon: $r('sys.symbol.square_and_pencil'),
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.square_and_pencil')),
         content: $r('app.string.edit_assistant_short')
       })
-        .contentFont({ size: 14 })
+        .contentFont(APP_MENU_ITEM_FONT)
         .onClick(() => {
           this.openAssistantEditor(assistant)
         })
 
       if (assistant.id !== DEFAULT_ASSISTANT_ID && !assistant.isDefault) {
         MenuItem({
-          symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.trash'))
-            .fontSize(16)
-            .fontColor([$r('app.color.status_error')]),
+          symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.trash'), $r('app.color.status_error')),
           content: $r('app.string.delete')
         })
-          .contentFont({ size: 14 })
+          .contentFont(APP_MENU_ITEM_FONT)
           .contentFontColor($r('app.color.status_error'))
           .onClick(() => {
             this.deleteAssistantFromTab(assistant)
           })
       }
     }
+    .borderRadius(APP_MENU_BORDER_RADIUS)
   }
 
   @Builder
@@ -5379,6 +5503,59 @@ struct Index {
     .backgroundColor(Color.Transparent)
   }
 
+  private async checkAndPresentWhatsNewSheet(): Promise<void> {
+    let currentVersion = WHATS_NEW_TARGET_VERSION
+    try {
+      const info = await bundleManager.getBundleInfoForSelf(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT)
+      if (info.versionName && info.versionName.trim().length > 0) {
+        currentVersion = info.versionName.trim()
+      }
+    } catch (_error) {
+    }
+    if (currentVersion !== WHATS_NEW_TARGET_VERSION) {
+      return
+    }
+    try {
+      const shownVersion = await getPreferencesService().getWhatsNewShownVersion()
+      if (shownVersion === WHATS_NEW_TARGET_VERSION) {
+        return
+      }
+      this.whatsNewVersionName = currentVersion
+      if (this.whatsNewTimerId !== -1) {
+        clearTimeout(this.whatsNewTimerId)
+      }
+      this.whatsNewTimerId = setTimeout((): void => {
+        this.whatsNewTimerId = -1
+        this.showWhatsNewSheet = true
+        getPreferencesService().setWhatsNewShownVersion(WHATS_NEW_TARGET_VERSION).catch((err: Object): void => {
+          console.error('Index', `Failed to persist whatsNew shown version: ${JSON.stringify(err)}`)
+        })
+      }, 450)
+    } catch (error) {
+      console.error('Index', `Failed to check whatsNew state: ${JSON.stringify(error)}`)
+    }
+  }
+
+  @Builder
+  private WhatsNewSheetBuilder() {
+    WhatsNewSheet({
+      versionName: this.whatsNewVersionName,
+      bottomInsetVp: this.getUIContext().px2vp(this.bottomAvoidHeight),
+      onClose: (): void => {
+        this.showWhatsNewSheet = false
+      },
+      onOpenMarkdownRenderer: (): void => {
+        this.showWhatsNewSheet = false
+        setTimeout((): void => {
+          this.openSettingsDestination(
+            SettingsRouteName.THEME_MODE,
+            new ThemeModeSettingsRouteParams(THEME_SETTINGS_TAB_FONT, true)
+          )
+        }, 180)
+      }
+    })
+  }
+
   @Builder
   private AssistantSwitchAvatar() {
     if (!this.isManuscriptMode() && shouldUseWrappedMaterial()) {
@@ -5698,7 +5875,7 @@ struct Index {
         })
 
         ManuscriptTopArcButton({
-          symbol: this.isFavoriteFilterActive() ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'),
+          symbol: this.isFavoriteFilterActive() ? $r('sys.symbol.archivebox_fill') : $r('sys.symbol.archivebox'),
           active: this.isFavoriteFilterActive(),
           onTap: (): void => {
             this.toggleFavoriteFilter()
@@ -5822,11 +5999,22 @@ struct Index {
               title: $r('app.string.no_search_results'),
               description: $r('app.string.try_different_keyword')
             })
-          } else {
+          } else if (this.isFavoriteFilterActive()) {
             IndexEmptyStateCard({
-              icon: $r('sys.symbol.heart'),
+              icon: $r('sys.symbol.archivebox'),
               title: $r('app.string.no_favorite_sessions'),
               description: $r('app.string.favorite_sessions_hint')
+            })
+          } else {
+            IndexEmptyStateCard({
+              icon: $r('sys.symbol.ellipsis_message'),
+              title: $r('app.string.no_sessions'),
+              description: $r('app.string.start_new_chat'),
+              showButton: true,
+              buttonText: $r('app.string.new_chat'),
+              onButtonClick: (): void => {
+                this.openChatRoute({} as ChatPageRouteParams)
+              }
             })
           }
         }
@@ -5863,7 +6051,7 @@ struct Index {
               } as ChatPageRouteParams)
             },
             onDeleteSession: (sessionId: string): void => {
-              this.deleteSession(sessionId)
+              this.confirmDeleteSession(sessionId)
             },
             onEnterMultiSelect: (sessionId: string): void => {
               this.handleEnterMultiSelectMode(sessionId)
@@ -6269,6 +6457,7 @@ struct Index {
           notifyOnFailed: this.notifyOnFailed,
           chatInputEnterKeySend: this.chatInputEnterKeySend,
           chatOrderedResponseHistory: this.chatOrderedResponseHistory,
+          chatPasteLongTextAsAttachment: this.chatPasteLongTextAsAttachment,
           chatInFlightSendAction: this.chatInFlightSendAction,
           handAdaptiveEnabled: this.handAdaptiveEnabled,
           handAdaptiveFollowTarget: this.handAdaptiveFollowTarget,
@@ -6394,6 +6583,11 @@ struct Index {
       this.chatOrderedResponseHistory = value
       this.syncSettingsSummaryToStorage()
       await this.settingsManager.setChatOrderedResponseHistory(value)
+    }
+    callbacks.onToggleChatPasteLongTextAsAttachment = async (value: boolean): Promise<void> => {
+      this.chatPasteLongTextAsAttachment = value
+      this.syncSettingsSummaryToStorage()
+      await this.settingsManager.setChatPasteLongTextAsAttachment(value)
     }
     callbacks.onSelectChatInFlightSendAction = async (action: ChatInFlightSendAction): Promise<void> => {
       this.chatInFlightSendAction = action
@@ -6533,13 +6727,40 @@ struct Index {
     }
   }
 
-  private async handleToggleFavoriteSession(session: ChatSession): Promise<void> {
-    const isFavorite = await this.chatViewModel.toggleSessionFavorite(session.id)
-    session.isFavorite = isFavorite
-    // 触发 sessions 的 @State 更新，确保 swipeAction 文案/图标立即按收藏状态重渲染
+  private handleToggleFavoriteSession(session: ChatSession): void {
+    if (!session.isFavorite) {
+      const title = session.title.trim()
+      this.getUIContext().showAlertDialog({
+        title: $r('app.string.archive_chat'),
+        message: title !== '' ? $r('app.string.archive_named_chat_confirm', title) : $r('app.string.archive_session_confirm'),
+        systemMaterial: createAppImmersiveMaterial(),
+        autoCancel: true,
+        alignment: DialogAlignment.Center,
+        primaryButton: {
+          value: $r('app.string.cancel'),
+          action: () => {
+          }
+        },
+        secondaryButton: {
+          value: $r('app.string.menu_favorite'),
+          fontColor: this.themePrimary,
+          action: async () => {
+            await this.executeToggleArchiveSession(session)
+          }
+        }
+      })
+      return
+    }
+    void this.executeToggleArchiveSession(session)
+  }
+
+  private async executeToggleArchiveSession(session: ChatSession): Promise<void> {
+    const isArchived = await this.chatViewModel.toggleSessionFavorite(session.id)
+    session.isFavorite = isArchived
+    // 触发 sessions 的 @State 更新，确保列表与 swipeAction 立即按归档状态重渲染
     this.sessions = [...this.sessions]
     this.refreshSessionListProjection()
-    this.showIndexSnack(isFavorite ? $r('app.string.conversation_favorited') :
+    this.showIndexSnack(isArchived ? $r('app.string.conversation_favorited') :
     $r('app.string.conversation_unfavorited'), 2000, SnackBarTone.SUCCESS)
     await this.loadSessions()
   }

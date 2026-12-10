@@ -16,5 +16,6 @@ export enum SettingsRouteName {
   IMPORT_DATA = 'ImportDataPage',
   WEBDAV_SYNC = 'WebDAVSyncPage',
   USAGE_STATS = 'UsageStatsPage',
-  ABOUT = 'AboutPage'
+  ABOUT = 'AboutPage',
+  STORAGE_SPACE = 'StorageSpacePage'
 }

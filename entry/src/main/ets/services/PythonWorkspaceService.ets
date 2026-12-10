@@ -69,6 +69,7 @@ export class PythonWorkspaceCleanupResult {
   scannedFiles: number = 0
   deletedFiles: number = 0
   failedFiles: number = 0
+  freedBytes: number = 0
 }
 
 export function normalizePythonWorkspacePath(rawPath: string): string {
@@ -593,10 +594,12 @@ export class PythonWorkspaceService {
         modifiedAt > cleanupStartedAt - PYTHON_WORKSPACE_CACHE_GRACE_PERIOD_MS) {
         continue
       }
+      const entryBytes = isGrant ? stat.size : this.computeDirectoryBytes(entryPath)
       try {
         if (isGrant) fileIo.unlinkSync(entryPath)
         else this.deleteRecursively(entryPath)
         result.deletedFiles += fileCount
+        result.freedBytes += entryBytes
       } catch (error) {
         console.error('PythonWorkspaceService', `Failed to clean orphan workspace: ${JSON.stringify(error)}`)
         result.failedFiles += Math.max(1, fileCount)
@@ -606,6 +609,66 @@ export class PythonWorkspaceService {
       this.notifyWorkspaceChanged()
     }
     return result
+  }
+
+  estimateOrphanedWorkspacesBytes(validSessionIds: string[], asOfMs: number): number {
+    if (!this.isReady()) {
+      return 0
+    }
+    const validDirectories: string[] = []
+    for (let i = 0; i < validSessionIds.length; i++) {
+      validDirectories.push(encodePythonWorkspaceSessionDirectory(validSessionIds[i]))
+    }
+    const activeDirectories: string[] = []
+    const activeSessionIds = this.sessionCoordinator.listActiveSessionIds()
+    for (let i = 0; i < activeSessionIds.length; i++) {
+      activeDirectories.push(encodePythonWorkspaceSessionDirectory(activeSessionIds[i]))
+    }
+    let totalBytes = 0
+    try {
+      const entries = fileIo.listFileSync(this.rootDirectory)
+      for (let i = 0; i < entries.length; i++) {
+        const entryPath = `${this.rootDirectory}/${entries[i]}`
+        try {
+          const stat = fileIo.statSync(entryPath)
+          const isGrant = stat.isFile() && entries[i].startsWith(FULL_ACCESS_PREFIX)
+          if (!stat.isDirectory() && !isGrant) {
+            continue
+          }
+          const owner = isGrant ? PYTHON_WORKSPACE_DIRECTORY_PREFIX + entries[i].slice(FULL_ACCESS_PREFIX.length) : entries[i]
+          const modifiedAt = (isGrant ? stat.mtime : this.getLatestModifiedAt(entryPath)) * 1000
+          if (validDirectories.includes(owner) || activeDirectories.includes(owner) ||
+            modifiedAt > asOfMs - PYTHON_WORKSPACE_CACHE_GRACE_PERIOD_MS) {
+            continue
+          }
+          totalBytes += isGrant ? stat.size : this.computeDirectoryBytes(entryPath)
+        } catch (_entryErr) {
+        }
+      }
+    } catch (_err) {
+    }
+    return totalBytes
+  }
+
+  private computeDirectoryBytes(directoryPath: string): number {
+    let total = 0
+    try {
+      const entries = fileIo.listFileSync(directoryPath)
+      for (let i = 0; i < entries.length; i++) {
+        const childPath = `${directoryPath}/${entries[i]}`
+        try {
+          const stat = fileIo.statSync(childPath)
+          if (stat.isDirectory()) {
+            total += this.computeDirectoryBytes(childPath)
+          } else if (stat.isFile()) {
+            total += stat.size
+          }
+        } catch (_entryErr) {
+        }
+      }
+    } catch (_err) {
+    }
+    return total
   }
 
   private notifyWorkspaceChanged(): void {

@@ -114,6 +114,11 @@
       "name": "AboutPage",
       "pageSourceFile": "src/main/ets/pages/AboutPage.ets",
       "buildFunction": "AboutPageBuilder"
+    },
+    {
+      "name": "StorageSpacePage",
+      "pageSourceFile": "src/main/ets/pages/StorageSpacePage.ets",
+      "buildFunction": "StorageSpacePageBuilder"
     }
   ]
 }

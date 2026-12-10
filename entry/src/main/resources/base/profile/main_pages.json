@@ -17,6 +17,7 @@
     "pages/ExportDataPage",
     "pages/ImportDataPage",
     "pages/ToolsCenterPage",
-    "pages/AboutPage"
+    "pages/AboutPage",
+    "pages/StorageSpacePage"
   ]
 }

@@ -72,6 +72,18 @@ const TAB_INDEX_THEME = 0
 const TAB_INDEX_FONT = 1
 const TAB_INDEX_MATERIAL = 2
 
+export const THEME_SETTINGS_TAB_FONT: number = TAB_INDEX_FONT
+
+export class ThemeModeSettingsRouteParams {
+  initialTabIndex: number = TAB_INDEX_THEME
+  focusMarkdownRenderer: boolean = false
+
+  constructor(initialTabIndex: number = TAB_INDEX_THEME, focusMarkdownRenderer: boolean = false) {
+    this.initialTabIndex = initialTabIndex
+    this.focusMarkdownRenderer = focusMarkdownRenderer
+  }
+}
+
 const PREVIEW_TAB_INDEX_ASSISTANTS = 0
 const PREVIEW_TAB_INDEX_CHAT = 1
 const PREVIEW_TAB_INDEX_KNOWLEDGE = 2
@@ -160,6 +172,8 @@ export struct ThemeAppearanceSettingsView {
   }
 
   @Param compactTitle: string | Resource = $r('app.string.settings_appearance')
+  @Param initialTabIndex: number = TAB_INDEX_THEME
+  @Param focusMarkdownRenderer: boolean = false
   @Event onCompactBack: () => void = () => {}
 
   @Local currentThemeMode: ThemeMode = ThemeMode.SYSTEM
@@ -222,6 +236,20 @@ export struct ThemeAppearanceSettingsView {
         CHAT_SERIF_FONT_CUSTOM : CHAT_SERIF_FONT_COMMON
     }
     this.materialType = this.settingsManager.getMaterialType()
+    if (this.initialTabIndex === TAB_INDEX_FONT || this.initialTabIndex === TAB_INDEX_MATERIAL) {
+      this.currentTabIndex = this.initialTabIndex
+      this.preparePreviewTab(this.currentTabIndex)
+    }
+    if (this.focusMarkdownRenderer) {
+      this.currentTabIndex = TAB_INDEX_FONT
+      this.preparePreviewTab(TAB_INDEX_FONT)
+      setTimeout((): void => {
+        try {
+          this.fontScroller.scrollTo({ xOffset: 0, yOffset: 160, animation: true })
+        } catch (_err) {
+        }
+      }, 150)
+    }
   }
 
   private getContentMaxWidth(): number {
@@ -1919,6 +1947,9 @@ export struct ThemeAppearanceSettingsView {
 @Entry
 @ComponentV2
 struct ThemeModeSettingsPage {
+  @Param initialTabIndex: number = TAB_INDEX_THEME
+  @Param focusMarkdownRenderer: boolean = false
+
   private handleBack(): void {
     if (themeModeSettingsPathStack !== null && themeModeSettingsPathStack.size() > 0) {
       themeModeSettingsPathStack.pop()
@@ -1929,6 +1960,8 @@ struct ThemeModeSettingsPage {
     Column() {
       ThemeAppearanceSettingsView({
         compactTitle: $r('app.string.settings_appearance'),
+        initialTabIndex: this.initialTabIndex,
+        focusMarkdownRenderer: this.focusMarkdownRenderer,
         onCompactBack: () => {
           this.handleBack()
         }
@@ -1942,7 +1975,10 @@ struct ThemeModeSettingsPage {
 @Builder
 export function ThemeModeSettingsPageBuilder(name: string, param: Object) {
   NavDestination() {
-    ThemeModeSettingsPage()
+    ThemeModeSettingsPage({
+      initialTabIndex: param instanceof ThemeModeSettingsRouteParams ? param.initialTabIndex : TAB_INDEX_THEME,
+      focusMarkdownRenderer: param instanceof ThemeModeSettingsRouteParams ? param.focusMarkdownRenderer : false
+    })
   }
   .hideTitleBar(true)
   .hideBackButton(true)

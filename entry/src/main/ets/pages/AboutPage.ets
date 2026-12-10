@@ -1,19 +1,23 @@
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { SettingsSectionHeading } from '../components/settings/SettingsSectionHeading'
-import { getSettingsTypography, SETTINGS_SUBTITLE_LINE_HEIGHT } from '../components/settings/SettingsTypography'
+import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from '../components/settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/ImmersiveListSurface'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import { InteractiveMaterialButton } from '../components/InteractiveMaterialButton'
 import { Want, bundleManager, common } from '@kit.AbilityKit'
 import { privacyManager } from '@kit.AppGalleryKit'
-import { BusinessError } from '@kit.BasicServicesKit'
+import { BusinessError, pasteboard } from '@kit.BasicServicesKit'
 import { LengthMetricsUnit } from '@kit.ArkUI'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { HdsNavigation, HdsNavigationTitleBarOptions, HdsNavigationTitleMode } from '@kit.UIDesignKit'
 import { SettingsCompactTitleBarContent } from '../components/settings/SettingsCompactPageHeader'
 import { ImmersiveSheetHeader } from '../components/ImmersiveSheetHeader'
+import { WhatsNewSheet } from '../components/WhatsNewSheet'
+import { THEME_SETTINGS_TAB_FONT, ThemeModeSettingsRouteParams } from './ThemeModeSettingsPage'
+import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { showToast } from '../utils/ToastUtil'
 import { SettingsPagePresentationMode } from '../config/SettingsDetailPresentation'
+import { SettingsRouteName } from '../config/SettingsRouteName'
 import {
   ASSET_LICENSES,
   DEVELOPMENT_LICENSES,
@@ -23,8 +27,14 @@ import {
 import { getSettingsPageContentMaxWidth } from '../utils/SettingsPageLayoutHelper'
 import { getAppUiState } from '../state/AppUiState'
 import { AppUpdateInfo, getAppUpdateService } from '../services/AppUpdateService'
+import {
+  AppStorageSnapshot,
+  clearAppCache,
+  collectAppStorageSnapshot,
+  formatBytesAsMB,
+  formatStorageSize
+} from '../services/AppStorageStatsService'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
-import { ServiceRegistry } from '../services/ServiceRegistry'
 import {
   buildHdsTopNavigationTitleBarOptionsForPage,
   getHdsTopNavigationContentTopPadding,
@@ -33,6 +43,8 @@ import {
 
 const TAG = 'AboutPage'
 const GITHUB_URL = 'https://github.com/YANGZX22/XCube'
+const CONTACT_EMAIL = 'xcube@mail.yangzixiao.com'
+const CONTACT_MAILTO_URI = `mailto:${CONTACT_EMAIL}`
 const LOGO_CANVAS_SIZE = 96
 const LOGO_VIEWBOX_SIZE = 1024
 const LOGO_ANIMATION_FRAME_INTERVAL_MS = 16
@@ -64,15 +76,19 @@ const LOGO_APERTURE_POINTS: LogoPoint[] = [
 ]
 
 let aboutPagePathStack: NavPathStack | null = null
+let aboutPageRefreshStorageCallback: (() => void) | null = null
 
 @Entry
 @ComponentV2
 struct AboutPage {
-  @Local versionName: string = '2.2.5'
+  @Local versionName: string = '2.2.10'
   @Local isCheckingUpdate: boolean = false
   @Local isCleaningCache: boolean = false
   @Local isRequestingPrivacyConsent: boolean = false
   @Local showLicensesSheet: boolean = false
+  @Local showWhatsNewSheet: boolean = false
+  @Local isLoadingStorage: boolean = false
+  @Local storageSnapshot: AppStorageSnapshot = new AppStorageSnapshot()
   @Local isLogoAnimating: boolean = false
   @Local logoCanvasOpacity: number = 1
   @Local logoStaticOpacity: number = 0
@@ -80,11 +96,17 @@ struct AboutPage {
   private get topAvoidHeight(): number {
     return getAppUiState().topAvoidHeight
   }
+  private get bottomAvoidHeight(): number {
+    return getAppUiState().bottomAvoidHeight
+  }
   private get themePrimary(): string {
     return getAppUiState().themePrimary
   }
   private get themePrimaryLight(): string {
     return getAppUiState().themePrimaryLight
+  }
+  private get themeDivider(): string {
+    return getAppUiState().themeDivider
   }
   private get layoutSizeClass(): string {
     return getAppUiState().layoutSizeClass
@@ -120,9 +142,14 @@ struct AboutPage {
     } catch (error) {
       console.error(TAG, `Get version failed: ${JSON.stringify(error)}`)
     }
+    aboutPageRefreshStorageCallback = (): void => {
+      this.refreshStorageStats()
+    }
+    this.refreshStorageStats()
   }
 
   aboutToDisappear(): void {
+    aboutPageRefreshStorageCallback = null
     this.logoAnimationSequence += 1
     this.clearLogoAnimationTimer()
     this.resetLogoAnimation()
@@ -255,7 +282,7 @@ struct AboutPage {
 
       ForEach(items, (item: LicenseCatalogItem, index: number) => {
         if (index > 0) {
-          Divider().strokeWidth(0.5).color(this.themePrimaryLight)
+          Divider().color(this.themeDivider)
         }
         this.LicenseRow(item)
       }, (item: LicenseCatalogItem) => `${item.name}_${item.version}_${item.licenseName}`)
@@ -308,62 +335,175 @@ struct AboutPage {
     .backgroundColor(Color.Transparent)
   }
 
+  private getStorageSummarySubtitle(): string {
+    if (this.isLoadingStorage && this.storageSnapshot.measuredAt === 0) {
+      return pickLocalizedText('正在计算…', 'Calculating…')
+    }
+    return formatStorageSize(this.storageSnapshot.totalBytes)
+  }
+
+  private getClearCacheSubtitle(): ResourceStr {
+    if (this.isCleaningCache) {
+      return $r('app.string.about_clearing_cache')
+    }
+    if (this.isLoadingStorage && this.storageSnapshot.measuredAt === 0) {
+      return pickLocalizedText('正在计算…', 'Calculating…')
+    }
+    return formatBytesAsMB(this.storageSnapshot.clearableCacheBytes)
+  }
+
+  private openStorageSpacePage(): void {
+    if (aboutPagePathStack === null) {
+      return
+    }
+    aboutPagePathStack.pushPath({ name: SettingsRouteName.STORAGE_SPACE })
+  }
+
+  private refreshStorageStats(): void {
+    if (this.isLoadingStorage) {
+      return
+    }
+    const hostContext = this.getUIContext().getHostContext()
+    if (!hostContext) {
+      return
+    }
+    this.isLoadingStorage = true
+    collectAppStorageSnapshot(hostContext as common.Context)
+      .then((snapshot: AppStorageSnapshot): void => {
+        this.storageSnapshot = snapshot
+      })
+      .catch((error: Object): void => {
+        hilog.error(0x0000, TAG, 'Collect storage stats failed: %{public}s', `${error}`)
+      })
+      .finally((): void => {
+        this.isLoadingStorage = false
+      })
+  }
+
+  @Builder
+  private AboutSectionTitle(title: ResourceStr) {
+    Text(title)
+      .fontSize(12)
+      .fontWeight(FontWeight.Medium)
+      .fontColor($r('app.color.text_caption'))
+      .textAlign(TextAlign.Start)
+      .padding({ bottom: SETTINGS_HEADING_CONTENT_GAP })
+      .width('100%')
+  }
+
+  @Builder
+  private AboutPrefixIcon(icon: Resource) {
+    Column() {
+      SymbolGlyph(icon)
+        .fontSize(17)
+        .fontColor([this.themePrimary])
+    }
+    .width(30)
+    .height(30)
+    .borderRadius(10)
+    .backgroundColor(this.themePrimaryLight)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
+  private AboutPrivacyIcon() {
+    Column() {
+      Stack({ alignContent: Alignment.Center }) {
+        Image($r('app.media.privacy_policy'))
+          .width(17)
+          .height(17)
+          .objectFit(ImageFit.Contain)
+          .fillColor(this.themePrimary)
+          .draggable(false)
+        Image($r('app.media.privacy_policy_mark'))
+          .width(17)
+          .height(17)
+          .objectFit(ImageFit.Contain)
+          .draggable(false)
+      }
+      .width(17)
+      .height(17)
+    }
+    .width(30)
+    .height(30)
+    .borderRadius(10)
+    .backgroundColor(this.themePrimaryLight)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
+  private AboutRowText(title: ResourceStr, subtitle: ResourceStr) {
+    Column() {
+      Text(title)
+        .fontSize(15)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_primary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text(subtitle)
+        .fontSize(12)
+        .fontColor($r('app.color.text_caption'))
+        .maxLines(2)
+        .wordBreak(WordBreak.BREAK_WORD)
+        .textOverflow({ overflow: TextOverflow.Clip })
+        .margin({ top: 2 })
+    }
+    .layoutWeight(1)
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  private AboutRowTrailing(loading: boolean = false) {
+    if (loading) {
+      LoadingProgress()
+        .width(18)
+        .height(18)
+        .color(this.themePrimary)
+    } else {
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(16)
+        .fontColor([$r('app.color.text_tertiary')])
+    }
+  }
+
   @Builder
   private PrivacyPolicyRow() {
-    Row() {
-      ImmersiveListSurface({ isImmersive: true, layoutWidth: 36, cornerRadius: 9 }) {
-        Column() {
-          Stack({ alignContent: Alignment.Center }) {
-            Image($r('app.media.privacy_policy'))
-              .width(20)
-              .height(20)
-              .objectFit(ImageFit.Contain)
-              .fillColor(this.themePrimary)
-              .draggable(false)
-            Image($r('app.media.privacy_policy_mark'))
-              .width(20)
-              .height(20)
-              .objectFit(ImageFit.Contain)
-              .draggable(false)
-          }
-          .width(20)
-          .height(20)
-        }
-        .width(36)
-        .height(36)
-        .borderRadius(9)
-        .backgroundColor(Color.Transparent)
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
-      }
-
-      Column({ space: 2 }) {
+    Row({ space: 12 }) {
+      this.AboutPrivacyIcon()
+      Column() {
         Text($r('app.string.about_view_privacy_policy'))
-          .font(getSettingsTypography().itemTitle)
-          .fontColor(getAppUiState().themeTextPrimary)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text($r('app.string.about_privacy_policy_desc'))
-          .font(getSettingsTypography().subtitle)
-          .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+          .fontSize(12)
           .fontColor($r('app.color.text_caption'))
+          .maxLines(2)
+          .wordBreak(WordBreak.BREAK_WORD)
+          .textOverflow({ overflow: TextOverflow.Clip })
+          .margin({ top: 2 })
       }
-      .alignItems(HorizontalAlign.Start)
-      .margin({ left: 12 })
       .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
 
       if (this.isRequestingPrivacyConsent) {
         LoadingProgress()
-          .width(20)
-          .height(20)
+          .width(18)
+          .height(18)
           .color(this.themePrimary)
       } else {
         SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(18)
+          .fontSize(16)
           .fontColor([$r('app.color.text_tertiary')])
       }
     }
     .width('100%')
-    .constraintSize({ minHeight: 64 })
-    .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+    .padding({ left: 16, right: 12, top: 14, bottom: 14 })
+    .borderRadius(14)
     .alignItems(VerticalAlign.Center)
     .enabled(!this.isRequestingPrivacyConsent)
     .onClick((): void => {
@@ -399,246 +539,273 @@ struct AboutPage {
               .fontColor($r('app.color.text_caption'))
           }
           .width('100%')
-          .padding({ top: 24, bottom: 28 })
+          .padding({ top: 24, bottom: 24 })
           .alignItems(HorizontalAlign.Center)
 
-          SettingsSectionHeading({ title: $r('app.string.about_updates_section') })
-
-          Stack() {
-            ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
-              Column() {
-                Row() {
-                  ImmersiveListSurface({ isImmersive: true, layoutWidth: 36, cornerRadius: 9 }) {
-                    Column() {
-                      SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-                        .fontSize(20)
-                        .fontColor([this.themePrimary])
-                    }
-                    .width(36)
-                    .height(36)
-                    .borderRadius(9)
-                    .backgroundColor(Color.Transparent)
-                    .justifyContent(FlexAlign.Center)
-                    .alignItems(HorizontalAlign.Center)
-                  }
-
-                  Column({ space: 2 }) {
-                    Text($r('app.string.about_check_for_updates'))
-                      .font(getSettingsTypography().itemTitle)
-                      .fontColor(getAppUiState().themeTextPrimary)
-                    Text(this.isCheckingUpdate ? $r('app.string.about_checking_for_updates') : `v${this.versionName}`)
-                      .font(getSettingsTypography().subtitle)
-                      .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                      .fontColor($r('app.color.text_caption'))
-                  }
-                  .alignItems(HorizontalAlign.Start)
-                  .margin({ left: 12 })
-                  .layoutWeight(1)
-
-                  if (this.isCheckingUpdate) {
-                    LoadingProgress()
-                      .width(20)
-                      .height(20)
-                      .color(this.themePrimary)
-                  } else {
-                    SymbolGlyph($r('sys.symbol.chevron_right'))
-                      .fontSize(18)
-                      .fontColor([$r('app.color.text_tertiary')])
-                  }
-                }
-                .width('100%')
-                .height(64)
-                .padding({ left: 16, right: 16 })
-                .alignItems(VerticalAlign.Center)
-                .enabled(!this.isCheckingUpdate)
-                .onClick(() => {
-                  this.handleCheckForUpdates()
-                })
-              }
-              .width('100%')
-              .backgroundColor(Color.Transparent)
-              .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-            }
-          }
-          .width('100%')
-          .margin({ bottom: 24 })
-          .clip(false)
-          .hitTestBehavior(HitTestMode.Transparent)
-
-          SettingsSectionHeading({ title: $r('app.string.about_storage_section') })
-
-          Stack() {
-            ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
-              Column() {
-                Row() {
-                  ImmersiveListSurface({ isImmersive: true, layoutWidth: 36, cornerRadius: 9 }) {
-                    Column() {
-                      SymbolGlyph($r('sys.symbol.trash'))
-                        .fontSize(20)
-                        .fontColor([this.themePrimary])
-                    }
-                    .width(36)
-                    .height(36)
-                    .borderRadius(9)
-                    .backgroundColor(Color.Transparent)
-                    .justifyContent(FlexAlign.Center)
-                    .alignItems(HorizontalAlign.Center)
-                  }
-
-                  Column({ space: 2 }) {
-                    Text($r('app.string.about_clear_cache'))
-                      .font(getSettingsTypography().itemTitle)
-                      .fontColor(getAppUiState().themeTextPrimary)
-                    Text(this.isCleaningCache ? $r('app.string.about_clearing_cache') :
-                      $r('app.string.about_clear_cache_desc'))
-                      .font(getSettingsTypography().subtitle)
-                      .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                      .fontColor($r('app.color.text_caption'))
-                  }
-                  .alignItems(HorizontalAlign.Start)
-                  .margin({ left: 12 })
-                  .layoutWeight(1)
-
-                  if (this.isCleaningCache) {
-                    LoadingProgress()
-                      .width(20)
-                      .height(20)
-                      .color(this.themePrimary)
-                  } else {
-                    SymbolGlyph($r('sys.symbol.chevron_right'))
-                      .fontSize(18)
-                      .fontColor([$r('app.color.text_tertiary')])
-                  }
-                }
-                .width('100%')
-                .height(64)
-                .padding({ left: 16, right: 16 })
-                .alignItems(VerticalAlign.Center)
-                .enabled(!this.isCleaningCache)
-                .onClick((): void => {
-                  this.showCacheCleanupWarning()
-                })
-              }
-              .width('100%')
-              .backgroundColor(Color.Transparent)
-              .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-            }
-          }
-          .width('100%')
-          .margin({ bottom: 24 })
-          .clip(false)
-          .hitTestBehavior(HitTestMode.Transparent)
-
-          SettingsSectionHeading({ title: $r('app.string.about_contact_section') })
-
-          Stack() {
-            ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
-              Column() {
-                Row() {
-                  ImmersiveListSurface({ isImmersive: true, layoutWidth: 36, cornerRadius: 9 }) {
-                    Column() {
-                      SymbolGlyph($r('sys.symbol.link'))
-                        .fontSize(20)
-                        .fontColor([this.themePrimary])
-                    }
-                    .width(36)
-                    .height(36)
-                    .borderRadius(9)
-                    .backgroundColor(Color.Transparent)
-                    .justifyContent(FlexAlign.Center)
-                    .alignItems(HorizontalAlign.Center)
-                  }
-
-                  Column({ space: 2 }) {
-                    Text($r('app.string.about_github'))
-                      .font(getSettingsTypography().itemTitle)
-                      .fontColor(getAppUiState().themeTextPrimary)
-                    Text('YANGZX22/XCube')
-                      .font(getSettingsTypography().subtitle)
-                      .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                      .fontColor($r('app.color.text_caption'))
-                  }
-                  .alignItems(HorizontalAlign.Start)
-                  .margin({ left: 12 })
-                  .layoutWeight(1)
-
-                  SymbolGlyph($r('sys.symbol.chevron_right'))
-                    .fontSize(18)
-                    .fontColor([$r('app.color.text_tertiary')])
-                }
-                .width('100%')
-                .height(64)
-                .padding({ left: 16, right: 16 })
-                .alignItems(VerticalAlign.Center)
-                .onClick(() => {
-                  this.openGitHubInBrowser()
-                })
-              }
-              .width('100%')
-              .backgroundColor(Color.Transparent)
-              .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-            }
-          }
-          .width('100%')
-          .margin({ bottom: 24 })
-          .clip(false)
-          .hitTestBehavior(HitTestMode.Transparent)
-
-          SettingsSectionHeading({ title: $r('app.string.about_legal_section') })
-
-          ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+          Column({ space: 14 }) {
             Column() {
-              this.PrivacyPolicyRow()
+              this.AboutSectionTitle($r('app.string.about_updates_section'))
 
-              Divider()
-                .strokeWidth(0.5)
-                .color(this.themePrimaryLight)
-                .margin({ left: 16, right: 16 })
+              ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+                Column() {
+                  Row({ space: 12 }) {
+                    this.AboutPrefixIcon($r('sys.symbol.arrow_clockwise'))
+                    Column() {
+                      Text($r('app.string.about_check_for_updates'))
+                        .fontSize(15)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor($r('app.color.text_primary'))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      Text(this.isCheckingUpdate ? $r('app.string.about_checking_for_updates') : `v${this.versionName}`)
+                        .fontSize(12)
+                        .fontColor($r('app.color.text_caption'))
+                        .maxLines(2)
+                        .wordBreak(WordBreak.BREAK_WORD)
+                        .textOverflow({ overflow: TextOverflow.Clip })
+                        .margin({ top: 2 })
+                    }
+                    .layoutWeight(1)
+                    .alignItems(HorizontalAlign.Start)
 
-              Row() {
-                ImmersiveListSurface({ isImmersive: true, layoutWidth: 36, cornerRadius: 9 }) {
-                  Column() {
-                    SymbolGlyph($r('sys.symbol.doc_text'))
-                      .fontSize(20)
-                      .fontColor([this.themePrimary])
+                    if (this.isCheckingUpdate) {
+                      LoadingProgress()
+                        .width(18)
+                        .height(18)
+                        .color(this.themePrimary)
+                    } else {
+                      SymbolGlyph($r('sys.symbol.chevron_right'))
+                        .fontSize(16)
+                        .fontColor([$r('app.color.text_tertiary')])
+                    }
                   }
-                  .width(36)
-                  .height(36)
-                  .borderRadius(9)
-                  .backgroundColor(Color.Transparent)
-                  .justifyContent(FlexAlign.Center)
-                  .alignItems(HorizontalAlign.Center)
-                }
+                  .width('100%')
+                  .padding({ left: 16, right: 12, top: 14, bottom: 14 })
+                  .borderRadius(14)
+                  .alignItems(VerticalAlign.Center)
+                  .enabled(!this.isCheckingUpdate)
+                  .onClick(() => {
+                    this.handleCheckForUpdates()
+                  })
 
-                Column({ space: 2 }) {
-                  Text($r('app.string.about_open_source_licenses'))
-                    .font(getSettingsTypography().itemTitle)
-                    .fontColor(getAppUiState().themeTextPrimary)
-                  Text($r('app.string.about_open_source_licenses_desc'))
-                    .font(getSettingsTypography().subtitle)
-                    .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                    .fontColor($r('app.color.text_caption'))
-                }
-                .alignItems(HorizontalAlign.Start)
-                .margin({ left: 12 })
-                .layoutWeight(1)
+                  Divider()
+                    .color(this.themeDivider)
+                    .margin({ left: 58, right: 12 })
 
-                SymbolGlyph($r('sys.symbol.chevron_right'))
-                  .fontSize(18)
-                  .fontColor([$r('app.color.text_tertiary')])
+                  Row({ space: 12 }) {
+                    this.AboutPrefixIcon($r('sys.symbol.wand_and_stars'))
+                    Column() {
+                      Text($r('app.string.about_whats_new'))
+                        .fontSize(15)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor($r('app.color.text_primary'))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      Text($r('app.string.about_whats_new_subtitle'))
+                        .fontSize(12)
+                        .fontColor($r('app.color.text_caption'))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .margin({ top: 2 })
+                    }
+                    .layoutWeight(1)
+                    .alignItems(HorizontalAlign.Start)
+
+                    SymbolGlyph($r('sys.symbol.chevron_right'))
+                      .fontSize(16)
+                      .fontColor([$r('app.color.text_tertiary')])
+                  }
+                  .width('100%')
+                  .padding({ left: 16, right: 12, top: 14, bottom: 14 })
+                  .borderRadius(14)
+                  .alignItems(VerticalAlign.Center)
+                  .onClick(() => {
+                    this.showWhatsNewSheet = true
+                  })
+                }
+                .width('100%')
+                .backgroundColor(Color.Transparent)
+                .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+                .clip(true)
               }
-              .width('100%')
-              .height(64)
-              .padding({ left: 16, right: 16 })
-              .alignItems(VerticalAlign.Center)
-              .onClick(() => {
-                this.showLicensesSheet = true
-              })
             }
             .width('100%')
-            .backgroundColor(Color.Transparent)
-            .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+
+            Column() {
+              this.AboutSectionTitle($r('app.string.about_storage_section'))
+
+              ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+                Column() {
+                  Row({ space: 12 }) {
+                    this.AboutPrefixIcon($r('sys.symbol.storagebox'))
+                    Column() {
+                      Text($r('app.string.about_storage_space'))
+                        .fontSize(15)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor($r('app.color.text_primary'))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      Text(this.getStorageSummarySubtitle())
+                        .fontSize(12)
+                        .fontColor($r('app.color.text_caption'))
+                        .fontFeature('tnum')
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .margin({ top: 2 })
+                    }
+                    .layoutWeight(1)
+                    .alignItems(HorizontalAlign.Start)
+
+                    if (this.isLoadingStorage && this.storageSnapshot.measuredAt === 0) {
+                      LoadingProgress()
+                        .width(18)
+                        .height(18)
+                        .color(this.themePrimary)
+                    } else {
+                      SymbolGlyph($r('sys.symbol.chevron_right'))
+                        .fontSize(16)
+                        .fontColor([$r('app.color.text_tertiary')])
+                    }
+                  }
+                  .width('100%')
+                  .padding({ left: 16, right: 12, top: 14, bottom: 14 })
+                  .borderRadius(14)
+                  .alignItems(VerticalAlign.Center)
+                  .onClick((): void => {
+                    this.openStorageSpacePage()
+                  })
+
+                  Divider()
+                    .color(this.themeDivider)
+                    .margin({ left: 58, right: 12 })
+
+                  Row({ space: 12 }) {
+                    this.AboutPrefixIcon($r('sys.symbol.trash'))
+                    Column() {
+                      Text($r('app.string.about_clear_cache'))
+                        .fontSize(15)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor($r('app.color.text_primary'))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      Text(this.getClearCacheSubtitle())
+                        .fontSize(12)
+                        .fontColor($r('app.color.text_caption'))
+                        .fontFeature('tnum')
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .margin({ top: 2 })
+                    }
+                    .layoutWeight(1)
+                    .alignItems(HorizontalAlign.Start)
+
+                    if (this.isCleaningCache) {
+                      LoadingProgress()
+                        .width(18)
+                        .height(18)
+                        .color(this.themePrimary)
+                    } else {
+                      SymbolGlyph($r('sys.symbol.chevron_right'))
+                        .fontSize(16)
+                        .fontColor([$r('app.color.text_tertiary')])
+                    }
+                  }
+                  .width('100%')
+                  .padding({ left: 16, right: 12, top: 14, bottom: 14 })
+                  .borderRadius(14)
+                  .alignItems(VerticalAlign.Center)
+                  .enabled(!this.isCleaningCache)
+                  .onClick((): void => {
+                    this.showCacheCleanupWarning()
+                  })
+                }
+                .width('100%')
+                .backgroundColor(Color.Transparent)
+                .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+                .clip(true)
+              }
+            }
+            .width('100%')
+
+            Column() {
+              this.AboutSectionTitle($r('app.string.about_contact_section'))
+
+              ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+                Column() {
+                  Row({ space: 12 }) {
+                    this.AboutPrefixIcon($r('sys.symbol.link'))
+                    this.AboutRowText($r('app.string.about_github'), 'YANGZX22/XCube')
+                    this.AboutRowTrailing(false)
+                  }
+                  .width('100%')
+                  .padding({ left: 16, right: 12, top: 14, bottom: 14 })
+                  .borderRadius(14)
+                  .alignItems(VerticalAlign.Center)
+                  .onClick(() => {
+                    this.openGitHubInBrowser()
+                  })
+
+                  Divider()
+                    .color(this.themeDivider)
+                    .margin({ left: 58, right: 12 })
+
+                  Row({ space: 12 }) {
+                    this.AboutPrefixIcon($r('sys.symbol.envelope'))
+                    this.AboutRowText($r('app.string.about_email'), CONTACT_EMAIL)
+                    this.AboutRowTrailing(false)
+                  }
+                  .width('100%')
+                  .padding({ left: 16, right: 12, top: 14, bottom: 14 })
+                  .borderRadius(14)
+                  .alignItems(VerticalAlign.Center)
+                  .onClick(() => {
+                    this.openContactEmail()
+                  })
+                }
+                .width('100%')
+                .backgroundColor(Color.Transparent)
+                .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+                .clip(true)
+              }
+            }
+            .width('100%')
+
+            Column() {
+              this.AboutSectionTitle($r('app.string.about_legal_section'))
+
+              ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+                Column() {
+                  this.PrivacyPolicyRow()
+
+                  Divider()
+                    .color(this.themeDivider)
+                    .margin({ left: 58, right: 12 })
+
+                  Row({ space: 12 }) {
+                    this.AboutPrefixIcon($r('sys.symbol.doc_text'))
+                    this.AboutRowText(
+                      $r('app.string.about_open_source_licenses'),
+                      $r('app.string.about_open_source_licenses_desc')
+                    )
+                    this.AboutRowTrailing(false)
+                  }
+                  .width('100%')
+                  .padding({ left: 16, right: 12, top: 14, bottom: 14 })
+                  .borderRadius(14)
+                  .alignItems(VerticalAlign.Center)
+                  .onClick(() => {
+                    this.showLicensesSheet = true
+                  })
+                }
+                .width('100%')
+                .backgroundColor(Color.Transparent)
+                .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+                .clip(true)
+              }
+            }
+            .width('100%')
           }
+          .width('100%')
         }
         .width('100%')
         .constraintSize({ maxWidth: this.getContentMaxWidth() })
@@ -719,6 +886,25 @@ struct AboutPage {
         .mode(NavigationMode.Stack)
         .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
       }
+
+      Column()
+        .width(0)
+        .height(0)
+        .bindSheet($$this.showWhatsNewSheet, this.WhatsNewSheetBuilder(), {
+          height: SheetSize.FIT_CONTENT,
+          dragBar: true,
+          showClose: false,
+          backgroundColor: shouldUseWrappedMaterial() ? Color.Transparent : getAppUiState().themeBackground,
+          blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
+          systemMaterial: createAppImmersiveMaterial({
+            materialColor: Color.Transparent
+          }),
+          preferType: SheetType.BOTTOM,
+          maskColor: '#66000000',
+          onDisappear: () => {
+            this.showWhatsNewSheet = false
+          }
+        })
     }
     .width('100%')
     .height('100%')
@@ -739,6 +925,28 @@ struct AboutPage {
     })
   }
 
+  @Builder
+  private WhatsNewSheetBuilder() {
+    WhatsNewSheet({
+      versionName: this.versionName,
+      bottomInsetVp: this.getUIContext().px2vp(this.bottomAvoidHeight),
+      onClose: (): void => {
+        this.showWhatsNewSheet = false
+      },
+      onOpenMarkdownRenderer: (): void => {
+        this.showWhatsNewSheet = false
+        setTimeout((): void => {
+          if (aboutPagePathStack !== null) {
+            aboutPagePathStack.pushPath({
+              name: SettingsRouteName.THEME_MODE,
+              param: new ThemeModeSettingsRouteParams(THEME_SETTINGS_TAB_FONT, true)
+            })
+          }
+        }, 180)
+      }
+    })
+  }
+
   private async openGitHubInBrowser(): Promise<void> {
     try {
       const hostContext = this.getUIContext().getHostContext()
@@ -750,6 +958,36 @@ struct AboutPage {
     } catch (err) {
       hilog.error(0x0000, TAG, 'Open GitHub failed: %{public}s', JSON.stringify(err))
       this.pageToast('无法打开 GitHub 链接')
+    }
+  }
+
+  private async openContactEmail(): Promise<void> {
+    try {
+      const hostContext = this.getUIContext().getHostContext()
+      if (!hostContext) {
+        throw new Error('UI context unavailable')
+      }
+      const context = hostContext as common.UIAbilityContext
+      try {
+        await context.openLink(CONTACT_MAILTO_URI)
+        return
+      } catch (_openErr) {
+        const want: Want = {
+          action: 'ohos.want.action.sendToData',
+          uri: CONTACT_MAILTO_URI
+        }
+        await context.startAbility(want)
+      }
+    } catch (err) {
+      hilog.error(0x0000, TAG, 'Open email composer failed: %{public}s', JSON.stringify(err))
+      try {
+        const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, CONTACT_EMAIL)
+        await pasteboard.getSystemPasteboard().setData(data)
+        this.pageToast(pickLocalizedText('无法打开邮件应用，已复制邮箱地址',
+          'Could not open Mail. Email address copied.'))
+      } catch (_copyErr) {
+        this.pageToast(pickLocalizedText('无法打开邮件应用', 'Could not open Mail'))
+      }
     }
   }
 
@@ -944,10 +1182,14 @@ struct AboutPage {
     if (this.isCleaningCache) {
       return
     }
+    const cacheLabel = formatBytesAsMB(this.storageSnapshot.clearableCacheBytes)
     this.getUIContext().showAlertDialog({
       systemMaterial: createAppImmersiveMaterial(),
       title: $r('app.string.about_clear_cache_warning_title'),
-      message: $r('app.string.about_clear_cache_warning_message'),
+      message: pickLocalizedText(
+        `当前缓存约 ${cacheLabel}，将清理语音播报、图标、临时文件及已删除会话残留，不影响现有对话、设置与知识库。`,
+        `About ${cacheLabel} of cache will be cleared, including TTS audio, icons, temp files, and deleted-chat residuals. Chats, settings, and knowledge files stay intact.`
+      ),
       primaryButton: {
         value: $r('app.string.cancel'),
         action: () => {
@@ -976,18 +1218,25 @@ struct AboutPage {
 
   private async performCacheCleanup(): Promise<void> {
     try {
-      const result = await ServiceRegistry.database().cleanupOrphanedAttachmentCache()
-      if (result.deletedFiles === 0 && result.failedFiles === 0) {
-        this.pageToast(pickLocalizedText('没有发现可清理的残留文件', 'No unreferenced cache files were found'))
+      const hostContext = this.getUIContext().getHostContext()
+      if (!hostContext) {
+        throw new Error('UI context unavailable')
+      }
+      const result = await clearAppCache(hostContext as common.Context)
+      this.storageSnapshot = await collectAppStorageSnapshot(hostContext as common.Context)
+      if (result.deletedFiles === 0 && result.freedBytes === 0 && result.failedFiles === 0) {
+        this.pageToast(pickLocalizedText('没有发现可清理的缓存文件', 'No cache files were found to clear'))
       } else if (result.failedFiles === 0) {
+        const freedLabel = formatBytesAsMB(result.freedBytes)
         this.pageToast(pickLocalizedText(
-          `已清理 ${result.deletedFiles} 个残留文件`,
-          `Removed ${result.deletedFiles} unreferenced cache files`
+          `缓存已清理，释放 ${freedLabel}`,
+          `Cache cleared, freed ${freedLabel}`
         ))
       } else {
+        const freedLabel = formatBytesAsMB(result.freedBytes)
         this.pageToast(pickLocalizedText(
-          `清理完成：删除 ${result.deletedFiles} 个，失败 ${result.failedFiles} 个`,
-          `Cleanup finished: ${result.deletedFiles} removed, ${result.failedFiles} failed`
+          `清理完成：释放 ${freedLabel}，${result.failedFiles} 项失败`,
+          `Cleanup finished: freed ${freedLabel}, ${result.failedFiles} failed`
         ))
       }
     } finally {
@@ -1083,6 +1332,11 @@ export function AboutPageBuilder(name: string, param: Object) {
   .hideBackButton(true)
   .onReady((context: NavDestinationContext) => {
     aboutPagePathStack = context.pathStack
+  })
+  .onShown((): void => {
+    if (aboutPageRefreshStorageCallback !== null) {
+      aboutPageRefreshStorageCallback()
+    }
   })
   .onBackPressed((): boolean => {
     if (aboutPagePathStack !== null && aboutPagePathStack.size() > 0) {
