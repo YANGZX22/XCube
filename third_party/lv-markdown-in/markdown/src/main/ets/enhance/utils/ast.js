@@ -119,7 +119,7 @@ function getLatexBlockDelimiter(line) {
     return null;
 }
 
-const CALLOUT_HEADER_RE = /^\s*\[!(IMPORTANT|NOTE|FIRST|SECOND|THIRD|NOTDO|SPACESHIP|PENCIL|TIP|WARNING|CAUTION)\]([+-])?(?:[ \t]+(.*))?$/i;
+const CALLOUT_HEADER_RE = /^\s*\[!(IMPORTANT|NOTE|FIRST|SECOND|THIRD|NOTDO|SUMMARY|TIP|WARNING|CAUTION)\]([+-])?(?:[ \t]+(.*))?$/i;
 const DETAILS_OPEN_LINE_RE = /^\s*<details(\s[^>]*)?>/i;
 const DETAILS_TAG_SCAN_RE = /(`+)([^`\n]*?)\1|<details(?:\s[^>]*)?>|<\/details\s*>/gi;
 

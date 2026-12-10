@@ -168,14 +168,14 @@ export struct WhatsNewSheet {
           '1'
         )
         this.MiniCalloutBadge(
-          pickLocalizedText('探索', 'Fast'),
+          pickLocalizedText('技巧', 'Tip'),
           this.isDarkMode ? '#818CF8' : '#4F46E5',
           this.isDarkMode ? '#24818CF8' : '#164F46E5',
           '',
           $r('sys.symbol.fast')
         )
         this.MiniCalloutBadge(
-          pickLocalizedText('笔记', 'Notes'),
+          pickLocalizedText('总结', 'Summary'),
           this.isDarkMode ? '#2DD4BF' : '#0F766E',
           this.isDarkMode ? '#242DD4BF' : '#160D9488',
           '',

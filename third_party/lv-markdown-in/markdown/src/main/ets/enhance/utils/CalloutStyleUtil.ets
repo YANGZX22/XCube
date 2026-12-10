@@ -96,7 +96,7 @@ export function getCalloutStyleConfig(calloutType: string | undefined, isDark: b
         defaultTitleZh: '禁止',
         defaultTitleEn: 'Do Not'
       };
-    case 'spaceship':
+    case 'tip':
       return {
         accentColor: isDark ? '#818CF8' : '#4F46E5',
         backgroundColor: isDark ? '#24818CF8' : '#124F46E5',
@@ -104,10 +104,10 @@ export function getCalloutStyleConfig(calloutType: string | undefined, isDark: b
         badgeBgColor: '',
         badgeText: '',
         symbolIcon: $r('sys.symbol.fast'),
-        defaultTitleZh: '探索',
-        defaultTitleEn: 'Spaceship'
+        defaultTitleZh: '技巧',
+        defaultTitleEn: 'Tip'
       };
-    case 'pencil':
+    case 'summary':
       return {
         accentColor: isDark ? '#2DD4BF' : '#0F766E',
         backgroundColor: isDark ? '#222DD4BF' : '#120D9488',
@@ -115,19 +115,8 @@ export function getCalloutStyleConfig(calloutType: string | undefined, isDark: b
         badgeBgColor: '',
         badgeText: '',
         symbolIcon: $r('sys.symbol.AI_pencil'),
-        defaultTitleZh: '笔记',
-        defaultTitleEn: 'Pencil'
-      };
-    case 'tip':
-      return {
-        accentColor: isDark ? '#3FB950' : '#1A7F37',
-        backgroundColor: isDark ? '#243FB950' : '#121A7F37',
-        borderColor: isDark ? '#383FB950' : '#261A7F37',
-        badgeBgColor: '',
-        badgeText: '',
-        symbolIcon: $r('sys.symbol.lightbulb'),
-        defaultTitleZh: '提示',
-        defaultTitleEn: 'Tip'
+        defaultTitleZh: '总结',
+        defaultTitleEn: 'Summary'
       };
     case 'warning':
       return {

@@ -136,8 +136,8 @@ const EN_LV_MARKDOWN_SYNTAX_PROMPT: string = `Enhanced Markdown blocks (supporte
   - \`> [!NOTE]\`: supplementary context, annotations, or references
   - \`> [!FIRST]\`, \`> [!SECOND]\`, \`> [!THIRD]\`: ordered highlights, priorities, or 3-step breakdowns
   - \`> [!NOTDO]\`: pitfalls, anti-patterns, or actions to avoid
-  - \`> [!SPACESHIP]\`: quick-start tips, power workflows, or advanced optimizations
-  - \`> [!PENCIL]\`: takeaways, drafting/editing notes, or practice examples
+  - \`> [!TIP]\`: practical tips, quick-start guidance, or efficiency improvements
+  - \`> [!SUMMARY]\`: concise takeaways, recaps, or key conclusions
 - Collapsible sections: use \`<details>\` to hide long code, derivations, appendices, or optional details (add \`open\` as \`<details open>\` to expand by default):
   <details>
   <summary>Section title</summary>
@@ -155,8 +155,8 @@ const ZH_LV_MARKDOWN_SYNTAX_PROMPT: string = `Markdown 特殊排版（当前渲�
   - \`> [!NOTE]\`：补充说明、背景注释或参考信息
   - \`> [!FIRST]\`、\`> [!SECOND]\`、\`> [!THIRD]\`：分步要点、优先级或三步拆解（第 1 / 第 2 / 第 3 点）
   - \`> [!NOTDO]\`：禁止事项、常见误区或避坑提醒
-  - \`> [!SPACESHIP]\`：进阶技巧、快速上手或效率优化建议
-  - \`> [!PENCIL]\`：笔记总结、写作/修改建议或练习示例
+  - \`> [!TIP]\`：实用技巧、快速上手或效率优化建议
+  - \`> [!SUMMARY]\`：要点总结、核心归纳或结论提炼
 - 隐藏折叠栏：需要收纳长代码、详细推导、附录或可选展开内容时使用（加 \`<details open>\` 可默认展开）：
   <details>
   <summary>折叠栏标题</summary>

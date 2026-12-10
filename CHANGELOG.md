@@ -11,7 +11,7 @@
 
 ### Markdown、引用与工作区
 
-- `lv-markdown-in` 新增 GitHub 风格特殊引用框（`IMPORTANT`、`NOTE`、`FIRST`、`SECOND`、`THIRD`、`NOTDO`、`SPACESHIP`、`PENCIL` 及标准提醒类型，支持简短自定义标题与折叠形态）与 `<details>/<summary>` 隐藏折叠栏，并在使用 `lv-markdown-in` 时自动向模型提供用法说明。
+- `lv-markdown-in` 新增 GitHub 风格特殊引用框（`IMPORTANT`、`NOTE`、`FIRST`、`SECOND`、`THIRD`、`NOTDO`、`SUMMARY`、`TIP` 及标准提醒类型，支持简短自定义标题与折叠形态）与 `<details>/<summary>` 隐藏折叠栏，并在使用 `lv-markdown-in` 时自动向模型提供用法说明。
 - 普通引用框、特殊引用框与折叠块统一采用与代码块、表格一致的圆角并接入沉浸光感，多层嵌套时仅最外层叠加一层光感背板。
 - `lv-markdown-in` 代码块与工作区代码预览新增自动换行和行号显示按钮，状态相互独立并持久化记忆；工作区支持展示全部代码行并直接编辑 UTF-8 源码。
 
