@@ -11,8 +11,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/HarmonyOS-7_(API_26)-4285F4" alt="HarmonyOS 7" />
   <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.2.10-2ea44f" alt="Version 2.2.10" /></a>
-  <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.10-2ea44f" alt="Version 2.2.10 AppTest link" /></a>
-  <a href="https://appgallery.huawei.com/link/invite-test-wap?taskId=e505597790d17494e9cabcada25dc9e5&invitationCode=6mYTT4CXL9D"><img src="https://img.shields.io/badge/download-2.2.0-2ea44f" alt="Version 2.2.0 invitation testing link" /></a>
+  <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.10-2ea44f" alt="XCube public testing group" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
 </p>
 
@@ -20,8 +19,20 @@
   <a href="./README.zh-CN.md">简体中文</a> · <a href="#features">Features</a> · <a href="#built-in-tools">Built-in Tools</a> · <a href="#getting-started">Getting Started</a> · <a href="./CHANGELOG.md">Changelog</a>
 </p>
 
-> [!NOTE]
-> Huawei AppGallery has upgraded invitation testing links to public testing group links, and the new group link has been added above. Follow the instructions inside the link to install AppTest for continuous XCube updates. The legacy invitation-code link will remain available until it expires.
+> [!CAUTION]
+> Huawei AppGallery has upgraded invitation testing links to public testing group links. Join the testing group via:
+>
+> <p align="center">
+> <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.10-2ea44f" alt="XCube public testing group" /></a>
+> </p>
+>
+> You can install `AppTest` by:
+>
+> - Following the instructions inside the link above, or
+> - Opening this [link](https://appgallery.huawei.com/app/detail?id=com.huawei.hmsapp.apptest) directly in the **HarmonyOS System Browser** on a phone/tablet running HarmonyOS 6.0.4.300 or later, or
+> - Copying `https://appgallery.huawei.com/app/detail?id=com.huawei.hmsapp.apptest` into the **HarmonyOS System Browser**,
+>
+> to receive continuous XCube updates and send feedback directly through AppTest. The legacy invitation-code link will no longer be updated.
 
 > [!NOTE]
 > XCube continues [YANGZX22/chatcube](https://github.com/YANGZX22/chatcube), originally forked from [LongLiveY96/ChatCube](https://github.com/LongLiveY96/ChatCube). Copyright and MIT license notices from both versions are preserved in full.
@@ -91,9 +102,21 @@ Built entirely in native ArkTS, XCube brings multi-model chat, autonomous agent 
 
 ## Getting Started
 
-### 1. Install via Invitation Testing (Recommended)
+### 1. Join via `AppTest` & Stay Updated (Recommended)
 
-Install directly through Huawei AppGallery using the [Invitation Testing Link](https://appgallery.huawei.com/link/invite-test-wap?taskId=e505597790d17494e9cabcada25dc9e5&invitationCode=6mYTT4CXL9D).
+XCube public testing group link:
+
+<p align="center">
+<a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.10-2ea44f" alt="XCube public testing group" /></a>
+</p>
+
+You can install `AppTest` by:
+
+- Following the instructions inside the link above, or
+- Opening this [link](https://appgallery.huawei.com/app/detail?id=com.huawei.hmsapp.apptest) directly in the **HarmonyOS System Browser** on a phone/tablet running HarmonyOS 6.0.4.300 or later, or
+- Copying `https://appgallery.huawei.com/app/detail?id=com.huawei.hmsapp.apptest` into the **HarmonyOS System Browser**,
+
+to receive continuous XCube updates and send feedback directly through AppTest. The legacy invitation-code link will no longer be updated.
 
 ### 2. Build Locally
 

@@ -11,8 +11,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/HarmonyOS-7_(API_26)-4285F4" alt="HarmonyOS 7" />
   <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.2.10-2ea44f" alt="版本 2.2.10" /></a>
-  <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.10-2ea44f" alt="版本 2.2.10 邀测链接" /></a>
-  <a href="https://appgallery.huawei.com/link/invite-test-wap?taskId=e505597790d17494e9cabcada25dc9e5&invitationCode=6mYTT4CXL9D"><img src="https://img.shields.io/badge/download-2.2.0-2ea44f" alt="版本 2.2.0 邀测链接" /></a>
+  <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.10-2ea44f" alt="XCube 邀测群组" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
 </p>
 
@@ -20,8 +19,20 @@
   <a href="./README.md">English</a> · <a href="#功能特性">功能特性</a> · <a href="#内置工具">内置工具</a> · <a href="#快速开始">快速开始</a> · <a href="./CHANGELOG.md">更新日志</a>
 </p>
 
-> [!NOTE]
-> 华为应用市场已升级邀请测试链接为公开群组链接，群组链接已添加至上方。您可通过链接内的指引安装 AppTest 以持续获得 XCube 的更新支持。邀请码链接将保持可用直至失效。
+> [!CAUTION]
+> 华为应用市场已升级邀请测试链接为公开群组链接，群组链接已添加至
+> 
+> <p align="center">
+> <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.10-2ea44f" alt="XCube 邀测群组" /></a>
+> </p>
+> 
+> 您可通过
+> 
+> - 链接内的指引安装 `AppTest`，或
+> - 直接使用 HarmonyOS 6.0.4.300 及以上版本的手机/平板 **HarmonyOS 系统浏览器**点击此[链接](https://appgallery.huawei.com/app/detail?id=com.huawei.hmsapp.apptest)来安装 `AppTest`，或
+> - 复制 `https://appgallery.huawei.com/app/detail?id=com.huawei.hmsapp.apptest` 到 **HarmonyOS 系统浏览器** 来安装 `AppTest`，
+> 
+> 以持续获得 XCube 的更新支持并通过 AppTest 直接向我们反馈。邀请码链接将不再更新。
 
 > [!NOTE]
 > XCube 延续自 [YANGZX22/chatcube](https://github.com/YANGZX22/chatcube)，最初分支自 [LongLiveY96/ChatCube](https://github.com/LongLiveY96/ChatCube)，完整保留两个早期版本的版权与 MIT 许可声明。
@@ -91,9 +102,22 @@ XCube 完全使用原生 ArkTS 编写，将多模型对话、自主智能体工�
 
 ## 快速开始
 
-### 1. 通过邀测链接安装（推荐）
+### 1. 通过 `AppTest` 接受邀请并保持更新（推荐）
 
-直接通过华为应用市场[邀测链接](https://appgallery.huawei.com/link/invite-test-wap?taskId=e505597790d17494e9cabcada25dc9e5&invitationCode=6mYTT4CXL9D)安装体验。
+XCube 测试群组链接
+
+<p align="center">
+<a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.10-2ea44f" alt="XCube 邀测群组" /></a>
+</p>
+
+您可通过
+
+- 链接内的指引安装 `AppTest`，或
+- 直接使用 HarmonyOS 6.0.4.300 及以上版本的手机/平板 **HarmonyOS 系统浏览器**点击此[链接](https://appgallery.huawei.com/app/detail?id=com.huawei.hmsapp.apptest)来安装 `AppTest`，或
+- 复制 `https://appgallery.huawei.com/app/detail?id=com.huawei.hmsapp.apptest` 到 **HarmonyOS 系统浏览器** 来安装 `AppTest`，
+
+以持续获得 XCube 的更新支持并通过 AppTest 直接向我们反馈。邀请码链接将保持在本页直至失效。
+
 
 ### 2. 本地编译
 
