@@ -9,7 +9,11 @@ export function getFilteredSessionsForIndex(sessions: ChatSession[], searchText:
 
   for (let i = 0; i < sessions.length; i++) {
     const session = sessions[i]
-    if (filterType === SessionFilterType.FAVORITE && !session.isFavorite) {
+    if (filterType === SessionFilterType.FAVORITE) {
+      if (!session.isFavorite) {
+        continue
+      }
+    } else if (session.isFavorite) {
       continue
     }
     if (keyword !== '' && !session.title.toLowerCase().includes(keyword) &&

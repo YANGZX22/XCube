@@ -32,9 +32,13 @@ import { ThinkingStatusIndicator } from './ThinkingStatusIndicator'
 import { ChatMarkdownRenderer } from './ChatMarkdownRenderer'
 import { ReplyStatisticsHeader } from './chat/ReplyStatisticsHeader'
 import { hilog } from '@kit.PerformanceAnalysisKit'
-import { SymbolGlyphModifier } from '@kit.ArkUI'
 import { getAppUiState } from '../state/AppUiState'
-import { getAppMenuOptions } from '../utils/WrappedMaterialSupport'
+import {
+  APP_MENU_BORDER_RADIUS,
+  APP_MENU_ITEM_FONT,
+  createMenuSymbolIcon,
+  getAppMenuOptions
+} from '../utils/WrappedMaterialSupport'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { MAP_SEARCH_ROUTE_TOOL_ID, MATH_CHART_TOOL_ID } from '../config/BuiltinTools'
 import { formatBillingAmount, getMessageCacheHitPercent } from '../utils/ModelBillingUtils'
@@ -1970,35 +1974,28 @@ export struct MessageBubble {
   private MessageMoreMenu() {
     Menu() {
       MenuItem({
-        symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.share'))
-          .fontSize(16)
-          .fontWeight(FontWeight.Medium),
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.share')),
         content: $r('app.string.menu_share')
       })
-        .contentFont({ size: 14, weight: FontWeight.Medium })
+        .contentFont(APP_MENU_ITEM_FONT)
         .onClick(() => { this.onShareMessage() })
 
       MenuItem({
-        symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.checkmark_circle'))
-          .fontSize(16)
-          .fontWeight(FontWeight.Medium),
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.checkmark_circle')),
         content: $r('app.string.menu_multi_select')
       })
-        .contentFont({ size: 14, weight: FontWeight.Medium })
+        .contentFont(APP_MENU_ITEM_FONT)
         .onClick(() => { this.onEnterMultiSelect(this.message.id) })
 
       MenuItem({
-        symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.trash'))
-          .fontSize(16)
-          .fontWeight(FontWeight.Medium)
-          .fontColor([$r('app.color.status_error')]),
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.trash'), $r('app.color.status_error')),
         content: $r('app.string.delete')
       })
-        .contentFont({ size: 14, weight: FontWeight.Medium })
+        .contentFont(APP_MENU_ITEM_FONT)
         .contentFontColor($r('app.color.status_error'))
         .onClick(() => { this.onDelete() })
     }
-    .borderRadius(12)
+    .borderRadius(APP_MENU_BORDER_RADIUS)
   }
 
   @Builder

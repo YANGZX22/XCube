@@ -70,6 +70,7 @@ export class AppStorageKeys {
   // 聊天输入设置
   static readonly CHAT_INPUT_ENTER_KEY_SEND: string = 'chat_input_enter_key_send'
   static readonly CHAT_ORDERED_RESPONSE_HISTORY: string = 'chat_ordered_response_history'
+  static readonly CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT: string = 'chat_paste_long_text_as_attachment'
   static readonly CHAT_INFLIGHT_SEND_ACTION: string = 'chat_inflight_send_action'
 
   // 播报设置

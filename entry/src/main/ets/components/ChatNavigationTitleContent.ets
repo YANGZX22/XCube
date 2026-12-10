@@ -10,7 +10,13 @@ import { getAppUiState } from '../state/AppUiState'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { buildModelIconRenderData, ModelIconRenderData } from '../utils/ModelIconRenderUtils'
 import { VisualEffectsMode } from '../models/ThemeColors'
-import { getAppMenuOptions, WrappedMaterialModifier } from '../utils/WrappedMaterialSupport'
+import {
+  APP_MENU_BORDER_RADIUS,
+  APP_MENU_ITEM_FONT,
+  createMenuSymbolIcon,
+  getAppMenuOptions,
+  WrappedMaterialModifier
+} from '../utils/WrappedMaterialSupport'
 import { buildHdsTopNavigationTitleBarOptions, createChatTitleBarBlurOptions } from '../utils/HdsVisualEffectUtil'
 import {
   ensureManuscriptFonts,
@@ -229,21 +235,27 @@ export struct ChatNavigationTitleContent {
   @Builder
   private MoreMenuBuilder() {
     Menu() {
-      MenuItem({ startIcon: $r('sys.symbol.plus'), content: $r('app.string.chat_new_conversation') })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.plus')),
+        content: $r('app.string.chat_new_conversation')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
         .onClick(() => this.onNewChat())
 
       MenuItem({
-        startIcon: $r('sys.symbol.square_and_pencil'),
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.square_and_pencil')),
         content: $r('app.string.edit_chat_title')
       })
+        .contentFont(APP_MENU_ITEM_FONT)
         .onClick(() => {
           this.startEditingTitle()
         })
 
       MenuItem({
-        startIcon: $r('sys.symbol.arrow_clockwise'),
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.arrow_clockwise')),
         content: $r('app.string.regenerate_title')
       })
+        .contentFont(APP_MENU_ITEM_FONT)
         .enabled(!this.isTitleGenerating)
         .onClick(() => {
           this.onRegenerateTitle()
@@ -251,15 +263,17 @@ export struct ChatNavigationTitleContent {
 
       MenuItemGroup() {
         MenuItem({
-          startIcon: $r('sys.symbol.trash'),
+          symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.trash'), $r('app.color.status_error')),
           content: $r('app.string.delete_chat')
         })
+          .contentFont(APP_MENU_ITEM_FONT)
           .contentFontColor($r('app.color.status_error'))
           .onClick(() => {
             this.onDeleteChat()
           })
       }
     }
+    .borderRadius(APP_MENU_BORDER_RADIUS)
   }
 
   @Builder

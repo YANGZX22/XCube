@@ -1,7 +1,7 @@
 import { SegmentButtonV2Items } from '@kit.ArkUI'
 import { HdsNavigation, HdsNavigationTitleBarOptions, HdsNavigationTitleMode } from '@kit.UIDesignKit'
 import { USAGE_CONTENT_HORIZONTAL_INSET, UsagePeriod, UsageRangePanel } from '../components/UsageRangePanel'
-import { ImmersiveSegmentButton, IMMERSIVE_SEGMENT_HEIGHT } from '../components/settings/ImmersiveSegmentButton'
+import { ImmersiveSegmentButton, IMMERSIVE_SEGMENT_TALL_HEIGHT } from '../components/settings/ImmersiveSegmentButton'
 import { SETTINGS_COMPACT_TITLE_HEIGHT, SettingsCompactTitleBarContent } from '../components/settings/SettingsCompactPageHeader'
 import { getAppUiState } from '../state/AppUiState'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
@@ -32,7 +32,7 @@ struct UsageStatsPage {
   @Local private activeIndex: number = 0
   @Local private calendarTouching: boolean = false
   @Local private byAssistant: boolean = false
-  @Local private segmentHeight: number = IMMERSIVE_SEGMENT_HEIGHT
+  @Local private segmentHeight: number = IMMERSIVE_SEGMENT_TALL_HEIGHT
 
   private get contentMaxWidth(): number {
     const app = getAppUiState()
@@ -102,6 +102,7 @@ struct UsageStatsPage {
 
         ImmersiveSegmentButton({
           items: this.rangeItems, selectedIndex: this.activeIndex, accentIndicator: true, selectedFontWeight: FontWeight.Bold,
+          segmentHeight: IMMERSIVE_SEGMENT_TALL_HEIGHT,
           onSelectIndex: (index: number): void => this.selectPeriod(index)
         })
           .width(`calc(100% - ${2 * USAGE_CONTENT_HORIZONTAL_INSET}vp)`)

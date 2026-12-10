@@ -159,7 +159,7 @@ export struct ChatSessionSidebarHeader {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
 
         Button({ type: ButtonType.Normal, stateEffect: false }) {
-          SymbolGlyph(this.favoritesOnly ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'))
+          SymbolGlyph(this.favoritesOnly ? $r('sys.symbol.archivebox_fill') : $r('sys.symbol.archivebox'))
             .fontSize(16)
             .fontColor([this.favoritesOnly ? this.manuscriptAccentDeep : getAppUiState().themeTextSecondary])
         }
@@ -231,7 +231,7 @@ export struct ChatSessionSidebarHeader {
                 accessibilityLabel: this.favoritesOnly ? $r('app.string.favorite_filter_active') : $r('app.string.filter_favorite'),
                 onActivate: this.onFavorites
               }) {
-                SymbolGlyph(this.favoritesOnly ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart')).fontSize(20)
+                SymbolGlyph(this.favoritesOnly ? $r('sys.symbol.archivebox_fill') : $r('sys.symbol.archivebox')).fontSize(20)
                   .fontColor([this.favoritesOnly ? getAppUiState().themePrimary : getAppUiState().themeTextPrimary])
               }
               // 同一枚搜索胶囊在上层移动，在此为收起的位置留空。

@@ -32,6 +32,7 @@ export interface SettingsChangeCallback {
   onChatFontSizeChanged?: (size: number) => void
   onChatInputSettingsChanged?: (enterKeySend: boolean) => void
   onChatDisplaySettingsChanged?: (orderedResponseHistory: boolean) => void
+  onChatPasteLongTextAsAttachmentChanged?: (enabled: boolean) => void
   onChatInFlightSendActionChanged?: (action: ChatInFlightSendAction) => void
   onMaterialSettingsChanged?: (materialType: number, materialLevel: number, lightColorMode: string) => void
 }
@@ -51,6 +52,7 @@ export class SettingsManager {
   private markdownRenderer: MarkdownRenderer = DEFAULT_MARKDOWN_RENDERER
   private chatInputEnterKeySend: boolean = false
   private chatOrderedResponseHistory: boolean = false
+  private chatPasteLongTextAsAttachment: boolean = true
   private chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
   private ttsEnabled: boolean = true
   private materialType: number = 100    // ADAPTIVE
@@ -100,6 +102,7 @@ export class SettingsManager {
     this.markdownRenderer = await preferencesService.getMarkdownRenderer()
     this.chatInputEnterKeySend = await preferencesService.getChatInputEnterKeySend()
     this.chatOrderedResponseHistory = await preferencesService.getChatOrderedResponseHistory()
+    this.chatPasteLongTextAsAttachment = await preferencesService.getChatPasteLongTextAsAttachment()
     this.chatInFlightSendAction = await preferencesService.getChatInFlightSendAction()
     this.ttsEnabled = await preferencesService.getBoolean(PreferenceKeys.TTS_ENABLED, true)
     this.materialType = await preferencesService.getMaterialType()
@@ -121,6 +124,7 @@ export class SettingsManager {
     setAppUiStateValue(AppStorageKeys.WORKSPACE_CODE_SHOW_LINE_NUMBERS, workspaceCodeShowLineNumbers)
     setAppUiStateValue(AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND, this.chatInputEnterKeySend)
     setAppUiStateValue(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, this.chatOrderedResponseHistory)
+    setAppUiStateValue(AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT, this.chatPasteLongTextAsAttachment)
     setAppUiStateValue(AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION, this.chatInFlightSendAction)
     setAppUiStateValue(AppStorageKeys.TTS_ENABLED, this.ttsEnabled)
     this.isInitialized = true
@@ -141,6 +145,7 @@ export class SettingsManager {
     this.markdownRenderer = await preferencesService.getMarkdownRenderer()
     this.chatInputEnterKeySend = await preferencesService.getChatInputEnterKeySend()
     this.chatOrderedResponseHistory = await preferencesService.getChatOrderedResponseHistory()
+    this.chatPasteLongTextAsAttachment = await preferencesService.getChatPasteLongTextAsAttachment()
     this.chatInFlightSendAction = await preferencesService.getChatInFlightSendAction()
     this.ttsEnabled = await preferencesService.getBoolean(PreferenceKeys.TTS_ENABLED, true)
     this.materialType = await preferencesService.getMaterialType()
@@ -162,6 +167,7 @@ export class SettingsManager {
     setAppUiStateValue(AppStorageKeys.WORKSPACE_CODE_SHOW_LINE_NUMBERS, workspaceCodeShowLineNumbers)
     setAppUiStateValue(AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND, this.chatInputEnterKeySend)
     setAppUiStateValue(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, this.chatOrderedResponseHistory)
+    setAppUiStateValue(AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT, this.chatPasteLongTextAsAttachment)
     setAppUiStateValue(AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION, this.chatInFlightSendAction)
     setAppUiStateValue(AppStorageKeys.TTS_ENABLED, this.ttsEnabled)
   }
@@ -458,6 +464,27 @@ export class SettingsManager {
       const callback = this.callbacks[i]
       if (callback.onChatDisplaySettingsChanged !== undefined) {
         callback.onChatDisplaySettingsChanged(enabled)
+      }
+    }
+  }
+
+  getChatPasteLongTextAsAttachment(): boolean {
+    return this.chatPasteLongTextAsAttachment
+  }
+
+  async setChatPasteLongTextAsAttachment(enabled: boolean): Promise<void> {
+    if (this.chatPasteLongTextAsAttachment === enabled) {
+      return
+    }
+
+    this.chatPasteLongTextAsAttachment = enabled
+    await getPreferencesService().setChatPasteLongTextAsAttachment(enabled)
+    setAppUiStateValue(AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT, enabled)
+
+    for (let i = 0; i < this.callbacks.length; i++) {
+      const callback = this.callbacks[i]
+      if (callback.onChatPasteLongTextAsAttachmentChanged !== undefined) {
+        callback.onChatPasteLongTextAsAttachmentChanged(enabled)
       }
     }
   }

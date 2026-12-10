@@ -1,9 +1,31 @@
-import { uiMaterial } from '@kit.ArkUI'
+import { SymbolGlyphModifier, uiMaterial } from '@kit.ArkUI'
 import { createAppImmersiveMaterial, getArkUiHardwareLevel, isAppMaterialEnabled,
   isWrappedMaterialApiAvailable } from './AppMaterial'
 import { getBlurBottomShadow } from './BlurShadowUtils'
 
 export { isWrappedMaterialApiAvailable } from './AppMaterial'
+
+export const APP_MENU_FONT_SIZE: number = 14
+export const APP_MENU_ICON_SIZE: number = 16
+export const APP_MENU_BORDER_RADIUS: number = 14
+export const APP_MENU_ITEM_FONT: Font = {
+  size: APP_MENU_FONT_SIZE,
+  weight: FontWeight.Medium
+}
+export const APP_MENU_ITEM_SELECTED_FONT: Font = {
+  size: APP_MENU_FONT_SIZE,
+  weight: FontWeight.Medium
+}
+
+export function createMenuSymbolIcon(symbol: Resource, color?: ResourceColor): SymbolGlyphModifier {
+  const modifier = new SymbolGlyphModifier(symbol)
+    .fontSize(APP_MENU_ICON_SIZE)
+    .fontWeight(FontWeight.Medium)
+  if (color !== undefined) {
+    modifier.fontColor([color])
+  }
+  return modifier
+}
 
 // 延迟到版本检查通过后，才访问 ImmersiveStyle 或创建 Material。
 export type WrappedMaterialFactory = () => uiMaterial.Material | undefined
@@ -69,6 +91,8 @@ export class SelectMaterialModifier implements AttributeModifier<SelectAttribute
 
   applyNormalAttribute(select: SelectAttribute): void {
     select.backgroundColor(Color.Transparent)
+    select.optionFont(APP_MENU_ITEM_FONT)
+    select.selectedOptionFont(APP_MENU_ITEM_SELECTED_FONT)
     if (isWrappedMaterialApiAvailable()) {
       select.menuBackgroundColor(this.menuOptions.backgroundColor)
       select.menuBackgroundBlurStyle(this.menuOptions.backgroundBlurStyle)

@@ -49,6 +49,7 @@ struct ChatInputSettingsPage {
 
   @Local chatInputEnterKeySend: boolean = false
   @Local chatOrderedResponseHistory: boolean = false
+  @Local chatPasteLongTextAsAttachment: boolean = true
   @Local chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
 
   private settingsManager = ServiceRegistry.settings()
@@ -65,6 +66,7 @@ struct ChatInputSettingsPage {
   private reloadSettings(): void {
     this.chatInputEnterKeySend = this.settingsManager.getChatInputEnterKeySend()
     this.chatOrderedResponseHistory = this.settingsManager.getChatOrderedResponseHistory()
+    this.chatPasteLongTextAsAttachment = this.settingsManager.getChatPasteLongTextAsAttachment()
     this.chatInFlightSendAction = this.settingsManager.getChatInFlightSendAction()
   }
 
@@ -123,6 +125,18 @@ struct ChatInputSettingsPage {
         setAppUiStateValue(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, previousValue)
       }
     }
+    callbacks.onToggleChatPasteLongTextAsAttachment = async (value: boolean): Promise<void> => {
+      const previousValue = this.chatPasteLongTextAsAttachment
+      this.chatPasteLongTextAsAttachment = value
+      setAppUiStateValue(AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT, value)
+      try {
+        await this.settingsManager.setChatPasteLongTextAsAttachment(value)
+      } catch (error) {
+        console.error('ChatInputSettingsPage', `Failed to set paste long text attachment: ${JSON.stringify(error)}`)
+        this.chatPasteLongTextAsAttachment = previousValue
+        setAppUiStateValue(AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT, previousValue)
+      }
+    }
     callbacks.onSelectChatInFlightSendAction = async (action: ChatInFlightSendAction): Promise<void> => {
       const previousValue = this.chatInFlightSendAction
       this.chatInFlightSendAction = action
@@ -153,6 +167,7 @@ struct ChatInputSettingsPage {
             settingsSheetType: SettingsSheetType.CHAT_INPUT,
             chatInputEnterKeySend: this.chatInputEnterKeySend,
             chatOrderedResponseHistory: this.chatOrderedResponseHistory,
+            chatPasteLongTextAsAttachment: this.chatPasteLongTextAsAttachment,
             chatInFlightSendAction: this.chatInFlightSendAction,
             callbacks: this.buildCallbacks()
           })

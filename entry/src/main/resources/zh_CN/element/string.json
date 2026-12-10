@@ -101,6 +101,10 @@
       "value": "导入邮件"
     },
     {
+      "name": "knowledge_import_local",
+      "value": "从本机导入"
+    },
+    {
       "name": "knowledge_spreadsheets",
       "value": "表格"
     },
@@ -1190,11 +1194,11 @@
     },
     {
       "name": "filter_favorite",
-      "value": "收藏"
+      "value": "归档"
     },
     {
       "name": "favorite_filter_active",
-      "value": "仅收藏"
+      "value": "已归档"
     },
     {
       "name": "filter_clear",
@@ -1238,11 +1242,11 @@
     },
     {
       "name": "no_favorite_sessions",
-      "value": "暂无收藏对话"
+      "value": "暂无归档对话"
     },
     {
       "name": "favorite_sessions_hint",
-      "value": "长按对话可收藏，便于后续快速筛选"
+      "value": "长按或右滑对话可归档，归档后将从主列表移至此处"
     },
     {
       "name": "menu_multi_select",
@@ -1254,11 +1258,27 @@
     },
     {
       "name": "menu_favorite",
-      "value": "收藏"
+      "value": "归档"
     },
     {
       "name": "menu_unfavorite",
-      "value": "取消收藏"
+      "value": "取消归档"
+    },
+    {
+      "name": "menu_unarchive_short",
+      "value": "还原"
+    },
+    {
+      "name": "archive_chat",
+      "value": "归档对话"
+    },
+    {
+      "name": "archive_named_chat_confirm",
+      "value": "确定归档「%1$s」吗？归档后将从主列表移至归档列表，可随时取消归档。"
+    },
+    {
+      "name": "archive_session_confirm",
+      "value": "确定要归档这个对话吗？归档后将从主列表移至归档列表，可随时取消归档。"
     },
     {
       "name": "reasoning_process",
@@ -1578,11 +1598,11 @@
     },
     {
       "name": "conversation_favorited",
-      "value": "已收藏对话"
+      "value": "已归档对话"
     },
     {
       "name": "conversation_unfavorited",
-      "value": "已取消收藏"
+      "value": "已取消归档"
     },
     {
       "name": "conversations_deleted",
@@ -2081,6 +2101,14 @@
       "value": "开启后按生成顺序展示每段思考、工具结果和输出；关闭后仅展示最后回复，工具栏统一位于顶部。"
     },
     {
+      "name": "chat_paste_long_text_as_attachment_title",
+      "value": "粘贴超长文本以附件形式发送"
+    },
+    {
+      "name": "chat_paste_long_text_as_attachment_desc",
+      "value": "粘贴超过 1500 字的文本时，自动转为 .txt 附件发送"
+    },
+    {
       "name": "chat_inflight_send_action_title",
       "value": "后续消息处理方式"
     },
@@ -2161,6 +2189,14 @@
       "value": "检查更新"
     },
     {
+      "name": "about_whats_new",
+      "value": "新版本功能"
+    },
+    {
+      "name": "about_whats_new_subtitle",
+      "value": "查看当前版本新特性介绍"
+    },
+    {
       "name": "about_checking_for_updates",
       "value": "正在检查 GitHub Releases…"
     },
@@ -2191,6 +2227,10 @@
     {
       "name": "about_storage_section",
       "value": "存储空间"
+    },
+    {
+      "name": "about_storage_space",
+      "value": "储存空间"
     },
     {
       "name": "about_clear_cache",
@@ -2287,6 +2327,10 @@
     {
       "name": "about_github_repo",
       "value": "XCube 开源仓库"
+    },
+    {
+      "name": "about_email",
+      "value": "邮件"
     },
     {
       "name": "about_save_qrcode",

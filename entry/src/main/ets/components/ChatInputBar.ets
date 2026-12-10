@@ -20,12 +20,17 @@ import {
 } from '@kit.MediaLibraryKit'
 import { fileIo } from '@kit.CoreFileKit'
 import { util } from '@kit.ArkTS'
-import { SymbolGlyphModifier } from '@kit.ArkUI'
 import { getAttachmentStorageService } from '../services/AttachmentStorageService'
 import { ChatInFlightSendAction, normalizeChatInFlightSendAction } from '../services/PreferencesService'
 import { getAppUiState } from '../state/AppUiState'
+import { showToast } from '../utils/ToastUtil'
 import { canInvertCardMaterialColors } from '../utils/AppMaterial'
-import { getAppMenuOptions } from '../utils/WrappedMaterialSupport'
+import {
+  APP_MENU_BORDER_RADIUS,
+  APP_MENU_ITEM_FONT,
+  createMenuSymbolIcon,
+  getAppMenuOptions
+} from '../utils/WrappedMaterialSupport'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { ThemeColorConfig, VisualEffectsMode } from '../models/ThemeColors'
 import {
@@ -41,6 +46,7 @@ const INPUT_BUTTON_DIAMETER_VP: number = 40
 const THEME_PREVIEW_ROW_INSET_VP: number = 2
 const THEME_PREVIEW_BUTTON_DIAMETER_VP: number = 32
 const ANNOTATION_LABEL_PADDING_VP: number = 12
+const LONG_PASTE_CHAR_THRESHOLD: number = 1500
 
 @ComponentV2
 export struct ChatInputBar {
@@ -57,6 +63,10 @@ export struct ChatInputBar {
   @Local modelBtnPressed: boolean = false
   @Local showInFlightSendMenu: boolean = false
   private readonly editingHeaderHeightVp: number = 28
+  private isInputFocused: boolean = false
+  private pasteAttachmentSeq: number = 0
+  private lastHandledPasteText: string = ''
+  private lastHandledPasteAt: number = 0
   @Param inputText: string = ''
   @Param composerController: TextAreaController | undefined = undefined
   @Event onInputTextChange: (value: string) => void = (_value: string): void => {}
@@ -99,6 +109,9 @@ export struct ChatInputBar {
   private get chatInputEnterKeySend(): boolean {
     return getAppUiState().chatInputEnterKeySend
   }
+  private get chatPasteLongTextAsAttachment(): boolean {
+    return getAppUiState().chatPasteLongTextAsAttachment
+  }
   private get isManuscriptMode(): boolean {
     return !this.previewColors && getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT
   }
@@ -127,8 +140,163 @@ export struct ChatInputBar {
   }
 
   private updateComposerBody(value: string): void {
+    const previousBody = this.skillReference?.body ?? this.inputText
+    if (!this.previewOnly && this.isInputFocused && this.chatPasteLongTextAsAttachment &&
+      value.length - previousBody.length >= LONG_PASTE_CHAR_THRESHOLD) {
+      const inserted = this.extractInsertedSubstring(previousBody, value)
+      if (inserted.length >= LONG_PASTE_CHAR_THRESHOLD) {
+        const ref = this.skillReference
+        const nextFull = ref ? ref.token + ' ' + value : value
+        const previousFull = ref ? ref.token + ' ' + previousBody : previousBody
+        this.attachLongPastedTextOnce(inserted)
+        // 先让绑定的文本状态真正发生变化，下一帧再恢复为原值，强制原生 TextArea 重绘并清掉已写入缓冲区的长文本。
+        this.onInputTextChange(nextFull)
+        setTimeout((): void => {
+          this.onInputTextChange(previousFull)
+        }, 0)
+        return
+      }
+    }
     const ref = this.skillReference
     this.onInputTextChange(ref ? ref.token + ' ' + value : value)
+  }
+
+  private handleTextAreaPaste(value: string, event: PasteEvent): void {
+    if (this.previewOnly || !this.chatPasteLongTextAsAttachment) {
+      return
+    }
+    if (value.length < LONG_PASTE_CHAR_THRESHOLD) {
+      return
+    }
+    if (event.preventDefault !== undefined) {
+      event.preventDefault()
+    }
+    this.attachLongPastedTextOnce(value)
+  }
+
+  private handleTextAreaWillInsert(info: InsertValue): boolean {
+    if (this.previewOnly || !this.chatPasteLongTextAsAttachment) {
+      return true
+    }
+    if (info.insertValue.length < LONG_PASTE_CHAR_THRESHOLD) {
+      return true
+    }
+    this.attachLongPastedTextOnce(info.insertValue)
+    return false
+  }
+
+  private handleTextAreaWillChange(info: EditableTextChangeValue): boolean {
+    if (this.previewOnly || !this.isInputFocused || !this.chatPasteLongTextAsAttachment) {
+      return true
+    }
+    const previousBody = this.skillReference?.body ?? this.inputText
+    if (info.content.length - previousBody.length < LONG_PASTE_CHAR_THRESHOLD) {
+      return true
+    }
+    const inserted = this.extractInsertedSubstring(previousBody, info.content)
+    if (inserted.length < LONG_PASTE_CHAR_THRESHOLD) {
+      return true
+    }
+    this.attachLongPastedTextOnce(inserted)
+    return false
+  }
+
+  private attachLongPastedTextOnce(text: string): void {
+    const now = Date.now()
+    if (text === this.lastHandledPasteText && now - this.lastHandledPasteAt < 800) {
+      return
+    }
+    this.attachLongPastedText(text)
+  }
+
+  private extractInsertedSubstring(previous: string, next: string): string {
+    if (previous.length === 0) {
+      return next
+    }
+    let prefix = 0
+    const minLen = Math.min(previous.length, next.length)
+    while (prefix < minLen && previous.charCodeAt(prefix) === next.charCodeAt(prefix)) {
+      prefix += 1
+    }
+    let suffix = 0
+    while (suffix < minLen - prefix &&
+      previous.charCodeAt(previous.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)) {
+      suffix += 1
+    }
+    return next.substring(prefix, next.length - suffix)
+  }
+
+  private buildPastedTextFileName(): string {
+    const existingNames = new Set<string>()
+    for (let i = 0; i < this.attachments.length; i++) {
+      existingNames.add(this.attachments[i].name)
+    }
+    let index = this.pasteAttachmentSeq + 1
+    let candidate = `pasted_${index}.txt`
+    while (existingNames.has(candidate)) {
+      index += 1
+      candidate = `pasted_${index}.txt`
+    }
+    this.pasteAttachmentSeq = index
+    return candidate
+  }
+
+  private attachLongPastedText(text: string): void {
+    this.lastHandledPasteText = text
+    this.lastHandledPasteAt = Date.now()
+    this.createPastedTextAttachment(text).then((attachment: MessageAttachment | null): void => {
+      if (attachment === null) {
+        showToast(
+          this.getUIContext(),
+          pickLocalizedText('生成文本附件失败', 'Failed to create text attachment'),
+          2000
+        )
+        return
+      }
+      this.onSelectAttachments([attachment])
+      showToast(
+        this.getUIContext(),
+        pickLocalizedText(`已转为附件 ${attachment.name}`, `Attached as ${attachment.name}`),
+        2000
+      )
+    }).catch((error: Object): void => {
+      console.error('ChatInputBar', `Failed to attach pasted long text: ${JSON.stringify(error)}`)
+    })
+  }
+
+  private async createPastedTextAttachment(text: string): Promise<MessageAttachment | null> {
+    try {
+      const storageService = getAttachmentStorageService()
+      if (!storageService.isReady()) {
+        const context = this.getUIContext().getHostContext()
+        if (context !== undefined) {
+          await storageService.initialize(context)
+        }
+      }
+      const bytes = new util.TextEncoder().encodeInto(text)
+      const base64Helper = new util.Base64Helper()
+      const base64Data = base64Helper.encodeToStringSync(bytes)
+      const fileName = this.buildPastedTextFileName()
+      const attachmentId = `txt_${Date.now()}_${Math.floor(Math.random() * 1000)}`
+      const attachment = new MessageAttachment(
+        attachmentId,
+        AttachmentType.FILE,
+        fileName,
+        '',
+        'text/plain',
+        bytes.byteLength
+      )
+      attachment.base64Data = base64Data
+      const filePath = await storageService.saveAttachment(attachment)
+      if (filePath === '') {
+        return null
+      }
+      attachment.filePath = filePath
+      return attachment
+    } catch (error) {
+      console.error('ChatInputBar', `createPastedTextAttachment failed: ${JSON.stringify(error)}`)
+      return null
+    }
   }
 
   private get contentAboveInputHeightVp(): number {
@@ -355,8 +523,17 @@ export struct ChatInputBar {
             .padding({ left: 0, right: 4, top: 8, bottom: 7 })
             .width('100%')
             .constraintSize({ minHeight: 44, maxHeight: 112 })
+            .onWillInsert((info: InsertValue): boolean => {
+              return this.handleTextAreaWillInsert(info)
+            })
+            .onWillChange((info: EditableTextChangeValue): boolean => {
+              return this.handleTextAreaWillChange(info)
+            })
             .onChange((value: string) => {
               this.updateComposerBody(value)
+            })
+            .onPaste((value: string, event: PasteEvent) => {
+              this.handleTextAreaPaste(value, event)
             })
             .onSubmit(() => {
               if (!this.chatInputEnterKeySend || !this.computeHasContent()) {
@@ -369,9 +546,11 @@ export struct ChatInputBar {
               }
             })
             .onFocus(() => {
+              this.isInputFocused = true
               this.onInputFocus()
             })
             .onBlur(() => {
+              this.isInputFocused = false
               this.onInputBlur()
             })
         }
@@ -614,8 +793,17 @@ export struct ChatInputBar {
             top: 10,
             bottom: 10
           })
+          .onWillInsert((info: InsertValue): boolean => {
+            return this.handleTextAreaWillInsert(info)
+          })
+          .onWillChange((info: EditableTextChangeValue): boolean => {
+            return this.handleTextAreaWillChange(info)
+          })
           .onChange((value: string) => {
             this.updateComposerBody(value)
+          })
+          .onPaste((value: string, event: PasteEvent) => {
+            this.handleTextAreaPaste(value, event)
           })
           .onSubmit(() => {
             if (!this.chatInputEnterKeySend) {
@@ -628,9 +816,11 @@ export struct ChatInputBar {
             }
           })
           .onFocus(() => {
+            this.isInputFocused = true
             this.onInputFocus()
           })
           .onBlur(() => {
+            this.isInputFocused = false
             this.onInputBlur()
           })
 
@@ -736,26 +926,26 @@ export struct ChatInputBar {
   InFlightSendMenu() {
     Menu() {
       MenuItem({
-        symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.start_to_end_distance_fill')).fontSize(16),
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.start_to_end_distance_fill')),
         content: $r('app.string.chat_inflight_steer')
       })
-        .contentFont({ size: 14 })
+        .contentFont(APP_MENU_ITEM_FONT)
         .onClick(() => {
           this.showInFlightSendMenu = false
           this.onSteerSend()
         })
 
       MenuItem({
-        symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.paperplan_right_2')).fontSize(16),
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.paperplan_right_2')),
         content: $r('app.string.chat_inflight_queue')
       })
-        .contentFont({ size: 14 })
+        .contentFont(APP_MENU_ITEM_FONT)
         .onClick(() => {
           this.showInFlightSendMenu = false
           this.onQueueSend()
         })
     }
-    .borderRadius(12)
+    .borderRadius(APP_MENU_BORDER_RADIUS)
   }
 
   private get annotationLabel(): string {

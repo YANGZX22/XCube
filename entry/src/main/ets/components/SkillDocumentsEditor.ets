@@ -8,7 +8,13 @@ import { SettingsActionButton } from './settings/SettingsActionButton'
 import { getSettingsTypography } from './settings/SettingsTypography'
 import { getAppUiState } from '../state/AppUiState'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
-import { getAppMenuOptions, SelectMaterialModifier } from '../utils/WrappedMaterialSupport'
+import {
+  APP_MENU_BORDER_RADIUS,
+  APP_MENU_ITEM_FONT,
+  createMenuSymbolIcon,
+  getAppMenuOptions,
+  SelectMaterialModifier
+} from '../utils/WrappedMaterialSupport'
 import { checkSkillPath, isSkillMarkdown, MAX_SKILL_BYTES, SKILL_ENTRY, SkillFile, skillFileText, skillLinkTarget } from '../utils/SkillPackage'
 
 @ObservedV2
@@ -135,6 +141,32 @@ export struct SkillDocumentsEditor {
     })
   }
 
+  @Builder
+  private AddDocumentMenu() {
+    Menu() {
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.doc')),
+        content: pickLocalizedText('新建文档', 'New document')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick((): void => {
+          this.showAddMenu = false
+          this.adding = true
+          this.error = ''
+        })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.paperclip')),
+        content: pickLocalizedText('从文件导入', 'Import Markdown')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick((): void => {
+          this.showAddMenu = false
+          this.pickDocuments()
+        })
+    }
+    .borderRadius(APP_MENU_BORDER_RADIUS)
+  }
+
   build() {
     Column({ space: 10 }) {
       Row() {
@@ -146,13 +178,11 @@ export struct SkillDocumentsEditor {
             isEnabled: !this.importing,
             onActivate: (): void => { this.showAddMenu = true }
           })
-          .bindMenu(this.showAddMenu, [
-            { value: pickLocalizedText('新建文档', 'New document'), action: (): void => {
-              this.adding = true
-              this.error = ''
-            } },
-            { value: pickLocalizedText('从文件导入', 'Import Markdown'), action: (): void => { this.pickDocuments() } }
-          ], getAppMenuOptions({ onDisappear: (): void => { this.showAddMenu = false } }))
+          .bindMenu(
+            this.showAddMenu,
+            this.AddDocumentMenu(),
+            getAppMenuOptions({ onDisappear: (): void => { this.showAddMenu = false } })
+          )
         }
       }.width('100%')
       if (this.adding) {

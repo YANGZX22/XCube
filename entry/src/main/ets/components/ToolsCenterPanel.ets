@@ -54,6 +54,9 @@ import { getAppUiState } from '../state/AppUiState'
 import { formatLocalizedCount, pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { getSettingsSheetContentMaxHeight } from '../utils/SettingsPageLayoutHelper'
 import {
+  APP_MENU_BORDER_RADIUS,
+  APP_MENU_ITEM_FONT,
+  createMenuSymbolIcon,
   getAppMenuOptions,
   getStaticSheetMaterial,
   shouldUseWrappedMaterial,
@@ -3492,6 +3495,31 @@ struct SkillServiceCardItem {
     return formatLocalizedCount(this.enabledSkillCount, '个启用 Skill', 'enabled Skill', 'enabled Skills')
   }
 
+  @Builder
+  private SkillImportMenu() {
+    Menu() {
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.doc_text')),
+        content: pickLocalizedText('选择文件', 'Choose file')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick((): void => {
+          this.showImportMenu = false
+          this.onImportSkill(false)
+        })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.folder')),
+        content: pickLocalizedText('选择文件夹', 'Choose folder')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick((): void => {
+          this.showImportMenu = false
+          this.onImportSkill(true)
+        })
+    }
+    .borderRadius(APP_MENU_BORDER_RADIUS)
+  }
+
   build() {
     ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
       Column({ space: 12 }) {
@@ -3553,10 +3581,11 @@ struct SkillServiceCardItem {
             buttonHeight: 32,
             onActivate: (): void => { this.showImportMenu = true }
           })
-          .bindMenu(this.showImportMenu, [
-            { value: pickLocalizedText('选择文件', 'Choose file'), action: (): void => this.onImportSkill(false) },
-            { value: pickLocalizedText('选择文件夹', 'Choose folder'), action: (): void => this.onImportSkill(true) }
-          ], getAppMenuOptions({ onDisappear: (): void => { this.showImportMenu = false } }))
+          .bindMenu(
+            this.showImportMenu,
+            this.SkillImportMenu(),
+            getAppMenuOptions({ onDisappear: (): void => { this.showImportMenu = false } })
+          )
 
           Blank()
 

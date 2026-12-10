@@ -31,6 +31,7 @@ export struct IndexSettingsSheetContent {
   @Param notifyOnFailed: boolean = true
   @Param chatInputEnterKeySend: boolean = false
   @Param chatOrderedResponseHistory: boolean = false
+  @Param chatPasteLongTextAsAttachment: boolean = true
   @Param chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
   @Param handAdaptiveEnabled: boolean = false
   @Param handAdaptiveFollowTarget: HandAdaptiveFollowTarget = HandAdaptiveFollowTarget.PLUS
@@ -250,6 +251,14 @@ export struct IndexSettingsSheetContent {
       this.NotificationToggleItem($r('app.string.chat_ordered_response_history_title'),
         $r('app.string.chat_ordered_response_history_desc'), this.chatOrderedResponseHistory, (value: boolean) => {
           this.callbacks.onToggleChatOrderedResponseHistory(value)
+        })
+
+      Divider().color(this.themeDivider)
+
+      this.NotificationToggleItem($r('app.string.chat_paste_long_text_as_attachment_title'),
+        $r('app.string.chat_paste_long_text_as_attachment_desc'), this.chatPasteLongTextAsAttachment,
+        (value: boolean) => {
+          this.callbacks.onToggleChatPasteLongTextAsAttachment(value)
         })
 
       Divider().color(this.themeDivider)

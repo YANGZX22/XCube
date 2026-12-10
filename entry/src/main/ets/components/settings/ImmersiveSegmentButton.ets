@@ -1,11 +1,13 @@
 import { ColorMetrics, LengthMetrics, SegmentButtonV2Items, TabSegmentButtonV2, uiMaterial } from '@kit.ArkUI'
+import { vibrator } from '@kit.SensorServiceKit'
 import { getAppUiState } from '../../state/AppUiState'
 import { createAppImmersiveMaterial } from '../../utils/AppMaterial'
 import { withColorAlpha } from '../../utils/ColorAlphaUtils'
 import { isWrappedMaterialApiAvailable, shouldUseWrappedMaterial } from '../../utils/WrappedMaterialSupport'
 import { IMMERSIVE_MATERIAL_SHADOW_OUTSET } from '../ImmersiveMaterialBackdrop'
 
-export const IMMERSIVE_SEGMENT_HEIGHT: number = 48
+export const IMMERSIVE_SEGMENT_HEIGHT: number = 38
+export const IMMERSIVE_SEGMENT_TALL_HEIGHT: number = 48
 
 function linearChannel(channel: number): number {
   const value = channel / 255
@@ -19,8 +21,17 @@ export struct ImmersiveSegmentButton {
   @Param allowMaterial: boolean = true
   @Param accentIndicator: boolean = false
   @Param selectedFontWeight: FontWeight | undefined = undefined
+  @Param segmentHeight: number = IMMERSIVE_SEGMENT_HEIGHT
   @Event onSelectIndex: (index: number) => void = () => {}
   private measuredWidth: number = 0
+
+  private get segmentPadding(): number {
+    return this.segmentHeight >= IMMERSIVE_SEGMENT_TALL_HEIGHT ? 4 : 3
+  }
+
+  private get segmentItemMinHeight(): number {
+    return Math.max(24, this.segmentHeight - this.segmentPadding * 2)
+  }
 
   @Computed
   private get useMaterial(): boolean {
@@ -52,10 +63,17 @@ export struct ImmersiveSegmentButton {
 
   private interceptTouch(event: TouchEvent): HitTestMode {
     const touch = event.changedTouches.length > 0 ? event.changedTouches[0] : event.touches[0]
-    if (touch && touch.x >= 0 && touch.x < this.measuredWidth && touch.y >= 0 && touch.y < IMMERSIVE_SEGMENT_HEIGHT) {
+    if (touch && touch.x >= 0 && touch.x < this.measuredWidth && touch.y >= 0 && touch.y < this.segmentHeight) {
       return HitTestMode.Transparent
     }
     return HitTestMode.BLOCK_DESCENDANTS
+  }
+
+  private handleSelectIndex(index: number): void {
+    if (index !== this.selectedIndex) {
+      vibrator.startVibration({ type: 'preset', effectId: 'haptic.slide' }, { usage: 'touch' }).catch(() => {})
+    }
+    this.onSelectIndex(index)
   }
 
   @Builder
@@ -63,14 +81,15 @@ export struct ImmersiveSegmentButton {
     TabSegmentButtonV2({
       items: this.items,
       selectedIndex: this.selectedIndex,
-      $selectedIndex: (index: number): void => this.onSelectIndex(index),
+      $selectedIndex: (index: number): void => this.handleSelectIndex(index),
       itemFontColor: ColorMetrics.resourceColor($r('sys.color.font_primary')),
       itemSelectedFontColor: ColorMetrics.resourceColor(this.selectedFontColor),
       itemSelectedBackgroundColor: ColorMetrics.resourceColor(this.useMaterial && !this.accentIndicator ?
         withColorAlpha(getAppUiState().themePrimary, '33') : getAppUiState().themePrimary),
       itemSelectedFontWeight: this.selectedFontWeight,
-      itemMinHeight: LengthMetrics.vp(40),
-      buttonPadding: LengthMetrics.vp(4),
+      buttonMinHeight: LengthMetrics.vp(this.segmentHeight),
+      itemMinHeight: LengthMetrics.vp(this.segmentItemMinHeight),
+      buttonPadding: LengthMetrics.vp(this.segmentPadding),
       backgroundSystemMaterial: this.backgroundMaterial,
       buttonBackgroundColor: ColorMetrics.resourceColor(Color.Transparent),
       buttonBackgroundEffect: this.useMaterial ? undefined : { radius: 24, saturation: 1, brightness: 1, color: Color.Transparent },
@@ -107,14 +126,14 @@ export struct ImmersiveSegmentButton {
           .hideToolBar(true)
           .mode(NavigationMode.Stack)
           .width(`calc(100% + ${IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2}vp)`)
-          .height(IMMERSIVE_SEGMENT_HEIGHT + IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2)
+          .height(this.segmentHeight + IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2)
           .position({ x: -IMMERSIVE_MATERIAL_SHADOW_OUTSET, y: -IMMERSIVE_MATERIAL_SHADOW_OUTSET })
           .backgroundColor(Color.Transparent)
           .clip(false)
           .hitTestBehavior(HitTestMode.Transparent)
       }
       .width('100%')
-      .height(IMMERSIVE_SEGMENT_HEIGHT)
+      .height(this.segmentHeight)
       .clip(false)
       .hitTestBehavior(HitTestMode.Transparent)
       .onTouchIntercept((event: TouchEvent): HitTestMode => this.interceptTouch(event))

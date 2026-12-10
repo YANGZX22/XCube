@@ -24,8 +24,6 @@ export struct SettingsFormSelect {
         .value(this.displayValue ?? this.options[this.selectedIndex]?.value ?? '')
         .onSelect((index: number, value: string): void => this.onSelect(index, value))
         .font({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-        .optionFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-        .selectedOptionFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
         .fontColor($r('app.color.text_primary'))
         .selectedOptionFontColor(getAppUiState().themePrimary)
         .width('100%')

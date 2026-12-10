@@ -1,6 +1,13 @@
 import { createAppImmersiveMaterial, createInteractiveControlMaterial } from '../utils/AppMaterial'
 import { DRAWN_TITLE_ACTION_SIZE, shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
-import { SelectMaterialModifier, shouldUseWrappedMaterial, WrappedMaterialModifier } from '../utils/WrappedMaterialSupport'
+import {
+  APP_MENU_BORDER_RADIUS,
+  APP_MENU_ITEM_FONT,
+  createMenuSymbolIcon,
+  getAppMenuOptions,
+  shouldUseWrappedMaterial,
+  WrappedMaterialModifier
+} from '../utils/WrappedMaterialSupport'
 import { KNOWLEDGE_FILE_TYPES, KnowledgeFileCatalog, KnowledgeFileEntry, KnowledgeFileSort,
   KnowledgeFileType } from '../utils/KnowledgeFileCatalog'
 import { MANUSCRIPT_HEADING_FONT } from '../utils/ManuscriptVisualUtils'
@@ -10,7 +17,7 @@ import { IMMERSIVE_MATERIAL_SHADOW_OUTSET } from './ImmersiveMaterialBackdrop'
 import { ListMaterialScope } from './ListMaterialScope'
 import {
   ChipGroupV2, ChipGroupV2Items, ChipGroupV2ItemConfig, ChipGroupV2ItemStyle,
-  ChipGroupV2Padding, ChipGroupV2Space, ColorMetrics, LengthMetrics, LengthUnit, SymbolGlyphModifier
+  ChipGroupV2Padding, ChipGroupV2Space, ColorMetrics, LengthMetrics, LengthUnit
 } from '@kit.ArkUI'
 import { picker } from '@kit.CoreFileKit'
 import { pdfService, pdfViewManager, PdfView } from '@kit.PDFKit'
@@ -34,12 +41,14 @@ import { MANUSCRIPT_TOP_ACTION_SIZE } from './index/ManuscriptTopArcButton'
 const FILE_TOOLBAR_ROW_GAP: number = 8
 const FILE_TOOLBAR_ITEM_GAP: number = 4
 const FILE_LIST_TOP_GAP: number = 8
-const FILTER_FONT_SIZE: number = 14
+const FILTER_CHIP_HEIGHT: number = 32
+const FILTER_FONT_SIZE: number = 13
 const FILTER_END_FADE: number = 16
 
 @ComponentV2
 export struct KnowledgeBasePanel {
   @Param uploadRequestTick: number = 0
+  @Param emailImportRequestTick: number = 0
   @Param refreshRequestTick: number = 0
   @Param listScroller: ListScroller = new ListScroller()
   @Param topSpacerHeight: number = 0
@@ -106,7 +115,7 @@ export struct KnowledgeBasePanel {
   }
 
   private get headerHeight(): number {
-    return this.measuredHeaderHeight || this.toolbarHeight * 2 + FILE_TOOLBAR_ROW_GAP
+    return this.measuredHeaderHeight || this.toolbarHeight + FILTER_CHIP_HEIGHT + FILE_TOOLBAR_ROW_GAP
   }
 
   private get toolbarTop(): number {
@@ -154,7 +163,14 @@ export struct KnowledgeBasePanel {
     return new ChipGroupV2Items(this.filterTypes.map((type: KnowledgeFileType): ChipGroupV2ItemConfig => {
       const label = this.getTypeLabel(type)
       const text = typeof label === 'string' ? label : resources?.getStringSync(label.id) ?? ''
-      return { label: { text: text, fontSize: LengthMetrics.fp(FILTER_FONT_SIZE) }, allowClose: false }
+      return {
+        label: {
+          text: text,
+          fontSize: LengthMetrics.fp(FILTER_FONT_SIZE),
+          localizedLabelMargin: { start: LengthMetrics.vp(0), end: LengthMetrics.vp(0) }
+        },
+        allowClose: false
+      }
     }))
   }
 
@@ -162,12 +178,12 @@ export struct KnowledgeBasePanel {
   private get filterChipWidth(): number {
     const context = this.getUIContext()
     const measure = context.getMeasureUtils()
-    let width = 60
+    let width = 68
     for (const item of this.filterItems) {
       const label = measure.measureTextSize({
-        textContent: item.label.text, fontSize: FILTER_FONT_SIZE, fontWeight: FontWeight.Medium
+        textContent: item.label.text, fontSize: `${FILTER_FONT_SIZE}fp`, fontWeight: FontWeight.Medium
       })
-      width = Math.max(width, Math.ceil(context.px2vp(Number(label.width))) + 32)
+      width = Math.max(width, Math.ceil(context.px2vp(Number(label.width))) + 44)
     }
     return width
   }
@@ -183,7 +199,7 @@ export struct KnowledgeBasePanel {
   private get filterStyle(): ChipGroupV2ItemStyle {
     const tint = withColorAlpha(this.themePrimary, this.isDarkMode ? '66' : '40')
     return new ChipGroupV2ItemStyle({
-      size: { width: LengthMetrics.vp(this.filterChipWidth), height: LengthMetrics.vp(this.toolbarHeight) },
+      size: { width: LengthMetrics.vp(this.filterChipWidth), height: LengthMetrics.vp(FILTER_CHIP_HEIGHT) },
       fontColor: ColorMetrics.resourceColor($r('sys.color.font_primary')),
       selectedFontColor: ColorMetrics.resourceColor($r('sys.color.font_primary')),
       backgroundColor: ColorMetrics.resourceColor(shouldUseWrappedMaterial() ?
@@ -745,9 +761,9 @@ export struct KnowledgeBasePanel {
   @Builder
   private FileBrowserHeader() {
     Column({ space: FILE_TOOLBAR_ROW_GAP }) {
-      Row({ space: FILE_TOOLBAR_ITEM_GAP }) {
+      Row() {
         Search({ value: this.fileQuery, placeholder: $r('app.string.knowledge_search_files') })
-          .layoutWeight(1)
+          .width('100%')
           .height('100%')
           .textFont({ size: 14 })
           .placeholderFont({ size: 14 })
@@ -760,18 +776,6 @@ export struct KnowledgeBasePanel {
             this.resetListPosition()
             this.fileQuery = value
           })
-        Divider()
-          .vertical(true)
-          .width(1)
-          .height(20)
-          .strokeWidth(1)
-          .color(getAppUiState().themeDivider)
-          .accessibilityLevel('no')
-        EmailKnowledgeCategory({
-          buttonWidth: this.trailingControlWidth,
-          knowledgeWorking: this.isWorking,
-          onImported: (): void => this.loadKnowledgeBase()
-        })
       }
       .width('100%')
       .height(this.toolbarHeight)
@@ -782,7 +786,7 @@ export struct KnowledgeBasePanel {
         this.SortSelect()
       }
       .width('100%')
-      .height(this.toolbarHeight)
+      .height(FILTER_CHIP_HEIGHT)
       .alignItems(VerticalAlign.Center)
       .clip(false)
 
@@ -848,45 +852,82 @@ export struct KnowledgeBasePanel {
       }
       // 首个 Chip 与卡片共用左边线，向外扩出的空间只用于边缘渐隐和阴影。
       .width(`calc(100% + ${this.listHorizontalPadding}vp)`)
-      .height(this.toolbarHeight + 2 * IMMERSIVE_MATERIAL_SHADOW_OUTSET)
+      .height(FILTER_CHIP_HEIGHT + 2 * IMMERSIVE_MATERIAL_SHADOW_OUTSET)
       .position({ x: -this.listHorizontalPadding, y: -IMMERSIVE_MATERIAL_SHADOW_OUTSET })
       .responseRegion({ x: this.listHorizontalPadding, y: IMMERSIVE_MATERIAL_SHADOW_OUTSET,
-        width: `calc(100% - ${this.listHorizontalPadding}vp)`, height: this.toolbarHeight })
+        width: `calc(100% - ${this.listHorizontalPadding}vp)`, height: FILTER_CHIP_HEIGHT })
       .blendMode(this.showFilterEndFade ? BlendMode.SRC_OVER : undefined,
         this.showFilterEndFade ? BlendApplyType.OFFSCREEN : undefined)
       .clip(this.showFilterEndFade)
     }
     .layoutWeight(1)
-    .height(this.toolbarHeight)
+    .height(FILTER_CHIP_HEIGHT)
     .clip(false)
     .onSizeChange((_previous: SizeOptions, current: SizeOptions): void => {
       this.filterViewportWidth = Number(current.width)
     })
   }
 
+  private getSortOptionSymbol(index: number): Resource {
+    if (index === KnowledgeFileSort.Name) return $r('sys.symbol.textformat')
+    if (index === KnowledgeFileSort.Size) return $r('sys.symbol.externaldrive')
+    if (index === KnowledgeFileSort.Type) return $r('sys.symbol.square_grid_2x2')
+    return $r('sys.symbol.clock')
+  }
+
+  @Builder
+  private SortMenu() {
+    Menu() {
+      ForEach(this.sortOptions, (option: SelectOption, index: number) => {
+        MenuItem({
+          symbolStartIcon: createMenuSymbolIcon(
+            this.getSortOptionSymbol(index),
+            this.sortOrder === index ? this.themePrimary : undefined
+          ),
+          content: option.value,
+          symbolEndIcon: this.sortOrder === index
+            ? createMenuSymbolIcon($r('sys.symbol.checkmark'), this.themePrimary)
+            : undefined
+        })
+          .contentFont(APP_MENU_ITEM_FONT)
+          .contentFontColor(this.sortOrder === index ? this.themePrimary : $r('sys.color.font_primary'))
+          .onClick((): void => {
+            if (this.sortOrder === index) return
+            this.resetListPosition()
+            this.sortOrder = index
+          })
+      }, (_option: SelectOption, index: number): string => `${index}`)
+    }
+    .borderRadius(APP_MENU_BORDER_RADIUS)
+  }
+
   @Builder
   private SortSelect() {
-    Select(this.sortOptions)
-      .selected(this.sortOrder)
-      .value(this.sortButtonLabel)
-      .width(this.trailingControlWidth)
-      .height(this.toolbarHeight)
-      .padding({ left: 6, right: 6 })
-      .space(4)
-      .arrowModifier(new SymbolGlyphModifier($r('sys.symbol.arrowtriangle_down_fill'))
-        .fontSize(10).fontColor([$r('sys.color.icon_secondary')]))
-      .borderRadius(this.toolbarHeight / 2)
-      .font({ size: 13 })
-      .fontColor($r('sys.color.font_primary'))
-      .selectedOptionFontColor(this.themePrimary)
-      .menuAlign(MenuAlignType.END)
-      .optionWidth(OptionWidthMode.FIT_CONTENT)
-      .attributeModifier(new SelectMaterialModifier('material', createInteractiveControlMaterial))
-      .onSelect((index: number): void => {
-        if (this.sortOrder === index) return
-        this.resetListPosition()
-        this.sortOrder = index
-      })
+    Button({ type: ButtonType.Capsule }) {
+      Row({ space: 4 }) {
+        Text(this.sortButtonLabel)
+          .fontSize(13)
+          .fontColor($r('sys.color.font_primary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .flexShrink(1)
+        SymbolGlyph($r('sys.symbol.arrowtriangle_down_fill'))
+          .fontSize(10)
+          .fontColor([$r('sys.color.icon_secondary')])
+      }
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
+    }
+    .width(this.trailingControlWidth)
+    .height(FILTER_CHIP_HEIGHT)
+    .padding({ left: 10, right: 10 })
+    .backgroundColor(Color.Transparent)
+    .borderRadius(FILTER_CHIP_HEIGHT / 2)
+    .attributeModifier(this.searchMaterial)
+    .bindMenu(this.SortMenu(), getAppMenuOptions({
+      placement: Placement.BottomRight,
+      offset: { x: 0, y: 4 }
+    }))
   }
 
   @Builder
@@ -1243,6 +1284,12 @@ export struct KnowledgeBasePanel {
             }
           })
       }
+
+      EmailKnowledgeCategory({
+        openRequestTick: this.emailImportRequestTick,
+        knowledgeWorking: this.isWorking,
+        onImported: (): void => this.loadKnowledgeBase()
+      })
     }
     .width('100%')
     .height('100%')

@@ -12,7 +12,12 @@ import {
   CHAT_NAVIGATION_BAR_MIN_HEIGHT
 } from '../config/ChatLayout'
 import { buildIconResourcePath, getModelIconPath, isNetworkIconPath, isSandboxIconPath } from '../utils/ProviderIconUtils'
-import { getAppMenuOptions } from '../utils/WrappedMaterialSupport'
+import {
+  APP_MENU_BORDER_RADIUS,
+  APP_MENU_ITEM_FONT,
+  createMenuSymbolIcon,
+  getAppMenuOptions
+} from '../utils/WrappedMaterialSupport'
 import { ChatMarkdownHybridRenderer } from './ChatMarkdownHybridRenderer'
 import { getAppUiState } from '../state/AppUiState'
 
@@ -387,9 +392,10 @@ export struct ChatNavigationBar {
   buildMoreMenu(): void {
     Menu() {
       MenuItem({
-        startIcon: $r('sys.symbol.arrow_clockwise'),
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.arrow_clockwise')),
         content: $r('app.string.regenerate_title')
       })
+      .contentFont(APP_MENU_ITEM_FONT)
       .enabled(!this.isTitleGenerating)
       .onClick(() => {
         this.onRegenerateTitle()
@@ -397,14 +403,16 @@ export struct ChatNavigationBar {
 
       MenuItemGroup({ header: $r('app.string.danger_zone') }) {
         MenuItem({
-          startIcon: $r('sys.symbol.trash'),
+          symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.trash'), $r('app.color.status_error')),
           content: $r('app.string.delete_chat')
         })
+        .contentFont(APP_MENU_ITEM_FONT)
         .contentFontColor($r('app.color.status_error'))
         .onClick(() => {
           this.onDeleteChat()
         })
       }
     }
+    .borderRadius(APP_MENU_BORDER_RADIUS)
   }
 }

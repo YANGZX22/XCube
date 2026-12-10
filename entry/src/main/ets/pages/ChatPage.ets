@@ -4183,7 +4183,8 @@ export struct ChatPage {
       onVisibleChange: (visible: boolean): void => this.setSessionSidebarVisible(visible),
       onSearchExpandedChange: (expanded: boolean): void => this.setSidebarSearchExpanded(expanded),
       onOpenTab: (index: number): void => this.openSidebarTab(index),
-      onToggleFavorite: (id: string): Promise<boolean> => this.chatViewModel.toggleSessionFavorite(id),
+      onToggleFavorite: (session: ChatSession, onToggled: (archived: boolean) => void): void =>
+        this.handleToggleArchiveChat(session, onToggled),
       onDelete: (session: ChatSession, onDeleted: () => void): void => this.handleDeleteChat(session.id, session.title, onDeleted),
       onSelect: (session: ChatSession): void => this.selectSidebarSession(session)
     }) {
@@ -7248,6 +7249,43 @@ export struct ChatPage {
       this.isManualTitleRegeneration = false
       this.showChatSnack($r('app.string.title_generate_failed_config'), 2000, SnackBarTone.ERROR)
     }
+  }
+
+  // 处理归档/取消归档对话
+  private handleToggleArchiveChat(session: ChatSession, onToggled?: (archived: boolean) => void): void {
+    const executeToggle = async (): Promise<void> => {
+      if (this.leavingChat || !this.isPageVisible) return
+      const archived = await this.chatViewModel.toggleSessionFavorite(session.id)
+      if (!this.isPageVisible) return
+      onToggled?.(archived)
+      this.showChatSnack(archived ? $r('app.string.conversation_favorited') :
+        $r('app.string.conversation_unfavorited'), 2000, SnackBarTone.SUCCESS)
+    }
+
+    if (!session.isFavorite) {
+      const title = session.title.trim()
+      this.getUIContext().showAlertDialog({
+        title: $r('app.string.archive_chat'),
+        message: title !== '' ? $r('app.string.archive_named_chat_confirm', title) : $r('app.string.archive_session_confirm'),
+        systemMaterial: getPopupMaterial(),
+        autoCancel: true,
+        alignment: DialogAlignment.Center,
+        primaryButton: {
+          value: $r('app.string.cancel'),
+          action: () => {
+          }
+        },
+        secondaryButton: {
+          value: $r('app.string.menu_favorite'),
+          fontColor: this.themePrimary,
+          action: async () => {
+            await executeToggle()
+          }
+        }
+      })
+      return
+    }
+    void executeToggle()
   }
 
   // 处理删除对话

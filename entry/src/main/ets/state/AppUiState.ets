@@ -72,6 +72,7 @@ export class AppUiState {
   @Trace workspaceCodeShowLineNumbers: boolean = false
   @Trace chatInputEnterKeySend: boolean = false
   @Trace chatOrderedResponseHistory: boolean = false
+  @Trace chatPasteLongTextAsAttachment: boolean = true
   @Trace chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
   @Trace ttsEnabled: boolean = true
   @Trace materialType: number = 100   // ADAPTIVE
@@ -259,6 +260,9 @@ function applyAppUiStateValue<T extends string | number | boolean>(state: AppUiS
     case AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY:
       state.chatOrderedResponseHistory = value as boolean
       return
+    case AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT:
+      state.chatPasteLongTextAsAttachment = value as boolean
+      return
     case AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION:
       state.chatInFlightSendAction = normalizeChatInFlightSendAction(value as string)
       return
@@ -389,6 +393,8 @@ function createAppUiStateFromStorage(): AppUiState {
     readStorageValue<boolean>(AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND, false))
   applyAppUiStateValue(state, AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY,
     readStorageValue<boolean>(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, false))
+  applyAppUiStateValue(state, AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT,
+    readStorageValue<boolean>(AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT, true))
   applyAppUiStateValue(state, AppStorageKeys.MATERIAL_TYPE,
     readStorageValue<number>(AppStorageKeys.MATERIAL_TYPE, 100))
   applyAppUiStateValue(state, AppStorageKeys.MATERIAL_LEVEL,
@@ -470,6 +476,7 @@ export function syncAppUiStateFromStorage(): void {
   state.workspaceCodeShowLineNumbers = freshState.workspaceCodeShowLineNumbers
   state.chatInputEnterKeySend = freshState.chatInputEnterKeySend
   state.chatOrderedResponseHistory = freshState.chatOrderedResponseHistory
+  state.chatPasteLongTextAsAttachment = freshState.chatPasteLongTextAsAttachment
   state.chatInFlightSendAction = freshState.chatInFlightSendAction
   state.materialType = freshState.materialType
   state.materialLevel = freshState.materialLevel
@@ -618,6 +625,8 @@ function resolveAppUiStatePath(path: string): string {
       return 'chatInputEnterKeySend'
     case AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY:
       return 'chatOrderedResponseHistory'
+    case AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT:
+      return 'chatPasteLongTextAsAttachment'
     case AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION:
       return 'chatInFlightSendAction'
     case AppStorageKeys.MATERIAL_TYPE:

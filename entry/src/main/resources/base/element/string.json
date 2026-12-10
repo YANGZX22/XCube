@@ -101,6 +101,10 @@
       "value": "Import email"
     },
     {
+      "name": "knowledge_import_local",
+      "value": "Import from device"
+    },
+    {
       "name": "knowledge_spreadsheets",
       "value": "Spreadsheets"
     },
@@ -1226,11 +1230,11 @@
     },
     {
       "name": "filter_favorite",
-      "value": "Favorites"
+      "value": "Archived"
     },
     {
       "name": "favorite_filter_active",
-      "value": "Favorites only"
+      "value": "Archived"
     },
     {
       "name": "filter_clear",
@@ -1274,11 +1278,11 @@
     },
     {
       "name": "no_favorite_sessions",
-      "value": "No favorite conversations"
+      "value": "No archived conversations"
     },
     {
       "name": "favorite_sessions_hint",
-      "value": "Long press a conversation to mark as favorite"
+      "value": "Long press or swipe right on a conversation to archive it here"
     },
     {
       "name": "menu_multi_select",
@@ -1290,11 +1294,27 @@
     },
     {
       "name": "menu_favorite",
-      "value": "Favorite"
+      "value": "Archive"
     },
     {
       "name": "menu_unfavorite",
-      "value": "Unfavorite"
+      "value": "Unarchive"
+    },
+    {
+      "name": "menu_unarchive_short",
+      "value": "Restore"
+    },
+    {
+      "name": "archive_chat",
+      "value": "Archive Chat"
+    },
+    {
+      "name": "archive_named_chat_confirm",
+      "value": "Archive “%1$s”? It will move from the main list to Archived, and you can unarchive it anytime."
+    },
+    {
+      "name": "archive_session_confirm",
+      "value": "Archive this conversation? It will move from the main list to Archived, and you can unarchive it anytime."
     },
     {
       "name": "reasoning_process",
@@ -1614,11 +1634,11 @@
     },
     {
       "name": "conversation_favorited",
-      "value": "Conversation added to favorites"
+      "value": "Conversation archived"
     },
     {
       "name": "conversation_unfavorited",
-      "value": "Conversation removed from favorites"
+      "value": "Conversation unarchived"
     },
     {
       "name": "conversations_deleted",
@@ -2117,6 +2137,14 @@
       "value": "Show every reasoning, tool result, and output in generation order. When off, only the latest response is shown with tools at the top."
     },
     {
+      "name": "chat_paste_long_text_as_attachment_title",
+      "value": "Attach long pasted text as file"
+    },
+    {
+      "name": "chat_paste_long_text_as_attachment_desc",
+      "value": "When pasting text over 1,500 characters, automatically attach it as a .txt file"
+    },
+    {
       "name": "chat_inflight_send_action_title",
       "value": "Follow-up message handling"
     },
@@ -2197,6 +2225,14 @@
       "value": "Check for Updates"
     },
     {
+      "name": "about_whats_new",
+      "value": "What's New"
+    },
+    {
+      "name": "about_whats_new_subtitle",
+      "value": "Explore current version highlights"
+    },
+    {
       "name": "about_checking_for_updates",
       "value": "Checking GitHub Releases…"
     },
@@ -2227,6 +2263,10 @@
     {
       "name": "about_storage_section",
       "value": "Storage"
+    },
+    {
+      "name": "about_storage_space",
+      "value": "Storage Space"
     },
     {
       "name": "about_clear_cache",
@@ -2323,6 +2363,10 @@
     {
       "name": "about_github_repo",
       "value": "XCube Open Source Repo"
+    },
+    {
+      "name": "about_email",
+      "value": "Email"
     },
     {
       "name": "about_save_qrcode",

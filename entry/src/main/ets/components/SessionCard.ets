@@ -1,4 +1,10 @@
-import { getAppMenuOptions, WrappedMaterialModifier } from '../utils/WrappedMaterialSupport'
+import {
+  APP_MENU_BORDER_RADIUS,
+  APP_MENU_ITEM_FONT,
+  createMenuSymbolIcon,
+  getAppMenuOptions,
+  WrappedMaterialModifier
+} from '../utils/WrappedMaterialSupport'
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { buildPointLightBorderEffect } from '../utils/HdsVisualEffectUtil'
 import { LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
@@ -101,24 +107,43 @@ export struct SessionCard {
   @Builder
   SessionContextMenu() {
     Menu() {
-      MenuItem({ startIcon: $r('sys.symbol.checkmark_circle'), content: $r('app.string.menu_multi_select') })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.checkmark_circle')),
+        content: $r('app.string.menu_multi_select')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
         .onClick(() => {
           this.onMultiSelect()
         })
-      MenuItem({ startIcon: $r('sys.symbol.share'), content: $r('app.string.menu_share') })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.share')),
+        content: $r('app.string.menu_share')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
         .onClick(() => {
           this.onShare()
         })
-      MenuItem({ startIcon: $r('sys.symbol.heart'), content: this.getFavoriteMenuText() })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon(
+          this.session.isFavorite ? $r('sys.symbol.archivebox_fill') : $r('sys.symbol.archivebox')
+        ),
+        content: this.getFavoriteMenuText()
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
         .onClick(() => {
           this.onToggleFavorite()
         })
-      MenuItem({ startIcon: $r('sys.symbol.trash'), content: $r('app.string.delete') })
-        .contentFontColor('#FF3B30')
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.trash'), $r('app.color.status_error')),
+        content: $r('app.string.delete')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .contentFontColor($r('app.color.status_error'))
         .onClick(() => {
           this.onDelete()
         })
     }
+    .borderRadius(APP_MENU_BORDER_RADIUS)
   }
 
   @Builder
@@ -198,9 +223,9 @@ export struct SessionCard {
             .margin({ left: 2 })
 
           if (this.session.isFavorite) {
-            SymbolGlyph($r('sys.symbol.heart_fill'))
+            SymbolGlyph($r('sys.symbol.archivebox_fill'))
               .fontSize(10)
-              .fontColor([$r('app.color.status_error')])
+              .fontColor([this.themePrimary])
               .margin({ left: 6 })
           }
         }

@@ -44,10 +44,7 @@ export struct IndexSessionListSection {
     return new WrappedMaterialModifier(createAppImmersiveMaterial({ interactive: true, lightEffect: {} }), true)
   }
 
-  private getFavoriteSwipeColor(session: ChatSession): ResourceColor {
-    if (session.isFavorite) {
-      return $r('app.color.status_error')
-    }
+  private getFavoriteSwipeColor(_session: ChatSession): ResourceColor {
     return getAppUiState().themePrimary
   }
 
@@ -97,11 +94,11 @@ export struct IndexSessionListSection {
   @Builder
   private FavoriteSwipeContent(row: RepeatItem<ChatSession>) {
     Column() {
-      SymbolGlyph(row.item.isFavorite ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'))
+      SymbolGlyph(row.item.isFavorite ? $r('sys.symbol.archivebox_fill') : $r('sys.symbol.archivebox'))
         .fontSize(18)
         .fontColor([this.getFavoriteSwipeColor(row.item)])
 
-      Text(row.item.isFavorite ? $r('app.string.cancel') : $r('app.string.menu_favorite'))
+      Text(row.item.isFavorite ? $r('app.string.menu_unarchive_short') : $r('app.string.menu_favorite'))
         .fontSize(11)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.getFavoriteSwipeColor(row.item))
@@ -194,7 +191,7 @@ export struct IndexSessionListSection {
   private FavoriteFilterSummaryRow() {
     Row() {
       Row() {
-        SymbolGlyph($r('sys.symbol.heart_fill'))
+        SymbolGlyph($r('sys.symbol.archivebox_fill'))
           .fontSize(14)
           .fontColor([getAppUiState().themePrimary])
 

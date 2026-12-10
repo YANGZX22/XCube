@@ -1,5 +1,10 @@
 import { getReasoningLevelLabel } from '../utils/ReasoningLevelText'
-import { getAppMenuOptions } from '../utils/WrappedMaterialSupport'
+import {
+  APP_MENU_BORDER_RADIUS,
+  APP_MENU_FONT_SIZE,
+  createMenuSymbolIcon,
+  getAppMenuOptions
+} from '../utils/WrappedMaterialSupport'
 import { getCinzelFontFamily } from '../utils/ChatSerifFontUtils'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
 /**
@@ -183,28 +188,22 @@ export struct EditMessageSheet {
         this.ReasoningMenuItem(level)
       }, (level: string) => level)
     }
+    .borderRadius(APP_MENU_BORDER_RADIUS)
   }
 
   @Builder
   private ReasoningMenuItem(level: string) {
-    if (this.reasoningLevel === level) {
-      MenuItem({
-        startIcon: $r('sys.symbol.checkmark'),
-        content: this.getReasoningLevelText(level)
+    MenuItem({
+      content: this.getReasoningLevelText(level),
+      symbolEndIcon: this.reasoningLevel === level
+        ? createMenuSymbolIcon($r('sys.symbol.checkmark'), getAppUiState().themePrimary)
+        : undefined
+    })
+      .contentFont({ size: APP_MENU_FONT_SIZE, weight: FontWeight.Medium, family: getCinzelFontFamily() })
+      .contentFontColor(this.reasoningLevel === level ? getAppUiState().themePrimary : $r('sys.color.font_primary'))
+      .onClick(() => {
+        this.$reasoningLevel(level)
       })
-        .contentFont({ size: 13, family: getCinzelFontFamily() })
-        .onClick(() => {
-          this.$reasoningLevel(level)
-        })
-    } else {
-      MenuItem({
-        content: this.getReasoningLevelText(level)
-      })
-        .contentFont({ size: 13, family: getCinzelFontFamily() })
-        .onClick(() => {
-          this.$reasoningLevel(level)
-        })
-    }
   }
 
   @Builder

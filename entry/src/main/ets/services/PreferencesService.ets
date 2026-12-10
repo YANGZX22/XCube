@@ -107,6 +107,7 @@ export class PreferenceKeys {
   // 聊天输入设置
   static readonly CHAT_INPUT_ENTER_KEY_SEND: string = 'chat_input_enter_key_send'
   static readonly CHAT_ORDERED_RESPONSE_HISTORY: string = 'chat_ordered_response_history'
+  static readonly CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT: string = 'chat_paste_long_text_as_attachment'
   static readonly CHAT_INFLIGHT_SEND_ACTION: string = 'chat_inflight_send_action'
   static readonly CANVAS_DOCUMENT_JSON: string = 'canvas_document_json'
   static readonly PLAN_JSON: string = 'plan_json'
@@ -143,6 +144,9 @@ export class PreferenceKeys {
   static readonly CARD_MATERIAL_PRESET: string = 'card_material_preset'
   static readonly LIGHT_COLOR_MODE: string = 'light_color_mode'
   static readonly FORCE_WRAPPED_MATERIAL_BLUR: string = 'force_wrapped_material_blur'
+
+  // 版本引导
+  static readonly WHATS_NEW_SHOWN_VERSION: string = 'whats_new_shown_version'
 
   // WebDAV 同步配置
   static readonly WEBDAV_SERVER_URL: string = 'webdav_server_url'
@@ -692,6 +696,14 @@ export class PreferencesService {
     await this.setBoolean(PreferenceKeys.CHAT_ORDERED_RESPONSE_HISTORY, enabled)
   }
 
+  async getChatPasteLongTextAsAttachment(): Promise<boolean> {
+    return await this.getBoolean(PreferenceKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT, true)
+  }
+
+  async setChatPasteLongTextAsAttachment(enabled: boolean): Promise<void> {
+    await this.setBoolean(PreferenceKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT, enabled)
+  }
+
   async getChatInFlightSendAction(): Promise<ChatInFlightSendAction> {
     const raw = await this.getString(
       PreferenceKeys.CHAT_INFLIGHT_SEND_ACTION,
@@ -788,6 +800,14 @@ export class PreferencesService {
 
   async setWorkspaceCodeShowLineNumbers(enabled: boolean): Promise<void> {
     await this.setBoolean(PreferenceKeys.WORKSPACE_CODE_SHOW_LINE_NUMBERS, enabled, true)
+  }
+
+  async getWhatsNewShownVersion(): Promise<string> {
+    return await this.getString(PreferenceKeys.WHATS_NEW_SHOWN_VERSION, '')
+  }
+
+  async setWhatsNewShownVersion(version: string): Promise<void> {
+    await this.setString(PreferenceKeys.WHATS_NEW_SHOWN_VERSION, version)
   }
 }
 

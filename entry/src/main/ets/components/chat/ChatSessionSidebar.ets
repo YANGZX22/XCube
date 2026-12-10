@@ -11,7 +11,13 @@ import { getSessionPreviewBodyText } from '../../utils/ChatSessionDisplayHelper'
 import { withColorAlpha } from '../../utils/ColorAlphaUtils'
 import { buildHdsTopNavigationTitleBarOptions, createChatTitleBarBlurOptions } from '../../utils/HdsVisualEffectUtil'
 import { ensureManuscriptFonts, MANUSCRIPT_BODY_FONT, MANUSCRIPT_HEADING_FONT } from '../../utils/ManuscriptVisualUtils'
-import { getAppMenuOptions, shouldUseWrappedMaterial } from '../../utils/WrappedMaterialSupport'
+import {
+  APP_MENU_BORDER_RADIUS,
+  APP_MENU_ITEM_FONT,
+  createMenuSymbolIcon,
+  getAppMenuOptions,
+  shouldUseWrappedMaterial
+} from '../../utils/WrappedMaterialSupport'
 import { ImmersiveMaterialBackdrop } from '../ImmersiveMaterialBackdrop'
 import { ChatSessionSidebarHeader, SIDEBAR_HEADER_HEIGHT } from './ChatSessionSidebarHeader'
 import { ChatSidebarNavigation, SIDEBAR_DIVIDER_HEIGHT, SIDEBAR_TAB_HEIGHT, SIDEBAR_TAB_TRAVEL } from './ChatSidebarNavigation'
@@ -37,7 +43,7 @@ export struct ChatSessionSidebar {
   @Event onVisibleChange: (visible: boolean) => void = () => {}
   @Event onSearchExpandedChange: (expanded: boolean) => void = () => {}
   @Event onOpenTab: (index: number) => void = () => {}
-  @Event onToggleFavorite: (id: string) => Promise<boolean> = async (): Promise<boolean> => false
+  @Event onToggleFavorite: (session: ChatSession, onToggled: (archived: boolean) => void) => void = () => {}
   @Event onDelete: (session: ChatSession, onDeleted: () => void) => void = () => {}
   @Local private searchText: string = ''
   @Local private filter: SessionFilterType = SessionFilterType.ALL
@@ -103,14 +109,15 @@ export struct ChatSessionSidebar {
     this.projectSessions()
   }
 
-  private async toggleFavorite(session: ChatSession): Promise<void> {
+  private requestToggleArchive(session: ChatSession): void {
     this.menuSessionId = ''
-    const favorite = await this.onToggleFavorite(session.id)
-    const item = this.sessions.find((entry: ChatSession): boolean => entry.id === session.id)
-    if (item !== undefined) {
-      item.isFavorite = favorite
-      this.projectSessions()
-    }
+    this.onToggleFavorite(session, (archived: boolean): void => {
+      const item = this.sessions.find((entry: ChatSession): boolean => entry.id === session.id)
+      if (item !== undefined) {
+        item.isFavorite = archived
+        this.projectSessions()
+      }
+    })
   }
 
   private requestDelete(session: ChatSession): void {
@@ -146,15 +153,29 @@ export struct ChatSessionSidebar {
   @Builder
   private SessionMenu(session: ChatSession) {
     Menu() {
-      MenuItem({ startIcon: $r('sys.symbol.message'), content: $r('app.string.menu_open') })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.message')),
+        content: $r('app.string.menu_open')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
         .onClick((): void => this.onSelect(session))
-      MenuItem({ startIcon: session.isFavorite ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'),
-        content: session.isFavorite ? $r('app.string.menu_unfavorite') : $r('app.string.menu_favorite') })
-        .onClick((): void => { void this.toggleFavorite(session) })
-      MenuItem({ startIcon: $r('sys.symbol.trash'), content: $r('app.string.delete') })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon(
+          session.isFavorite ? $r('sys.symbol.archivebox_fill') : $r('sys.symbol.archivebox')
+        ),
+        content: session.isFavorite ? $r('app.string.menu_unfavorite') : $r('app.string.menu_favorite')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick((): void => this.requestToggleArchive(session))
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.trash'), $r('app.color.status_error')),
+        content: $r('app.string.delete')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
         .contentFontColor($r('app.color.status_error'))
         .onClick((): void => this.requestDelete(session))
     }
+    .borderRadius(APP_MENU_BORDER_RADIUS)
   }
 
   @Builder
@@ -187,8 +208,8 @@ export struct ChatSessionSidebar {
         .alignItems(HorizontalAlign.Start)
 
         if (session.isFavorite) {
-          SymbolGlyph($r('sys.symbol.heart_fill')).fontSize(14)
-            .fontColor([this.isManuscriptMode ? this.manuscriptAccentDeep : $r('app.color.status_error')])
+          SymbolGlyph($r('sys.symbol.archivebox_fill')).fontSize(14)
+            .fontColor([this.isManuscriptMode ? this.manuscriptAccentDeep : getAppUiState().themePrimary])
             .accessibilityText($r('app.string.menu_favorite'))
         }
         if (session.id === this.activeSessionId) {

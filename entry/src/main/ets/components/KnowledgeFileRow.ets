@@ -4,7 +4,13 @@ import { formatWorkspaceFileSize } from '../utils/WorkspaceExplorerTree'
 import { getAppUiState } from '../state/AppUiState'
 import { VisualEffectsMode } from '../models/ThemeColors'
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
-import { getAppMenuOptions, WrappedMaterialModifier } from '../utils/WrappedMaterialSupport'
+import {
+  APP_MENU_BORDER_RADIUS,
+  APP_MENU_ITEM_FONT,
+  createMenuSymbolIcon,
+  getAppMenuOptions,
+  WrappedMaterialModifier
+} from '../utils/WrappedMaterialSupport'
 import { buildPointLightBorderEffect } from '../utils/HdsVisualEffectUtil'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { MANUSCRIPT_BODY_FONT, MANUSCRIPT_HEADING_FONT } from '../utils/ManuscriptVisualUtils'
@@ -71,16 +77,29 @@ export struct KnowledgeFileRow {
   @Builder
   private Actions() {
     Menu() {
-      MenuItem({ startIcon: $r('sys.symbol.doc_text_badge_magnifyingglass'), content: $r('app.string.menu_open') })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.doc_text_badge_magnifyingglass')),
+        content: $r('app.string.menu_open')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
         .onClick((): void => this.onOpen(this.row.item))
-      MenuItem({ startIcon: $r('sys.symbol.doc_text_badge_leaf'), content: $r('app.string.knowledge_rebuild_index') })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.doc_text_badge_leaf')),
+        content: $r('app.string.knowledge_rebuild_index')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
         .enabled(!this.working)
         .onClick((): void => this.onRebuild(this.document))
-      MenuItem({ startIcon: $r('sys.symbol.trash'), content: $r('app.string.delete') })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.trash'), $r('app.color.status_error')),
+        content: $r('app.string.delete')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
         .contentFontColor($r('app.color.status_error'))
         .enabled(!this.working)
         .onClick((): void => this.onDelete(this.document))
     }
+    .borderRadius(APP_MENU_BORDER_RADIUS)
   }
 
   @Builder

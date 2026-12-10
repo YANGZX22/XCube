@@ -6,7 +6,7 @@ import { MessageAttachment, AttachmentType } from '../models/ChatModels'
 import { util } from '@kit.ArkTS'
 import { getAttachmentStorageService } from '../services/AttachmentStorageService'
 import { getAppUiState } from '../state/AppUiState'
-import { SelectMaterialModifier } from '../utils/WrappedMaterialSupport'
+import { createMenuSymbolIcon, SelectMaterialModifier } from '../utils/WrappedMaterialSupport'
 
 interface AttachmentMenuOption extends SelectOption {
   activate: () => Promise<void> | void
@@ -27,22 +27,22 @@ export struct AttachmentPicker {
   private readonly options: AttachmentMenuOption[] = [
     {
       value: $r('app.string.chat_take_photo'),
-      symbolIcon: new SymbolGlyphModifier($r('sys.symbol.camera')),
+      symbolIcon: createMenuSymbolIcon($r('sys.symbol.camera')),
       activate: (): Promise<void> => this.openCamera()
     },
     {
       value: $r('app.string.chat_pick_photos'),
-      symbolIcon: new SymbolGlyphModifier($r('sys.symbol.shutter_photo')),
+      symbolIcon: createMenuSymbolIcon($r('sys.symbol.shutter_photo')),
       activate: (): Promise<void> => this.openPhotoPicker()
     },
     {
       value: $r('app.string.chat_upload_file'),
-      symbolIcon: new SymbolGlyphModifier($r('sys.symbol.paperclip')),
+      symbolIcon: createMenuSymbolIcon($r('sys.symbol.paperclip')),
       activate: (): Promise<void> => this.openFilePicker()
     },
     {
       value: $r('app.string.voice_input'),
-      symbolIcon: new SymbolGlyphModifier($r('sys.symbol.mic')),
+      symbolIcon: createMenuSymbolIcon($r('sys.symbol.mic')),
       activate: (): void => this.onVoiceInput()
     }
   ]

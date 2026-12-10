@@ -1,11 +1,10 @@
-import { createAppImmersiveMaterial, createInteractiveControlMaterial } from '../utils/AppMaterial'
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
 import { FileIcon } from './FileIcon'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
 import { getBlurBottomShadow } from '../utils/BlurShadowUtils'
 import { uiMaterial } from '@kit.ArkUI'
-import { WrappedMaterialModifier } from '../utils/WrappedMaterialSupport'
 import {
   EmailAccountConfig,
   EmailAttachmentPart,
@@ -23,7 +22,7 @@ import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
 
 @ComponentV2
 export struct EmailKnowledgeCategory {
-  @Require @Param buttonWidth: number = 0
+  @Param openRequestTick: number = 0
   @Param knowledgeWorking: boolean = false
   @Event onImported: () => void = (): void => {}
   @Local account: EmailAccountConfig = new EmailAccountConfig()
@@ -37,6 +36,20 @@ export struct EmailKnowledgeCategory {
   @Local previewMessage: EmailMessageDetail = new EmailMessageDetail()
   @Local previewError: string = ''
   private service: EmailService = ServiceRegistry.email()
+  private handledOpenRequestTick: number = 0
+
+  aboutToAppear(): void {
+    this.handledOpenRequestTick = this.openRequestTick
+  }
+
+  @Monitor('openRequestTick')
+  onOpenRequestTickMonitor(): void {
+    if (this.openRequestTick <= 0 || this.openRequestTick === this.handledOpenRequestTick) {
+      return
+    }
+    this.handledOpenRequestTick = this.openRequestTick
+    this.openSearchSheet()
+  }
 
   private get themePrimary(): string {
     return getAppUiState().themePrimary
@@ -567,47 +580,22 @@ export struct EmailKnowledgeCategory {
   }
 
   build() {
-    Button({ type: ButtonType.Capsule }) {
-      Row({ space: 4 }) {
-        if (this.isWorking) {
-          LoadingProgress().width(16).height(16).color(this.themePrimary)
-        } else {
-          SymbolGlyph($r('sys.symbol.envelope')).fontSize(16).fontColor([this.themePrimary])
+    Column()
+      .width(0)
+      .height(0)
+      .bindSheet($$this.showSearchSheet, this.SearchSheetContent(), {
+        height: SheetSize.LARGE,
+        detents: [SheetSize.LARGE],
+        dragBar: true,
+        showClose: false,
+        backgroundColor: Color.Transparent,
+        systemMaterial: createAppImmersiveMaterial(),
+        preferType: SheetType.BOTTOM,
+        onDisappear: (): void => {
+          this.showPreviewSheet = false
+          this.previewLoading = false
+          this.previewError = ''
         }
-        Text($r('app.string.knowledge_import_email'))
-          .fontSize(13)
-          .minFontSize(10)
-          .maxFontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.themePrimary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .flexShrink(1)
-      }
-      .width('100%')
-      .justifyContent(FlexAlign.Center)
-    }
-    .width(this.buttonWidth)
-    .height('100%')
-    .padding({ left: 4, right: 4 })
-    .accessibilityText($r('app.string.knowledge_import_email'))
-    .backgroundColor(Color.Transparent)
-    .attributeModifier(new WrappedMaterialModifier(createInteractiveControlMaterial(), true))
-    .enabled(!this.isWorking && !this.knowledgeWorking)
-    .onClick((): void => this.openSearchSheet())
-    .bindSheet($$this.showSearchSheet, this.SearchSheetContent(), {
-      height: SheetSize.LARGE,
-      detents: [SheetSize.LARGE],
-      dragBar: true,
-      showClose: false,
-      backgroundColor: Color.Transparent,
-      systemMaterial: createAppImmersiveMaterial(),
-      preferType: SheetType.BOTTOM,
-      onDisappear: (): void => {
-        this.showPreviewSheet = false
-        this.previewLoading = false
-        this.previewError = ''
-      }
-    })
+      })
   }
 }

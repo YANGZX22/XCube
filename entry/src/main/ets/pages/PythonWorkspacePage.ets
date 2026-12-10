@@ -1,5 +1,10 @@
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
-import { getAppMenuOptions } from '../utils/WrappedMaterialSupport'
+import {
+  APP_MENU_BORDER_RADIUS,
+  APP_MENU_ITEM_FONT,
+  createMenuSymbolIcon,
+  getAppMenuOptions
+} from '../utils/WrappedMaterialSupport'
 import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
 import { InteractiveMaterialButton } from '../components/InteractiveMaterialButton'
 import { AppStorageKeys } from '../config/AppStorageKeys'
@@ -1078,27 +1083,31 @@ struct PythonWorkspacePageContent {
   private WorkspaceDirectoryContextMenu(directory: string) {
     Menu() {
       MenuItem({
-        startIcon: $r('sys.symbol.paperclip'),
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.paperclip')),
         content: pickLocalizedText('上传文件', 'Upload files')
       })
+        .contentFont(APP_MENU_ITEM_FONT)
         .onClick((): void => {
           this.chooseWorkspaceFiles(directory)
         })
       MenuItem({
-        startIcon: $r('sys.symbol.doc'),
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.doc')),
         content: pickLocalizedText('新建文件', 'New file')
       })
+        .contentFont(APP_MENU_ITEM_FONT)
         .onClick((): void => {
           this.openCreateItemDialog(directory, 'file')
         })
       MenuItem({
-        startIcon: $r('sys.symbol.folder'),
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.folder')),
         content: pickLocalizedText('新建文件夹', 'New folder')
       })
+        .contentFont(APP_MENU_ITEM_FONT)
         .onClick((): void => {
           this.openCreateItemDialog(directory, 'directory')
         })
     }
+    .borderRadius(APP_MENU_BORDER_RADIUS)
   }
 
   @Builder
@@ -1106,33 +1115,41 @@ struct PythonWorkspacePageContent {
     Menu() {
       if (row.isDirectory) {
         MenuItem({
-          startIcon: $r('sys.symbol.paperclip'),
+          symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.paperclip')),
           content: pickLocalizedText('上传到此文件夹', 'Upload to this folder')
         })
+          .contentFont(APP_MENU_ITEM_FONT)
           .onClick((): void => {
             this.chooseWorkspaceFiles(row.path)
           })
         MenuItem({
-          startIcon: $r('sys.symbol.doc'),
+          symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.doc')),
           content: pickLocalizedText('在此新建文件', 'New file here')
         })
+          .contentFont(APP_MENU_ITEM_FONT)
           .onClick((): void => {
             this.openCreateItemDialog(row.path, 'file')
           })
         MenuItem({
-          startIcon: $r('sys.symbol.folder'),
+          symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.folder')),
           content: pickLocalizedText('在此新建文件夹', 'New folder here')
         })
+          .contentFont(APP_MENU_ITEM_FONT)
           .onClick((): void => {
             this.openCreateItemDialog(row.path, 'directory')
           })
       }
-      MenuItem({ startIcon: $r('sys.symbol.trash'), content: $r('app.string.delete') })
-        .contentFontColor(Color.Red)
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.trash'), $r('app.color.status_error')),
+        content: $r('app.string.delete')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .contentFontColor($r('app.color.status_error'))
         .onClick((): void => {
           this.requestDeleteWorkspaceItem(row)
         })
     }
+    .borderRadius(APP_MENU_BORDER_RADIUS)
   }
 
   @Builder
