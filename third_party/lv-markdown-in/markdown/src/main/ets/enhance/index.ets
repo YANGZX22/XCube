@@ -1,7 +1,7 @@
 import { MarkdownController } from './controller/MarkdonwController';
 import { MarkdownPluginRegistry } from './controller/PluginRegistry';
 import { TextSelectionController } from './controller/TextSelectionController';
-import { TableNode, TreeNode } from './model/TreeNode';
+import { BlockquoteNode, DetailsNode, TableNode, TreeNode } from './model/TreeNode';
 
 import { MarkdownPlugin, toPluginSyntaxManifestList } from './model/MarkdownPlugin';
 import { MdCallback } from './model/MdCallback';
@@ -316,6 +316,24 @@ export struct Markdown {
         }
       }
       return
+    }
+
+    if (node.type == 'details') {
+      const detailsNode = node as DetailsNode
+      if (detailsNode.summaryChildren) {
+        for (let i = 0; i < detailsNode.summaryChildren.length; i++) {
+          this.collectLatexTexts(detailsNode.summaryChildren[i], latexTextSet)
+        }
+      }
+    }
+
+    if (node.type == 'blockquote') {
+      const quoteNode = node as BlockquoteNode
+      if (quoteNode.calloutTitleChildren) {
+        for (let i = 0; i < quoteNode.calloutTitleChildren.length; i++) {
+          this.collectLatexTexts(quoteNode.calloutTitleChildren[i], latexTextSet)
+        }
+      }
     }
 
     if (!node.children || node.children.length == 0) {

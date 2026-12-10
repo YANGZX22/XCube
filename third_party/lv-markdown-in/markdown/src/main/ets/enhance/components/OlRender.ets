@@ -2,6 +2,7 @@ import { TextImpl } from '../impl/TextImpl'
 import { TreeNode } from '../model/TreeNode'
 import { Logger } from '../utils/Logger'
 import { BlockquoteRender } from './BlockquoteRender'
+import { DetailsRender } from './DetailsRender'
 import { ParagraphRender } from './ParagraphRender'
 import { TableRender } from './TableRender'
 import { TextRender } from './TextRender'
@@ -13,6 +14,7 @@ const TAG = "OlRender"
 export struct OlRender {
   @Consume markdownUnion: string
   @State base: TreeNode | undefined = undefined
+  @Prop insideSurface: boolean = false
   @State idxWidth: Length[] = []
 
   aboutToAppear(): void {
@@ -55,15 +57,17 @@ export struct OlRender {
               Column() {
                 ForEach(item?.children, (item2: TreeNode, idx: number) => {
                   if (item2.type == "paragraph") {
-                    ParagraphRender({ base: item2 })
+                    ParagraphRender({ base: item2, insideSurface: this.insideSurface })
                   } else if (item2.type == "ol") {
-                    OlRender({ base: item2 })
+                    OlRender({ base: item2, insideSurface: this.insideSurface })
                   } else if (item2.type == "ul") {
-                    UlRender({ base: item2 })
+                    UlRender({ base: item2, insideSurface: this.insideSurface })
                   } else if (item2.type == "blockquote") {
-                    BlockquoteRender({ base: item2 })
+                    BlockquoteRender({ base: item2, insideSurface: this.insideSurface })
+                  } else if (item2.type == "details") {
+                    DetailsRender({ base: item2, insideSurface: this.insideSurface })
                   } else if (item2.type == "table") {
-                    TableRender({ base: item2 })
+                    TableRender({ base: item2, insideSurface: this.insideSurface })
                   } else {
                     TextRender({ base: item2 })
                   }

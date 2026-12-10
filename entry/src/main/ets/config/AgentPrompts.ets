@@ -127,8 +127,50 @@ function buildChineseToolUsagePrompt(options: ToolPromptOptions): string {
   return sections.join('\n\n')
 }
 
+const EN_LV_MARKDOWN_SYNTAX_PROMPT: string = `Enhanced Markdown blocks (supported by the active renderer; use selectively when they improve clarity rather than on simple replies):
+- Special callout blockquotes: put \`> [!TYPE]\` on the first line and ALWAYS put the body content on subsequent \`>\` lines. NEVER place body text, full sentences, or long paragraphs on the \`> [!TYPE]\` title line (an optional custom title after \`]\` must be a brief label of a few words only, e.g. \`> [!FIRST] Setup\`; optional \`-\`/\`+\` right after \`]\` makes it collapsible collapsed/expanded by default, e.g. \`> [!NOTE]- Details\`). Separate consecutive callouts with a blank line:
+  > [!NOTE]
+  > Put contents here.
+  Supported types:
+  - \`> [!IMPORTANT]\`: key conclusions, prerequisites, or critical reminders
+  - \`> [!NOTE]\`: supplementary context, annotations, or references
+  - \`> [!FIRST]\`, \`> [!SECOND]\`, \`> [!THIRD]\`: ordered highlights, priorities, or 3-step breakdowns
+  - \`> [!NOTDO]\`: pitfalls, anti-patterns, or actions to avoid
+  - \`> [!SPACESHIP]\`: quick-start tips, power workflows, or advanced optimizations
+  - \`> [!PENCIL]\`: takeaways, drafting/editing notes, or practice examples
+- Collapsible sections: use \`<details>\` to hide long code, derivations, appendices, or optional details (add \`open\` as \`<details open>\` to expand by default):
+  <details>
+  <summary>Section title</summary>
+
+  Collapsible body (full Markdown supported)
+
+  </details>`
+
+const ZH_LV_MARKDOWN_SYNTAX_PROMPT: string = `Markdown 特殊排版（当前渲染器支持，按需适度使用，不要在简单问答中堆砌）：
+- 特殊引用框：首行写 \`> [!类型]\`，正文必须换行写在后续 \`>\` 行，严禁直接把正文、长句或大段文字写在 \`> [!类型]\` 同一行的标题栏里（如需自定义标题，仅允许在标签后写简短词组，如 \`> [!FIRST] 准备工作\`；在 \`]\` 后加 \`-\` 或 \`+\` 可默认折叠或展开，如 \`> [!NOTE]- 展开说明\`）；连续多个引用框之间留空行。示例：
+  > [!NOTE]
+  > 正文内容写在这里
+  支持的类型：
+  - \`> [!IMPORTANT]\`：关键结论、必读前提或重要提醒
+  - \`> [!NOTE]\`：补充说明、背景注释或参考信息
+  - \`> [!FIRST]\`、\`> [!SECOND]\`、\`> [!THIRD]\`：分步要点、优先级或三步拆解（第 1 / 第 2 / 第 3 点）
+  - \`> [!NOTDO]\`：禁止事项、常见误区或避坑提醒
+  - \`> [!SPACESHIP]\`：进阶技巧、快速上手或效率优化建议
+  - \`> [!PENCIL]\`：笔记总结、写作/修改建议或练习示例
+- 隐藏折叠栏：需要收纳长代码、详细推导、附录或可选展开内容时使用（加 \`<details open>\` 可默认展开）：
+  <details>
+  <summary>折叠栏标题</summary>
+
+  折叠正文（支持完整 Markdown）
+
+  </details>`
+
 export function getTaskExecutionPrompt(language: PromptLanguage): string {
   return language === PromptLanguage.ZH_CN ? ZH_TASK_EXECUTION_PROMPT : EN_TASK_EXECUTION_PROMPT
+}
+
+export function getLvMarkdownSyntaxPrompt(language: PromptLanguage): string {
+  return language === PromptLanguage.ZH_CN ? ZH_LV_MARKDOWN_SYNTAX_PROMPT : EN_LV_MARKDOWN_SYNTAX_PROMPT
 }
 
 export function getCollectedSubAgentGuidance(language: PromptLanguage): string {

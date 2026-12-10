@@ -16,12 +16,12 @@ export namespace CodeBlockImpl {
     }
   }
 
-  export function hasBlockBackdrop(markdownUnion: string): boolean {
-    return MDBaseController.getMarkdownController(markdownUnion).richBlockBackdrop !== undefined
+  export function hasBlockBackdrop(markdownUnion: string, nestedInBackdrop: boolean = false): boolean {
+    return !nestedInBackdrop && MDBaseController.getMarkdownController(markdownUnion).richBlockBackdrop !== undefined
   }
 
-  export function embeddedBackground(markdownUnion: string): ResourceColor {
-    if (hasBlockBackdrop(markdownUnion)) {
+  export function embeddedBackground(markdownUnion: string, nestedInBackdrop: boolean = false): ResourceColor {
+    if (hasBlockBackdrop(markdownUnion, nestedInBackdrop)) {
       return Color.Transparent
     }
     const theme = MDBaseController.getMarkdownController(markdownUnion).getCodeBlockTheme()

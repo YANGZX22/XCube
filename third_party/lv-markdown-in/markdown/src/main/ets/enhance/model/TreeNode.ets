@@ -97,9 +97,23 @@ interface HeadingNode extends BaseNode {
   children: TreeNode[];
 }
 
-// 块引用
-interface BlockquoteNode extends BaseNode {
+// 块引用（支持 GitHub Callout / Alert 语法）
+export interface BlockquoteNode extends BaseNode {
   type: "blockquote";
+  calloutType?: string;
+  calloutTitle?: string;
+  calloutTitleChildren?: TreeNode[];
+  calloutFoldable?: "collapsed" | "expanded";
+  children: TreeNode[];
+}
+
+// 折叠块 (<details><summary>...</summary>...</details>)
+export interface DetailsNode extends BaseNode {
+  type: "details";
+  open?: boolean;
+  closed?: boolean;
+  summary?: string;
+  summaryChildren?: TreeNode[];
   children: TreeNode[];
 }
 
@@ -196,6 +210,7 @@ export type TreeNode =
     | HrNode
     | HeadingNode
     | BlockquoteNode
+    | DetailsNode
     | UlNode
     | OlNode
     | ListItemNode

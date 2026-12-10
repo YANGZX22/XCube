@@ -1,8 +1,9 @@
 import { IntactImpl } from '../impl/IntactImpl'
 import { MDBaseController } from '../controller/BaseController'
-import { CodeBlockNode, PluginNode, TableNode, TreeNode } from '../model/TreeNode'
+import { CodeBlockNode, DetailsNode, PluginNode, TableNode, TreeNode } from '../model/TreeNode'
 import { BlockquoteRender } from './BlockquoteRender'
 import { CodeRender } from './CodeRender'
+import { DetailsRender } from './DetailsRender'
 import { FootnotesRender } from './FootnotesRender'
 import { LineRender } from './LineRender'
 import { OlRender } from './OlRender'
@@ -17,6 +18,7 @@ struct BlockNodeRender {
   @Consume markdownUnion: string
   @Consume pluginUnion: string
   @Prop item: TreeNode | undefined = undefined
+  @Prop insideSurface: boolean = false
 
   build() {
     if (this.item) {
@@ -24,25 +26,28 @@ struct BlockNodeRender {
         LineRender()
       }
       if (this.item.type == "paragraph") {
-        ParagraphRender({ base: this.item })
+        ParagraphRender({ base: this.item, insideSurface: this.insideSurface })
       }
       if (this.item.type == "heading") {
         TextRender({ base: this.item })
       }
       if (this.item.type == "blockquote") {
-        BlockquoteRender({ base: this.item })
+        BlockquoteRender({ base: this.item, insideSurface: this.insideSurface })
+      }
+      if (this.item.type == "details") {
+        DetailsRender({ base: this.item, insideSurface: this.insideSurface })
       }
       if (this.item.type == "ul") {
-        UlRender({ base: this.item })
+        UlRender({ base: this.item, insideSurface: this.insideSurface })
       }
       if (this.item.type == "ol") {
-        OlRender({ base: this.item })
+        OlRender({ base: this.item, insideSurface: this.insideSurface })
       }
       if (this.item.type == "table") {
-        TableRender({ base: this.item })
+        TableRender({ base: this.item, insideSurface: this.insideSurface })
       }
       if (this.item.type == "codeBlock") {
-        CodeRender({ base: this.item })
+        CodeRender({ base: this.item, insideSurface: this.insideSurface })
       }
       if (this.item.type == "plugin" && (this.item as PluginNode).display == 'block') {
         PluginBlockRenderHost({
@@ -62,6 +67,7 @@ struct LazyBlockGroupRender {
   @Consume markdownUnion: string
   @Prop groupChildren: TreeNode[] = []
   @Prop eagerRender: boolean = false
+  @Prop insideSurface: boolean = false
   @State private active: boolean = false
   @State private placeholderHeight: number = 64
 
@@ -115,6 +121,10 @@ struct LazyBlockGroupRender {
     if (node.type == 'blockquote') {
       return Math.max(72, this.estimateChildCount(node) * 72)
     }
+    if (node.type == 'details') {
+      const detailsNode = node as DetailsNode
+      return detailsNode.open ? Math.max(88, 48 + this.estimateChildCount(node) * 56) : 48
+    }
     if (node.type == 'codeBlock') {
       const configuredLineHeight =
         MDBaseController.getMarkdownController(this.markdownUnion).getCodeBlockLineHeight()
@@ -163,7 +173,7 @@ struct LazyBlockGroupRender {
     Column({ space: IntactImpl.handleBlockSpacing(this.markdownUnion) }) {
       if (this.shouldRender()) {
         ForEach(this.groupChildren, (item: TreeNode) => {
-          BlockNodeRender({ item })
+          BlockNodeRender({ item, insideSurface: this.insideSurface })
         }, (item: TreeNode) => this.getNodeRenderKey(item))
       } else {
         Blank()
@@ -189,6 +199,7 @@ export struct IntactRender {
   @Prop children: TreeNode[] = []
   @Prop lazyRender: boolean = false
   @Prop preloadBlockCount: number = 3
+  @Prop insideSurface: boolean = false
   private readonly lazyGroupSize: number = 4
 
   private getNodeRenderKey(item: TreeNode): string {
@@ -217,12 +228,13 @@ export struct IntactRender {
         ForEach(this.getLazyGroupStartIndexes(), (startIndex: number) => {
           LazyBlockGroupRender({
             groupChildren: this.getLazyGroupChildren(startIndex),
-            eagerRender: startIndex < this.lazyGroupSize * (this.getPreloadGroupCount() + 1)
+            eagerRender: startIndex < this.lazyGroupSize * (this.getPreloadGroupCount() + 1),
+            insideSurface: this.insideSurface
           })
         }, (startIndex: number) => `${startIndex}`)
       } else {
         ForEach(this.children, (item: TreeNode) => {
-          BlockNodeRender({ item })
+          BlockNodeRender({ item, insideSurface: this.insideSurface })
         }, (item: TreeNode) => this.getNodeRenderKey(item))
       }
     }

@@ -10,6 +10,7 @@ const TAG = "TableRender"
 @Component
 export struct TableRender {
   @Consume markdownUnion: string
+  @Prop insideSurface: boolean = false
   @State base: TableNode | undefined = undefined
   @State cellWidthArrayIndexed: number[] = []
 
@@ -177,11 +178,13 @@ export struct TableRender {
           Column() {
             TableHeadRender({
               base: this.base,
-              cellWidthArrayIndexed: this.cellWidthArrayIndexed
+              cellWidthArrayIndexed: this.cellWidthArrayIndexed,
+              insideSurface: this.insideSurface || withMaterial
             })
             TableRowRender({
               base: this.base,
-              cellWidthArrayIndexed: this.cellWidthArrayIndexed
+              cellWidthArrayIndexed: this.cellWidthArrayIndexed,
+              insideSurface: this.insideSurface || withMaterial
             })
           }
           .alignItems(HorizontalAlign.Start)
@@ -211,9 +214,14 @@ export struct TableRender {
     })
   }
 
+  private shouldUseOwnBackdrop(): boolean {
+    return !this.insideSurface &&
+      MDBaseController.getMarkdownController(this.markdownUnion).richBlockBackdrop !== undefined
+  }
+
   build() {
     Row() {
-      if (MDBaseController.getMarkdownController(this.markdownUnion).richBlockBackdrop) {
+      if (this.shouldUseOwnBackdrop()) {
         Stack({ alignContent: Alignment.TopStart }) {
           MDBaseController.getMarkdownController(this.markdownUnion).richBlockBackdrop!.builder(this.backdropRadius())
           this.TableFace(true)
@@ -237,6 +245,7 @@ struct TableHeadRender {
   @Consume markdownUnion: string
   @State base: TableNode | undefined = undefined
   @Link cellWidthArrayIndexed: number[]
+  @Prop insideSurface: boolean = false
 
   aboutToAppear(): void {
     const header = this.base?.header || []
@@ -278,7 +287,7 @@ struct TableHeadRender {
           } else {
             ForEach(item?.children || [], (paragraph: TreeNode) => {
               Column() {
-                ParagraphRender({ base: paragraph })
+                ParagraphRender({ base: paragraph, insideSurface: this.insideSurface })
               }
               .alignItems(TableImpl.handleTextAlign(this.base?.align?.[index]))
               .padding({
@@ -312,6 +321,7 @@ struct TableRowRender {
   @Consume markdownUnion: string
   @State base: TableNode | undefined = undefined
   @Link cellWidthArrayIndexed: number[]
+  @Prop insideSurface: boolean = false
 
   aboutToAppear(): void {
     Logger.info("TableRowRender", "table base > " + JSON.stringify(this.base))
@@ -358,7 +368,7 @@ struct TableRowRender {
                   })
               } else {
                 Column() {
-                  ParagraphRender({ base: paragraph })
+                  ParagraphRender({ base: paragraph, insideSurface: this.insideSurface })
                 }
                 .alignItems(TableImpl.handleTextAlign(this.base?.align?.[colIdx]))
                 .padding({

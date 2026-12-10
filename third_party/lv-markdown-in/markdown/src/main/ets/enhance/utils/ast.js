@@ -119,6 +119,218 @@ function getLatexBlockDelimiter(line) {
     return null;
 }
 
+const CALLOUT_HEADER_RE = /^\s*\[!(IMPORTANT|NOTE|FIRST|SECOND|THIRD|NOTDO|SPACESHIP|PENCIL|TIP|WARNING|CAUTION)\]([+-])?(?:[ \t]+(.*))?$/i;
+const DETAILS_OPEN_LINE_RE = /^\s*<details(\s[^>]*)?>/i;
+const DETAILS_TAG_SCAN_RE = /(`+)([^`\n]*?)\1|<details(?:\s[^>]*)?>|<\/details\s*>/gi;
+
+function parseCalloutHeader(line) {
+    const match = (line || '').match(CALLOUT_HEADER_RE);
+    if (!match) {
+        return null;
+    }
+    const calloutType = match[1].toLowerCase();
+    const foldFlag = match[2] || '';
+    const calloutTitle = (match[3] || '').trim();
+    const result = {
+        calloutType,
+        calloutTitle
+    };
+    if (foldFlag === '-') {
+        result.calloutFoldable = 'collapsed';
+    } else if (foldFlag === '+') {
+        result.calloutFoldable = 'expanded';
+    }
+    return result;
+}
+
+function isDetailsStartLine(line) {
+    return DETAILS_OPEN_LINE_RE.test(line || '');
+}
+
+function isDetailsOpenAttr(attrs) {
+    if (!attrs) {
+        return false;
+    }
+    const match = attrs.match(/(?:^|\s)open(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?(?=\s|$)/i);
+    if (!match) {
+        return false;
+    }
+    const value = (match[1] ?? match[2] ?? match[3] ?? '').trim().toLowerCase();
+    return value !== 'false';
+}
+
+function normalizeDetailsSummaryText(rawSummary) {
+    let text = (rawSummary || '').replace(/\r/g, '');
+    text = text
+        .replace(/<\s*(?:strong|b)\b[^>]*>([\s\S]*?)<\s*\/\s*(?:strong|b)\s*>/gi, '**$1**')
+        .replace(/<\s*(?:em|i)\b[^>]*>([\s\S]*?)<\s*\/\s*(?:em|i)\s*>/gi, '*$1*')
+        .replace(/<\s*code\b[^>]*>([\s\S]*?)<\s*\/\s*code\s*>/gi, '`$1`')
+        .replace(/<\s*(?:del|s)\b[^>]*>([\s\S]*?)<\s*\/\s*(?:del|s)\s*>/gi, '~~$1~~')
+        .replace(/<\s*br\s*\/?>/gi, ' ')
+        .replace(/<\/?[a-z][^>]*>/gi, '')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;|&apos;/gi, "'");
+    text = decodeHtmlEntities(text).replace(/\s*\n\s*/g, ' ').trim();
+    text = text.replace(/^#{1,6}\s+/, '').trim();
+    return text;
+}
+
+function dedentDetailsBody(rawBody) {
+    const bodyLines = (rawBody || '').replace(/\r/g, '').split('\n');
+    let minIndent = Infinity;
+    for (const line of bodyLines) {
+        if (isEmptyLine(line)) {
+            continue;
+        }
+        const leadingMatch = line.match(/^[ \t]*/);
+        const leading = leadingMatch ? leadingMatch[0] : '';
+        const spaceCount = leading.replace(/\t/g, '    ').length;
+        if (spaceCount < minIndent) {
+            minIndent = spaceCount;
+        }
+        if (minIndent === 0) {
+            break;
+        }
+    }
+    if (!Number.isFinite(minIndent) || minIndent <= 0) {
+        return bodyLines.join('\n');
+    }
+    return bodyLines.map((line) => {
+        if (isEmptyLine(line)) {
+            return '';
+        }
+        let removed = 0;
+        let idx = 0;
+        while (idx < line.length && removed < minIndent) {
+            if (line[idx] === '\t') {
+                removed += 4;
+                idx++;
+            } else if (line[idx] === ' ') {
+                removed += 1;
+                idx++;
+            } else {
+                break;
+            }
+        }
+        return line.slice(idx);
+    }).join('\n');
+}
+
+function scanDetailsDepth(text, depth) {
+    DETAILS_TAG_SCAN_RE.lastIndex = 0;
+    let match;
+    while ((match = DETAILS_TAG_SCAN_RE.exec(text)) !== null) {
+        if (match[1]) {
+            continue; // inline code span
+        }
+        const token = match[0].toLowerCase();
+        if (token.startsWith('</details')) {
+            depth--;
+            if (depth === 0) {
+                return { depth: 0, closeIndex: match.index };
+            }
+        } else {
+            depth++;
+        }
+    }
+    return { depth, closeIndex: -1 };
+}
+
+function parseDetailsBlock(lines, start, plugins, options) {
+    const firstLine = lines[start] || '';
+    const openMatch = firstLine.match(DETAILS_OPEN_LINE_RE);
+    if (!openMatch) {
+        return null;
+    }
+
+    const open = isDetailsOpenAttr(openMatch[1] || '');
+    const firstRemainder = firstLine.slice(openMatch[0].length);
+    const innerParts = [];
+    let depth = 1;
+    let closed = false;
+    let fence = null;
+    let i = start;
+
+    const firstScan = scanDetailsDepth(firstRemainder, depth);
+    depth = firstScan.depth;
+    if (firstScan.closeIndex !== -1) {
+        innerParts.push(firstRemainder.slice(0, firstScan.closeIndex));
+        closed = true;
+        i = start + 1;
+    } else {
+        if (firstRemainder.length > 0) {
+            innerParts.push(firstRemainder);
+        }
+        i = start + 1;
+        while (i < lines.length) {
+            const currentLine = lines[i];
+            if (!fence) {
+                const startedFence = getCodeFenceStart(currentLine);
+                if (startedFence) {
+                    fence = startedFence;
+                    innerParts.push(currentLine);
+                    i++;
+                    continue;
+                }
+                const scan = scanDetailsDepth(currentLine, depth);
+                depth = scan.depth;
+                if (scan.closeIndex !== -1) {
+                    const beforeClose = currentLine.slice(0, scan.closeIndex);
+                    if (beforeClose.length > 0) {
+                        innerParts.push(beforeClose);
+                    }
+                    closed = true;
+                    i++;
+                    break;
+                }
+                innerParts.push(currentLine);
+                i++;
+            } else {
+                innerParts.push(currentLine);
+                if (isCodeFenceClose(currentLine, fence)) {
+                    fence = null;
+                }
+                i++;
+            }
+        }
+    }
+
+    const innerRaw = innerParts.join('\n');
+    let summary = '';
+    let bodyRaw = innerRaw;
+    const summaryMatch = innerRaw.match(/^\s*<summary(?:\s[^>]*)?>([\s\S]*?)<\/summary\s*>/i);
+    if (summaryMatch) {
+        summary = normalizeDetailsSummaryText(summaryMatch[1]);
+        bodyRaw = innerRaw.slice(summaryMatch[0].length);
+    } else if (!closed) {
+        const streamingSummaryMatch = innerRaw.match(/^\s*<summary(?:\s[^>]*)?>([^\n]*)$/i);
+        if (streamingSummaryMatch) {
+            summary = normalizeDetailsSummaryText(streamingSummaryMatch[1]);
+            bodyRaw = '';
+        }
+    }
+
+    const dedentedBody = dedentDetailsBody(bodyRaw);
+    const node = {
+        type: 'details',
+        open,
+        closed,
+        summary,
+        summaryChildren: summary ? parseInline(summary, plugins) : [],
+        children: dedentedBody.trim().length > 0
+            ? withRecursionLimit(parseMarkdown)(dedentedBody, plugins, options)
+            : []
+    };
+
+    return {
+        node,
+        index: i
+    };
+}
+
 function isLatexBlockStartLine(line) {
     const trimmed = (line || '').trim();
     const delimiter = getLatexBlockDelimiter(trimmed);
@@ -418,14 +630,60 @@ function parseDocument(md, plugins, options, sourceBlocks) {
             continue;
         }
 
-        // 引用块
+        // 折叠块 (<details><summary>...</summary>...</details>)
+        if (isDetailsStartLine(line)) {
+            const detailsBlock = parseDetailsBlock(lines, i, plugins, options);
+            if (detailsBlock) {
+                ast.push(detailsBlock.node);
+                i = detailsBlock.index;
+                continue;
+            }
+        }
+
+        // 引用块（支持 GitHub Callout / Alert 语法）
         if (/^\s*>\s?/.test(line)) {
             const buf = [];
+            let firstCallout = null;
+            let innerFence = null;
             while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
-                buf.push(lines[i].replace(/^\s*>\s?/, ''));
+                const stripped = lines[i].replace(/^\s*>\s?/, '');
+                if (buf.length === 0) {
+                    firstCallout = parseCalloutHeader(stripped);
+                } else if (firstCallout && !innerFence && parseCalloutHeader(stripped)) {
+                    // 连续多个 Callout 之间未留空行时自动拆分为独立引用块
+                    break;
+                }
+                if (!innerFence) {
+                    const startedFence = getCodeFenceStart(stripped);
+                    if (startedFence) {
+                        innerFence = startedFence;
+                    }
+                } else if (isCodeFenceClose(stripped, innerFence)) {
+                    innerFence = null;
+                }
+                buf.push(stripped);
                 i++;
             }
-            ast.push({ type: 'blockquote', children: withRecursionLimit(parseMarkdown)(buf.join('\n'), plugins, options) });
+            if (firstCallout) {
+                const bodyMarkdown = buf.slice(1).join('\n');
+                const node = {
+                    type: 'blockquote',
+                    calloutType: firstCallout.calloutType,
+                    calloutTitle: firstCallout.calloutTitle,
+                    children: bodyMarkdown.trim().length > 0
+                        ? withRecursionLimit(parseMarkdown)(bodyMarkdown, plugins, options)
+                        : []
+                };
+                if (firstCallout.calloutFoldable) {
+                    node.calloutFoldable = firstCallout.calloutFoldable;
+                }
+                if (firstCallout.calloutTitle) {
+                    node.calloutTitleChildren = parseInline(firstCallout.calloutTitle, plugins);
+                }
+                ast.push(node);
+            } else {
+                ast.push({ type: 'blockquote', children: withRecursionLimit(parseMarkdown)(buf.join('\n'), plugins, options) });
+            }
             continue;
         }
 
@@ -437,6 +695,7 @@ function parseDocument(md, plugins, options, sourceBlocks) {
             !/^\s*[-*_]{3,}\s*$/.test(lines[i]) &&
             !getCodeFenceStart(lines[i]) &&
             !/^\s*>/.test(lines[i]) &&
+            !isDetailsStartLine(lines[i]) &&
             !(lines[i].includes('|') && parseTableAlignLine(lines[i + 1] || '')) &&
             !matchBlockPlugin(lines[i], plugins) &&
             !isLatexBlockStartLine(lines[i]) &&
@@ -470,6 +729,8 @@ export function getMarkdownImageSources(md) {
     function collect(nodes) {
         for (const node of nodes) {
             if (node.type === 'image' && node.url) sources.push(node.url);
+            if (node.summaryChildren) collect(node.summaryChildren);
+            if (node.calloutTitleChildren) collect(node.calloutTitleChildren);
             if (node.children) collect(node.children);
             if (node.header) collect(node.header);
             if (node.rows) collect(node.rows);

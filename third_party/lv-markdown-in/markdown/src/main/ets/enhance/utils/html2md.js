@@ -9,6 +9,7 @@ export function htmlToMarkdown(html) {
     const inlineCodes = [];
     const angleTags = [];
     const inlineFonts = [];
+    const detailsTags = [];
 
     // 保护代码块
     html = html.replace(/<pre[^>]*>([\s\S]*?)<\/pre>/gi, (_, content) => {
@@ -55,6 +56,12 @@ export function htmlToMarkdown(html) {
     html = html.replace(/<font\b[^>]*>[^<]*<\/font>/gi, match => {
         const idx = inlineFonts.push(match) - 1;
         return `__INLINE_FONT_${idx}__`;
+    });
+
+    // 保护 <details> / <summary> 折叠标签，避免被通用 HTML 清理规则剥离
+    html = html.replace(/<\/?(?:details|summary)\b[^>]*>/gi, match => {
+        const idx = detailsTags.push(match) - 1;
+        return `__DETAILS_TAG_${idx}__`;
     });
 
     // -------------------- STEP 1: HTML → Markdown --------------------
@@ -184,6 +191,7 @@ export function htmlToMarkdown(html) {
     // -------------------- STEP 2: 还原保护内容 --------------------
     html = html.replace(/__ANGLE_TAG_(\d+)__/g, (_, idx) => angleTags[idx]);
     html = html.replace(/__INLINE_FONT_(\d+)__/g, (_, idx) => inlineFonts[idx]);
+    html = html.replace(/__DETAILS_TAG_(\d+)__/g, (_, idx) => detailsTags[idx]);
     html = html.replace(/__CODE_BLOCK_(\d+)__/g, (_, idx) => (`\`\`\` ${codeBlocks[idx]}\`\`\``));
     html = html.replace(/__INLINE_CODE_(\d+)__/g, (_, idx) => `\`${inlineCodes[idx]}\``);
     html = html.replace(/  ```/g, "```");

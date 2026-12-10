@@ -26,6 +26,7 @@ export struct ParagraphRender {
   @Consume markdownUnion: string
   @Consume selectionUnion: string
   @Consume pluginUnion: string
+  @Prop insideSurface: boolean = false
   @Prop @Watch('loadParagraphLatex') base: TreeNode | undefined = undefined
   @State private latexRefreshTick: number = 0
   @State private inlinePluginPlacements: InlinePluginPlacement[] = []
@@ -386,7 +387,8 @@ export struct ParagraphRender {
   }
 
   build() {
-    if (MDBaseController.getMarkdownController(this.markdownUnion).imageSurface &&
+    if (!this.insideSurface &&
+      MDBaseController.getMarkdownController(this.markdownUnion).imageSurface &&
       this.base?.type === 'paragraph' && this.base.children?.some((item: TreeNode) => item.type === 'image')) {
       MDBaseController.getMarkdownController(this.markdownUnion).imageSurface!.builder(this.ParagraphContent.bind(this))
     } else {

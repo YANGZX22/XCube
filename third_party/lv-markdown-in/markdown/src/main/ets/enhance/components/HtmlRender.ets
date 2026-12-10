@@ -17,6 +17,7 @@ export struct HtmlRender {
   @Consume markdownUnion: string
   @Prop @Watch('handleBaseChange') base: CodeBlockNode | undefined = undefined
   @Prop @Watch('handleStreamingChange') streamingActive: boolean = false
+  @Prop useBackdrop: boolean | undefined = undefined
   @State activeTab: HtmlTab = "preview"
   @State previewSrc: string = ""
   @State previewError: string = ""
@@ -81,6 +82,14 @@ export struct HtmlRender {
     } catch (_err) {
     }
     this.previewFilePath = ""
+  }
+
+  private hasOwnBackdrop(): boolean {
+    return this.useBackdrop !== undefined ? this.useBackdrop : CodeBlockImpl.hasBlockBackdrop(this.markdownUnion)
+  }
+
+  private resolveEmbeddedBackground(): ResourceColor {
+    return CodeBlockImpl.embeddedBackground(this.markdownUnion, !this.hasOwnBackdrop())
   }
 
   private isDarkTheme(): boolean {
@@ -333,6 +342,7 @@ export struct HtmlRender {
         text: this.base?.text || "",
         autoCollapse: this.base?.closed !== false,
         selectable: false,
+        useBackdrop: this.useBackdrop,
         lineNumberWidth: 34,
         contentBottomPadding: 12
       })
@@ -546,7 +556,7 @@ export struct HtmlRender {
         } else {
           Scroll() {
             CodeSourceRender({
-              transparentBackground: CodeBlockImpl.hasBlockBackdrop(this.markdownUnion),
+              transparentBackground: this.hasOwnBackdrop(),
               markdownUnion: this.markdownUnion,
               text: this.base?.text || "",
               lang: this.base?.lang || "html",
@@ -562,7 +572,7 @@ export struct HtmlRender {
           .height(300)
           .scrollable(ScrollDirection.Vertical)
           .edgeEffect(EdgeEffect.Spring)
-          .backgroundColor(CodeBlockImpl.embeddedBackground(this.markdownUnion))
+          .backgroundColor(this.resolveEmbeddedBackground())
           .align(Alignment.TopStart)
         }
       }
@@ -570,7 +580,7 @@ export struct HtmlRender {
       .alignItems(HorizontalAlign.Start)
       .borderRadius(CodeBlockImpl.handleCodeBlockBorderRadius(this.markdownUnion))
       .border({
-        width: CodeBlockImpl.hasBlockBackdrop(this.markdownUnion) ? 0 : 1,
+        width: this.hasOwnBackdrop() ? 0 : 1,
         color: this.isDarkTheme() ? "#24262B" : "#F3F4F6"
       })
       .clip(true)

@@ -15,6 +15,7 @@ export struct CodeSourceBlockRender {
   @Prop lineNumberWidth: number = 34
   @Prop contentBottomPadding: number = 12
   @Prop actionAreaVisible: boolean = true
+  @Prop useBackdrop: boolean | undefined = undefined
   @State themeVersion: number = 0
   @State wrapLines: boolean = false
   @State showLineNumbers: boolean = false
@@ -103,6 +104,14 @@ export struct CodeSourceBlockRender {
       this.wrapLines,
       this.showLineNumbers
     )
+  }
+
+  private hasOwnBackdrop(): boolean {
+    return this.useBackdrop !== undefined ? this.useBackdrop : CodeBlockImpl.hasBlockBackdrop(this.markdownUnion)
+  }
+
+  private resolveEmbeddedBackground(): ResourceColor {
+    return CodeBlockImpl.embeddedBackground(this.markdownUnion, !this.hasOwnBackdrop())
   }
 
   build() {
@@ -214,7 +223,7 @@ export struct CodeSourceBlockRender {
 
       if (this.themeVersion >= 0) {
         CodeSourceRender({
-          transparentBackground: CodeBlockImpl.hasBlockBackdrop(this.markdownUnion),
+          transparentBackground: this.hasOwnBackdrop(),
           markdownUnion: this.markdownUnion,
           text: this.text || '',
           lang: this.lang || 'code',
@@ -233,9 +242,9 @@ export struct CodeSourceBlockRender {
     .alignItems(HorizontalAlign.Start)
     .borderRadius(CodeBlockImpl.handleCodeBlockBorderRadius(this.markdownUnion))
     .clip(true)
-    .backgroundColor(CodeBlockImpl.embeddedBackground(this.markdownUnion))
+    .backgroundColor(this.resolveEmbeddedBackground())
     .border({
-      width: CodeBlockImpl.hasBlockBackdrop(this.markdownUnion) ? 0 : 1,
+      width: this.hasOwnBackdrop() ? 0 : 1,
       color: this.isDarkTheme() ? '#24262B' : '#F3F4F6'
     })
   }

@@ -46,6 +46,7 @@ export struct MermaidRender {
   @Consume markdownUnion: string
   @Prop @Watch('handleBaseChange') base: CodeBlockNode | undefined = undefined
   @Prop @Watch('handleStreamingChange') streamingActive: boolean = false
+  @Prop useBackdrop: boolean | undefined = undefined
   @State loading: boolean = false
   @State activeTab: MermaidTab = "preview"
   // 仅用于 enqueueInlinePreview 的重入保护（await 期间防止重复入队），build 不读取，
@@ -448,6 +449,7 @@ export struct MermaidRender {
         text: this.base?.text || "",
         autoCollapse: this.base?.closed !== false,
         selectable: false,
+        useBackdrop: this.useBackdrop,
         lineNumberWidth: 34,
         contentBottomPadding: 12
       })
@@ -665,7 +667,7 @@ export struct MermaidRender {
         } else {
           Scroll() {
             CodeSourceRender({
-              transparentBackground: CodeBlockImpl.hasBlockBackdrop(this.markdownUnion),
+              transparentBackground: this.useBackdrop !== undefined ? this.useBackdrop : CodeBlockImpl.hasBlockBackdrop(this.markdownUnion),
               markdownUnion: this.markdownUnion,
               text: this.base?.text || "",
               lang: this.base?.lang || "mermaid",
@@ -681,7 +683,8 @@ export struct MermaidRender {
           .height(300)
           .scrollable(ScrollDirection.Vertical)
           .edgeEffect(EdgeEffect.Spring)
-          .backgroundColor(CodeBlockImpl.embeddedBackground(this.markdownUnion))
+          .backgroundColor(CodeBlockImpl.embeddedBackground(this.markdownUnion,
+            !(this.useBackdrop !== undefined ? this.useBackdrop : CodeBlockImpl.hasBlockBackdrop(this.markdownUnion))))
           .align(Alignment.TopStart)
         }
       }
@@ -689,11 +692,12 @@ export struct MermaidRender {
       .alignItems(HorizontalAlign.Start)
       .borderRadius(CodeBlockImpl.handleCodeBlockBorderRadius(this.markdownUnion))
       .border({
-        width: CodeBlockImpl.hasBlockBackdrop(this.markdownUnion) ? 0 : 1,
+        width: (this.useBackdrop !== undefined ? this.useBackdrop : CodeBlockImpl.hasBlockBackdrop(this.markdownUnion)) ? 0 : 1,
         color: this.isDarkTheme() ? "#24262B" : "#F3F4F6"
       })
       .clip(true)
-      .backgroundColor(CodeBlockImpl.embeddedBackground(this.markdownUnion))
+      .backgroundColor(CodeBlockImpl.embeddedBackground(this.markdownUnion,
+        !(this.useBackdrop !== undefined ? this.useBackdrop : CodeBlockImpl.hasBlockBackdrop(this.markdownUnion))))
       .onVisibleAreaChange([0.01], (isVisible: boolean, currentRatio: number) => {
         this.previewVisible = isVisible || currentRatio > 0
         if (isVisible || currentRatio > 0) {

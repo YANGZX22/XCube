@@ -41,11 +41,10 @@ import { WebSearchResult, SearchResult, getWebSearchService } from '../services/
 import { http } from '@kit.NetworkKit'
 import { HttpRequestController } from '../services/HttpService'
 import { getEffectiveApiKey } from '../config/PresetProviders'
-import { getPreferencesService } from '../services/PreferencesService'
-import { PreferenceKeys } from '../services/PreferencesService'
+import { getPreferencesService, MarkdownRenderer, PreferenceKeys } from '../services/PreferencesService'
 import { ReplyAnnotation } from '../models/ReplyAnnotation'
 import { AppStorageKeys } from '../config/AppStorageKeys'
-import { setAppUiStateValue } from '../state/AppUiState'
+import { getAppUiState, setAppUiStateValue } from '../state/AppUiState'
 import { ChatSessionStore } from './ChatSessionStore'
 import {
   computeActivePath,
@@ -77,7 +76,7 @@ import {
   normalizeRetrievalCallLimit,
   UNLIMITED_RETRIEVAL_CALL_LIMIT
 } from '../config/RetrievalCallLimit'
-import { buildToolUsagePrompt, ToolPromptOptions, getTaskExecutionPrompt, getCollectedSubAgentGuidance } from '../config/AgentPrompts'
+import { buildToolUsagePrompt, ToolPromptOptions, getTaskExecutionPrompt, getLvMarkdownSyntaxPrompt, getCollectedSubAgentGuidance } from '../config/AgentPrompts'
 import { COMPACT_TOOL_ID } from '../config/CompactTool'
 import {
   COMPACT_SUMMARY_PROMPT_MARKER,
@@ -458,21 +457,25 @@ export class ChatViewModel {
 	  }
 
 	  private async buildRequestSystemPrompt(extraPrompt: string = '', conversationGoal?: string): Promise<string> {
+	    const language = getAppPromptLanguage()
 	    const globalPrompt = await this.getRenderedSystemPrompt()
 	    const assistantConfig = await this.getAssistantRuntimeConfig()
 	    const basePrompt = this.assistantService.combineSystemPrompts(globalPrompt, assistantConfig.systemPrompt)
+	    const taskExecutionPrompt = getAppUiState().markdownRenderer === MarkdownRenderer.LV_MARKDOWN_IN
+        ? this.assistantService.combineSystemPrompts(getTaskExecutionPrompt(language), getLvMarkdownSyntaxPrompt(language))
+        : getTaskExecutionPrompt(language)
 	    const promptWithRuntimeContext = this.assistantService.combineSystemPrompts(
-        this.assistantService.combineSystemPrompts(getTaskExecutionPrompt(getAppPromptLanguage()), basePrompt), extraPrompt)
+        this.assistantService.combineSystemPrompts(taskExecutionPrompt, basePrompt), extraPrompt)
       const currentSession = this.sessionStore.getCurrentSession()
       const effectiveGoal = conversationGoal !== undefined
         ? conversationGoal : (currentSession !== null ? currentSession.conversationGoal : '')
       // 目标放在动态上下文之后，避免被工具规则、网页上下文或搜索上下文淹没。
 	    const promptWithGoal = this.assistantService.combineSystemPrompts(
         promptWithRuntimeContext,
-        buildConversationGoalSystemPrompt(effectiveGoal, getAppPromptLanguage())
+        buildConversationGoalSystemPrompt(effectiveGoal, language)
       )
 	    // 语言规则最后注入：网页、知识库、工具描述或工具结果的语言不能改变面向用户的回复语言。
-	    return appendResponseLanguageSystemPrompt(promptWithGoal, getAppPromptLanguage())
+	    return appendResponseLanguageSystemPrompt(promptWithGoal, language)
 	  }
 
 	  private async getRequestTemperature(config: AIApiConfig): Promise<number> {

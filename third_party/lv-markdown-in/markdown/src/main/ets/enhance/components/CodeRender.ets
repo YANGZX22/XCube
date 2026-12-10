@@ -9,6 +9,7 @@ import { RichBlockSurface } from './RichBlockSurface';
 export struct CodeRender {
   @Consume markdownUnion: string
   @Consume selectionUnion: string
+  @Prop insideSurface: boolean = false
   @Prop base: CodeBlockNode | undefined = undefined
 
   // 当前 fenced code 未闭合时抑制预览: Mermaid/HTML 先展示源码, 收到闭合 ``` 后再切预览。
@@ -40,12 +41,17 @@ export struct CodeRender {
     return controller.getTextSelectionEnable() && controller.getTextSelectionActionItems().length > 0 ? this.selectionUnion : ''
   }
 
+  private shouldUseOwnBackdrop(): boolean {
+    return !this.insideSurface &&
+      MDBaseController.getMarkdownController(this.markdownUnion).richBlockBackdrop !== undefined
+  }
+
   @Builder
-  private CodeContent() {
+  private CodeContent(useBackdrop: boolean) {
     if (this.isMermaidCodeBlock()) {
-      MermaidRender({ base: this.base, streamingActive: this.isPreviewSuppressed() })
+      MermaidRender({ base: this.base, streamingActive: this.isPreviewSuppressed(), useBackdrop })
     } else if (this.isHtmlCodeBlock()) {
-      HtmlRender({ base: this.base, streamingActive: this.isPreviewSuppressed() })
+      HtmlRender({ base: this.base, streamingActive: this.isPreviewSuppressed(), useBackdrop })
     } else {
       CodeSourceBlockRender({
         markdownUnion: this.markdownUnion,
@@ -55,18 +61,19 @@ export struct CodeRender {
         selectionUnion: this.codeSelectionUnion(),
         lineNumberWidth: 34,
         contentBottomPadding: 12,
-        actionAreaVisible: this.isActionAreaVisible()
+        actionAreaVisible: this.isActionAreaVisible(),
+        useBackdrop
       })
     }
   }
 
   build() {
-    if (MDBaseController.getMarkdownController(this.markdownUnion).richBlockBackdrop) {
+    if (this.shouldUseOwnBackdrop()) {
       RichBlockSurface({ inset: 3 }) {
-        this.CodeContent()
+        this.CodeContent(true)
       }
     } else {
-      this.CodeContent()
+      this.CodeContent(false)
     }
   }
 }
