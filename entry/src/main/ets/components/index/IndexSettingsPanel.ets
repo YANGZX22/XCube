@@ -69,7 +69,7 @@ export struct IndexSettingsPanel {
       this.versionName = info.versionName
     } catch (err) {
       console.error('IndexSettingsPanel', `Get version failed: ${JSON.stringify(err)}`)
-      this.versionName = '2.2.5'
+      this.versionName = '2.2.10'
     }
   }
 
@@ -197,7 +197,7 @@ export struct IndexSettingsPanel {
         items: [
           {
             key: SettingsRouteName.USAGE_STATS,
-            icon: $r('sys.symbol.archivebox'),
+            icon: $r('sys.symbol.bookshelf_1'),
             title: $r('app.string.settings_usage_stats'),
             subtitle: $r('app.string.settings_usage_stats_desc'),
             action: (): void => { this.onOpenUsageStats() }
