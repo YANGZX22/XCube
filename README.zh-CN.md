@@ -11,7 +11,8 @@
 <p align="center">
   <img src="https://img.shields.io/badge/HarmonyOS-7_(API_26)-4285F4" alt="HarmonyOS 7" />
   <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.2.10-2ea44f" alt="版本 2.2.10" /></a>
-  <a href="https://appgallery.huawei.com/link/invite-test-wap?taskId=e505597790d17494e9cabcada25dc9e5&invitationCode=6mYTT4CXL9D"><img src="https://img.shields.io/badge/download-2.2.0-CF0A2C" alt="版本 2.2.0 邀测链接" /></a>
+  <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.10-2ea44f" alt="版本 2.2.10 邀测链接" /></a>
+  <a href="https://appgallery.huawei.com/link/invite-test-wap?taskId=e505597790d17494e9cabcada25dc9e5&invitationCode=6mYTT4CXL9D"><img src="https://img.shields.io/badge/download-2.2.0-2ea44f" alt="版本 2.2.0 邀测链接" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
 </p>
 
@@ -19,8 +20,8 @@
   <a href="./README.md">English</a> · <a href="#功能特性">功能特性</a> · <a href="#内置工具">内置工具</a> · <a href="#快速开始">快速开始</a> · <a href="./CHANGELOG.md">更新日志</a>
 </p>
 
-> [!IMPORTANT]
-> **沉浸光感兼容性说明**：自 HarmonyOS `7.0.0.105`（API 26）起，系统对普通 ArkUI 组件开启沉浸光感进行了[限制](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/arkts-immersive-light-sense-overview#约束与限制)。XCube 已做兼容适配并持续优化视觉质感，建议升级至 HarmonyOS 7 及以上版本以获得完整体验。
+> [!NOTE]
+> 华为应用市场已升级邀请测试链接为公开群组链接，群组链接已添加至上方。您可通过链接内的指引安装 AppTest 以持续获得 XCube 的更新支持。邀请码链接将保持可用直至失效。
 
 > [!NOTE]
 > XCube 延续自 [YANGZX22/chatcube](https://github.com/YANGZX22/chatcube)，最初分支自 [LongLiveY96/ChatCube](https://github.com/LongLiveY96/ChatCube)，完整保留两个早期版本的版权与 MIT 许可声明。
