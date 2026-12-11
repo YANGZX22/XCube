@@ -4,9 +4,12 @@ import {
   ThemeMode,
   AppLanguage,
   ChatInFlightSendAction,
+  DEFAULT_CHAT_AUTO_ARCHIVE_DAYS,
+  DEFAULT_CHAT_AUTO_ARCHIVE_ENABLED,
   DEFAULT_CHAT_INFLIGHT_SEND_ACTION,
   DEFAULT_MARKDOWN_RENDERER,
   MarkdownRenderer,
+  normalizeChatAutoArchiveDays,
   normalizeChatInFlightSendAction,
   PreferenceKeys
 } from '../services/PreferencesService'
@@ -34,6 +37,7 @@ export interface SettingsChangeCallback {
   onChatDisplaySettingsChanged?: (orderedResponseHistory: boolean) => void
   onChatPasteLongTextAsAttachmentChanged?: (enabled: boolean) => void
   onChatInFlightSendActionChanged?: (action: ChatInFlightSendAction) => void
+  onChatAutoArchiveChanged?: (enabled: boolean, days: number) => void
   onMaterialSettingsChanged?: (materialType: number, materialLevel: number, lightColorMode: string) => void
 }
 
@@ -54,6 +58,8 @@ export class SettingsManager {
   private chatOrderedResponseHistory: boolean = false
   private chatPasteLongTextAsAttachment: boolean = true
   private chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
+  private chatAutoArchiveEnabled: boolean = DEFAULT_CHAT_AUTO_ARCHIVE_ENABLED
+  private chatAutoArchiveDays: number = DEFAULT_CHAT_AUTO_ARCHIVE_DAYS
   private ttsEnabled: boolean = true
   private materialType: number = 100    // ADAPTIVE
   private materialLevel: number = MaterialEffectPreset.STRONG
@@ -104,6 +110,8 @@ export class SettingsManager {
     this.chatOrderedResponseHistory = await preferencesService.getChatOrderedResponseHistory()
     this.chatPasteLongTextAsAttachment = await preferencesService.getChatPasteLongTextAsAttachment()
     this.chatInFlightSendAction = await preferencesService.getChatInFlightSendAction()
+    this.chatAutoArchiveEnabled = await preferencesService.getChatAutoArchiveEnabled()
+    this.chatAutoArchiveDays = await preferencesService.getChatAutoArchiveDays()
     this.ttsEnabled = await preferencesService.getBoolean(PreferenceKeys.TTS_ENABLED, true)
     this.materialType = await preferencesService.getMaterialType()
     await this.loadMaterialLevels()
@@ -126,6 +134,8 @@ export class SettingsManager {
     setAppUiStateValue(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, this.chatOrderedResponseHistory)
     setAppUiStateValue(AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT, this.chatPasteLongTextAsAttachment)
     setAppUiStateValue(AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION, this.chatInFlightSendAction)
+    setAppUiStateValue(AppStorageKeys.CHAT_AUTO_ARCHIVE_ENABLED, this.chatAutoArchiveEnabled)
+    setAppUiStateValue(AppStorageKeys.CHAT_AUTO_ARCHIVE_DAYS, this.chatAutoArchiveDays)
     setAppUiStateValue(AppStorageKeys.TTS_ENABLED, this.ttsEnabled)
     this.isInitialized = true
   }
@@ -147,6 +157,8 @@ export class SettingsManager {
     this.chatOrderedResponseHistory = await preferencesService.getChatOrderedResponseHistory()
     this.chatPasteLongTextAsAttachment = await preferencesService.getChatPasteLongTextAsAttachment()
     this.chatInFlightSendAction = await preferencesService.getChatInFlightSendAction()
+    this.chatAutoArchiveEnabled = await preferencesService.getChatAutoArchiveEnabled()
+    this.chatAutoArchiveDays = await preferencesService.getChatAutoArchiveDays()
     this.ttsEnabled = await preferencesService.getBoolean(PreferenceKeys.TTS_ENABLED, true)
     this.materialType = await preferencesService.getMaterialType()
     await this.loadMaterialLevels()
@@ -169,6 +181,8 @@ export class SettingsManager {
     setAppUiStateValue(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, this.chatOrderedResponseHistory)
     setAppUiStateValue(AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT, this.chatPasteLongTextAsAttachment)
     setAppUiStateValue(AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION, this.chatInFlightSendAction)
+    setAppUiStateValue(AppStorageKeys.CHAT_AUTO_ARCHIVE_ENABLED, this.chatAutoArchiveEnabled)
+    setAppUiStateValue(AppStorageKeys.CHAT_AUTO_ARCHIVE_DAYS, this.chatAutoArchiveDays)
     setAppUiStateValue(AppStorageKeys.TTS_ENABLED, this.ttsEnabled)
   }
 
@@ -507,6 +521,49 @@ export class SettingsManager {
       const callback = this.callbacks[i]
       if (callback.onChatInFlightSendActionChanged !== undefined) {
         callback.onChatInFlightSendActionChanged(normalized)
+      }
+    }
+  }
+
+  getChatAutoArchiveEnabled(): boolean {
+    return this.chatAutoArchiveEnabled
+  }
+
+  async setChatAutoArchiveEnabled(enabled: boolean): Promise<void> {
+    if (this.chatAutoArchiveEnabled === enabled) {
+      return
+    }
+
+    this.chatAutoArchiveEnabled = enabled
+    await getPreferencesService().setChatAutoArchiveEnabled(enabled)
+    setAppUiStateValue(AppStorageKeys.CHAT_AUTO_ARCHIVE_ENABLED, enabled)
+
+    for (let i = 0; i < this.callbacks.length; i++) {
+      const callback = this.callbacks[i]
+      if (callback.onChatAutoArchiveChanged !== undefined) {
+        callback.onChatAutoArchiveChanged(this.chatAutoArchiveEnabled, this.chatAutoArchiveDays)
+      }
+    }
+  }
+
+  getChatAutoArchiveDays(): number {
+    return this.chatAutoArchiveDays
+  }
+
+  async setChatAutoArchiveDays(days: number): Promise<void> {
+    const normalized = normalizeChatAutoArchiveDays(days)
+    if (this.chatAutoArchiveDays === normalized) {
+      return
+    }
+
+    this.chatAutoArchiveDays = normalized
+    await getPreferencesService().setChatAutoArchiveDays(normalized)
+    setAppUiStateValue(AppStorageKeys.CHAT_AUTO_ARCHIVE_DAYS, normalized)
+
+    for (let i = 0; i < this.callbacks.length; i++) {
+      const callback = this.callbacks[i]
+      if (callback.onChatAutoArchiveChanged !== undefined) {
+        callback.onChatAutoArchiveChanged(this.chatAutoArchiveEnabled, this.chatAutoArchiveDays)
       }
     }
   }

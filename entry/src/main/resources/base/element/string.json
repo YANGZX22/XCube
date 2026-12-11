@@ -2189,6 +2189,34 @@
       "value": "Ask each time"
     },
     {
+      "name": "chat_auto_archive_title",
+      "value": "Auto-archive inactive chats"
+    },
+    {
+      "name": "chat_auto_archive_desc",
+      "value": "Automatically move chats inactive past the selected period to Archive."
+    },
+    {
+      "name": "chat_auto_archive_days_title",
+      "value": "Inactivity period"
+    },
+    {
+      "name": "chat_auto_archive_days_30",
+      "value": "30d"
+    },
+    {
+      "name": "chat_auto_archive_days_60",
+      "value": "60d"
+    },
+    {
+      "name": "chat_auto_archive_days_90",
+      "value": "90d"
+    },
+    {
+      "name": "chat_auto_archive_days_180",
+      "value": "180d"
+    },
+    {
       "name": "system_prompt_edit_title",
       "value": "System Prompt"
     },
@@ -2391,6 +2419,22 @@
     {
       "name": "about_email",
       "value": "Email"
+    },
+    {
+      "name": "about_apptest_store",
+      "value": "AppTest"
+    },
+    {
+      "name": "about_apptest_store_desc",
+      "value": "Install AppTest to send feedback"
+    },
+    {
+      "name": "about_apptest_invite",
+      "value": "AppTest Testing Group"
+    },
+    {
+      "name": "about_apptest_invite_desc",
+      "value": "Join the XCube public testing group"
     },
     {
       "name": "about_save_qrcode",

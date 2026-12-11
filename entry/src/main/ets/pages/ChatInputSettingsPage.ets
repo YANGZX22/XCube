@@ -1,7 +1,12 @@
 import { getSettingsTypography } from '../components/settings/SettingsTypography'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import { AppStorageKeys } from '../config/AppStorageKeys'
-import { ChatInFlightSendAction, DEFAULT_CHAT_INFLIGHT_SEND_ACTION } from '../services/PreferencesService'
+import {
+  ChatInFlightSendAction,
+  DEFAULT_CHAT_AUTO_ARCHIVE_DAYS,
+  DEFAULT_CHAT_AUTO_ARCHIVE_ENABLED,
+  DEFAULT_CHAT_INFLIGHT_SEND_ACTION
+} from '../services/PreferencesService'
 import { ServiceRegistry } from '../services/ServiceRegistry'
 import { IndexSettingsSheetContent } from '../components/index/IndexSettingsSheetContent'
 import { HdsNavigation, HdsNavigationTitleBarOptions, HdsNavigationTitleMode } from '@kit.UIDesignKit'
@@ -51,6 +56,8 @@ struct ChatInputSettingsPage {
   @Local chatOrderedResponseHistory: boolean = false
   @Local chatPasteLongTextAsAttachment: boolean = true
   @Local chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
+  @Local chatAutoArchiveEnabled: boolean = DEFAULT_CHAT_AUTO_ARCHIVE_ENABLED
+  @Local chatAutoArchiveDays: number = DEFAULT_CHAT_AUTO_ARCHIVE_DAYS
 
   private settingsManager = ServiceRegistry.settings()
   private compactScroller: Scroller = new Scroller()
@@ -68,6 +75,8 @@ struct ChatInputSettingsPage {
     this.chatOrderedResponseHistory = this.settingsManager.getChatOrderedResponseHistory()
     this.chatPasteLongTextAsAttachment = this.settingsManager.getChatPasteLongTextAsAttachment()
     this.chatInFlightSendAction = this.settingsManager.getChatInFlightSendAction()
+    this.chatAutoArchiveEnabled = this.settingsManager.getChatAutoArchiveEnabled()
+    this.chatAutoArchiveDays = this.settingsManager.getChatAutoArchiveDays()
   }
 
   private getContentMaxWidth(): number {
@@ -149,6 +158,30 @@ struct ChatInputSettingsPage {
         setAppUiStateValue(AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION, previousValue)
       }
     }
+    callbacks.onToggleChatAutoArchiveEnabled = async (value: boolean): Promise<void> => {
+      const previousValue = this.chatAutoArchiveEnabled
+      this.chatAutoArchiveEnabled = value
+      setAppUiStateValue(AppStorageKeys.CHAT_AUTO_ARCHIVE_ENABLED, value)
+      try {
+        await this.settingsManager.setChatAutoArchiveEnabled(value)
+      } catch (error) {
+        console.error('ChatInputSettingsPage', `Failed to set auto-archive enabled: ${JSON.stringify(error)}`)
+        this.chatAutoArchiveEnabled = previousValue
+        setAppUiStateValue(AppStorageKeys.CHAT_AUTO_ARCHIVE_ENABLED, previousValue)
+      }
+    }
+    callbacks.onSelectChatAutoArchiveDays = async (days: number): Promise<void> => {
+      const previousValue = this.chatAutoArchiveDays
+      this.chatAutoArchiveDays = days
+      setAppUiStateValue(AppStorageKeys.CHAT_AUTO_ARCHIVE_DAYS, days)
+      try {
+        await this.settingsManager.setChatAutoArchiveDays(days)
+      } catch (error) {
+        console.error('ChatInputSettingsPage', `Failed to set auto-archive days: ${JSON.stringify(error)}`)
+        this.chatAutoArchiveDays = previousValue
+        setAppUiStateValue(AppStorageKeys.CHAT_AUTO_ARCHIVE_DAYS, previousValue)
+      }
+    }
     return callbacks
   }
 
@@ -169,6 +202,8 @@ struct ChatInputSettingsPage {
             chatOrderedResponseHistory: this.chatOrderedResponseHistory,
             chatPasteLongTextAsAttachment: this.chatPasteLongTextAsAttachment,
             chatInFlightSendAction: this.chatInFlightSendAction,
+            chatAutoArchiveEnabled: this.chatAutoArchiveEnabled,
+            chatAutoArchiveDays: this.chatAutoArchiveDays,
             callbacks: this.buildCallbacks()
           })
         }

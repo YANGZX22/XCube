@@ -8,7 +8,10 @@ import { VisualEffectsMode } from '../../models/ThemeColors'
 import {
   ThemeMode,
   AppLanguage,
+  CHAT_AUTO_ARCHIVE_DAYS_OPTIONS,
   ChatInFlightSendAction,
+  DEFAULT_CHAT_AUTO_ARCHIVE_DAYS,
+  DEFAULT_CHAT_AUTO_ARCHIVE_ENABLED,
   DEFAULT_CHAT_INFLIGHT_SEND_ACTION
 } from '../../services/PreferencesService'
 import { SettingsSheetType } from '../../pages/index/IndexPageTypes'
@@ -33,6 +36,8 @@ export struct IndexSettingsSheetContent {
   @Param chatOrderedResponseHistory: boolean = false
   @Param chatPasteLongTextAsAttachment: boolean = true
   @Param chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
+  @Param chatAutoArchiveEnabled: boolean = DEFAULT_CHAT_AUTO_ARCHIVE_ENABLED
+  @Param chatAutoArchiveDays: number = DEFAULT_CHAT_AUTO_ARCHIVE_DAYS
   @Param handAdaptiveEnabled: boolean = false
   @Param handAdaptiveFollowTarget: HandAdaptiveFollowTarget = HandAdaptiveFollowTarget.PLUS
   @Param handAdaptiveUnsupported: boolean = false
@@ -46,6 +51,32 @@ export struct IndexSettingsSheetContent {
     { text: $r('app.string.chat_inflight_send_action_queue') },
     { text: $r('app.string.chat_inflight_send_action_ask') }
   ])
+  private autoArchiveDaysItems: SegmentButtonV2Items = new SegmentButtonV2Items([
+    { text: $r('app.string.chat_auto_archive_days_30') },
+    { text: $r('app.string.chat_auto_archive_days_60') },
+    { text: $r('app.string.chat_auto_archive_days_90') },
+    { text: $r('app.string.chat_auto_archive_days_180') }
+  ])
+
+  private getAutoArchiveDaysIndex(): number {
+    for (let i = 0; i < CHAT_AUTO_ARCHIVE_DAYS_OPTIONS.length; i++) {
+      if (CHAT_AUTO_ARCHIVE_DAYS_OPTIONS[i] === this.chatAutoArchiveDays) {
+        return i
+      }
+    }
+    return 0
+  }
+
+  private selectAutoArchiveDays(index: number): void {
+    if (index < 0 || index >= CHAT_AUTO_ARCHIVE_DAYS_OPTIONS.length) {
+      return
+    }
+    const days = CHAT_AUTO_ARCHIVE_DAYS_OPTIONS[index]
+    if (days === this.chatAutoArchiveDays) {
+      return
+    }
+    void this.callbacks.onSelectChatAutoArchiveDays(days)
+  }
 
   private getInFlightSendActionIndex(): number {
     if (this.chatInFlightSendAction === ChatInFlightSendAction.STEER) {
@@ -287,6 +318,35 @@ export struct IndexSettingsSheetContent {
       .width('100%')
       .alignItems(HorizontalAlign.Start)
       .padding({ left: 8, right: 8, top: 14, bottom: 12 })
+
+      Divider().color(this.themeDivider)
+
+      this.NotificationToggleItem(
+        $r('app.string.chat_auto_archive_title'),
+        $r('app.string.chat_auto_archive_desc'),
+        this.chatAutoArchiveEnabled,
+        (value: boolean) => {
+          void this.callbacks.onToggleChatAutoArchiveEnabled(value)
+        }
+      )
+
+      if (this.chatAutoArchiveEnabled) {
+        Column({ space: 10 }) {
+          Text($r('app.string.chat_auto_archive_days_title'))
+            .font(getSettingsTypography().subtitle)
+            .fontColor($r('app.color.text_caption'))
+
+          ImmersiveSegmentButton({
+            items: this.autoArchiveDaysItems,
+            selectedIndex: this.getAutoArchiveDaysIndex(),
+            allowMaterial: getAppUiState().visualEffectsMode !== VisualEffectsMode.MANUSCRIPT,
+            onSelectIndex: (index: number): void => this.selectAutoArchiveDays(index)
+          })
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding({ left: 8, right: 8, top: 2, bottom: 12 })
+      }
     }
     .width('100%')
   }

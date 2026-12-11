@@ -44,6 +44,8 @@ import {
   ThemeMode,
   AppLanguage,
   ChatInFlightSendAction,
+  DEFAULT_CHAT_AUTO_ARCHIVE_DAYS,
+  DEFAULT_CHAT_AUTO_ARCHIVE_ENABLED,
   DEFAULT_CHAT_INFLIGHT_SEND_ACTION,
   PreferenceKeys,
   getPreferencesService
@@ -360,6 +362,8 @@ struct Index {
   @Local chatOrderedResponseHistory: boolean = false
   @Local chatPasteLongTextAsAttachment: boolean = true
   @Local chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
+  @Local chatAutoArchiveEnabled: boolean = DEFAULT_CHAT_AUTO_ARCHIVE_ENABLED
+  @Local chatAutoArchiveDays: number = DEFAULT_CHAT_AUTO_ARCHIVE_DAYS
   @Local materialType: number = 100
   private get materialLevel(): number {
     return getAppUiState().materialLevel
@@ -1066,6 +1070,14 @@ struct Index {
         this.chatInFlightSendAction = action
         this.syncSettingsSummaryToStorage()
       },
+      onChatAutoArchiveChanged: (enabled: boolean, days: number): void => {
+        this.chatAutoArchiveEnabled = enabled
+        this.chatAutoArchiveDays = days
+        this.syncSettingsSummaryToStorage()
+        if (enabled) {
+          void this.loadSessions()
+        }
+      },
       onMaterialSettingsChanged: (materialType: number, _materialLevel: number, lightColorMode: string): void => {
         this.materialType = materialType
         this.lightColorMode = lightColorMode
@@ -1089,6 +1101,8 @@ struct Index {
     this.chatOrderedResponseHistory = this.settingsManager.getChatOrderedResponseHistory()
     this.chatPasteLongTextAsAttachment = this.settingsManager.getChatPasteLongTextAsAttachment()
     this.chatInFlightSendAction = this.settingsManager.getChatInFlightSendAction()
+    this.chatAutoArchiveEnabled = this.settingsManager.getChatAutoArchiveEnabled()
+    this.chatAutoArchiveDays = this.settingsManager.getChatAutoArchiveDays()
     this.materialType = this.settingsManager.getMaterialType()
     this.lightColorMode = this.settingsManager.getLightColorMode()
     await this.loadHandAdaptiveSettings()
@@ -1238,6 +1252,8 @@ struct Index {
     this.chatOrderedResponseHistory = this.settingsManager.getChatOrderedResponseHistory()
     this.chatPasteLongTextAsAttachment = this.settingsManager.getChatPasteLongTextAsAttachment()
     this.chatInFlightSendAction = this.settingsManager.getChatInFlightSendAction()
+    this.chatAutoArchiveEnabled = this.settingsManager.getChatAutoArchiveEnabled()
+    this.chatAutoArchiveDays = this.settingsManager.getChatAutoArchiveDays()
     this.materialType = this.settingsManager.getMaterialType()
     this.lightColorMode = this.settingsManager.getLightColorMode()
     this.syncSettingsSummaryToStorage()
@@ -1258,6 +1274,8 @@ struct Index {
     setAppUiStateValue(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, this.chatOrderedResponseHistory)
     setAppUiStateValue(AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT, this.chatPasteLongTextAsAttachment)
     setAppUiStateValue(AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION, this.chatInFlightSendAction)
+    setAppUiStateValue(AppStorageKeys.CHAT_AUTO_ARCHIVE_ENABLED, this.chatAutoArchiveEnabled)
+    setAppUiStateValue(AppStorageKeys.CHAT_AUTO_ARCHIVE_DAYS, this.chatAutoArchiveDays)
     setAppUiStateValue(AppStorageKeys.MATERIAL_TYPE, this.materialType)
     setAppUiStateValue(AppStorageKeys.LIGHT_COLOR_MODE, this.lightColorMode)
   }
@@ -1619,6 +1637,9 @@ struct Index {
     const loadSeq = this.sessionLoadSeq
     if (this.sessionListLoadState === 'unloaded') this.sessionListLoadState = 'loading'
     try {
+      const activeSessionId = this.getActiveSessionIdForChatList()
+      const excludedIds: string[] = activeSessionId !== '' ? [activeSessionId] : []
+      await this.chatViewModel.applyAutoArchiveIfEnabled(excludedIds)
       const newSessions = await this.chatViewModel.getAllSessions()
       if (loadSeq !== this.sessionLoadSeq) {
         return
@@ -6228,9 +6249,6 @@ struct Index {
             bottomSpacerHeight: this.getSessionListBottomSpacerHeight(),
             showFavoriteFilterSummary: this.isFavoriteFilterActive(),
             favoriteFilterCountText: this.getFilterCountText(),
-            onClearFavoriteFilter: (): void => {
-              this.setSessionFilter(SessionFilterType.ALL)
-            },
             onGetGroupTitle: (groupKey: string): Resource => {
               return getSessionGroupTitle(groupKey)
             },
@@ -6654,6 +6672,8 @@ struct Index {
           chatOrderedResponseHistory: this.chatOrderedResponseHistory,
           chatPasteLongTextAsAttachment: this.chatPasteLongTextAsAttachment,
           chatInFlightSendAction: this.chatInFlightSendAction,
+          chatAutoArchiveEnabled: this.chatAutoArchiveEnabled,
+          chatAutoArchiveDays: this.chatAutoArchiveDays,
           handAdaptiveEnabled: this.handAdaptiveEnabled,
           handAdaptiveFollowTarget: this.handAdaptiveFollowTarget,
           handAdaptiveUnsupported: this.handAdaptiveUnsupported,
@@ -6788,6 +6808,16 @@ struct Index {
       this.chatInFlightSendAction = action
       this.syncSettingsSummaryToStorage()
       await this.settingsManager.setChatInFlightSendAction(action)
+    }
+    callbacks.onToggleChatAutoArchiveEnabled = async (value: boolean): Promise<void> => {
+      this.chatAutoArchiveEnabled = value
+      this.syncSettingsSummaryToStorage()
+      await this.settingsManager.setChatAutoArchiveEnabled(value)
+    }
+    callbacks.onSelectChatAutoArchiveDays = async (days: number): Promise<void> => {
+      this.chatAutoArchiveDays = days
+      this.syncSettingsSummaryToStorage()
+      await this.settingsManager.setChatAutoArchiveDays(days)
     }
     callbacks.onOpenSystemNotificationSettings = (): void => {
       this.openSystemNotificationSettings()

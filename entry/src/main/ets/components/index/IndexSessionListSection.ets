@@ -25,7 +25,6 @@ export struct IndexSessionListSection {
   @Param bottomSpacerHeight: number = 100
   @Param showFavoriteFilterSummary: boolean = false
   @Param favoriteFilterCountText: string = '0'
-  @Event onClearFavoriteFilter: () => void = (): void => {}
   @Event onGetGroupTitle: (groupKey: string) => Resource = (_groupKey: string): Resource => $r('app.string.group_older')
   @Event onToggleSelection: (sessionId: string) => void = (_sessionId: string): void => {}
   @Event onOpenSession: (session: ChatSession) => void = (_session: ChatSession): void => {}
@@ -206,16 +205,6 @@ export struct IndexSessionListSection {
           .fontColor($r('app.color.text_tertiary'))
       }
       .alignItems(VerticalAlign.Center)
-
-      Blank()
-
-      Text($r('app.string.filter_clear'))
-        .fontSize(12)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(getAppUiState().themePrimary)
-        .onClick(() => {
-          this.onClearFavoriteFilter()
-        })
     }
     .width('100%')
     .height(32)

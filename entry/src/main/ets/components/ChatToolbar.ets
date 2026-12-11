@@ -82,6 +82,7 @@ export struct ChatToolbar {
   @Param historyPreviewExpanded: boolean = false
   @Param canvasPanelOpen: boolean = false
   @Param planPanelOpen: boolean = false
+  @Param planRunning: boolean = false
   @Event onScrollTopAction: () => void = (): void => {}
   @Event onScrollBottomAction: () => void = (): void => {}
   @Event onHistoryAction: () => void = (): void => {}
@@ -310,7 +311,8 @@ export struct ChatToolbar {
           }
           if (this.showPlanAction) {
             this.QuickActionImmersiveButton({
-              icon: $r('sys.symbol.list_checkmark'), state: this.planPanelOpen ? 'active' : 'idle',
+              icon: $r('sys.symbol.list_checkmark'),
+              state: this.planRunning ? 'loading' : (this.planPanelOpen ? 'active' : 'idle'),
               onActivate: () => this.onPlanAction()
             })
           }

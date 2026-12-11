@@ -1,14 +1,155 @@
-import { getAppUiState } from '../../state/AppUiState'
+import { curves } from '@kit.ArkUI'
+import { accessibility } from '@kit.AccessibilityKit'
+import { MaterialEffectPreset } from '../../config/MaterialEffectPreset'
 import { VisualEffectsMode } from '../../models/ThemeColors'
+import { countPlanStepsByStatus, PLAN_STEP_ACTIVE, PLAN_STEP_DONE, PlanStep } from '../../services/PlanService'
+import { getAppUiState } from '../../state/AppUiState'
+import { canInvertCardMaterialColors, getCardMaterialPreset } from '../../utils/AppMaterial'
+import { withColorAlpha } from '../../utils/ColorAlphaUtils'
 import { pickLocalizedText } from '../../utils/LocalizedTextUtils'
 import { MANUSCRIPT_BODY_FONT, MANUSCRIPT_HEADING_FONT } from '../../utils/ManuscriptVisualUtils'
-import { PLAN_STEP_ACTIVE, PLAN_STEP_DONE, PlanStep } from '../../services/PlanService'
+import { InteractiveMaterialButton } from '../InteractiveMaterialButton'
+
+const ACTIVE_DOT_SIZE_VP: number = 4
+const ACTIVE_DOT_GAP_VP: number = 2.5
+const STEP_ICON_SLOT_VP: number = 16
+
+@ComponentV2
+struct PlanActiveDot {
+  @Require @Param delayMs: number
+  @Param dotColor: ResourceColor = ''
+  @Local private dotOpacity: number = 0.28
+  @Local private dotScale: number = 0.88
+  private started: boolean = false
+
+  private start(): void {
+    if (this.started) {
+      return
+    }
+    this.started = true
+    this.getUIContext().keyframeAnimateTo({ delay: this.delayMs, iterations: -1 }, [
+      {
+        duration: 180,
+        curve: curves.cubicBezierCurve(0.2, 0.85, 0.4, 1),
+        event: (): void => {
+          this.dotOpacity = 1.0
+          this.dotScale = 1.12
+        }
+      },
+      {
+        duration: 160,
+        event: (): void => {
+          this.dotOpacity = 1.0
+          this.dotScale = 1.12
+        }
+      },
+      {
+        duration: 280,
+        curve: Curve.EaseOut,
+        event: (): void => {
+          this.dotOpacity = 0.28
+          this.dotScale = 0.88
+        }
+      },
+      {
+        duration: 180,
+        event: (): void => {
+          this.dotOpacity = 0.28
+          this.dotScale = 0.88
+        }
+      }
+    ])
+  }
+
+  build() {
+    Circle()
+      .width(ACTIVE_DOT_SIZE_VP)
+      .height(ACTIVE_DOT_SIZE_VP)
+      .fill(this.dotColor !== '' ? this.dotColor : getAppUiState().themePrimary)
+      .opacity(this.dotOpacity)
+      .scale({ x: this.dotScale, y: this.dotScale })
+      .onSizeChange((): void => {
+        this.start()
+      })
+  }
+}
+
+@ComponentV2
+struct PlanActiveDotsIndicator {
+  @Param dotColor: ResourceColor = ''
+  @Param reduceMotion: boolean = false
+
+  private get animateDots(): boolean {
+    return !this.reduceMotion && !getAppUiState().appInBackground
+  }
+
+  private get resolvedColor(): ResourceColor {
+    return this.dotColor !== '' ? this.dotColor : getAppUiState().themePrimary
+  }
+
+  @Builder
+  private StaticDot(opacity: number) {
+    Circle()
+      .width(ACTIVE_DOT_SIZE_VP)
+      .height(ACTIVE_DOT_SIZE_VP)
+      .fill(this.resolvedColor)
+      .opacity(opacity)
+  }
+
+  build() {
+    Column({ space: ACTIVE_DOT_GAP_VP }) {
+      if (this.animateDots) {
+        Row({ space: ACTIVE_DOT_GAP_VP }) {
+          PlanActiveDot({ delayMs: 0, dotColor: this.resolvedColor })
+          PlanActiveDot({ delayMs: 200, dotColor: this.resolvedColor })
+        }
+        Row({ space: ACTIVE_DOT_GAP_VP }) {
+          PlanActiveDot({ delayMs: 600, dotColor: this.resolvedColor })
+          PlanActiveDot({ delayMs: 400, dotColor: this.resolvedColor })
+        }
+      } else {
+        Row({ space: ACTIVE_DOT_GAP_VP }) {
+          this.StaticDot(0.36)
+          this.StaticDot(0.95)
+        }
+        Row({ space: ACTIVE_DOT_GAP_VP }) {
+          this.StaticDot(0.36)
+          this.StaticDot(0.95)
+        }
+      }
+    }
+    .width(STEP_ICON_SLOT_VP)
+    .height(STEP_ICON_SLOT_VP)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .hitTestBehavior(HitTestMode.BLOCK_DESCENDANTS)
+    .accessibilityLevel('no-hide-descendants')
+  }
+}
 
 @ComponentV2
 export struct PlanPanel {
   @Param planTitle: string = 'Plan'
   @Param steps: PlanStep[] = []
   @Event onClosePanel: () => void = (): void => {}
+  @Local private reduceMotion: boolean = false
+
+  private readonly onReducedMotionChange = (enabled: boolean): void => {
+    this.reduceMotion = enabled
+  }
+
+  aboutToAppear(): void {
+    this.reduceMotion = accessibility.isAnimationReduceEnabledSync()
+    accessibility.onAnimationReduceStateChange(this.onReducedMotionChange)
+  }
+
+  aboutToDisappear(): void {
+    accessibility.offAnimationReduceStateChange(this.onReducedMotionChange)
+  }
+
+  private get isDarkMode(): boolean {
+    return getAppUiState().isDarkMode
+  }
 
   private get isManuscriptMode(): boolean {
     return getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT
@@ -22,75 +163,159 @@ export struct PlanPanel {
     if (!this.isManuscriptMode) {
       return this.themePrimary
     }
-    return getAppUiState().isDarkMode ? '#C99A52' : '#B68235'
+    return this.isDarkMode ? '#C99A52' : '#B68235'
+  }
+
+  @Computed
+  private get invertCloseButtonColors(): boolean {
+    return !this.isManuscriptMode && canInvertCardMaterialColors()
   }
 
   private getDoneCount(): number {
-    let count = 0
-    for (let i = 0; i < this.steps.length; i++) {
-      if (this.steps[i].status === PLAN_STEP_DONE) {
-        count += 1
-      }
-    }
-    return count
+    return countPlanStepsByStatus(this.steps, PLAN_STEP_DONE)
   }
 
-  private getProgressText(): string {
+  private getActiveCount(): number {
+    return countPlanStepsByStatus(this.steps, PLAN_STEP_ACTIVE)
+  }
+
+  private getProgressPrefixText(): string {
     if (this.steps.length === 0) {
       return pickLocalizedText('等待模型写入计划', 'Waiting for the model to lay out a plan')
     }
     const done = this.getDoneCount()
+    const active = this.getActiveCount()
+    if (active === 0 && done === this.steps.length) {
+      return pickLocalizedText(
+        `全部 ${this.steps.length} 步已完成`,
+        `All ${this.steps.length} steps done`
+      )
+    }
     return pickLocalizedText(
       `已完成 ${done} / ${this.steps.length} 步`,
       `${done} of ${this.steps.length} steps done`
     )
   }
 
-  private getStepIcon(status: string): Resource {
-    if (status === PLAN_STEP_DONE) {
-      return $r('sys.symbol.checkmark_circle_fill')
+  private getActiveSuffixText(): string {
+    const active = this.getActiveCount()
+    if (active <= 0) {
+      return ''
     }
-    if (status === PLAN_STEP_ACTIVE) {
-      return $r('sys.symbol.record_circle')
-    }
-    return $r('sys.symbol.circle')
+    return pickLocalizedText(
+      ` · ${active} 步执行中`,
+      ` · ${active} running`
+    )
   }
 
-  private getStepColor(status: string): ResourceColor {
-    if (status === PLAN_STEP_DONE) {
-      return this.accentColor
+  private getActiveRowBackgroundColor(): ResourceColor {
+    if (this.isManuscriptMode) {
+      return withColorAlpha(this.accentColor, this.isDarkMode ? '22' : '14')
     }
+    if (getCardMaterialPreset() === MaterialEffectPreset.WEAK) {
+      return withColorAlpha(this.accentColor, this.isDarkMode ? '24' : '16')
+    }
+    return withColorAlpha(this.accentColor, this.isDarkMode ? '1E' : '12')
+  }
+
+  @Builder
+  private StepStatusIconBuilder(status: string) {
     if (status === PLAN_STEP_ACTIVE) {
-      return this.accentColor
+      PlanActiveDotsIndicator({
+        dotColor: this.accentColor,
+        reduceMotion: this.reduceMotion
+      })
+    } else if (status === PLAN_STEP_DONE) {
+      Row() {
+        SymbolGlyph($r('sys.symbol.checkmark_circle'))
+          .fontSize(STEP_ICON_SLOT_VP)
+          .fontColor([this.isManuscriptMode ? this.accentColor : $r('app.color.text_secondary')])
+          .opacity(0.76)
+      }
+      .width(STEP_ICON_SLOT_VP)
+      .height(STEP_ICON_SLOT_VP)
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
+    } else {
+      Row() {
+        SymbolGlyph($r('sys.symbol.circle'))
+          .fontSize(STEP_ICON_SLOT_VP)
+          .fontColor([$r('app.color.text_tertiary')])
+          .opacity(0.85)
+      }
+      .width(STEP_ICON_SLOT_VP)
+      .height(STEP_ICON_SLOT_VP)
+      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
     }
-    return $r('app.color.text_tertiary')
   }
 
   @Builder
   private StepRowBuilder(step: PlanStep) {
     Row({ space: 10 }) {
-      SymbolGlyph(this.getStepIcon(step.status))
-        .fontSize(16)
-        .fontColor([this.getStepColor(step.status)])
+      Column() {
+        this.StepStatusIconBuilder(step.status)
+      }
+      .margin({ top: 1.5 })
+      .flexShrink(0)
 
       Text(step.title)
         .fontFamily(this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : 'HarmonyOS Sans')
         .fontSize(13)
         .lineHeight(19)
-        // 已完成的步骤保留可读性即可，划掉会让长计划难以回看
+        .fontWeight(step.status === PLAN_STEP_ACTIVE ? FontWeight.Medium : FontWeight.Regular)
+        // 已完成的步骤保留可读性即可，不划删除线以便回看长计划
         .fontColor(step.status === PLAN_STEP_DONE
           ? $r('app.color.text_tertiary') : $r('app.color.text_primary'))
-        .decoration({
-          type: step.status === PLAN_STEP_DONE ? TextDecorationType.LineThrough : TextDecorationType.None,
-          color: $r('app.color.text_tertiary')
-        })
+        .decoration({ type: TextDecorationType.None })
         .layoutWeight(1)
         .maxLines(4)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .width('100%')
     .alignItems(VerticalAlign.Top)
-    .padding({ top: 7, bottom: 7 })
+    .padding({ left: 8, right: 8, top: 7, bottom: 7 })
+    .borderRadius(this.isManuscriptMode ? 3 : 10)
+    .backgroundColor(step.status === PLAN_STEP_ACTIVE
+      ? this.getActiveRowBackgroundColor() : Color.Transparent)
+    .animation({ duration: 220, curve: Curve.EaseOut })
+  }
+
+  @Builder
+  private CloseButtonBuilder() {
+    if (this.isManuscriptMode) {
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.xmark'))
+          .fontSize(14)
+          .fontColor([$r('app.color.text_secondary')])
+      }
+      .width(32)
+      .height(32)
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .stateEffect(true)
+      .accessibilityText(pickLocalizedText('关闭计划面板', 'Close plan panel'))
+      .onClick((): void => {
+        this.onClosePanel()
+      })
+    } else {
+      InteractiveMaterialButton({
+        surfaceWidth: 32,
+        surfaceHeight: 32,
+        buttonType: ButtonType.Circle,
+        colorInvert: this.invertCloseButtonColors,
+        applyShadow: false,
+        accessibilityLabel: pickLocalizedText('关闭计划面板', 'Close plan panel'),
+        onActivate: (): void => {
+          this.onClosePanel()
+        }
+      }) {
+        SymbolGlyph($r('sys.symbol.xmark'))
+          .fontSize(13)
+          .fontColor([this.invertCloseButtonColors
+            ? $r('sys.color.icon_secondary') : $r('app.color.text_secondary')])
+      }
+    }
   }
 
   build() {
@@ -105,31 +330,28 @@ export struct PlanPanel {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-          Text(this.getProgressText())
-            .fontFamily(this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : 'HarmonyOS Sans')
-            .fontSize(11)
-            .fontColor($r('app.color.text_secondary'))
-            .maxLines(1)
+          Text() {
+            Span(this.getProgressPrefixText())
+              .fontColor($r('app.color.text_secondary'))
+            if (this.getActiveSuffixText() !== '') {
+              Span(this.getActiveSuffixText())
+                .fontColor(this.accentColor)
+                .fontWeight(FontWeight.Medium)
+            }
+          }
+          .fontFamily(this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : 'HarmonyOS Sans')
+          .fontSize(11)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
 
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(14)
-            .fontColor([$r('app.color.text_secondary')])
-        }
-        .width(32)
-        .height(32)
-        .padding(0)
-        .backgroundColor(Color.Transparent)
-        .stateEffect(true)
-        .onClick((): void => {
-          this.onClosePanel()
-        })
+        this.CloseButtonBuilder()
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
+      .clip(false)
 
       // 手稿模式只用线条语言分隔，不加边框或底板
       Divider()
@@ -153,12 +375,12 @@ export struct PlanPanel {
         .layoutWeight(1)
         .justifyContent(FlexAlign.Center)
       } else {
-        List({ space: 0 }) {
+        List({ space: 2 }) {
           ForEach(this.steps, (step: PlanStep, index: number) => {
             ListItem({ style: ListItemStyle.NONE }) {
               this.StepRowBuilder(step)
             }
-          }, (step: PlanStep, index: number): string => `${step.id}_${index}_${step.status}`)
+          }, (step: PlanStep, index: number): string => `${step.id}_${index}_${step.status}_${step.title}`)
         }
         .width('100%')
         .layoutWeight(1)
@@ -170,5 +392,6 @@ export struct PlanPanel {
     .height('100%')
     .padding({ left: 14, right: 14, top: 12, bottom: 12 })
     .alignItems(HorizontalAlign.Start)
+    .clip(false)
   }
 }

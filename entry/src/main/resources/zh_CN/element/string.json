@@ -2153,6 +2153,34 @@
       "value": "发送时决定"
     },
     {
+      "name": "chat_auto_archive_title",
+      "value": "超过期限自动归档"
+    },
+    {
+      "name": "chat_auto_archive_desc",
+      "value": "开启后，超过设定天数未活跃的对话将自动移至归档列表。"
+    },
+    {
+      "name": "chat_auto_archive_days_title",
+      "value": "未活跃期限"
+    },
+    {
+      "name": "chat_auto_archive_days_30",
+      "value": "30 天"
+    },
+    {
+      "name": "chat_auto_archive_days_60",
+      "value": "60 天"
+    },
+    {
+      "name": "chat_auto_archive_days_90",
+      "value": "90 天"
+    },
+    {
+      "name": "chat_auto_archive_days_180",
+      "value": "180 天"
+    },
+    {
       "name": "system_prompt_edit_title",
       "value": "系统提示词"
     },
@@ -2355,6 +2383,22 @@
     {
       "name": "about_email",
       "value": "邮件"
+    },
+    {
+      "name": "about_apptest_store",
+      "value": "AppTest"
+    },
+    {
+      "name": "about_apptest_store_desc",
+      "value": "安装 AppTest 进行反馈"
+    },
+    {
+      "name": "about_apptest_invite",
+      "value": "AppTest 邀测链接"
+    },
+    {
+      "name": "about_apptest_invite_desc",
+      "value": "加入 XCube 公开测试群组"
     },
     {
       "name": "about_save_qrcode",

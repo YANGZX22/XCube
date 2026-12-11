@@ -123,10 +123,22 @@ export default function planServiceTest() {
     })
 
     it('counts_steps_by_status', 0, () => {
-      const steps = buildPlanSteps(['One', 'Two', 'Three'], ['done', 'done', 'pending'])
+      const steps = buildPlanSteps(['One', 'Two', 'Three', 'Four'], ['done', 'in_progress', 'done', 'pending'])
       expect(countPlanStepsByStatus(steps, PLAN_STEP_DONE)).assertEqual(2)
+      expect(countPlanStepsByStatus(steps, PLAN_STEP_ACTIVE)).assertEqual(1)
       expect(countPlanStepsByStatus(steps, PLAN_STEP_PENDING)).assertEqual(1)
       expect(countPlanStepsByStatus([], PLAN_STEP_DONE)).assertEqual(0)
+    })
+
+    it('marks_multiple_steps_in_progress_concurrently', 0, () => {
+      const current = new PlanState('Task', buildPlanSteps(['Inspect', 'Remove', 'Add', 'Verify'], ['done']), 10, 'assistant', 1)
+      const result = applyPlanStepStatusUpdate(current, ['2', '3'], PLAN_STEP_ACTIVE, 'assistant', 20)
+      expect(result.ok).assertTrue()
+      expect(result.plan.steps[0].status).assertEqual(PLAN_STEP_DONE)
+      expect(result.plan.steps[1].status).assertEqual(PLAN_STEP_ACTIVE)
+      expect(result.plan.steps[2].status).assertEqual(PLAN_STEP_ACTIVE)
+      expect(result.plan.steps[3].status).assertEqual(PLAN_STEP_PENDING)
+      expect(countPlanStepsByStatus(result.plan.steps, PLAN_STEP_ACTIVE)).assertEqual(2)
     })
   })
 }

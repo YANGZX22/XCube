@@ -191,6 +191,7 @@ export class DatabaseService {
 	        created_at INTEGER,
         updated_at INTEGER,
         is_favorite INTEGER DEFAULT 0,
+        auto_archive_exempt INTEGER DEFAULT 0,
         last_message_preview TEXT DEFAULT '',
         message_count INTEGER DEFAULT 0,
         draft_text TEXT DEFAULT '',
@@ -704,6 +705,11 @@ export class DatabaseService {
       await this.rdbStore.executeSql(`ALTER TABLE ${TableNames.SESSIONS} ADD COLUMN is_favorite INTEGER DEFAULT 0`)
     } catch (error) {
       console.info('DatabaseService', 'is_favorite column may already exist')
+    }
+    try {
+      await this.rdbStore.executeSql(`ALTER TABLE ${TableNames.SESSIONS} ADD COLUMN auto_archive_exempt INTEGER DEFAULT 0`)
+    } catch (error) {
+      console.info('DatabaseService', 'auto_archive_exempt column may already exist')
     }
     try {
       await this.rdbStore.executeSql(`ALTER TABLE ${TableNames.SESSIONS} ADD COLUMN last_message_preview TEXT DEFAULT ''`)
@@ -1438,6 +1444,7 @@ export class DatabaseService {
 	      provider_id: session.providerId,
 	      assistant_id: session.assistantId !== '' ? session.assistantId : DEFAULT_ASSISTANT_ID,
 	      updated_at: Date.now(),
+	      auto_archive_exempt: 0,
 	      branch_group_id: session.branchGroupId,
 	      branch_index: session.branchIndex,
 	      branch_count: session.branchCount,
@@ -1680,7 +1687,8 @@ export class DatabaseService {
 
       const nextValue = !currentValue
       const valueBucket: relationalStore.ValuesBucket = {
-        is_favorite: nextValue ? 1 : 0
+        is_favorite: nextValue ? 1 : 0,
+        auto_archive_exempt: nextValue ? 0 : 1
       }
       await this.rdbStore.update(valueBucket, predicates)
       return nextValue
@@ -1688,6 +1696,60 @@ export class DatabaseService {
       console.error('DatabaseService', `Failed to toggle session favorite: ${JSON.stringify(error)}`)
       return false
     }
+  }
+
+  // 自动归档超过未活跃期限的会话（跳过已归档、手动取消归档豁免及指定排除中的活跃会话）
+  async archiveExpiredSessions(cutoffTimestamp: number, excludeSessionIds: string[] = []): Promise<number> {
+    await this.waitForInitialization()
+    if (this.rdbStore === null || !Number.isFinite(cutoffTimestamp) || cutoffTimestamp <= 0) {
+      return 0
+    }
+    const excludedSet = new Set<string>()
+    for (let i = 0; i < excludeSessionIds.length; i++) {
+      const id = excludeSessionIds[i]
+      if (id !== '') {
+        excludedSet.add(id)
+      }
+    }
+    const predicates = new relationalStore.RdbPredicates(TableNames.SESSIONS)
+    predicates.equalTo('is_favorite', 0)
+    predicates.equalTo('auto_archive_exempt', 0)
+    predicates.greaterThan('updated_at', 0)
+    predicates.lessThanOrEqualTo('updated_at', Math.floor(cutoffTimestamp))
+    const candidateIds: string[] = []
+    try {
+      const resultSet = await this.rdbStore.query(predicates, ['id'])
+      while (resultSet.goToNextRow()) {
+        const id = resultSet.getString(resultSet.getColumnIndex('id'))
+        if (id !== '' && !excludedSet.has(id)) {
+          candidateIds.push(id)
+        }
+      }
+      resultSet.close()
+    } catch (error) {
+      console.error('DatabaseService', `Failed to query expired sessions for auto-archive: ${JSON.stringify(error)}`)
+      return 0
+    }
+    if (candidateIds.length === 0) {
+      return 0
+    }
+    let archivedCount = 0
+    const updateValues: relationalStore.ValuesBucket = {
+      is_favorite: 1
+    }
+    for (let i = 0; i < candidateIds.length; i++) {
+      const updatePredicates = new relationalStore.RdbPredicates(TableNames.SESSIONS)
+      updatePredicates.equalTo('id', candidateIds[i])
+      try {
+        const affected = await this.rdbStore.update(updateValues, updatePredicates)
+        if (affected > 0) {
+          archivedCount += affected
+        }
+      } catch (error) {
+        console.error('DatabaseService', `Failed to auto-archive session ${candidateIds[i]}: ${JSON.stringify(error)}`)
+      }
+    }
+    return archivedCount
   }
 
   // 更新会话时间戳（用于导入时恢复原始时间）
@@ -2554,6 +2616,9 @@ export class DatabaseService {
 
       // 同步会话摘要、计数和更新时间
       if (refreshSummary) {
+        const exemptPredicates = new relationalStore.RdbPredicates(TableNames.SESSIONS)
+        exemptPredicates.equalTo('id', sessionId)
+        await this.rdbStore.update({ auto_archive_exempt: 0 }, exemptPredicates)
         await this.refreshSessionSummary(sessionId)
       }
     } catch (error) {

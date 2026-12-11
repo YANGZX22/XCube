@@ -1,4 +1,5 @@
-import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { createAppImmersiveMaterial, getCardMaterialPreset } from '../utils/AppMaterial'
+import { MaterialEffectPreset } from '../config/MaterialEffectPreset'
 import { MAX_REPLY_ANNOTATIONS, ReplyAnnotation } from '../models/ReplyAnnotation'
 import { ReplyAnnotationEditor } from '../components/chat/ReplyAnnotationEditor'
 import { ContextWindowDialog } from '../components/chat/ContextWindowDialog'
@@ -14,7 +15,6 @@ import { BUILTIN_BROWSER_TOOL_ID, parseBrowserRequest } from '../services/Builti
 import { sortToolsForDisplay } from '../utils/ToolDisplayOrderUtils'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
 import { ChatHistoryWheelItem, ChatHistoryWheelOverlay } from '../components/chat/ChatHistoryWheelOverlay'
-import { getBlurBottomShadow } from '../utils/BlurShadowUtils'
 import { curves, KeyboardAvoidMode, LengthMetrics, promptAction, SymbolGlyphModifier } from '@kit.ArkUI'
 import { getPopupMaterial, getStaticSheetMaterial, shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { common } from '@kit.AbilityKit'
@@ -137,6 +137,7 @@ import { getAnnotatedDisplayText, getAnnotatedRequestText, pickLocalizedText } f
 import { normalizeAssistantAvatarValue } from '../components/AssistantAvatar'
 import { CanvasDocumentService } from '../services/CanvasDocumentService'
 import {
+  PLAN_STEP_ACTIVE,
   PlanService,
   PlanState,
   PlanStep
@@ -1355,6 +1356,15 @@ export struct ChatPage {
     return !this.showImagePreview && !this.isMultiSelectMode && this.shouldPlanExistForCurrentChat()
   }
 
+  private hasRunningPlanSteps(): boolean {
+    for (let i = 0; i < this.planSteps.length; i++) {
+      if (this.planSteps[i].status === PLAN_STEP_ACTIVE) {
+        return true
+      }
+    }
+    return false
+  }
+
   private setPlanPanelOpen(open: boolean): void {
     if (open && !this.shouldPlanExistForCurrentChat()) {
       return
@@ -1406,6 +1416,20 @@ export struct ChatPage {
       if (this.isPlanPanelOpen) {
         Row() {
           Stack({ alignContent: Alignment.TopStart }) {
+            if (!this.isManuscriptMode) {
+              ImmersiveMaterialAnchor({
+                surfaceWidth: this.getCanvasPanelWidthVp(),
+                surfaceHeight: this.getCanvasPanelHeightVp(),
+                cornerRadius: 18,
+                fallbackShadow: getCardMaterialPreset() !== MaterialEffectPreset.WEAK,
+                materialFactory: () => createAppImmersiveMaterial({
+                  materialColor: Color.Transparent,
+                  applyShadow: true,
+                  interactive: false,
+                  lightEffect: {}
+                })
+              })
+            }
             PlanPanel({
               planTitle: this.planTitle,
               steps: this.planSteps,
@@ -1416,14 +1440,14 @@ export struct ChatPage {
           }
           .width(this.getCanvasPanelWidthVp())
           .height(this.getCanvasPanelHeightVp())
-          .backgroundColor(this.isManuscriptMode ? (this.isManuscriptMode ? this.themeSurface : Color.Transparent) : Color.Transparent)
+          .backgroundColor(this.isManuscriptMode ? this.themeSurface : Color.Transparent)
           .borderRadius(this.isManuscriptMode ? 3 : 18)
           .border({
-            width: this.isManuscriptMode ? 1 : 0,
-            color: this.isManuscriptMode ? getAppUiState().themeDivider : this.themePrimary
+            width: this.isManuscriptMode ? 1 : (getCardMaterialPreset() === MaterialEffectPreset.WEAK ? 0.5 : 0),
+            color: this.isManuscriptMode || getCardMaterialPreset() === MaterialEffectPreset.WEAK
+              ? getAppUiState().themeDivider : Color.Transparent
           })
-          .backdropBlur(this.isManuscriptMode ? 0 : 24)
-          .shadow(getBlurBottomShadow(!(this.isManuscriptMode)))
+          .clip(false)
           .transition(
             TransitionEffect.OPACITY.combine(
               TransitionEffect.translate({ x: 18 })
@@ -1434,6 +1458,7 @@ export struct ChatPage {
         .height(this.getCanvasPanelHeightVp())
         .padding({ left: 12, right: 16 })
         .justifyContent(FlexAlign.End)
+        .clip(false)
         .position({ x: 0, y: this.getWorkspacePanelTopVp() })
         .zIndex(17)
       }
@@ -4465,6 +4490,7 @@ export struct ChatPage {
               historyPreviewExpanded: this.isHistoryPreviewExpanded,
               canvasPanelOpen: this.isCanvasPanelOpen,
               planPanelOpen: this.isPlanPanelOpen,
+              planRunning: this.hasRunningPlanSteps(),
               onManuscriptScrollTop: (): void => {
                 this.handleScrollToTopRequest()
               },
@@ -7312,6 +7338,8 @@ export struct ChatPage {
     await this.initialLoad
     if (!this.isPageVisible || !this.sessionSidebarVisible) return []
     await this.flushDraftAutosave(true)
+    const excludedIds: string[] = this.sessionId !== '' ? [this.sessionId] : []
+    await this.chatViewModel.applyAutoArchiveIfEnabled(excludedIds)
     return getSessionsForAssistant(await this.chatViewModel.getAllSessions(), this.currentAssistantId)
   }
 

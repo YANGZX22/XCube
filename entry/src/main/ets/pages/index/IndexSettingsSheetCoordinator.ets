@@ -15,6 +15,8 @@ export class IndexSettingsSheetActionCallbacks {
   onToggleChatPasteLongTextAsAttachment: (value: boolean) => Promise<void> = async (_value: boolean): Promise<void> => {}
   onSelectChatInFlightSendAction: (action: ChatInFlightSendAction) => Promise<void> =
     async (_action: ChatInFlightSendAction): Promise<void> => {}
+  onToggleChatAutoArchiveEnabled: (value: boolean) => Promise<void> = async (_value: boolean): Promise<void> => {}
+  onSelectChatAutoArchiveDays: (days: number) => Promise<void> = async (_days: number): Promise<void> => {}
   onOpenSystemNotificationSettings: () => void = (): void => {}
 }
 

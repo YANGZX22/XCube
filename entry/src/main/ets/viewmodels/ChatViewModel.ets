@@ -46,6 +46,7 @@ import { ReplyAnnotation } from '../models/ReplyAnnotation'
 import { AppStorageKeys } from '../config/AppStorageKeys'
 import { getAppUiState, setAppUiStateValue } from '../state/AppUiState'
 import { ChatSessionStore } from './ChatSessionStore'
+import { SettingsManager } from './SettingsManager'
 import {
   computeActivePath,
   buildLegacyChain,
@@ -2010,6 +2011,31 @@ export class ChatViewModel {
   // 获取所有会话
   async getAllSessions(): Promise<ChatSession[]> {
     return await this.sessionStore.getAllSessions()
+  }
+
+  // 按聊天设置自动归档超过未活跃期限的会话
+  async applyAutoArchiveIfEnabled(excludeSessionIds: string[] = []): Promise<number> {
+    const settingsManager: SettingsManager = SettingsManager.getInstance()
+    await settingsManager.waitForInitialization()
+    if (!settingsManager.getChatAutoArchiveEnabled()) {
+      return 0
+    }
+    const days: number = settingsManager.getChatAutoArchiveDays()
+    const cutoffTimestamp = Date.now() - days * 24 * 60 * 60 * 1000
+    const excluded: string[] = [...excludeSessionIds]
+    this.pendingAIMessages.forEach((info: PendingAIMessageInfo): void => {
+      if (info.sessionId !== '') {
+        excluded.push(info.sessionId)
+      }
+    })
+    const archivedCount = await this.databaseService.archiveExpiredSessions(cutoffTimestamp, excluded)
+    if (archivedCount > 0 && this.currentSession !== null && !excluded.includes(this.currentSession.id)) {
+      const fresh = await this.databaseService.getSession(this.currentSession.id)
+      if (fresh !== null) {
+        this.currentSession.isFavorite = fresh.isFavorite
+      }
+    }
+    return archivedCount
   }
 
   // 删除会话

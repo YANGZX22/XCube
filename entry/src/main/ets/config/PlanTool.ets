@@ -9,6 +9,7 @@ import {
 import { ToolExecutor } from '../services/ToolRegistry'
 import {
   getPlanService,
+  normalizePlanStepStatus,
   PLAN_MAX_STEPS,
   PLAN_STEP_ACTIVE,
   PLAN_STEP_DONE,
@@ -65,6 +66,7 @@ class PlanToolOutput {
   message: string = ''
   title: string = 'Plan'
   totalSteps: number = 0
+  inProgressSteps: number = 0
   doneSteps: number = 0
   steps: PlanStepOutput[] = []
 
@@ -74,6 +76,7 @@ class PlanToolOutput {
     this.message = message
     this.title = plan.title
     this.totalSteps = plan.steps.length
+    this.inProgressSteps = countPlanStepsByStatus(plan.steps, PLAN_STEP_ACTIVE)
     this.doneSteps = countPlanStepsByStatus(plan.steps, PLAN_STEP_DONE)
     const steps: PlanStepOutput[] = []
     for (let i = 0; i < plan.steps.length; i++) {
@@ -155,18 +158,44 @@ export class PlanModeExecutor implements ToolExecutor {
     }
   }
 
-  // 没写 operation 时按载荷推断：带 steps 就是建计划，带 step 就是勾选，都没有就是读取。
+  private resolveOperationFromStatus(status: string): string {
+    if (status.trim() === '') {
+      return ''
+    }
+    const normalizedStatus = normalizePlanStepStatus(status)
+    if (normalizedStatus === PLAN_STEP_DONE) {
+      return 'check'
+    }
+    if (normalizedStatus === PLAN_STEP_ACTIVE) {
+      return 'start'
+    }
+    return 'uncheck'
+  }
+
+  // 没写 operation 时按载荷推断：带 steps 就是建计划，带 step 结合 status 推断，都没有就是读取。
   private normalizeOperation(params: PlanToolArgs): string {
     const raw = this.resolveString(params.operation) !== ''
       ? this.resolveString(params.operation) : this.resolveString(params.action)
     const normalized = raw.trim().toLowerCase().replace(/[\s\-]+/g, '_')
+    const hasStepTarget = this.resolveStepReference(params) !== '' || params.step_refs !== undefined
+    const statusOp = this.resolveOperationFromStatus(this.resolveString(params.status))
+
     if (normalized === '') {
       if (this.resolveStepTitles(params).length > 0) {
         return 'set'
       }
-      return this.resolveStepReference(params) !== '' || params.step_refs !== undefined ? 'check' : 'read'
+      if (hasStepTarget) {
+        return statusOp !== '' ? statusOp : 'check'
+      }
+      return 'read'
     }
-    if (normalized === 'write' || normalized === 'create' || normalized === 'update' ||
+    if (normalized === 'update' || normalized === 'set_status' || normalized === 'mark' || normalized === 'status') {
+      if (this.resolveStepTitles(params).length === 0 && hasStepTarget) {
+        return statusOp !== '' ? statusOp : 'check'
+      }
+      return 'set'
+    }
+    if (normalized === 'write' || normalized === 'create' ||
       normalized === 'replace' || normalized === 'plan' || normalized === 'rewrite' ||
       normalized === 'overwrite' || normalized === 'add') {
       return 'set'
@@ -176,15 +205,22 @@ export class PlanModeExecutor implements ToolExecutor {
       normalized === 'checkoff' || normalized === 'mark_done') {
       return 'check'
     }
-    if (normalized === 'begin' || normalized === 'in_progress' || normalized === 'active' ||
-      normalized === 'working' || normalized === 'mark_active') {
+    if (normalized === 'start' || normalized === 'begin' || normalized === 'in_progress' ||
+      normalized === 'inprogress' || normalized === 'active' || normalized === 'working' ||
+      normalized === 'running' || normalized === 'doing' || normalized === 'wip' ||
+      normalized === 'mark_active' || normalized === 'mark_in_progress') {
       return 'start'
     }
-    if (normalized === 'reset' || normalized === 'undo' || normalized === 'reopen') {
+    if (normalized === 'uncheck' || normalized === 'reset' || normalized === 'undo' ||
+      normalized === 'reopen' || normalized === 'pending' || normalized === 'mark_pending') {
       return 'uncheck'
     }
     if (normalized === 'delete' || normalized === 'remove' || normalized === 'reset_plan') {
       return 'clear'
+    }
+    if (hasStepTarget && statusOp !== '' &&
+      normalized !== 'set' && normalized !== 'read' && normalized !== 'clear') {
+      return statusOp
     }
     return normalized
   }
@@ -299,8 +335,8 @@ export function createPlanModeToolDefinition(): ToolDefinition {
     "properties": {
       "operation": {
         "type": "string",
-        "enum": ["set", "check", "start", "uncheck", "read", "clear"],
-        "description": "set=写入或重写整个计划；check=把某一步标记为已完成；start=把某一步标记为进行中；uncheck=撤销某一步的完成标记；read=读取当前计划；clear=清空计划。省略时按载荷推断。在有实质进度时更新，可一次批量更新多个已完成步骤。"
+        "enum": ["set", "start", "check", "uncheck", "read", "clear"],
+        "description": "set=写入或重写整个计划；start=把一个或多个步骤标记为执行中（in_progress）；check=把一个或多个步骤标记为已完成（done）；uncheck=撤销状态回到待处理（pending）；read=读取当前计划；clear=清空计划。省略时按载荷推断。"
       },
       "title": {
         "type": "string",
@@ -309,18 +345,23 @@ export function createPlanModeToolDefinition(): ToolDefinition {
       "steps": {
         "type": "array",
         "items": { "type": "string" },
-        "description": "operation=set 时必填，最多 ${PLAN_MAX_STEPS} 步。按执行顺序给出步骤，每步一句祈使句，描述一个可验证的产出（例如'迁移 users 表并跑通回归测试'），不要写成'思考一下'这类无法判断完成的条目。set 会替换整个计划；仅在范围变化时重写，普通进度使用 check 更新。步骤应按交付物分组，不为思考、读一次结果或修改一句话拆出步骤。"
+        "description": "operation=set 时必填，最多 ${PLAN_MAX_STEPS} 步。按执行顺序给出步骤，每步一句祈使句，描述一个可验证的产出（例如'迁移 users 表并跑通回归测试'），不要写成'思考一下'这类无法判断完成的条目。set 会替换整个计划；仅在范围变化时重写，普通进度使用 start 与 check 更新。步骤应按交付物分组，不为思考、读一次结果或修改一句话拆出步骤。"
       },
       "step_refs": {
         "type": "array",
         "items": { "type": "string" },
         "minItems": 1,
         "maxItems": ${PLAN_MAX_STEPS},
-        "description": "check/start/uncheck 时可批量更新的步骤序号或标题，例如第 1、2 步。任一引用无效则整批不修改；与 step 二选一。"
+        "description": "start/check/uncheck 时可批量更新的步骤序号或标题，例如同时开始或完成第 2、3 步。任一引用无效则整批不修改；与 step 二选一。"
       },
       "step": {
         "type": "string",
-        "description": "check/start/uncheck 时用 step 或 step_refs 指定目标。用步骤序号（如 \\"2\\"）指明目标步骤最可靠；也接受步骤标题原文。标题匹配不唯一时会返回失败而不是猜测。批量更新时改用 step_refs。"
+        "description": "start/check/uncheck 时用 step 或 step_refs 指定目标。用步骤序号（如 \\"2\\"）指明目标步骤最可靠；也接受步骤标题原文。标题匹配不唯一时会返回失败而不是猜测。批量更新时改用 step_refs。"
+      },
+      "status": {
+        "type": "string",
+        "enum": ["pending", "in_progress", "done"],
+        "description": "可选，当未显式区分 start/check/uncheck 时指定目标状态（in_progress=执行中，done=已完成，pending=待处理）。"
       }
     },
     "additionalProperties": false
@@ -330,8 +371,8 @@ export function createPlanModeToolDefinition(): ToolDefinition {
   const func = new ToolFunction(
     PLAN_MODE_TOOL_ID,
     '为确实需要多步工作的任务维护简短计划；简单问答、翻译或一两步可完成的任务直接处理。' +
-      '先 set 列出按交付物分组的步骤，再执行工作。在有实质进度时用 check 更新完成状态，' +
-      '多个已完成步骤可通过 step_refs 一次更新；start 只在有助于展示长步骤进度时使用。' +
+      '先 set 列出按交付物分组的步骤，开始执行当前步骤或并行步骤时用 start（支持 step 或 step_refs）将其标为执行中，' +
+      '产出真实完成后用 check 更新完成状态（多个步骤可通过 step_refs 一次更新）。' +
       '不要为每个细小动作单独更新，不重复读写未变化的计划。只有产出真实存在的步骤才能标记完成，' +
       '失败或跳过的步骤保持未完成。任务范围未改变时不要重建计划。',
     parameters

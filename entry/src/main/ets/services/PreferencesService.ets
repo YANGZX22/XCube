@@ -109,6 +109,8 @@ export class PreferenceKeys {
   static readonly CHAT_ORDERED_RESPONSE_HISTORY: string = 'chat_ordered_response_history'
   static readonly CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT: string = 'chat_paste_long_text_as_attachment'
   static readonly CHAT_INFLIGHT_SEND_ACTION: string = 'chat_inflight_send_action'
+  static readonly CHAT_AUTO_ARCHIVE_ENABLED: string = 'chat_auto_archive_enabled'
+  static readonly CHAT_AUTO_ARCHIVE_DAYS: string = 'chat_auto_archive_days'
   static readonly CANVAS_DOCUMENT_JSON: string = 'canvas_document_json'
   static readonly PLAN_JSON: string = 'plan_json'
 
@@ -205,6 +207,18 @@ export enum ChatInFlightSendAction {
 }
 
 export const DEFAULT_CHAT_INFLIGHT_SEND_ACTION: ChatInFlightSendAction = ChatInFlightSendAction.ASK
+export const CHAT_AUTO_ARCHIVE_DAYS_OPTIONS: number[] = [30, 60, 90, 180]
+export const DEFAULT_CHAT_AUTO_ARCHIVE_ENABLED: boolean = false
+export const DEFAULT_CHAT_AUTO_ARCHIVE_DAYS: number = 30
+
+export function normalizeChatAutoArchiveDays(days: number): number {
+  for (let i = 0; i < CHAT_AUTO_ARCHIVE_DAYS_OPTIONS.length; i++) {
+    if (CHAT_AUTO_ARCHIVE_DAYS_OPTIONS[i] === days) {
+      return days
+    }
+  }
+  return DEFAULT_CHAT_AUTO_ARCHIVE_DAYS
+}
 
 export function normalizeChatInFlightSendAction(value: string | undefined): ChatInFlightSendAction {
   if (value === ChatInFlightSendAction.STEER) {
@@ -717,6 +731,23 @@ export class PreferencesService {
       PreferenceKeys.CHAT_INFLIGHT_SEND_ACTION,
       normalizeChatInFlightSendAction(action)
     )
+  }
+
+  async getChatAutoArchiveEnabled(): Promise<boolean> {
+    return await this.getBoolean(PreferenceKeys.CHAT_AUTO_ARCHIVE_ENABLED, DEFAULT_CHAT_AUTO_ARCHIVE_ENABLED)
+  }
+
+  async setChatAutoArchiveEnabled(enabled: boolean): Promise<void> {
+    await this.setBoolean(PreferenceKeys.CHAT_AUTO_ARCHIVE_ENABLED, enabled)
+  }
+
+  async getChatAutoArchiveDays(): Promise<number> {
+    const raw = await this.getNumber(PreferenceKeys.CHAT_AUTO_ARCHIVE_DAYS, DEFAULT_CHAT_AUTO_ARCHIVE_DAYS)
+    return normalizeChatAutoArchiveDays(raw)
+  }
+
+  async setChatAutoArchiveDays(days: number): Promise<void> {
+    await this.setNumber(PreferenceKeys.CHAT_AUTO_ARCHIVE_DAYS, normalizeChatAutoArchiveDays(days))
   }
 
   // 获取材质类型

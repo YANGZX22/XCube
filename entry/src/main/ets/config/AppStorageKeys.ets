@@ -72,6 +72,8 @@ export class AppStorageKeys {
   static readonly CHAT_ORDERED_RESPONSE_HISTORY: string = 'chat_ordered_response_history'
   static readonly CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT: string = 'chat_paste_long_text_as_attachment'
   static readonly CHAT_INFLIGHT_SEND_ACTION: string = 'chat_inflight_send_action'
+  static readonly CHAT_AUTO_ARCHIVE_ENABLED: string = 'chat_auto_archive_enabled'
+  static readonly CHAT_AUTO_ARCHIVE_DAYS: string = 'chat_auto_archive_days'
 
   // 播报设置
   static readonly TTS_ENABLED: string = 'tts_enabled'

@@ -45,6 +45,10 @@ const TAG = 'AboutPage'
 const GITHUB_URL = 'https://github.com/YANGZX22/XCube'
 const CONTACT_EMAIL = 'xcube@mail.yangzixiao.com'
 const CONTACT_MAILTO_URI = `mailto:${CONTACT_EMAIL}`
+const APPTEST_BUNDLE_NAME = 'com.huawei.hmsapp.apptest'
+const APPTEST_STORE_URI = `store://appgallery.huawei.com/app/detail?id=${APPTEST_BUNDLE_NAME}`
+const APPTEST_STORE_WEB_URL = `https://appgallery.huawei.com/app/detail?id=${APPTEST_BUNDLE_NAME}`
+const APPTEST_INVITE_URL = 'https://appgallery.huawei.com/apptest/70LmFQDbucw'
 const LOGO_CANVAS_SIZE = 96
 const LOGO_VIEWBOX_SIZE = 1024
 const LOGO_ANIMATION_FRAME_INTERVAL_MS = 16
@@ -407,6 +411,15 @@ struct AboutPage {
   }
 
   @Builder
+  private AboutAppTestIcon() {
+    Image($r('app.media.apptest'))
+      .width(30)
+      .height(30)
+      .objectFit(ImageFit.Contain)
+      .draggable(false)
+  }
+
+  @Builder
   private AboutPrivacyIcon() {
     Column() {
       Stack({ alignContent: Alignment.Center }) {
@@ -733,6 +746,46 @@ struct AboutPage {
               ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
                 Column() {
                   Row({ space: 12 }) {
+                    this.AboutAppTestIcon()
+                    this.AboutRowText(
+                      $r('app.string.about_apptest_store'),
+                      $r('app.string.about_apptest_store_desc')
+                    )
+                    this.AboutRowTrailing(false)
+                  }
+                  .width('100%')
+                  .padding({ left: 16, right: 12, top: 14, bottom: 14 })
+                  .borderRadius(14)
+                  .alignItems(VerticalAlign.Center)
+                  .onClick(() => {
+                    this.openAppTestInStore()
+                  })
+
+                  Divider()
+                    .color(this.themeDivider)
+                    .margin({ left: 58, right: 12 })
+
+                  Row({ space: 12 }) {
+                    this.AboutPrefixIcon($r('sys.symbol.paperplane'))
+                    this.AboutRowText(
+                      $r('app.string.about_apptest_invite'),
+                      $r('app.string.about_apptest_invite_desc')
+                    )
+                    this.AboutRowTrailing(false)
+                  }
+                  .width('100%')
+                  .padding({ left: 16, right: 12, top: 14, bottom: 14 })
+                  .borderRadius(14)
+                  .alignItems(VerticalAlign.Center)
+                  .onClick(() => {
+                    this.openAppTestInviteLink()
+                  })
+
+                  Divider()
+                    .color(this.themeDivider)
+                    .margin({ left: 58, right: 12 })
+
+                  Row({ space: 12 }) {
                     this.AboutPrefixIcon($r('sys.symbol.link'))
                     this.AboutRowText($r('app.string.about_github'), 'YANGZX22/XCube')
                     this.AboutRowTrailing(false)
@@ -980,14 +1033,82 @@ struct AboutPage {
       }
     } catch (err) {
       hilog.error(0x0000, TAG, 'Open email composer failed: %{public}s', JSON.stringify(err))
-      try {
-        const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, CONTACT_EMAIL)
-        await pasteboard.getSystemPasteboard().setData(data)
-        this.pageToast(pickLocalizedText('无法打开邮件应用，已复制邮箱地址',
-          'Could not open Mail. Email address copied.'))
-      } catch (_copyErr) {
-        this.pageToast(pickLocalizedText('无法打开邮件应用', 'Could not open Mail'))
+      await this.copyLinkWithToast(
+        CONTACT_EMAIL,
+        pickLocalizedText('无法打开邮件应用，已复制邮箱地址',
+          'Could not open Mail. Email address copied.'),
+        pickLocalizedText('无法打开邮件应用', 'Could not open Mail')
+      )
+    }
+  }
+
+  private async openAppTestInStore(): Promise<void> {
+    try {
+      const hostContext = this.getUIContext().getHostContext()
+      if (!hostContext) {
+        throw new Error('UI context unavailable')
       }
+      const context = hostContext as common.UIAbilityContext
+      try {
+        const want: Want = {
+          action: 'ohos.want.action.appdetail',
+          uri: APPTEST_STORE_URI
+        }
+        await context.startAbility(want)
+        return
+      } catch (_storeErr) {
+        hilog.warn(0x0000, TAG, 'Direct AppGallery deep link failed, trying openLink')
+      }
+      try {
+        await context.openLink(APPTEST_STORE_WEB_URL)
+        return
+      } catch (_openLinkErr) {
+        hilog.warn(0x0000, TAG, 'AppTest store openLink failed, falling back to browser')
+      }
+      await this.startBrowsableAbility(context, APPTEST_STORE_WEB_URL)
+    } catch (err) {
+      hilog.error(0x0000, TAG, 'Open AppTest in AppGallery failed: %{public}s', JSON.stringify(err))
+      await this.copyLinkWithToast(
+        APPTEST_STORE_WEB_URL,
+        pickLocalizedText('无法拉起应用市场，已复制 AppTest 链接',
+          'Could not open AppGallery. AppTest link copied.'),
+        pickLocalizedText('无法拉起应用市场', 'Could not open AppGallery')
+      )
+    }
+  }
+
+  private async openAppTestInviteLink(): Promise<void> {
+    try {
+      const hostContext = this.getUIContext().getHostContext()
+      if (!hostContext) {
+        throw new Error('UI context unavailable')
+      }
+      const context = hostContext as common.UIAbilityContext
+      try {
+        await context.openLink(APPTEST_INVITE_URL)
+        return
+      } catch (_openLinkErr) {
+        hilog.warn(0x0000, TAG, 'AppTest invitation openLink failed, falling back to browser')
+      }
+      await this.startBrowsableAbility(context, APPTEST_INVITE_URL)
+    } catch (err) {
+      hilog.error(0x0000, TAG, 'Open AppTest invitation failed: %{public}s', JSON.stringify(err))
+      await this.copyLinkWithToast(
+        APPTEST_INVITE_URL,
+        pickLocalizedText('无法打开邀测链接，已复制到剪贴板',
+          'Could not open testing link. Copied to clipboard.'),
+        pickLocalizedText('无法打开邀测链接', 'Could not open testing link')
+      )
+    }
+  }
+
+  private async copyLinkWithToast(text: string, copiedMessage: string, failedMessage: string): Promise<void> {
+    try {
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text)
+      await pasteboard.getSystemPasteboard().setData(data)
+      this.pageToast(copiedMessage)
+    } catch (_copyErr) {
+      this.pageToast(failedMessage)
     }
   }
 

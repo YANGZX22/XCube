@@ -6,9 +6,12 @@ import { ThemeColorConfig } from '../models/ThemeColors'
 import { SettingsPagePresentationMode } from '../config/SettingsDetailPresentation'
 import {
   ChatInFlightSendAction,
+  DEFAULT_CHAT_AUTO_ARCHIVE_DAYS,
+  DEFAULT_CHAT_AUTO_ARCHIVE_ENABLED,
   DEFAULT_CHAT_INFLIGHT_SEND_ACTION,
   DEFAULT_MARKDOWN_RENDERER,
   MarkdownRenderer,
+  normalizeChatAutoArchiveDays,
   normalizeChatInFlightSendAction,
   normalizeMarkdownRenderer
 } from '../services/PreferencesService'
@@ -74,6 +77,8 @@ export class AppUiState {
   @Trace chatOrderedResponseHistory: boolean = false
   @Trace chatPasteLongTextAsAttachment: boolean = true
   @Trace chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
+  @Trace chatAutoArchiveEnabled: boolean = DEFAULT_CHAT_AUTO_ARCHIVE_ENABLED
+  @Trace chatAutoArchiveDays: number = DEFAULT_CHAT_AUTO_ARCHIVE_DAYS
   @Trace ttsEnabled: boolean = true
   @Trace materialType: number = 100   // ADAPTIVE
   @Trace materialLevel: number = MaterialEffectPreset.STRONG   // HDS 导航栏
@@ -266,6 +271,12 @@ function applyAppUiStateValue<T extends string | number | boolean>(state: AppUiS
     case AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION:
       state.chatInFlightSendAction = normalizeChatInFlightSendAction(value as string)
       return
+    case AppStorageKeys.CHAT_AUTO_ARCHIVE_ENABLED:
+      state.chatAutoArchiveEnabled = value as boolean
+      return
+    case AppStorageKeys.CHAT_AUTO_ARCHIVE_DAYS:
+      state.chatAutoArchiveDays = normalizeChatAutoArchiveDays(value as number)
+      return
     case AppStorageKeys.MATERIAL_TYPE:
       state.materialType = value as number
       return
@@ -395,6 +406,10 @@ function createAppUiStateFromStorage(): AppUiState {
     readStorageValue<boolean>(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, false))
   applyAppUiStateValue(state, AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT,
     readStorageValue<boolean>(AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT, true))
+  applyAppUiStateValue(state, AppStorageKeys.CHAT_AUTO_ARCHIVE_ENABLED,
+    readStorageValue<boolean>(AppStorageKeys.CHAT_AUTO_ARCHIVE_ENABLED, DEFAULT_CHAT_AUTO_ARCHIVE_ENABLED))
+  applyAppUiStateValue(state, AppStorageKeys.CHAT_AUTO_ARCHIVE_DAYS,
+    readStorageValue<number>(AppStorageKeys.CHAT_AUTO_ARCHIVE_DAYS, DEFAULT_CHAT_AUTO_ARCHIVE_DAYS))
   applyAppUiStateValue(state, AppStorageKeys.MATERIAL_TYPE,
     readStorageValue<number>(AppStorageKeys.MATERIAL_TYPE, 100))
   applyAppUiStateValue(state, AppStorageKeys.MATERIAL_LEVEL,
@@ -478,6 +493,8 @@ export function syncAppUiStateFromStorage(): void {
   state.chatOrderedResponseHistory = freshState.chatOrderedResponseHistory
   state.chatPasteLongTextAsAttachment = freshState.chatPasteLongTextAsAttachment
   state.chatInFlightSendAction = freshState.chatInFlightSendAction
+  state.chatAutoArchiveEnabled = freshState.chatAutoArchiveEnabled
+  state.chatAutoArchiveDays = freshState.chatAutoArchiveDays
   state.materialType = freshState.materialType
   state.materialLevel = freshState.materialLevel
   state.cardMaterialPreset = freshState.cardMaterialPreset
@@ -629,6 +646,10 @@ function resolveAppUiStatePath(path: string): string {
       return 'chatPasteLongTextAsAttachment'
     case AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION:
       return 'chatInFlightSendAction'
+    case AppStorageKeys.CHAT_AUTO_ARCHIVE_ENABLED:
+      return 'chatAutoArchiveEnabled'
+    case AppStorageKeys.CHAT_AUTO_ARCHIVE_DAYS:
+      return 'chatAutoArchiveDays'
     case AppStorageKeys.MATERIAL_TYPE:
       return 'materialType'
     case AppStorageKeys.MATERIAL_LEVEL:
