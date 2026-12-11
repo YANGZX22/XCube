@@ -78,6 +78,9 @@ export function syncChatMessageFromSource(target: ChatMessage, source: ChatMessa
   target.generationDurationMs = source.generationDurationMs
   target.modelDurationMs = source.modelDurationMs
   target.modelRoundStartedAt = source.modelRoundStartedAt
+  target.modelRoundFirstTokenAt = source.modelRoundFirstTokenAt
+  target.ttftDurationMs = source.ttftDurationMs
+  target.ttftRoundCount = source.ttftRoundCount
   target.auxiliaryOutputTokens = source.auxiliaryOutputTokens
   target.modelName = source.modelName
   target.modelId = source.modelId

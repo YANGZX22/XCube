@@ -22,8 +22,8 @@ export const RUNTIME_LICENSES: LicenseCatalogItem[] = [
   ),
   new LicenseCatalogItem(
     'DeepSeek Harness', '', 'MIT',
-    '缓存命中率计算逻辑源自 DeepSeek Harness；Copyright © 2026 DeepSeek。',
-    'Cache-hit percentage calculation derived from DeepSeek Harness; Copyright © 2026 DeepSeek.'
+    '缓存命中率与首字响应（TTFT）计时逻辑源自 DeepSeek Harness；Copyright © 2026 DeepSeek。',
+    'Cache-hit percentage and TTFT timing logic derived from DeepSeek Harness; Copyright © 2026 DeepSeek.'
   ),
   new LicenseCatalogItem(
     '@luvi/lv-markdown-in', '3.4.6', 'MIT',
@@ -83,9 +83,9 @@ export const RUNTIME_LICENSES: LicenseCatalogItem[] = [
 export const ASSET_LICENSES: LicenseCatalogItem[] = [
   new LicenseCatalogItem(
     'Lucide', '1.76.0', 'ISC + MIT',
-    '执行过程使用 pencil 和 feather 图标。回复统计使用 gauge、snail、turtle、rabbit 和 footprints 图标。' +
+    '执行过程使用 pencil 和 feather 图标。回复统计使用 gauge、snail、turtle、rabbit、podium 和 footprints 图标。' +
       '© 2026 Lucide Icons and Contributors。feather 源自 Feather，© 2013 至今 Cole Bemis。',
-    'Activity uses pencil and feather. Reply statistics use gauge, snail, turtle, rabbit and footprints. ' +
+    'Activity uses pencil and feather. Reply statistics use gauge, snail, turtle, rabbit, podium and footprints. ' +
       '© 2026 Lucide Icons and Contributors. The feather icon derives from Feather, © 2013–present Cole Bemis.'
   ),
   new LicenseCatalogItem(

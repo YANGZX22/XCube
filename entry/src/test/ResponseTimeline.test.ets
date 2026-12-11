@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@ohos/hypium'
 import {
-  countReplySteps, formatReplySpeed, getReplySpeedTier, ReplySpeedTier, replyTokensPerSecond
+  countReplySteps, formatReplyDurationParts, formatReplySpeed, getReplySpeedTier,
+  replyAverageTtftMs, ReplySpeedTier, replyTokensPerSecond
 } from '../main/ets/utils/ReplyStatistics'
 import { getMessageCacheHitPercent, RequestTokenUsageTracker } from '../main/ets/utils/ModelBillingUtils'
 import { shouldShowMessageHeader } from '../main/ets/utils/MessageListUtils'
@@ -72,6 +73,53 @@ export default function responseTimelineTest() {
       expect(message.generationDurationMs).assertEqual(4250)
       expect(message.elapsedModelGenerationMs(100000)).assertEqual(250)
       expect(replyTokensPerSecond(message, 100000)).assertEqual(20)
+    })
+
+    it('records_ttft_once_per_round_and_averages_across_tool_rounds', 0, () => {
+      const legacy = new ChatMessage('legacy-ttft', MessageRole.ASSISTANT, 'hi')
+      expect(replyAverageTtftMs(legacy)).assertEqual(undefined)
+      expect(formatReplyDurationParts(replyAverageTtftMs(legacy)).value).assertEqual('—')
+      expect(formatReplyDurationParts(replyAverageTtftMs(legacy)).unit).assertEqual('')
+
+      const message = new ChatMessage('ttft-multi', MessageRole.ASSISTANT, '')
+      const tracker = new RequestTokenUsageTracker(message)
+      message.startGeneration(1000)
+
+      // First token before round start does not record
+      expect(tracker.recordFirstToken(1200)).assertFalse()
+      expect(replyAverageTtftMs(message)).assertEqual(undefined)
+
+      // Round 1: starts at 2000, first token at 2450, second token ignored
+      tracker.beginRound(100, 2000)
+      expect(tracker.recordFirstToken(2450)).assertTrue()
+      expect(tracker.recordFirstToken(2900)).assertFalse()
+      expect(message.ttftDurationMs).assertEqual(450)
+      expect(message.ttftRoundCount).assertEqual(1)
+      expect(replyAverageTtftMs(message)).assertEqual(450)
+      tracker.finishRound(50, 4000)
+
+      // Round 2: ends before any token arrives (aborted/failed) -> does not pollute TTFT
+      tracker.beginRound(200, 5000)
+      tracker.finishRound(0, 6000)
+      expect(message.ttftDurationMs).assertEqual(450)
+      expect(message.ttftRoundCount).assertEqual(1)
+
+      // Round 3: starts at 7000, first token at 8550 -> 1550ms; avg = (450 + 1550) / 2 = 1000ms
+      tracker.beginRound(300, 7000)
+      expect(tracker.recordFirstToken(8550)).assertTrue()
+      tracker.finishRound(80, 10000)
+      message.finishGeneration(10200)
+
+      expect(message.ttftDurationMs).assertEqual(2000)
+      expect(message.ttftRoundCount).assertEqual(2)
+      expect(replyAverageTtftMs(message)).assertEqual(1000)
+
+      expect(formatReplyDurationParts(450).value).assertEqual('450')
+      expect(formatReplyDurationParts(450).unit).assertEqual('ms')
+      expect(formatReplyDurationParts(1240).value).assertEqual('1.24')
+      expect(formatReplyDurationParts(1240).unit).assertEqual('s')
+      expect(formatReplyDurationParts(90000).value).assertEqual('1.5')
+      expect(formatReplyDurationParts(90000).unit).assertEqual('min')
     })
 
     it('counts_response_segments_and_distinct_calls_including_parallel_tools', 0, () => {

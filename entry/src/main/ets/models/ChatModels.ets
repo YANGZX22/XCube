@@ -696,6 +696,9 @@ export class ChatMessage {
   @Trace generationDurationMs: number = -1 // 旧消息没有计时记录，0 表示有记录且不足 1 毫秒
   @Trace modelDurationMs: number = -1 // 主模型已完成的请求耗时，旧消息没有分段计时
   @Trace modelRoundStartedAt: number = -1 // 仅运行时使用，工具执行期间为 -1
+  @Trace modelRoundFirstTokenAt: number = -1 // 仅运行时使用，当前轮次首个 token 到达时间戳
+  @Trace ttftDurationMs: number = -1 // 主模型各轮首 token 耗时累计（毫秒），-1 表示未记录
+  @Trace ttftRoundCount: number = 0 // 已记录首 token 耗时的主模型轮次数
   @Trace auxiliaryOutputTokens: number = 0 // 计入总用量的子智能体与上下文压缩输出
   // 推理内容（用于支持 o1, DeepSeek R1 等推理模型）
   @Trace reasoningContent: string
@@ -771,6 +774,9 @@ export class ChatMessage {
     this.generationDurationMs = -1
     this.modelDurationMs = 0
     this.modelRoundStartedAt = -1
+    this.modelRoundFirstTokenAt = -1
+    this.ttftDurationMs = -1
+    this.ttftRoundCount = 0
     this.auxiliaryOutputTokens = 0
     this.isGenerating = true
   }
@@ -785,11 +791,31 @@ export class ChatMessage {
       this.modelDurationMs + Math.max(0, now - this.modelRoundStartedAt)
   }
 
+  beginModelRound(now: number = Date.now()): void {
+    if (!this.isGenerating) {
+      return
+    }
+    this.modelRoundStartedAt = now
+    this.modelRoundFirstTokenAt = -1
+  }
+
+  recordModelFirstToken(now: number = Date.now()): boolean {
+    if (!this.isGenerating || this.modelRoundStartedAt < 0 || this.modelRoundFirstTokenAt >= 0) {
+      return false
+    }
+    this.modelRoundFirstTokenAt = now
+    const roundTtftMs = Math.max(0, now - this.modelRoundStartedAt)
+    this.ttftDurationMs = this.ttftDurationMs < 0 ? roundTtftMs : this.ttftDurationMs + roundTtftMs
+    this.ttftRoundCount += 1
+    return true
+  }
+
   finishModelRound(now: number = Date.now()): void {
     if (this.modelRoundStartedAt >= 0) {
       this.modelDurationMs = this.elapsedModelGenerationMs(now)
       this.modelRoundStartedAt = -1
     }
+    this.modelRoundFirstTokenAt = -1
   }
 
   finishGeneration(now: number = Date.now()): void {

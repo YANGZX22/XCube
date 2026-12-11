@@ -252,6 +252,8 @@ export class DatabaseService {
         token_usage_exact INTEGER DEFAULT -1,
         generation_duration_ms INTEGER DEFAULT -1,
         model_duration_ms INTEGER DEFAULT -1,
+        ttft_duration_ms INTEGER DEFAULT -1,
+        ttft_round_count INTEGER DEFAULT 0,
         auxiliary_output_tokens INTEGER DEFAULT 0,
         estimated_cost REAL DEFAULT 0,
         uncached_input_tokens INTEGER DEFAULT 0,
@@ -459,6 +461,8 @@ export class DatabaseService {
       'token_usage_exact INTEGER DEFAULT -1',
       'generation_duration_ms INTEGER DEFAULT -1',
       'model_duration_ms INTEGER DEFAULT -1',
+      'ttft_duration_ms INTEGER DEFAULT -1',
+      'ttft_round_count INTEGER DEFAULT 0',
       'auxiliary_output_tokens INTEGER DEFAULT 0',
       'estimated_cost REAL DEFAULT 0'
     ]
@@ -2523,6 +2527,8 @@ export class DatabaseService {
       token_usage_exact: message.tokenUsageTracked ? (message.tokenUsageExact ? 1 : 0) : -1,
       generation_duration_ms: message.generationDurationMs,
       model_duration_ms: message.elapsedModelGenerationMs(),
+      ttft_duration_ms: message.ttftDurationMs,
+      ttft_round_count: message.ttftRoundCount,
       auxiliary_output_tokens: message.auxiliaryOutputTokens,
       estimated_cost: message.estimatedCost,
       uncached_input_tokens: message.uncachedInputTokens,
@@ -2737,6 +2743,8 @@ export class DatabaseService {
     message.tokenUsageExact = usageExact === 1
     message.generationDurationMs = this.safeGetLong(resultSet, 'generation_duration_ms', -1)
     message.modelDurationMs = this.safeGetLong(resultSet, 'model_duration_ms', -1)
+    message.ttftDurationMs = this.safeGetLong(resultSet, 'ttft_duration_ms', -1)
+    message.ttftRoundCount = this.safeGetLong(resultSet, 'ttft_round_count', 0)
     message.auxiliaryOutputTokens = this.safeGetLong(resultSet, 'auxiliary_output_tokens')
     message.estimatedCost = this.safeGetDouble(resultSet, 'estimated_cost')
     message.uncachedInputTokens = this.safeGetLong(resultSet, 'uncached_input_tokens')

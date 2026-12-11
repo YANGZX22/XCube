@@ -256,6 +256,8 @@ interface MessageData {
   tokenUsageExact?: boolean
   generationDurationMs?: number
   modelDurationMs?: number
+  ttftDurationMs?: number
+  ttftRoundCount?: number
   auxiliaryOutputTokens?: number
   estimatedCost?: number
   uncachedInputTokens?: number
@@ -752,6 +754,8 @@ export class ImportExportService {
             tokenUsageExact: m.tokenUsageTracked ? m.tokenUsageExact : undefined,
             generationDurationMs: m.generationDurationMs >= 0 ? m.generationDurationMs : undefined,
             modelDurationMs: m.modelDurationMs >= 0 ? m.elapsedModelGenerationMs() : undefined,
+            ttftDurationMs: m.ttftDurationMs >= 0 ? m.ttftDurationMs : undefined,
+            ttftRoundCount: m.ttftDurationMs >= 0 && m.ttftRoundCount > 0 ? m.ttftRoundCount : undefined,
             auxiliaryOutputTokens: m.auxiliaryOutputTokens > 0 ? m.auxiliaryOutputTokens : undefined,
             estimatedCost: m.estimatedCost,
             uncachedInputTokens: m.uncachedInputTokens,
@@ -1112,6 +1116,13 @@ export class ImportExportService {
           if (typeof msgData.modelDurationMs === 'number' && Number.isFinite(msgData.modelDurationMs) &&
             msgData.modelDurationMs >= 0) {
             message.modelDurationMs = Math.floor(msgData.modelDurationMs)
+          }
+          if (typeof msgData.ttftDurationMs === 'number' && Number.isFinite(msgData.ttftDurationMs) &&
+            msgData.ttftDurationMs >= 0) {
+            message.ttftDurationMs = Math.floor(msgData.ttftDurationMs)
+            message.ttftRoundCount =
+              typeof msgData.ttftRoundCount === 'number' && Number.isFinite(msgData.ttftRoundCount) &&
+              msgData.ttftRoundCount > 0 ? Math.floor(msgData.ttftRoundCount) : 1
           }
           if (typeof msgData.auxiliaryOutputTokens === 'number' && Number.isFinite(msgData.auxiliaryOutputTokens)) {
             message.auxiliaryOutputTokens = Math.max(0, Math.min(message.estimatedOutputTokens,

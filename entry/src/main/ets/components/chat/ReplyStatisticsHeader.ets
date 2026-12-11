@@ -4,7 +4,8 @@ import { getAppUiState } from '../../state/AppUiState'
 import { pickLocalizedText } from '../../utils/LocalizedTextUtils'
 import { getMessageCacheHitPercent } from '../../utils/ModelBillingUtils'
 import {
-  countReplySteps, formatReplySpeed, getReplySpeedTier, ReplyStepCounts, replyTokensPerSecond
+  countReplySteps, formatReplyDurationParts, formatReplySpeed, getReplySpeedTier,
+  replyAverageTtftMs, ReplyDurationDisplay, ReplyStepCounts, replyTokensPerSecond
 } from '../../utils/ReplyStatistics'
 import { getSettingsSheetContentMaxHeight } from '../../utils/SettingsPageLayoutHelper'
 import { getPopupMaterial, shouldUseWrappedMaterial } from '../../utils/WrappedMaterialSupport'
@@ -153,6 +154,17 @@ struct ReplyStatisticsDialog {
     return getMessageCacheHitPercent(this.message)
   }
 
+  @Computed
+  private get ttftDisplay(): ReplyDurationDisplay {
+    return formatReplyDurationParts(replyAverageTtftMs(this.message))
+  }
+
+  private get ttftLabel(): string {
+    return this.message.ttftRoundCount > 1
+      ? pickLocalizedText('首字平均响应时间', 'Avg TTFT')
+      : pickLocalizedText('首字响应时间', 'TTFT')
+  }
+
   @Builder
   private ColumnDivider() {
     Divider()
@@ -221,6 +233,29 @@ struct ReplyStatisticsDialog {
               }).layoutWeight(1)
             }
             .width('100%')
+          }
+          .width('100%')
+          Row({ space: 8 }) {
+            Image($r('app.media.lucide_podium'))
+              .width(20)
+              .height(20)
+              .supportSvg2(true)
+              .colorFilter(getAppUiState().themePrimary)
+              .draggable(false)
+              .accessibilityLevel('no')
+            Text(this.ttftLabel)
+              .font(getSettingsTypography().sectionTitle)
+              .fontColor(getAppUiState().themeTextPrimary)
+              .layoutWeight(1)
+            Text(this.ttftDisplay.value)
+              .fontSize(22)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(getAppUiState().themeTextPrimary)
+            if (this.ttftDisplay.unit !== '') {
+              Text(this.ttftDisplay.unit)
+                .font(getSettingsTypography().subtitle)
+                .fontColor($r('app.color.text_caption'))
+            }
           }
           .width('100%')
           ReplyTiming({ message: this.message, showRate: true })

@@ -63,3 +63,32 @@ export function formatReplySpeed(rate: number): string {
   if (rate > 30 && rounded === '30.0') return '>30'
   return rounded
 }
+
+export class ReplyDurationDisplay {
+  value: string
+  unit: string
+
+  constructor(value: string, unit: string) {
+    this.value = value
+    this.unit = unit
+  }
+}
+
+export function replyAverageTtftMs(message: ChatMessage): number | undefined {
+  if (message.ttftDurationMs < 0) return undefined
+  const rounds = message.ttftRoundCount > 0 ? message.ttftRoundCount : 1
+  return message.ttftDurationMs / rounds
+}
+
+export function formatReplyDurationParts(ms: number | undefined): ReplyDurationDisplay {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) {
+    return new ReplyDurationDisplay('—', '')
+  }
+  if (ms >= 60000) {
+    return new ReplyDurationDisplay((ms / 60000).toFixed(1), 'min')
+  }
+  if (ms >= 1000) {
+    return new ReplyDurationDisplay((ms / 1000).toFixed(2), 's')
+  }
+  return new ReplyDurationDisplay(Math.round(ms).toString(), 'ms')
+}

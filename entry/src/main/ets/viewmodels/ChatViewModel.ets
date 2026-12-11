@@ -2367,6 +2367,7 @@ export class ChatViewModel {
           }
           if (contentChunk !== '') {
             rawContentChunkReceived = true
+            usageTracker.recordFirstToken()
           }
           if (!hasReceivedFirstChunk) {
             localFirstChunkThrottle.throttle(contentChunk, (value: string): void => {
@@ -2459,6 +2460,7 @@ export class ChatViewModel {
           }
           if (reasoningContent !== '') {
             rawReasoningChunkReceived = true
+            usageTracker.recordFirstToken()
           }
           localReasoningThrottle.throttle(reasoningContent, appendRoundReasoning)
         },
@@ -2690,6 +2692,9 @@ Answer the user's question from this material. State any material gaps or unavai
         if (cancelled) {
           return
         }
+        if (contentChunk !== '') {
+          usageTracker.recordFirstToken()
+        }
         usageTracker.addEstimatedOutput(estimateTextTokens(contentChunk))
         if (!hasReceivedFirstChunk) {
           localFirstChunkThrottle.throttle(contentChunk, (throttledContent: string) => {
@@ -2810,6 +2815,9 @@ Answer the user's question from this material. State any material gaps or unavai
       (reasoningContent: string) => {
         if (cancelled) {
           return
+        }
+        if (reasoningContent !== '') {
+          usageTracker.recordFirstToken()
         }
         usageTracker.addEstimatedOutput(estimateTextTokens(reasoningContent))
         localReasoningThrottle.throttle(reasoningContent, (throttledContent: string) => {
@@ -3064,6 +3072,9 @@ Use relevant facts already present in these results to answer directly. Report m
         if (cancelled) {
           return
         }
+        if (contentChunk !== '') {
+          usageTracker.recordFirstToken()
+        }
         usageTracker.addEstimatedOutput(estimateTextTokens(contentChunk))
         if (!hasReceivedFirstChunk) {
           localFirstChunkThrottle.throttle(contentChunk, (throttledContent: string) => {
@@ -3184,6 +3195,9 @@ Use relevant facts already present in these results to answer directly. Report m
       (reasoningContent: string) => {
         if (cancelled) {
           return
+        }
+        if (reasoningContent !== '') {
+          usageTracker.recordFirstToken()
         }
         usageTracker.addEstimatedOutput(estimateTextTokens(reasoningContent))
         localReasoningThrottle.throttle(reasoningContent, (throttledContent: string) => {
@@ -4662,6 +4676,7 @@ Use relevant facts already present in these results to answer directly. Report m
         }
         if (contentChunk !== '') {
           rawContentChunkReceived = true
+          usageTracker.recordFirstToken()
         }
         if (!getHasReceivedFirstChunk()) {
           localFirstChunkThrottle.throttle(contentChunk, (throttledContent: string) => {
@@ -5214,6 +5229,7 @@ Use relevant facts already present in these results to answer directly. Report m
         }
         if (reasoningContent !== '') {
           rawReasoningChunkReceived = true
+          usageTracker.recordFirstToken()
         }
         localReasoningThrottle.throttle(reasoningContent, (throttledContent: string) => {
           if (isRoundInactive()) {
@@ -5242,9 +5258,14 @@ Use relevant facts already present in these results to answer directly. Report m
         markCurrentRoundAsToolCall()
         let deltaTokens = 0
         for (let i = 0; i < toolCallDeltas.length; i++) {
-          deltaTokens += estimateTextTokens(toolCallDeltas[i].id || '')
-          deltaTokens += estimateTextTokens(toolCallDeltas[i].functionName || '')
-          deltaTokens += estimateTextTokens(toolCallDeltas[i].arguments || '')
+          const delta = toolCallDeltas[i]
+          if ((delta.functionName !== undefined && delta.functionName !== '') ||
+            (delta.arguments !== undefined && delta.arguments !== '')) {
+            usageTracker.recordFirstToken()
+          }
+          deltaTokens += estimateTextTokens(delta.id || '')
+          deltaTokens += estimateTextTokens(delta.functionName || '')
+          deltaTokens += estimateTextTokens(delta.arguments || '')
         }
         roundGeneratedToolCallTokens += deltaTokens
         usageTracker.addEstimatedOutput(deltaTokens)

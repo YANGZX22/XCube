@@ -291,9 +291,7 @@ export class RequestTokenUsageTracker {
   }
 
   beginRound(estimatedInputTokens: number, now: number = Date.now()): void {
-    if (this.message.isGenerating) {
-      this.message.modelRoundStartedAt = now
-    }
+    this.message.beginModelRound(now)
     this.currentEstimatedInputTokens = Math.max(0, Math.round(estimatedInputTokens))
     this.currentEstimatedOutputTokens = 0
     this.currentActualInputTokens = -1
@@ -301,6 +299,13 @@ export class RequestTokenUsageTracker {
     this.currentCacheReadTokens = 0
     this.currentCacheWriteTokens = 0
     this.currentRoundActive = true
+  }
+
+  recordFirstToken(now: number = Date.now()): boolean {
+    if (!this.currentRoundActive) {
+      return false
+    }
+    return this.message.recordModelFirstToken(now)
   }
 
   addEstimatedOutput(deltaTokens: number): void {
