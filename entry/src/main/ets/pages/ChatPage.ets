@@ -556,6 +556,7 @@ export struct ChatPage {
   private currentTaskId: string = ''
   @Local isSendDispatching: boolean = false
   private queuedInFlightMessages: ChatInFlightMessage[] = []
+  private isPreparingInFlightSend: boolean = false
   private queuedDispatchScheduled: boolean = false
   private queuedDispatchRunning: boolean = false
   private isGoalCommandSaving: boolean = false
@@ -6536,16 +6537,99 @@ export struct ChatPage {
     return ids
   }
 
+  private async prepareSteeringAttachmentRequestContent(
+    baseContent: string,
+    attachments: MessageAttachment[]
+  ): Promise<string> {
+    if (attachments.length === 0) {
+      return baseContent
+    }
+    let content = baseContent
+    const activeTools = this.chatViewModel.getActiveSteeringToolNames(this.sessionId)
+
+    if (!this.currentModelSupportsVision()) {
+      const imageAttachments = this.collectImageAttachments(attachments)
+      if (imageAttachments.length > 0) {
+        const hasModLens = activeTools.includes(MODLENS_READ_IMAGE_TOOL_ID) &&
+          await ServiceRegistry.modLensVision().isConfigured()
+        if (hasModLens) {
+          content = this.appendDocumentContext(content, this.buildModLensReadImageToolInstruction(imageAttachments))
+        } else if (activeTools.includes(IMAGE_TOOLKIT_TOOL_ID)) {
+          content = this.appendDocumentContext(content, this.buildImageToTextToolInstruction(imageAttachments))
+        } else {
+          const inlineContext = await this.buildInlineImageTextContext(imageAttachments)
+          if (inlineContext !== '') {
+            content = this.appendDocumentContext(content, inlineContext)
+          } else {
+            content = this.appendDocumentContext(
+              content,
+              '当前模型未开启视觉理解，且本轮未启用图片读取工具。用户追加的图片已暂存到本地，但未能识别出可用文本。'
+            )
+          }
+        }
+      }
+    }
+
+    if (!this.currentModelSupportsDocuments()) {
+      const pdfAttachments = this.collectPdfAttachments(attachments)
+      if (pdfAttachments.length > 0) {
+        if (activeTools.includes(PDF_TOOLKIT_TOOL_ID)) {
+          content = this.appendDocumentContext(content, this.buildPdfToTextToolInstruction(pdfAttachments))
+        } else {
+          const pdfContext = await this.buildInlinePdfTextContext(pdfAttachments)
+          if (pdfContext !== '') {
+            content = this.appendDocumentContext(content, pdfContext)
+          }
+        }
+      }
+      const docxAttachments = this.collectDocxAttachments(attachments)
+      if (docxAttachments.length > 0) {
+        if (activeTools.includes(DOCX_TOOLKIT_TOOL_ID)) {
+          content = this.appendDocumentContext(content,
+            this.buildOfficeToTextToolInstruction(docxAttachments, 'DOCX', DOCX_TOOLKIT_TOOL_ID))
+        } else {
+          const docxContext = await this.buildInlineOfficeTextContext(docxAttachments, '.docx', 'DOCX')
+          if (docxContext !== '') {
+            content = this.appendDocumentContext(content, docxContext)
+          }
+        }
+      }
+      const xlsxAttachments = this.collectXlsxAttachments(attachments)
+      if (xlsxAttachments.length > 0) {
+        if (activeTools.includes(XLSX_TOOLKIT_TOOL_ID)) {
+          content = this.appendDocumentContext(content,
+            this.buildOfficeToTextToolInstruction(xlsxAttachments, 'XLSX', XLSX_TOOLKIT_TOOL_ID))
+        } else {
+          const xlsxContext = await this.buildInlineOfficeTextContext(xlsxAttachments, '.xlsx', 'XLSX')
+          if (xlsxContext !== '') {
+            content = this.appendDocumentContext(content, xlsxContext)
+          }
+        }
+      }
+    }
+    return content
+  }
+
   private handleInFlightSend(delivery: InFlightMessageDelivery): void {
-    if (!this.isSending || this.isSendDispatching) {
+    this.handleInFlightSendAsync(delivery).catch((error: Object): void => {
+      console.error('ChatPage', `handleInFlightSend failed: ${JSON.stringify(error)}`)
+      this.showError($r('app.string.action_failed_retry'))
+    })
+  }
+
+  private async handleInFlightSendAsync(delivery: InFlightMessageDelivery): Promise<void> {
+    if (!this.isSending || this.isSendDispatching || this.isPreparingInFlightSend) {
       return
     }
+    const draftText = this.inputText
+    const draftAttachments = this.pendingAttachments.slice()
+    const draftAnnotations = this.pendingAnnotations.slice()
     const message = new ChatInFlightMessage(
-      this.inputText,
-      this.pendingAttachments,
+      draftText,
+      draftAttachments,
       delivery,
       this.sessionId,
-      this.pendingAnnotations
+      draftAnnotations
     )
     if (!message.hasPayload()) {
       return
@@ -6555,23 +6639,44 @@ export struct ChatPage {
     message.requiredSkillId = requiredSkillId ?? ''
     if (requiredSkillId) message.content = bindSkillReference(message.content, requiredSkillId, this.skillSlashCommands)
 
+    if (message.attachments.length > 0) {
+      this.documentAttachmentRegistry.registerAttachments(this.sessionId, message.attachments)
+    }
+
     // 压缩期间不能引导当前这一轮：引导消息会在请求边界插进正在被摘要覆盖的历史里。
     // 降级为排队，压缩结束后再作为正常消息发出。
-    if (delivery === InFlightMessageDelivery.STEER && !this.isContextCompactionInProgress() &&
-      this.chatViewModel.submitSteeringMessage(this.sessionId, message.content, message.attachments,
-        message.requiredSkillId, message.replyAnnotations)) {
-      this.clearSentDraft()
-      this.markMessageListChanged()
-      this.showChatSnack($r('app.string.chat_inflight_steer_accepted'), 2200, SnackBarTone.SUCCESS)
-      return
+    if (delivery === InFlightMessageDelivery.STEER && !this.isContextCompactionInProgress()) {
+      let steeringRequestContent = message.content
+      if (message.attachments.length > 0 &&
+        (!this.currentModelSupportsVision() || !this.currentModelSupportsDocuments())) {
+        this.isPreparingInFlightSend = true
+        try {
+          steeringRequestContent = await this.prepareSteeringAttachmentRequestContent(
+            message.content,
+            message.attachments
+          )
+        } finally {
+          this.isPreparingInFlightSend = false
+        }
+      }
+      if (this.chatViewModel.submitSteeringMessage(this.sessionId, message.content, message.attachments,
+        message.requiredSkillId, message.replyAnnotations, steeringRequestContent)) {
+        this.clearSentDraft(draftText, draftAttachments, draftAnnotations)
+        this.markMessageListChanged()
+        this.showChatSnack($r('app.string.chat_inflight_steer_accepted'), 2200, SnackBarTone.SUCCESS)
+        return
+      }
     }
 
     // 搜索准备阶段等尚无可引导 AI 气泡的短暂窗口，安全降级为排队发送。
     message.delivery = InFlightMessageDelivery.QUEUE
     this.queuedInFlightMessages.push(message)
     this.queuedMessageCount = this.queuedInFlightMessages.length
-    this.clearSentDraft()
+    this.clearSentDraft(draftText, draftAttachments, draftAnnotations)
     this.showChatSnack($r('app.string.chat_inflight_queue_accepted'), 2200, SnackBarTone.SUCCESS)
+    if (!this.isSending) {
+      this.scheduleQueuedMessageDispatch()
+    }
   }
 
   private clearSentDraft(text: string = this.inputText, attachments: MessageAttachment[] = this.pendingAttachments,

@@ -2238,11 +2238,35 @@ export struct MessageBubble {
   private getUserGuidanceSegments(): AssistantResponseSegment[] {
     const result: AssistantResponseSegment[] = []
     for (let i = 0; i < this.message.responseSegments.length; i++) {
-      if (this.message.responseSegments[i].type === AssistantResponseSegmentType.USER_GUIDANCE) {
-        result.push(this.message.responseSegments[i])
+      const segment = this.message.responseSegments[i]
+      if (segment.type === AssistantResponseSegmentType.USER_GUIDANCE &&
+        (segment.content.trim().length > 0 || segment.replyAnnotations.length > 0 || segment.attachments.length > 0)) {
+        result.push(segment)
       }
     }
     return result
+  }
+
+  private getSegmentImageEntries(segment: AssistantResponseSegment): ImageAttachmentEntry[] {
+    const imageEntries: ImageAttachmentEntry[] = []
+    for (let i = 0; i < segment.attachments.length; i++) {
+      if (segment.attachments[i].type === AttachmentType.IMAGE) {
+        imageEntries.push({
+          attachment: segment.attachments[i],
+          originalIndex: i
+        })
+      }
+    }
+    return imageEntries
+  }
+
+  private getSegmentImageGridRows(imageCount: number): number[] {
+    const rows: number[] = []
+    const rowCount = Math.ceil(imageCount / 2)
+    for (let i = 0; i < rowCount; i++) {
+      rows.push(i)
+    }
+    return rows
   }
 
   private isTimelineReasoningExpanded(segment: AssistantResponseSegment): boolean {
@@ -2495,7 +2519,7 @@ export struct MessageBubble {
       } else if (segment.type === AssistantResponseSegmentType.CONTEXT_COMPACTION) {
         blocks.push(new TimelineBlock(TimelineBlockKind.COMPACTION, segment.content))
       } else if (segment.type === AssistantResponseSegmentType.USER_GUIDANCE) {
-        if (segment.content.trim().length > 0 || segment.replyAnnotations.length > 0) {
+        if (segment.content.trim().length > 0 || segment.replyAnnotations.length > 0 || segment.attachments.length > 0) {
           const guidanceBlock = new TimelineBlock(TimelineBlockKind.GUIDANCE, segment.id)
           guidanceBlock.segment = segment
           blocks.push(guidanceBlock)
@@ -2967,9 +2991,88 @@ export struct MessageBubble {
   }
 
   @Builder
+  private SegmentAttachments(segment: AssistantResponseSegment) {
+    Column() {
+      if (this.getSegmentImageEntries(segment).length === 1) {
+        this.CompactSingleImage(
+          this.getSegmentImageEntries(segment)[0].attachment,
+          this.getSegmentImageEntries(segment)[0].originalIndex,
+          segment.content.trim().length > 0 ? 6 : 0
+        )
+      } else if (this.getSegmentImageEntries(segment).length > 1) {
+        Column({ space: this.compactImageGap }) {
+          ForEach(this.getSegmentImageGridRows(this.getSegmentImageEntries(segment).length), (rowIndex: number) => {
+            Row({ space: this.compactImageGap }) {
+              this.CompactGridImage(
+                this.getSegmentImageEntries(segment)[rowIndex * 2].attachment,
+                this.getSegmentImageEntries(segment)[rowIndex * 2].originalIndex
+              )
+
+              if (rowIndex * 2 + 1 < this.getSegmentImageEntries(segment).length) {
+                this.CompactGridImage(
+                  this.getSegmentImageEntries(segment)[rowIndex * 2 + 1].attachment,
+                  this.getSegmentImageEntries(segment)[rowIndex * 2 + 1].originalIndex
+                )
+              } else {
+                Blank()
+                  .layoutWeight(1)
+              }
+            }
+            .width(this.compactImageContainerWidth)
+          }, (rowIndex: number) => `${segment.id}_img_${rowIndex}`)
+        }
+        .margin({ bottom: segment.content.trim().length > 0 ? 6 : 0 })
+      }
+
+      ForEach(this.getFileAttachments(segment.attachments), (attachment: MessageAttachment, index: number) => {
+        Row() {
+          FileIcon({ fileName: attachment.name, mimeType: attachment.mimeType, iconSize: 18 })
+
+          Text(attachment.name)
+            .fontFamily(this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : 'HarmonyOS Sans')
+            .fontSize(12)
+            .fontColor(getAppUiState().themeTextPrimary)
+            .margin({ left: 6 })
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+        }
+        .alignSelf(ItemAlign.Stretch)
+        .padding(8)
+        .backgroundColor(this.isManuscriptMode ? withColorAlpha(this.manuscriptAccent, '14') :
+          (this.isDarkMode ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.06)'))
+        .border({
+          width: this.isManuscriptMode ? 0.5 : 0,
+          color: this.isManuscriptMode ? withColorAlpha(this.manuscriptAccentDeep, '4D') : Color.Transparent
+        })
+        .borderRadius(8)
+        .margin({ bottom: segment.content.trim().length > 0 ? 6 : 0 })
+        .onClick(() => {
+          if (this.isPdfAttachment(attachment)) {
+            this.onFileAttachmentClick(attachment)
+          }
+        })
+      }, (attachment: MessageAttachment, index: number) => attachment.id || attachment.filePath || index.toString())
+    }
+    .alignSelf(ItemAlign.Stretch)
+    .alignItems(HorizontalAlign.End)
+  }
+
+  @Builder
   private UserGuidanceContent(segment: AssistantResponseSegment) {
     if (segment.replyAnnotations.length > 0) {
       this.AnnotationCount(segment.replyAnnotations)
+    }
+    if (segment.attachments.length > 0) {
+      if (this.isManuscriptMode) {
+        Row() {
+          this.SegmentAttachments(segment)
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.End)
+      } else {
+        this.SegmentAttachments(segment)
+      }
     }
     this.UserMessageText(segment)
   }
@@ -2985,7 +3088,7 @@ export struct MessageBubble {
         .width('100%')
         .alignItems(HorizontalAlign.End)
       } else {
-        UserMessageSurface() {
+        UserMessageSurface({ hasAttachments: segment.attachments.length > 0 }) {
           this.UserGuidanceContent(segment)
         }
       }

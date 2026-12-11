@@ -115,7 +115,6 @@ import {
 } from '../utils/ConversationGoalUtils'
 import {
   buildSteeringRequestContent,
-  buildSteeringTimelineText,
   ChatInFlightMessage,
   InFlightMessageDelivery
 } from '../pages/chat/ChatInFlightMessage'
@@ -235,6 +234,7 @@ interface PendingAIMessageInfo {
   onUpdated: (message: ChatMessage) => void
   steeringSupported: boolean
   hasSkillTool: boolean
+  activeToolNames: string[]
   interruptReasoningForSteering?: () => boolean
 }
 
@@ -809,7 +809,8 @@ export class ChatViewModel {
     sessionId: string,
     onUpdated: (message: ChatMessage) => void,
     steeringSupported: boolean = false,
-    hasSkillTool: boolean = false
+    hasSkillTool: boolean = false,
+    activeToolNames: string[] = []
   ): void {
     this.pendingAIMessages.set(message.id, {
       message: message,
@@ -817,8 +818,24 @@ export class ChatViewModel {
       persisted: false,
       onUpdated: onUpdated,
       steeringSupported: steeringSupported,
-      hasSkillTool: hasSkillTool
+      hasSkillTool: hasSkillTool,
+      activeToolNames: activeToolNames.slice()
     } as PendingAIMessageInfo)
+  }
+
+  getActiveSteeringToolNames(sessionId: string): string[] {
+    if (sessionId === '') {
+      return []
+    }
+    let target: PendingAIMessageInfo | null = null
+    this.pendingAIMessages.forEach((info: PendingAIMessageInfo) => {
+      if (info.sessionId === sessionId && info.message.isGenerating && info.steeringSupported) {
+        if (target === null || info.message.timestamp > target.message.timestamp) {
+          target = info
+        }
+      }
+    })
+    return target !== null ? (target as PendingAIMessageInfo).activeToolNames.slice() : []
   }
 
   private setPendingAIMessageSteeringInterrupter(
@@ -836,9 +853,17 @@ export class ChatViewModel {
     content: string,
     attachments: MessageAttachment[] = [],
     requiredSkillId: string = '',
-    annotations: ReplyAnnotation[] = []
+    annotations: ReplyAnnotation[] = [],
+    requestContent: string = ''
   ): boolean {
-    const item = new ChatInFlightMessage(content, attachments, InFlightMessageDelivery.STEER, sessionId, annotations)
+    const item = new ChatInFlightMessage(
+      content,
+      attachments,
+      InFlightMessageDelivery.STEER,
+      sessionId,
+      annotations,
+      requestContent
+    )
     if (sessionId === '' || !item.hasPayload()) {
       return false
     }
@@ -871,9 +896,10 @@ export class ChatViewModel {
     const segment = new AssistantResponseSegment(
       `${target.message.id}_${target.message.responseSegments.length}_${AssistantResponseSegmentType.USER_GUIDANCE}`,
       AssistantResponseSegmentType.USER_GUIDANCE,
-      buildSteeringTimelineText(item.content, item.attachments)
+      item.content
     )
     segment.replyAnnotations = item.replyAnnotations
+    segment.attachments = this.cloneAttachments(item.attachments)
     target.message.responseSegments.push(segment)
     target.onUpdated(target.message)
     return true
@@ -911,7 +937,11 @@ export class ChatViewModel {
         supportsDocuments,
         supportsVision
       )
-      let guidance = buildSteeringRequestContent(getAnnotatedRequestText(skillReferenceText(pending[i].content, getSkillService().referenceCommands), pending[i].replyAnnotations))
+      const effectiveSteeringContent = pending[i].requestContent !== '' ? pending[i].requestContent : pending[i].content
+      let guidance = buildSteeringRequestContent(getAnnotatedRequestText(
+        skillReferenceText(effectiveSteeringContent, getSkillService().referenceCommands),
+        pending[i].replyAnnotations
+      ))
       const skillPrompt = pending[i].requiredSkillId ?
         buildRequiredSkillPrompt(pending[i].requiredSkillId, getAppPromptLanguage()) : ''
       if (skillPrompt !== '') guidance += '\n\n' + skillPrompt
@@ -1062,9 +1092,15 @@ export class ChatViewModel {
     for (let i = 0; i < message.responseSegments.length; i++) {
       const segment = message.responseSegments[i]
       if (segment.type === AssistantResponseSegmentType.USER_GUIDANCE &&
-        (segment.content.trim() !== '' || segment.replyAnnotations.length > 0)) {
-        target.push(new RequestMessage('user', buildSteeringRequestContent(
-          getAnnotatedRequestText(skillReferenceText(segment.content, getSkillService().referenceCommands), segment.replyAnnotations))))
+        (segment.content.trim() !== '' || segment.replyAnnotations.length > 0 || segment.attachments.length > 0)) {
+        target.push(new RequestMessage(
+          'user',
+          buildSteeringRequestContent(getAnnotatedRequestText(
+            skillReferenceText(segment.content, getSkillService().referenceCommands),
+            segment.replyAnnotations
+          )),
+          this.cloneAttachments(segment.attachments)
+        ))
       }
     }
   }
@@ -1724,8 +1760,22 @@ export class ChatViewModel {
     }
     for (const segment of message.responseSegments) {
       if (segment.type === AssistantResponseSegmentType.USER_GUIDANCE &&
-        (segment.content.trim() !== '' || segment.replyAnnotations.length > 0)) {
-        sections.push(getAnnotatedRequestText(skillReferenceText(segment.content, getSkillService().referenceCommands), segment.replyAnnotations))
+        (segment.content.trim() !== '' || segment.replyAnnotations.length > 0 || segment.attachments.length > 0)) {
+        const guidanceText = getAnnotatedRequestText(
+          skillReferenceText(segment.content, getSkillService().referenceCommands),
+          segment.replyAnnotations
+        )
+        if (guidanceText.trim() !== '') {
+          sections.push(guidanceText)
+        }
+        if (segment.attachments.length > 0) {
+          const guidanceAttachmentNames: string[] = []
+          for (let j = 0; j < segment.attachments.length; j++) {
+            const att = segment.attachments[j]
+            guidanceAttachmentNames.push(`${att.name} (${att.mimeType}, attachmentId=${att.id})`)
+          }
+          sections.push(`附件记录：${guidanceAttachmentNames.join('；')}`)
+        }
       }
     }
     if (message.attachments.length > 0) {
@@ -3289,9 +3339,13 @@ Use relevant facts already present in these results to answer directly. Report m
     const knowledgeSearchCallLimit = promptOptions.knowledgeSearchCallLimit
     const requestTools = promptOptions.subAgent ? appendSubAgentResultTool(tools) : tools
     const hasSkillTool = tools.some(tool => tool.function.name === 'use_skill')
+    const activeToolNames: string[] = []
+    for (let i = 0; i < requestTools.length; i++) {
+      activeToolNames.push(requestTools[i].function.name)
+    }
 
     onAIMessageAdded(aiMessage)
-    this.addPendingAIMessage(aiMessage, snapshotSessionId, onAIMessageUpdated, true, hasSkillTool)
+    this.addPendingAIMessage(aiMessage, snapshotSessionId, onAIMessageUpdated, true, hasSkillTool, activeToolNames)
 
     // 保存用户消息到数据库
     if (snapshotSession !== null && userMessage !== null) {

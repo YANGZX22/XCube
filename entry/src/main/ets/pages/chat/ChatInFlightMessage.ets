@@ -8,6 +8,7 @@ export enum InFlightMessageDelivery {
 
 export class ChatInFlightMessage {
   content: string
+  requestContent: string
   attachments: MessageAttachment[]
   replyAnnotations: ReplyAnnotation[]
   delivery: InFlightMessageDelivery
@@ -19,9 +20,11 @@ export class ChatInFlightMessage {
     attachments: MessageAttachment[] = [],
     delivery: InFlightMessageDelivery = InFlightMessageDelivery.QUEUE,
     sessionId: string = '',
-    replyAnnotations: ReplyAnnotation[] = []
+    replyAnnotations: ReplyAnnotation[] = [],
+    requestContent: string = ''
   ) {
     this.content = content.trim()
+    this.requestContent = requestContent.trim()
     this.attachments = attachments.slice()
     this.replyAnnotations = replyAnnotations.slice()
     this.delivery = delivery
