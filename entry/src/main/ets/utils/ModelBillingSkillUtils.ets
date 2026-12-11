@@ -1,6 +1,14 @@
 import { BillingTimePeriod, ModelInfo, ModelProvider } from '../models/ChatModels'
 import { MODEL_CONFIG_SKILL } from '../config/BuiltinSkillIds'
-import { ProviderBalanceConfig } from '../services/ProviderBalanceService'
+import { containsBalanceApiKeyTemplate, ProviderBalanceConfig } from '../services/ProviderBalanceService'
+import { validateBalanceExpressionSyntax } from './BalanceExpressionUtils'
+import {
+  buildCustomHeadersJson,
+  CustomHeaderEntry,
+  isSensitiveCustomHeaderName,
+  normalizeCustomHeaderName,
+  parseCustomHeadersMap
+} from './CustomHeaderUtils'
 import { hasOverlappingBillingPeakPeriods, normalizeBillingCurrency } from './ModelBillingUtils'
 import { pickPromptText, PromptLanguage } from './PromptLanguageUtils'
 
@@ -100,6 +108,8 @@ export interface ConfiguredModelBillingEntry {
   billing: ModelBillingConfigSnapshot
 }
 
+export type BalanceHeadersInput = Record<string, string> | CustomHeaderEntry[] | string
+
 export interface ProviderBalanceConfigInput {
   enabled?: boolean
   balance_enabled?: boolean
@@ -109,9 +119,23 @@ export interface ProviderBalanceConfigInput {
   apiPath?: string
   balance_json_path?: string
   balanceJsonPath?: string
+  primary_json_path?: string
+  primaryJsonPath?: string
   currency?: string
+  secondary_text?: string
+  secondaryText?: string
+  unit?: string
   currency_json_path?: string
   currencyJsonPath?: string
+  secondary_json_path?: string
+  secondaryJsonPath?: string
+  display_format?: string
+  displayFormat?: string
+  headers?: BalanceHeadersInput
+  balance_headers?: BalanceHeadersInput
+  balanceHeaders?: BalanceHeadersInput
+  headers_json?: string
+  headersJson?: string
 }
 
 export interface ProviderConfigUpdateItem extends ProviderBalanceConfigInput {
@@ -128,11 +152,14 @@ export interface ProviderBalanceConfigSnapshot {
   balance_json_path: string
   currency: string
   currency_json_path: string
+  display_format: string
+  headers: Record<string, string>
 }
 
 export interface ConfiguredProviderBillingEntry {
   provider_id: string
   provider_name: string
+  provider_category: string
   provider_type: string
   api_style: string
   base_url: string
@@ -371,14 +398,33 @@ export function buildModelBillingConfigSnapshot(model: ModelInfo): ModelBillingC
   }
 }
 
+function buildRedactedBalanceHeadersSnapshot(rawHeadersJson: string): Record<string, string> {
+  const map = parseCustomHeadersMap(rawHeadersJson)
+  const snapshot = JSON.parse('{}') as Record<string, string>
+  const keys = Object.keys(map)
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]
+    const value = map[key]
+    if (isSensitiveCustomHeaderName(key) && !containsBalanceApiKeyTemplate(value)) {
+      snapshot[key] = '[REDACTED]'
+    } else {
+      snapshot[key] = value
+    }
+  }
+  return snapshot
+}
+
 export function buildProviderBalanceConfigSnapshot(provider: ModelProvider): ProviderBalanceConfigSnapshot {
+  const emptyHeaders = JSON.parse('{}') as Record<string, string>
   const empty: ProviderBalanceConfigSnapshot = {
     enabled: false,
     url: '',
     api_path: '',
     balance_json_path: '',
     currency: '',
-    currency_json_path: ''
+    currency_json_path: '',
+    display_format: '',
+    headers: emptyHeaders
   }
   const raw = provider.balanceConfigJson.trim()
   if (raw === '') {
@@ -392,7 +438,9 @@ export function buildProviderBalanceConfigSnapshot(provider: ModelProvider): Pro
       api_path: (parsed.apiPath ?? '').trim(),
       balance_json_path: (parsed.balanceJsonPath ?? '').trim(),
       currency: (parsed.currency ?? '').trim(),
-      currency_json_path: (parsed.currencyJsonPath ?? '').trim()
+      currency_json_path: (parsed.currencyJsonPath ?? '').trim(),
+      display_format: (parsed.displayFormat ?? '').trim(),
+      headers: buildRedactedBalanceHeadersSnapshot(parsed.headersJson ?? '')
     }
   } catch (_error) {
     return empty
@@ -440,6 +488,7 @@ export function buildConfiguredModelsBillingSnapshot(
     entries.push({
       provider_id: provider.id,
       provider_name: provider.name,
+      provider_category: provider.category,
       provider_type: provider.type,
       api_style: provider.apiStyle,
       base_url: sanitizeProviderBaseUrl(provider.baseUrl),
@@ -679,21 +728,11 @@ export function applyModelBillingUpdateToModel(
 }
 
 function normalizeBalanceJsonPath(raw: string, fieldName: string): string {
-  let normalized = raw.trim()
+  const normalized = raw.trim()
   if (normalized === '') {
     return ''
   }
-  if (normalized.startsWith('$.')) {
-    normalized = normalized.slice(2).trim()
-  } else if (normalized.startsWith('$')) {
-    normalized = normalized.slice(1).trim()
-    if (normalized.startsWith('.')) {
-      normalized = normalized.slice(1).trim()
-    }
-  }
-  if (normalized.includes('*') || normalized.includes('?') || normalized.includes('..') || normalized.includes('@')) {
-    throw new Error(`Unsupported JSON path syntax in ${fieldName}: use dot keys and integer indices only (e.g. balance_infos[0].total_balance)`)
-  }
+  validateBalanceExpressionSyntax(normalized, fieldName)
   return normalized
 }
 
@@ -708,14 +747,131 @@ function normalizeBalanceUrl(raw: string): string {
   return trimmed
 }
 
-function pickOptionalString(first?: string, second?: string): string | undefined {
+function pickOptionalString(
+  first?: string,
+  second?: string,
+  third?: string,
+  fourth?: string
+): string | undefined {
   if (first !== undefined) {
     return `${first}`
   }
   if (second !== undefined) {
     return `${second}`
   }
+  if (third !== undefined) {
+    return `${third}`
+  }
+  if (fourth !== undefined) {
+    return `${fourth}`
+  }
   return undefined
+}
+
+function pickBalanceHeadersInput(source: ProviderBalanceConfigInput): BalanceHeadersInput | undefined {
+  if (source.headers !== undefined) {
+    return source.headers
+  }
+  if (source.balance_headers !== undefined) {
+    return source.balance_headers
+  }
+  if (source.balanceHeaders !== undefined) {
+    return source.balanceHeaders
+  }
+  if (source.headers_json !== undefined) {
+    return source.headers_json
+  }
+  if (source.headersJson !== undefined) {
+    return source.headersJson
+  }
+  return undefined
+}
+
+function normalizeBalanceHeadersInput(raw: BalanceHeadersInput): string {
+  const entries: CustomHeaderEntry[] = []
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (trimmed === '') {
+      return ''
+    }
+    try {
+      const parsed = JSON.parse(trimmed) as Object
+      if (Array.isArray(parsed)) {
+        const list = parsed as CustomHeaderEntry[]
+        for (let i = 0; i < list.length; i++) {
+          const item = list[i]
+          if (!item || typeof item !== 'object') {
+            throw new Error('headers array items must be { name, value } objects')
+          }
+          entries.push({
+            name: `${item.name ?? ''}`.trim(),
+            value: `${item.value ?? ''}`.trim()
+          })
+        }
+      } else if (typeof parsed === 'object' && parsed !== null) {
+        const record = parsed as Record<string, Object>
+        const keys = Object.keys(record)
+        for (let i = 0; i < keys.length; i++) {
+          const key = keys[i]
+          entries.push({
+            name: key.trim(),
+            value: `${record[key] ?? ''}`.trim()
+          })
+        }
+      } else {
+        throw new Error('headers must be a JSON object or array of { name, value }')
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'invalid JSON'
+      throw new Error(`Invalid balance headers: ${msg}`)
+    }
+  } else if (Array.isArray(raw)) {
+    for (let i = 0; i < raw.length; i++) {
+      const item = raw[i]
+      if (!item || typeof item !== 'object') {
+        throw new Error('headers array items must be { name, value } objects')
+      }
+      entries.push({
+        name: `${item.name ?? ''}`.trim(),
+        value: `${item.value ?? ''}`.trim()
+      })
+    }
+  } else if (typeof raw === 'object' && raw !== null) {
+    const record = raw as Record<string, Object>
+    const keys = Object.keys(record)
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i]
+      entries.push({
+        name: key.trim(),
+        value: `${record[key] ?? ''}`.trim()
+      })
+    }
+  } else {
+    throw new Error('Invalid balance headers: expected a key-value object or array of { name, value }')
+  }
+
+  const seenNames: string[] = []
+  const validated: CustomHeaderEntry[] = []
+  for (let i = 0; i < entries.length; i++) {
+    const name = entries[i].name.trim()
+    const value = entries[i].value.trim()
+    if (name === '' && value === '') {
+      continue
+    }
+    if (name === '' || value === '') {
+      throw new Error('Balance query header name and value are both required')
+    }
+    if (value === '[REDACTED]') {
+      throw new Error(`Header ${name} cannot use [REDACTED]; omit headers to keep existing secrets or use {{apiKey}}`)
+    }
+    const normalizedName = normalizeCustomHeaderName(name)
+    if (seenNames.includes(normalizedName)) {
+      throw new Error(`Duplicate balance query header: ${name}`)
+    }
+    seenNames.push(normalizedName)
+    validated.push({ name: name, value: value })
+  }
+  return buildCustomHeadersJson(validated)
 }
 
 function readExistingBalanceConfig(provider: ModelProvider): ProviderBalanceConfig {
@@ -729,7 +885,9 @@ function readExistingBalanceConfig(provider: ModelProvider): ProviderBalanceConf
         apiPath: parsed.apiPath ?? '',
         balanceJsonPath: parsed.balanceJsonPath ?? '',
         currency: parsed.currency ?? '',
-        currencyJsonPath: parsed.currencyJsonPath ?? ''
+        currencyJsonPath: parsed.currencyJsonPath ?? '',
+        displayFormat: parsed.displayFormat ?? '',
+        headersJson: parsed.headersJson ?? ''
       }
     } catch (_error) {
       // Fall through to empty config when stored JSON is malformed.
@@ -741,7 +899,9 @@ function readExistingBalanceConfig(provider: ModelProvider): ProviderBalanceConf
     apiPath: '',
     balanceJsonPath: '',
     currency: '',
-    currencyJsonPath: ''
+    currencyJsonPath: '',
+    displayFormat: '',
+    headersJson: ''
   }
 }
 
@@ -760,16 +920,35 @@ export function applyProviderBalanceUpdate(
     apiPath: current.apiPath,
     balanceJsonPath: current.balanceJsonPath,
     currency: current.currency,
-    currencyJsonPath: current.currencyJsonPath
+    currencyJsonPath: current.currencyJsonPath,
+    displayFormat: current.displayFormat ?? '',
+    headersJson: current.headersJson ?? ''
   }
 
   let changed = false
   const explicitEnabled = resolveOptionalBoolean(source.enabled, source.balance_enabled)
   const urlRaw = pickOptionalString(source.url, source.balance_url)
   const apiPathRaw = pickOptionalString(source.api_path, source.apiPath)
-  const balanceJsonPathRaw = pickOptionalString(source.balance_json_path, source.balanceJsonPath)
-  const currencyRaw = source.currency !== undefined ? `${source.currency}` : undefined
-  const currencyJsonPathRaw = pickOptionalString(source.currency_json_path, source.currencyJsonPath)
+  const balanceJsonPathRaw = pickOptionalString(
+    source.balance_json_path,
+    source.balanceJsonPath,
+    source.primary_json_path,
+    source.primaryJsonPath
+  )
+  const currencyRaw = pickOptionalString(
+    source.currency,
+    source.secondary_text,
+    source.secondaryText,
+    source.unit
+  )
+  const currencyJsonPathRaw = pickOptionalString(
+    source.currency_json_path,
+    source.currencyJsonPath,
+    source.secondary_json_path,
+    source.secondaryJsonPath
+  )
+  const displayFormatRaw = pickOptionalString(source.display_format, source.displayFormat)
+  const headersRaw = pickBalanceHeadersInput(source)
 
   if (urlRaw !== undefined) {
     next.url = normalizeBalanceUrl(urlRaw)
@@ -792,13 +971,22 @@ export function applyProviderBalanceUpdate(
     next.currencyJsonPath = normalizeBalanceJsonPath(currencyJsonPathRaw, 'currency_json_path')
     changed = true
   }
+  if (displayFormatRaw !== undefined) {
+    next.displayFormat = displayFormatRaw.trim()
+    changed = true
+  }
+  if (headersRaw !== undefined) {
+    next.headersJson = normalizeBalanceHeadersInput(headersRaw)
+    changed = true
+  }
 
   if (explicitEnabled !== undefined) {
     next.enabled = explicitEnabled
     changed = true
   } else if (
     (apiPathRaw !== undefined && next.apiPath !== '') ||
-    (balanceJsonPathRaw !== undefined && next.balanceJsonPath !== '')
+    (balanceJsonPathRaw !== undefined && next.balanceJsonPath !== '') ||
+    (displayFormatRaw !== undefined && (next.displayFormat ?? '') !== '')
   ) {
     next.enabled = true
     changed = true
@@ -809,8 +997,8 @@ export function applyProviderBalanceUpdate(
     if (effectiveBase === '') {
       throw new Error('Cannot enable balance query without a query url or provider base_url')
     }
-    if (next.balanceJsonPath.trim() === '') {
-      throw new Error('balance_json_path is required when enabling balance query')
+    if (next.balanceJsonPath.trim() === '' && (next.displayFormat ?? '').trim() === '') {
+      throw new Error('balance_json_path or display_format is required when enabling balance query')
     }
   }
 
@@ -828,7 +1016,12 @@ export function modelBillingSkillDocument(name: string, description: string, lan
   const listExample = '{"skill_id":"' + MODEL_CONFIG_SKILL + '","action":"' + MODEL_CONFIG_LIST_ACTION + '"}'
   const updateExample = '{"skill_id":"' + MODEL_CONFIG_SKILL + '","action":"' + MODEL_CONFIG_UPDATE_ACTION +
     '","provider_updates":[{"provider_id":"deepseek","balance_config":{"enabled":true,"url":"https://api.deepseek.com",' +
-    '"api_path":"/user/balance","balance_json_path":"balance_infos[0].total_balance","currency":"","currency_json_path":"balance_infos[0].currency"}}],' +
+    '"api_path":"/user/balance","balance_json_path":"balance_infos[0].total_balance","currency":"","currency_json_path":"balance_infos[0].currency"}},' +
+    '{"provider_id":"siliconflow","balance_config":{"enabled":true,"url":"https://api.siliconflow.cn",' +
+    '"api_path":"/v1/user/info","balance_json_path":"data.balance + data.chargeBalance","currency":"CNY","currency_json_path":"","display_format":"¥{value:.2f}"}},' +
+    '{"provider_id":"kimi_coding_plan","balance_config":{"enabled":true,"url":"https://api.kimi.com/coding",' +
+    '"api_path":"/v1/usages","balance_json_path":"usage.limit - usage.used","currency_json_path":"usage.limit","currency":"",' +
+    '"display_format":"余 {value} / {extra}","headers":{"Authorization":"Bearer {{apiKey}}"}}}],' +
     '"updates":[{"provider_id":"deepseek","model_id":"deepseek-chat","context_length":128000,"billing_enabled":true,"currency":"CNY",' +
     '"cache_hit_enabled":true,"time_of_use_enabled":true,"rest_day_off_peak_enabled":false,' +
     '"peak_periods":[{"start":"08:30","end":"00:30"}],' +
@@ -851,8 +1044,8 @@ export function modelBillingSkillDocument(name: string, description: string, lan
       '## 1. 读取当前已配置服务商与模型',
       '## 1. Read configured providers and models'),
     pickPromptText(language,
-      '读取本技能时，返回结果中的 `configured_models` 已包含所有当前已启用服务商及其已启用模型的清单，涵盖 `provider_id`、`provider_name`、`provider_type`、`api_style`、`base_url`、`api_path`、当前余额查询配置 `balance_config`、模型列表、当前 `context_length`、当前计费配置以及用户设备的本地时区偏移 `device_timezone_offset`。如需重新获取最新列表（或通过 `include_disabled: true` 查看停用模型），可调用：',
-      'Reading this skill already returns `configured_models` with all enabled providers and their enabled models, including `provider_id`, `provider_name`, `provider_type`, `api_style`, `base_url`, `api_path`, current `balance_config`, current `context_length`, current billing fields, and the device timezone offset `device_timezone_offset`. To reload later (or pass `include_disabled: true`), call:'),
+      '读取本技能时，返回结果中的 `configured_models` 已包含所有当前已启用服务商（含常规服务商与 Coding Plan）及其已启用模型的清单，涵盖 `provider_id`、`provider_name`、`provider_category`（`standard` 或 `coding_plan`）、`provider_type`、`api_style`、`base_url`、`api_path`、当前余额查询配置 `balance_config`（含 `display_format` 与脱敏后的 `headers`）、模型列表、当前 `context_length`、当前计费配置以及用户设备的本地时区偏移 `device_timezone_offset`。如需重新获取最新列表（或通过 `include_disabled: true` 查看停用模型），可调用：',
+      'Reading this skill already returns `configured_models` with all enabled providers (both regular providers and Coding Plans) and their enabled models, including `provider_id`, `provider_name`, `provider_category` (`standard` or `coding_plan`), `provider_type`, `api_style`, `base_url`, `api_path`, current `balance_config` (including `display_format` and redacted `headers`), current `context_length`, current billing fields, and the device timezone offset `device_timezone_offset`. To reload later (or pass `include_disabled: true`), call:'),
     '```json',
     listExample,
     '```',
@@ -860,8 +1053,11 @@ export function modelBillingSkillDocument(name: string, description: string, lan
       '## 2. 检索配置与核对原则',
       '## 2. Lookup and verification rules'),
     pickPromptText(language,
-      '- 先根据 `provider_name` 和 `base_url` 判断服务商是官方接口（如 DeepSeek、OpenAI、Anthropic、Google、智谱、月之暗面、阿里云百炼、火山方舟、硅基流动、OpenRouter 等）、第三方中转站还是本地推理（Ollama / LM Studio）。',
-      '- Identify each provider from `provider_name` and `base_url` (official API, aggregator/relay, or local Ollama/LM Studio).'),
+      '- 先根据 `provider_name`、`provider_category` 和 `base_url` 判断服务商是常规官方 API（如 DeepSeek、OpenAI、Anthropic、Google、智谱、月之暗面、阿里云百炼、火山方舟、硅基流动、OpenRouter、小米 MiMo 等）、Coding Plan / Token Plan 订阅套餐（`provider_category: "coding_plan"`，如 MiMo Token Plan、GLM Coding Plan、Kimi Coding Plan 等）、第三方中转站还是本地推理（Ollama / LM Studio）。',
+      '- Identify each provider from `provider_name`, `provider_category`, and `base_url`: regular official API, Coding Plan / Token Plan subscription (`provider_category: "coding_plan"`, such as MiMo Token Plan, GLM Coding Plan, or Kimi Coding Plan), third-party relay/aggregator, or local Ollama/LM Studio.'),
+    pickPromptText(language,
+      '- Coding Plan / Token Plan 服务商（`provider_category: "coding_plan"`）同样需要联网核对并填写各模型的最大上下文长度 `context_length`；计费方面，套餐通常按订阅额度而非按量单价扣费，除非官方明确公布对应等效单价或用户要求估算，否则可保持 `billing_enabled: false`（仅更新确认的 `context_length`）；额度/余额查询方面，若确认存在官方公开的 GET 额度接口（可配合自定义 `headers`、计算公式与 `{value}`/`{extra}` `display_format` 展示剩余/总额、百分比等格式），可直接填写 `balance_config`，若套餐仅支持控制台查看而无公开 API Key 查询接口则跳过，不要编造。',
+      '- For Coding Plan / Token Plan providers (`provider_category: "coding_plan"`), still look up and fill each model’s maximum `context_length`. Because subscription plans consume plan quota rather than per-token pay-as-you-go balance, keep `billing_enabled: false` (updating confirmed `context_length` only) unless official equivalent rates apply or the user asks for cost estimates; for quota/balance queries, you may configure `balance_config` whenever an official public GET quota endpoint and schema are verified (using custom `headers` with `{{apiKey}}`, math/logic formulas, and `display_format` for remaining/limit or percentage), otherwise skip without guessing.'),
     pickPromptText(language,
       '- 优先使用联网搜索工具（如 `web_search`）或内置浏览器查询各服务商最新的官方文档与定价页。',
       '- Prefer web search (`web_search`) or the built-in browser to look up each provider’s latest official docs and pricing.'),
@@ -878,8 +1074,8 @@ export function modelBillingSkillDocument(name: string, description: string, lan
       '- 峰谷计费：若服务商对模型执行分时峰谷优惠，开启 `time_of_use_enabled: true`，并结合 `device_timezone_offset` 将官方时段换算为设备本地时间的 `HH:mm` 区间写入 `peak_periods`（最多 3 段，不可重叠；`peak_periods` 表示**峰时/高价时段**，其余时间为谷时/优惠时段，支持跨午夜如 `08:30` 到 `00:30`）。若法定节假日/周末全天执行谷价，可设 `rest_day_off_peak_enabled: true`。',
       '- Time-of-use pricing: if the provider offers peak/off-peak pricing, set `time_of_use_enabled: true` and convert official windows into device local `HH:mm` ranges using `device_timezone_offset`. `peak_periods` holds 1–3 non-overlapping **peak** windows (cross-midnight like `08:30` to `00:30` is supported); all other times use off-peak prices. Set `rest_day_off_peak_enabled: true` when weekends/rest days use off-peak pricing.'),
     pickPromptText(language,
-      '- 服务商余额查询（`provider_updates`）：XCube 固定使用 `GET` 请求并复用服务商自身的 `apiKey` 作 `Authorization: Bearer <apiKey>` 鉴权，请求地址按 `(url || provider.base_url) + api_path` 拼接。注意：若服务商 `base_url` 含 `/v1` 而余额接口挂在根域名下（如 DeepSeek 为 `https://api.deepseek.com/user/balance`），必须在 `url` 中显式填写不带 `/v1` 的基址（如 `https://api.deepseek.com`）。JSON 路径仅支持点分隔键名与非负整数下标（如 `balance_infos[0].total_balance`、`data.available_balance`），不支持表达式或通配符；若接口响应含币种字段则填 `currency_json_path`，否则清空 `currency_json_path: ""` 并在 `currency` 填写固定币种（如 `CNY`、`USD`）。若服务商不提供 Bearer 鉴权的公开 GET 余额接口（如 OpenAI、Anthropic、Google、Ollama 等）或无法核实，请跳过该服务商的余额配置，不要编造路径。',
-      '- Provider balance query (`provider_updates`): XCube sends a fixed `GET` request authenticated with `Authorization: Bearer <apiKey>` to `(url || provider.base_url) + api_path`. Note: if `provider.base_url` includes `/v1` while the balance endpoint sits at the root domain (e.g. DeepSeek `https://api.deepseek.com/user/balance`), set `url` explicitly without `/v1` (`https://api.deepseek.com`). JSON paths support only dot keys and integer indices (e.g. `balance_infos[0].total_balance`, `data.available_balance`), with no wildcards or expressions. Set `currency_json_path` when the response includes a currency field, or set `currency_json_path: ""` with a fixed `currency` (e.g. `CNY`, `USD`). Skip providers that do not offer a public Bearer-authenticated GET balance API (such as OpenAI, Anthropic, Google, or local Ollama) or whose response schema cannot be verified.'),
+      '- 服务商余额/额度查询（`provider_updates`）：XCube 使用 `GET` 请求 `(url || provider.base_url) + api_path`。请求头方面：未配置自定义鉴权头时默认附带 `Authorization: Bearer <apiKey>`；若接口需要特定请求头（如 `api-key`、`x-api-key`、`User-Agent`、`Accept-Language` 等），可通过 `headers` 对象传入并用 `{{apiKey}}` 占位符引用当前服务商密钥（例如 `{"api-key": "{{apiKey}}"}`；传 `{}` 可清空自定义请求头）。注意：若服务商 `base_url` 含 `/v1` 而查询接口挂在根域名下（如 DeepSeek 为 `https://api.deepseek.com/user/balance`），必须在 `url` 中显式填写不带 `/v1` 的基址。取值与计算逻辑：`balance_json_path`（主数值）和 `currency_json_path`（附加字段，优先于固定后缀 `currency`）均既支持点/下标 JSON 路径，也支持**四则与逻辑公式**（`+ - * / % ( ) ?? ? : > >= < <= == != && || !` 及 `sum(...)`、`round(v, n)`、`min(...)`、`max(...)`、`abs(v)`、`floor(v)`、`ceil(v)`、`coalesce(...)`），缺失的数值字段在运算中自动按 `0` 处理——当服务商区分账面余额与赠送余额（如 `data.balance + data.chargeBalance`）、返回需换算的额度整数（如 `data.quota / 500000`）或需用总额减已用（如 `usage.limit - usage.used`）时，可直接写入公式。展示格式：`display_format` 支持 `{value}`（主数值）、`{extra}`（附加字段或固定单位）、任意 JSON 路径/公式与 `:.2f` 小数精度（如 `"¥{value:.2f}"`、`"¥{data.balance + data.gift:.2f}（赠 ¥{data.gift:.2f}）"`、`"余 {value} / {extra}"`、`"{value / extra * 100:.0f}%"`；留空按默认「主数值 单位」双字号展示）。若服务商不提供公开 GET 余额/额度接口或无法核实，请跳过该服务商的余额配置，不要编造。',
+      '- Provider balance/quota query (`provider_updates`): XCube sends a `GET` request to `(url || provider.base_url) + api_path`. Headers: defaults to `Authorization: Bearer <apiKey>` when no custom auth header is set; pass custom headers in `headers` with `{{apiKey}}` placeholder (e.g. `{"api-key": "{{apiKey}}"}`; `{}` clears custom headers). If `provider.base_url` includes `/v1` while the balance endpoint sits at the root domain, set `url` explicitly without `/v1`. Values & formulas: both `balance_json_path` (primary value) and `currency_json_path` (secondary field, preferred over fixed suffix `currency`) accept dot/index JSON paths AND safe math/logic expressions (`+ - * / % ( ) ?? ? : > >= < <= == != && || !`, plus `sum`, `round`, `min`, `max`, `abs`, `floor`, `ceil`, `coalesce`), treating missing numeric fields as `0`—ideal for summing cash + bonus balances (`data.balance + data.chargeBalance`), scaling quota units (`data.quota / 500000`), or computing remaining quota (`usage.limit - usage.used`). Display format: optional `display_format` supports `{value}` (primary), `{extra}` (secondary/unit), inline JSON paths/formulas, and `:.2f` precision (e.g. `"¥{value:.2f}"`, `"{value} / {extra}"`, `"{value / extra * 100:.0f}%"`; blank uses the default value + unit layout). Skip providers without a verifiable public GET balance/quota API.'),
     pickPromptText(language,
       '- 本地免费模型（如 Ollama / LM Studio）可仅填写确认的 `context_length`，无需开启计费（或保持 `billing_enabled: false`）。',
       '- Local free models (Ollama / LM Studio) can update `context_length` while keeping `billing_enabled: false`.'),

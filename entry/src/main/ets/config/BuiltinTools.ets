@@ -3294,21 +3294,26 @@ function createUseSkillToolDefinition(): ToolDefinition {
       },
       "provider_updates": {
         "type": "array",
-        "description": "仅在 action=update_model_config 时生效。要更新的服务商余额查询配置列表（复用服务商 apiKey 的 Bearer 鉴权 GET 请求）。",
+        "description": "仅在 action=update_model_config 时生效。要更新的服务商余额/额度查询配置列表（GET 请求，默认携带 Authorization: Bearer <apiKey>，也支持通过 headers 自定义请求头与 {{apiKey}} 占位符）。",
         "items": {
           "type": "object",
           "properties": {
             "provider_id": { "type": "string", "description": "服务商 ID。" },
             "balance_config": {
               "type": "object",
-              "description": "余额查询字段，所有字段均可部分更新。",
+              "description": "余额/额度查询字段，所有字段均可部分更新。",
               "properties": {
-                "enabled": { "type": "boolean", "description": "是否开启余额查询。" },
+                "enabled": { "type": "boolean", "description": "是否开启余额/额度查询。" },
                 "url": { "type": "string", "description": "可选查询基址（如 https://api.deepseek.com）；留空则沿用服务商 base_url。" },
-                "api_path": { "type": "string", "description": "余额接口路径，如 /user/balance。" },
-                "balance_json_path": { "type": "string", "description": "响应 JSON 中余额字段路径（仅支持点与整数下标，如 balance_infos[0].total_balance）。" },
-                "currency": { "type": "string", "description": "固定币种文本（当 currency_json_path 为空或取不到值时使用，如 CNY、USD）。" },
-                "currency_json_path": { "type": "string", "description": "响应 JSON 中币种字段路径（优先于 currency，如 balance_infos[0].currency；无币种字段时传空字符串）。" }
+                "api_path": { "type": "string", "description": "查询接口路径，如 /user/balance、/v1/usages。" },
+                "balance_json_path": { "type": "string", "description": "主数值路径或计算公式（支持 JSON 路径与四则/逻辑运算及 sum/round/min/max/coalesce，如 balance_infos[0].total_balance、data.balance + data.chargeBalance、data.quota / 500000）。" },
+                "currency_json_path": { "type": "string", "description": "附加字段路径或公式（优先于 currency，可填币种、赠送余额或总额度路径/公式；不需要时传空字符串）。" },
+                "currency": { "type": "string", "description": "固定单位或后缀（当 currency_json_path 为空或未取到值时使用，如 CNY、USD、%）。" },
+                "display_format": { "type": "string", "description": "可选自定义展示格式，支持 {value}（主数值）、{extra}（附加字段/单位）、JSON 路径公式与 :.2f 小数精度（如 ¥{value:.2f}、余 {value} / {extra}、¥{data.balance + data.gift:.2f}；留空默认展示主数值+单位）。" },
+                "headers": {
+                  "type": "object",
+                  "description": "可选自定义查询请求头键值对象（支持 {{apiKey}} 自动引用服务商密钥，例如 api-key 对应 {{apiKey}}；传入 {} 可清空自定义请求头）。"
+                }
               }
             }
           },

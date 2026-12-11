@@ -1,6 +1,7 @@
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { getSettingsTypography, SettingsFont, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
+import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
 import {
   ModelFilterSearchField,
   MODEL_FILTER_SEARCH_HEIGHT,
@@ -11,7 +12,7 @@ import { InteractiveMaterialButton } from './InteractiveMaterialButton'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import { DrawnFloatingTabBar } from './DrawnFloatingTabBar'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
-import { KeyboardAvoidMode, SymbolGlyphModifier } from '@kit.ArkUI'
+import { curves, KeyboardAvoidMode, SymbolGlyphModifier } from '@kit.ArkUI'
 import {
   HdsNavigation,
   HdsNavigationMenuItemOptions,
@@ -27,6 +28,7 @@ import {
   ModelInfoExtendedJson,
   ProviderType,
   ProviderIconType,
+  ProviderCategory,
   ApiStyle,
   OpenAITransport
 } from '../models/ChatModels'
@@ -35,7 +37,12 @@ import { ModelPickerSheetHost } from '../components/ModelPickerSheetHost'
 import { ProviderViewModel } from '../viewmodels/ProviderViewModel'
 import { buildIconResourcePath, getModelIconPath, isNetworkIconPath, isSandboxIconPath } from '../utils/ProviderIconUtils'
 import { showToast } from '../utils/ToastUtil'
-import { getProviderBalanceService, ProviderBalanceConfig, createDefaultBalanceConfig } from '../services/ProviderBalanceService'
+import {
+  getProviderBalanceService,
+  ProviderBalanceConfig,
+  createDefaultBalanceConfig,
+  containsBalanceApiKeyTemplate
+} from '../services/ProviderBalanceService'
 import { ProviderIcon } from './ProviderIcon'
 import { generateDefaultTextIcon } from '../utils/IconGeneratorUtils'
 import { applyPresetIconDefaults } from '../config/PresetProviders'
@@ -196,6 +203,7 @@ export struct ProviderDetailPanel {
   @Local showProviderCustomHeadersEditor: boolean = false
   // 余额查询配置编辑态
   @Local balanceConfig: ProviderBalanceConfig = createDefaultBalanceConfig()
+  @Local balanceHeaderEntries: ProviderHeaderEntry[] = []
   // 手动添加模型相关状态
   @Local showAddModelInput: boolean = false
   @Local addModelIdText: string = ''
@@ -248,7 +256,8 @@ export struct ProviderDetailPanel {
     this.fetchedReasoningEfforts.clear()
     this.providerCustomHeaderEntries = []
     this.showProviderCustomHeadersEditor = false
-    this.showAddModelInput = false
+    this.balanceHeaderEntries = []
+    this.setShowAddModelInput(false)
     this.addModelIdText = ''
     this.loadProviderData()
   }
@@ -281,6 +290,7 @@ export struct ProviderDetailPanel {
       this.providerCustomHeaderEntries = this.parseProviderHeaderEntries(provider.customHeadersJson)
       this.showProviderCustomHeadersEditor = this.providerCustomHeaderEntries.length > 0
       this.balanceConfig = this.parseBalanceConfig(provider.balanceConfigJson)
+      this.balanceHeaderEntries = this.parseProviderHeaderEntries(this.balanceConfig.headersJson ?? '')
       this.isLoading = false
       return
     }
@@ -294,6 +304,7 @@ export struct ProviderDetailPanel {
       this.providerCustomHeaderEntries = this.parseProviderHeaderEntries(provider.customHeadersJson)
       this.showProviderCustomHeadersEditor = this.providerCustomHeaderEntries.length > 0
       this.balanceConfig = this.parseBalanceConfig(provider.balanceConfigJson)
+      this.balanceHeaderEntries = this.parseProviderHeaderEntries(this.balanceConfig.headersJson ?? '')
       this.buildModelGroups()
     }
     this.isLoading = false
@@ -322,7 +333,9 @@ export struct ProviderDetailPanel {
       apiPath: c.apiPath,
       balanceJsonPath: c.balanceJsonPath,
       currency: c.currency,
-      currencyJsonPath: c.currencyJsonPath
+      currencyJsonPath: c.currencyJsonPath,
+      displayFormat: c.displayFormat ?? '',
+      headersJson: c.headersJson ?? ''
     }
     this.syncBalanceConfigToProvider()
   }
@@ -339,8 +352,77 @@ export struct ProviderDetailPanel {
       this.balanceConfig.currency = value
     } else if (field === 'currencyJsonPath') {
       this.balanceConfig.currencyJsonPath = value
+    } else if (field === 'displayFormat') {
+      this.balanceConfig.displayFormat = value
     }
     this.syncBalanceConfigToProvider()
+  }
+
+  private syncBalanceHeadersToConfig(): void {
+    this.balanceConfig.headersJson = buildCustomHeadersJson(this.balanceHeaderEntries)
+    this.syncBalanceConfigToProvider()
+  }
+
+  private validateBalanceHeaderEntries(): string {
+    if (!this.balanceConfig.enabled || this.balanceHeaderEntries.length === 0) {
+      return ''
+    }
+    return validateCustomHeaderEntries(this.balanceHeaderEntries, [], {
+      emptyEntryMessage: pickLocalizedText(
+        '余额查询请求头的名称和值都不能为空',
+        'Balance query header name and value are both required'
+      ),
+      reservedHeaderMessage: (name: string): string => pickLocalizedText(
+        `请求头 ${name} 无效`,
+        `Header ${name} is not allowed`
+      ),
+      duplicateHeaderMessage: (name: string): string => pickLocalizedText(
+        `余额查询请求头 ${name} 重复，请保留一项`,
+        `Balance query header ${name} is duplicated; keep only one entry`
+      )
+    })
+  }
+
+  private addBalanceHeaderEntry(): void {
+    this.balanceHeaderEntries = [...this.balanceHeaderEntries, this.createProviderHeaderEntry()]
+    this.syncBalanceHeadersToConfig()
+  }
+
+  private removeBalanceHeaderEntry(entryId: string): void {
+    const nextEntries: ProviderHeaderEntry[] = []
+    for (let i = 0; i < this.balanceHeaderEntries.length; i++) {
+      if (this.balanceHeaderEntries[i].id !== entryId) {
+        nextEntries.push(this.balanceHeaderEntries[i])
+      }
+    }
+    this.balanceHeaderEntries = nextEntries
+    this.syncBalanceHeadersToConfig()
+  }
+
+  private updateBalanceHeaderEntryName(entryId: string, value: string): void {
+    for (let i = 0; i < this.balanceHeaderEntries.length; i++) {
+      if (this.balanceHeaderEntries[i].id === entryId) {
+        this.balanceHeaderEntries[i].name = value
+        break
+      }
+    }
+    this.balanceHeaderEntries = [...this.balanceHeaderEntries]
+    this.syncBalanceHeadersToConfig()
+  }
+
+  private updateBalanceHeaderEntryValue(entryId: string, value: string): void {
+    for (let i = 0; i < this.balanceHeaderEntries.length; i++) {
+      if (this.balanceHeaderEntries[i].id === entryId) {
+        this.balanceHeaderEntries[i].value = value
+        break
+      }
+    }
+    this.balanceHeaderEntries = [...this.balanceHeaderEntries]
+    this.syncBalanceHeadersToConfig()
+  }
+
+  private shouldMaskBalanceHeaderValue(entry: ProviderHeaderEntry): boolean {
+    return this.isSensitiveProviderHeaderName(entry.name) && !containsBalanceApiKeyTemplate(entry.value)
   }
 
   // 构建模型分组
@@ -671,7 +753,7 @@ export struct ProviderDetailPanel {
     this.provider.models.push(model)
     await this.saveCurrentProvider()
     this.refreshModelGroups()
-    this.showAddModelInput = false
+    this.setShowAddModelInput(false)
     this.addModelIdText = ''
     this.getUIContext().getFocusController().clearFocus()
     this.notifyProviderChanged()
@@ -751,6 +833,12 @@ export struct ProviderDetailPanel {
     const customHeadersError = this.validateProviderHeaderEntries()
     if (customHeadersError !== '') {
       this.showProviderToast(customHeadersError, 3000)
+      return
+    }
+
+    const balanceHeadersError = this.validateBalanceHeaderEntries()
+    if (balanceHeadersError !== '') {
+      this.showProviderToast(balanceHeadersError, 3000)
       return
     }
 
@@ -1402,11 +1490,15 @@ export struct ProviderDetailPanel {
           $r('app.string.provider_detail_title'))
           .font(getSettingsTypography().pageTitle)
           .fontColor(getAppUiState().themeTextPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
         Text(this.currentTabIndex === 0 ? $r('app.string.provider_api_config') : $r('app.string.provider_models_manage'))
           .font(getSettingsTypography().subtitle)
           .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
           .fontColor($r('app.color.text_caption'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
       }
       .alignItems(HorizontalAlign.Start)
@@ -1559,7 +1651,7 @@ export struct ProviderDetailPanel {
       }
       .width('100%')
       .backgroundColor(getAppUiState().themeBackground)
-      .border({ width: { bottom: 1 }, color: getAppUiState().themePrimaryLight })
+      .border({ width: { bottom: 1 }, color: this.getDetailNeutralDividerColor() })
     } else {
       ImmersiveSheetHeader({
         titleFont: getSettingsTypography().pageTitle,
@@ -1636,176 +1728,32 @@ export struct ProviderDetailPanel {
     .justifyContent(FlexAlign.Center)
   }
 
+  private setShowAddModelInput(show: boolean): void {
+    this.getUIContext().animateTo({ curve: curves.springMotion(0.32, 0.85) }, () => {
+      this.showAddModelInput = show
+      if (!show) {
+        this.addModelIdText = ''
+      }
+    })
+  }
+
+  private getDetailNeutralDividerColor(): string {
+    return this.isDarkMode ? '#1AFFFFFF' : '#10000000'
+  }
+
+  private getDetailNeutralBorderColor(): string {
+    return this.isDarkMode ? '#22FFFFFF' : '#14000000'
+  }
+
+  private getDetailSubtleFillColor(): string {
+    return this.isDarkMode ? '#12FFFFFF' : '#08000000'
+  }
+
   @Builder
   ProviderHeaderCard() {
-    if (this.usesLargeProviderHeaderCard()) {
-      Stack({ alignContent: Alignment.TopStart }) {
-        Column({ space: 12 }) {
-          Row({ space: 12 }) {
-            if (this.provider !== null) {
-              ProviderIcon({
-                iconType: this.provider.iconType,
-                iconPath: this.provider.iconPath,
-                textIcon: this.provider.textIcon,
-                textIconBgColor: this.provider.textIconBgColor,
-                customImagePath: this.provider.customImagePath,
-                iconSize: 48,
-                radius: 12,
-                bgColor: getAppUiState().themePrimaryLight,
-                brandColor: this.provider.brandColor,
-                fallbackSymbol: $r('sys.symbol.cloud'),
-                fallbackColor: $r('app.color.text_secondary')
-              })
-                .onClick(() => {
-                  this.openIconEditor()
-                })
-                .bindSheet($$this.showTextIconEditor, this.IconEditSheetBuilder(), {
-                  systemMaterial: createAppImmersiveMaterial(),
-                  height: SheetSize.FIT_CONTENT,
-                  dragBar: true,
-                  showClose: false,
-                  backgroundColor: shouldUseWrappedMaterial() ? Color.Transparent : getAppUiState().themeBackground,
-                  onDisappear: () => {
-                    this.showTextIconEditor = false
-                  }
-                })
-            }
-
-            Column({ space: 2 }) {
-              if (this.isCreateMode) {
-                ImmersiveFieldSurface({ cornerRadius: 16, layoutWidth: '88%' }) {
-                  TextInput({ text: this.providerNameText, placeholder: $r('app.string.provider_name_placeholder') })
-                    .width('100%')
-                    .backgroundColor(Color.Transparent)
-                    .height(44)
-                    .providerTitleFont(getSettingsTypography().sectionTitle)
-                    .borderRadius(16)
-                    .padding({ left: 8, right: 4, top: 0, bottom: 0 })
-                    .onChange((value: string) => {
-                      this.providerNameText = value
-                      if (this.provider !== null) {
-                        this.provider.name = value
-                        if (this.provider.iconType === 'text') {
-                          const config = generateDefaultTextIcon(value)
-                          this.provider.textIcon = config.text
-                        }
-                      }
-                    })
-                }
-              } else if (this.provider !== null && !this.provider.isPreset) {
-                ImmersiveFieldSurface({ cornerRadius: 16, layoutWidth: '88%' }) {
-                  TextInput({ text: this.providerNameText, placeholder: $r('app.string.provider_name_placeholder') })
-                    .width('100%')
-                    .backgroundColor(Color.Transparent)
-                    .height(44)
-                    .providerTitleFont(getSettingsTypography().sectionTitle)
-                    .borderRadius(16)
-                    .padding({ left: 8, right: 4, top: 0, bottom: 0 })
-                    .onChange((value: string) => {
-                      this.providerNameText = value
-                      if (this.provider !== null) {
-                        this.provider.name = value
-                      }
-                    })
-                }
-              } else {
-                Text(this.provider?.name ?? '')
-                  .font(getSettingsTypography().sectionTitle)
-                  .fontColor(getAppUiState().themeTextPrimary)
-                  .margin({ left: 8 })
-                  .maxLines(1)
-              }
-
-              Text(this.provider?.baseUrl ?? '')
-                .font(getSettingsTypography().subtitle)
-                .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                .fontColor($r('app.color.text_caption'))
-                .margin({ left: 8 })
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-            }
-            .layoutWeight(1)
-            .alignItems(HorizontalAlign.Start)
-
-            Toggle({ type: ToggleType.Switch, isOn: this.provider?.isConnected ?? false })
-              .selectedColor(this.themePrimary)
-              .systemMaterial(createAppImmersiveMaterial())
-              .switchPointColor(Color.White)
-              .onChange((isOn: boolean) => {
-                if (this.provider !== null && this.provider.isConnected !== isOn) {
-                  this.toggleEnabled()
-                }
-              })
-          }
-          .alignItems(VerticalAlign.Top)
-          .width('100%')
-
-          Row({ space: 8 }) {
-            Row({ space: 6 }) {
-              SymbolGlyph((this.provider?.isConnected ?? false) ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.xmark_circle'))
-                .fontSize(12)
-                .fontColor([(this.provider?.isConnected ?? false) ? this.themePrimary : $r('app.color.text_secondary')])
-              Text((this.provider?.isConnected ?? false) ? $r('app.string.provider_enabled') : $r('app.string.provider_disabled'))
-                .fontSize(11)
-                .fontWeight(FontWeight.Medium)
-                .fontColor((this.provider?.isConnected ?? false) ? this.themePrimary : $r('app.color.text_secondary'))
-            }
-            .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-            .backgroundColor((this.provider?.isConnected ?? false) ? this.themePrimaryLight : getAppUiState().themeBackground)
-            .borderRadius(14)
-
-            Row({ space: 6 }) {
-              SymbolGlyph($r('sys.symbol.gearshape'))
-                .fontSize(12)
-                .fontColor([$r('app.color.text_secondary')])
-              Text(this.getCurrentApiStyleName())
-                .fontSize(11)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.text_secondary'))
-            }
-            .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-            .backgroundColor(getAppUiState().themeBackground)
-            .borderRadius(14)
-
-            Row({ space: 6 }) {
-              SymbolGlyph($r('sys.symbol.satellite_map'))
-                .fontSize(12)
-                .fontColor([$r('app.color.text_secondary')])
-              Text(`${this.provider?.models.length ?? 0}`)
-                .fontSize(11)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.text_secondary'))
-            }
-            .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-            .backgroundColor(getAppUiState().themeBackground)
-            .borderRadius(14)
-
-            if (this.provider?.apiStyle === ApiStyle.OPENAI) {
-              Row({ space: 6 }) {
-                SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-                  .fontSize(12)
-                  .fontColor([$r('app.color.text_secondary')])
-                Text(this.getCurrentOpenAITransportName())
-                  .fontSize(11)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('app.color.text_secondary'))
-              }
-              .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-              .backgroundColor(getAppUiState().themeBackground)
-              .borderRadius(14)
-            }
-          }
-          .width('100%')
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 16, bottom: 14 })
-      }
-      .width('100%')
-      .margin({ left: 16, right: 16, top: 2, bottom: 4 })
-    } else {
-      Column() {
-        Row() {
-          // 供应商图标（使用 ProviderIcon 组件支持所有图标类型）
+    Column() {
+      Column({ space: this.usesLargeProviderHeaderCard() ? 10 : 0 }) {
+        Row({ space: 12 }) {
           if (this.provider !== null) {
             ProviderIcon({
               iconType: this.provider.iconType,
@@ -1813,9 +1761,9 @@ export struct ProviderDetailPanel {
               textIcon: this.provider.textIcon,
               textIconBgColor: this.provider.textIconBgColor,
               customImagePath: this.provider.customImagePath,
-              iconSize: 44,
-              radius: 11,
-              bgColor: getAppUiState().themePrimaryLight,
+              iconSize: this.usesLargeProviderHeaderCard() ? 46 : 42,
+              radius: 12,
+              bgColor: this.getDetailSubtleFillColor(),
               brandColor: this.provider.brandColor,
               fallbackSymbol: $r('sys.symbol.cloud'),
               fallbackColor: $r('app.color.text_secondary')
@@ -1835,41 +1783,24 @@ export struct ProviderDetailPanel {
               })
           }
 
-          Column() {
-            if (this.isCreateMode) {
-              ImmersiveFieldSurface({ cornerRadius: 16, layoutWidth: '88%' }) {
+          Column({ space: 3 }) {
+            if (this.isCreateMode || (this.provider !== null && !this.provider.isPreset)) {
+              ImmersiveFieldSurface({ cornerRadius: 14, layoutWidth: '100%' }) {
                 TextInput({ text: this.providerNameText, placeholder: $r('app.string.provider_name_placeholder') })
                   .width('100%')
                   .backgroundColor(Color.Transparent)
-                  .height(44)
+                  .height(40)
                   .providerTitleFont(getSettingsTypography().sectionTitle)
-                  .borderRadius(16)
-                  .padding({ left: 8, right: 4, top: 0, bottom: 0 })
+                  .borderRadius(14)
+                  .padding({ left: 10, right: 10, top: 0, bottom: 0 })
                   .onChange((value: string) => {
                     this.providerNameText = value
                     if (this.provider !== null) {
                       this.provider.name = value
-                      // 自动更新文字图标
-                      if (this.provider.iconType === 'text') {
+                      if (this.isCreateMode && this.provider.iconType === 'text') {
                         const config = generateDefaultTextIcon(value)
                         this.provider.textIcon = config.text
                       }
-                    }
-                  })
-              }
-            } else if (this.provider !== null && !this.provider.isPreset) {
-              ImmersiveFieldSurface({ cornerRadius: 16, layoutWidth: '88%' }) {
-                TextInput({ text: this.providerNameText, placeholder: $r('app.string.provider_name_placeholder') })
-                  .width('100%')
-                  .backgroundColor(Color.Transparent)
-                  .height(44)
-                  .providerTitleFont(getSettingsTypography().sectionTitle)
-                  .borderRadius(16)
-                  .padding({ left: 8, right: 4, top: 0, bottom: 0 })
-                  .onChange((value: string) => {
-                    this.providerNameText = value
-                    if (this.provider !== null) {
-                      this.provider.name = value
                     }
                   })
               }
@@ -1877,455 +1808,807 @@ export struct ProviderDetailPanel {
               Text(this.provider?.name ?? '')
                 .font(getSettingsTypography().sectionTitle)
                 .fontColor(getAppUiState().themeTextPrimary)
-                .margin({ left: 8 })
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
             }
 
             Text(this.provider?.baseUrl ?? '')
               .font(getSettingsTypography().subtitle)
               .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
               .fontColor($r('app.color.text_caption'))
-              .margin({ left: 8, top: 2 })
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
           }
-          .alignItems(HorizontalAlign.Start)
-          .margin({ left: 10 })
           .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
 
-          // 启用开关
           Toggle({ type: ToggleType.Switch, isOn: this.provider?.isConnected ?? false })
             .selectedColor(this.themePrimary)
             .systemMaterial(createAppImmersiveMaterial())
             .switchPointColor(Color.White)
             .onChange((isOn: boolean) => {
-              // 只有当状态真正改变时才处理（避免重复触发）
               if (this.provider !== null && this.provider.isConnected !== isOn) {
                 this.toggleEnabled()
               }
             })
         }
+        .alignItems(VerticalAlign.Center)
         .width('100%')
-        .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+
+        if (this.usesLargeProviderHeaderCard()) {
+          Flex({
+            wrap: FlexWrap.Wrap,
+            justifyContent: FlexAlign.Start,
+            alignItems: ItemAlign.Center
+          }) {
+            this.PageMetaBadge(
+              (this.provider?.isConnected ?? false) ? $r('sys.symbol.checkmark_circle_fill') :
+                $r('sys.symbol.xmark_circle'),
+              (this.provider?.isConnected ?? false) ? $r('app.string.provider_enabled') :
+                $r('app.string.provider_disabled'),
+              this.provider?.isConnected ?? false
+            )
+
+            if (this.provider?.category === ProviderCategory.CODING_PLAN) {
+              this.PageMetaBadge($r('sys.symbol.AI_model'), $r('app.string.provider_section_coding_plan'), true)
+            }
+
+            this.PageMetaBadge($r('sys.symbol.gearshape'), this.getCurrentApiStyleName(), false)
+
+            this.PageMetaBadge($r('sys.symbol.satellite_map'), `${this.provider?.models.length ?? 0}`, false)
+
+            if (this.provider?.apiStyle === ApiStyle.OPENAI) {
+              this.PageMetaBadge($r('sys.symbol.arrow_clockwise'), this.getCurrentOpenAITransportName(), false)
+            }
+          }
+          .width('100%')
+        }
       }
       .width('100%')
-      .margin({ left: 16, right: 16, top: 4 })
+      .padding({
+        left: 16,
+        right: 16,
+        top: 8,
+        bottom: this.usesLargeProviderHeaderCard() ? 6 : 10
+      })
+
+      Divider()
+        .strokeWidth(0.5)
+        .color(this.getDetailNeutralDividerColor())
+        .width('100%')
     }
+    .width('100%')
+    .backgroundColor(Color.Transparent)
   }
 
   @Builder
   PageMetaBadge(symbol: Resource, label: string | Resource, accent: boolean = false) {
-    Row({ space: 6 }) {
+    Row({ space: 5 }) {
       SymbolGlyph(symbol)
-        .fontSize(12)
+        .fontSize(11.5)
         .fontColor([accent ? this.themePrimary : $r('app.color.text_secondary')])
       Text(label)
         .fontSize(11)
         .fontWeight(FontWeight.Medium)
         .fontColor(accent ? this.themePrimary : $r('app.color.text_secondary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
-    .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-    .backgroundColor(accent ? this.themePrimaryLight : getAppUiState().themeBackground)
-    .borderRadius(14)
+    .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+    .backgroundColor(accent ? this.themePrimaryLight : this.getDetailSubtleFillColor())
+    .borderRadius(12)
+    .margin({ right: 6, bottom: 6 })
+  }
+
+  @Builder
+  private ProviderCategoryOptionButton(label: Resource, category: ProviderCategory) {
+    Stack({ alignContent: Alignment.TopStart }) {
+      ImmersiveButtonSurface({
+        materialFactory: () => (createAppImmersiveMaterial({
+          materialColor: this.provider?.category === category ? this.themePrimary : Color.Transparent,
+          applyShadow: false,
+          interactive: true,
+          lightEffect: { color: undefined }
+        })),
+        fallbackShadow: false,
+        cornerRadius: 16
+      }) {
+        Button(label, { type: ButtonType.Normal, stateEffect: false })
+          .width('100%')
+          .height(40)
+          .fontSize(13.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.provider?.category === category ? Color.White : $r('app.color.text_primary'))
+          .backgroundColor(Color.Transparent)
+          .borderRadius(16)
+          .onClick(() => {
+            if (this.provider !== null) {
+              this.provider.category = category
+            }
+          })
+      }
+    }
+    .layoutWeight(1)
+    .height(40)
+    .clip(false)
   }
 
   @Builder
   ApiConfigCard() {
-    Column() {
-      // 标题
-      Text($r('app.string.provider_api_config'))
-        .font(getSettingsTypography().sectionTitle)
-        .fontColor(getAppUiState().themeTextPrimary)
-        .width('100%')
-        .padding({ left: 16, top: 16, bottom: 12 })
-
-      // API 风格选择
+    Column({ space: 12 }) {
+      // 卡片 1：接口协议与分组
       if (this.provider !== null) {
-        Column() {
-          Text($r('app.string.api_style'))
-            .font(getSettingsTypography().fieldLabel)
-            .fontColor($r('app.color.text_secondary'))
-            .width('100%')
+        ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+          Column({ space: 14 }) {
+            // API 风格选择
+            Column({ space: 8 }) {
+              Text($r('app.string.api_style'))
+                .font(getSettingsTypography().fieldLabel)
+                .fontColor($r('app.color.text_secondary'))
+                .width('100%')
 
-          Column() {
-            ForEach(this.apiStyleOptions, (option: ApiStyleOption, index: number) => {
-              Row() {
-                Radio({ value: option.style, group: 'apiStyleSheet' })
-                  .checked(this.provider?.apiStyle === option.style)
-                  .radioStyle({
-                    checkedBackgroundColor: this.themePrimary,
-                    indicatorColor: Color.White
-                  })
-                  .onChange((isChecked: boolean) => {
-                    if (isChecked && this.provider !== null) {
+              Column() {
+                ForEach(this.apiStyleOptions, (option: ApiStyleOption, index: number) => {
+                  Row() {
+                    Radio({ value: option.style, group: 'apiStyleSheet' })
+                      .checked(this.provider?.apiStyle === option.style)
+                      .radioStyle({
+                        checkedBackgroundColor: this.themePrimary,
+                        indicatorColor: Color.White
+                      })
+                      .onChange((isChecked: boolean) => {
+                        if (isChecked && this.provider !== null) {
+                          this.provider.apiStyle = option.style
+                        }
+                      })
+
+                    Column() {
+                      Text(option.name)
+                        .font(getSettingsTypography().itemTitle)
+                        .fontColor(getAppUiState().themeTextPrimary)
+
+                      Text(option.description)
+                        .font(getSettingsTypography().subtitle)
+                        .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                        .fontColor($r('app.color.text_caption'))
+                        .margin({ top: 2 })
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .margin({ left: 8 })
+                    .layoutWeight(1)
+                  }
+                  .width('100%')
+                  .padding({ left: 10, right: 10, top: 10, bottom: 10 })
+                  .onClick(() => {
+                    if (this.provider !== null) {
                       this.provider.apiStyle = option.style
                     }
                   })
 
+                  if (index < this.apiStyleOptions.length - 1) {
+                    Divider()
+                      .color(this.getDetailNeutralDividerColor())
+                      .margin({ left: 42, right: 10 })
+                  }
+                })
+              }
+              .width('100%')
+              .backgroundColor(this.getDetailSubtleFillColor())
+              .borderRadius(14)
+            }
+            .width('100%')
+
+            if (this.provider?.apiStyle === ApiStyle.OPENAI) {
+              Divider()
+                .color(this.getDetailNeutralDividerColor())
+
+              Column({ space: 8 }) {
+                Text(pickLocalizedText('OpenAI 协议', 'OpenAI Protocol'))
+                  .font(getSettingsTypography().fieldLabel)
+                  .fontColor($r('app.color.text_secondary'))
+                  .width('100%')
+
                 Column() {
-                  Text(option.name)
+                  ForEach(this.openaiTransportOptions, (option: OpenAITransportOption, index: number) => {
+                    Row() {
+                      Radio({ value: option.transport, group: 'openaiTransportSheet' })
+                        .checked(this.provider?.openaiTransport === option.transport)
+                        .radioStyle({
+                          checkedBackgroundColor: this.themePrimary,
+                          indicatorColor: Color.White
+                        })
+                        .onChange((isChecked: boolean) => {
+                          if (isChecked && this.provider !== null) {
+                            this.provider.openaiTransport = option.transport
+                          }
+                        })
+
+                      Column() {
+                        Text(option.name)
+                          .font(getSettingsTypography().itemTitle)
+                          .fontColor(getAppUiState().themeTextPrimary)
+
+                        Text(option.description)
+                          .font(getSettingsTypography().subtitle)
+                          .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                          .fontColor($r('app.color.text_caption'))
+                          .margin({ top: 2 })
+                      }
+                      .alignItems(HorizontalAlign.Start)
+                      .margin({ left: 8 })
+                      .layoutWeight(1)
+                    }
+                    .width('100%')
+                    .padding({ left: 10, right: 10, top: 10, bottom: 10 })
+                    .onClick(() => {
+                      if (this.provider !== null) {
+                        this.provider.openaiTransport = option.transport
+                      }
+                    })
+
+                    if (index < this.openaiTransportOptions.length - 1) {
+                      Divider()
+                        .color(this.getDetailNeutralDividerColor())
+                        .margin({ left: 42, right: 10 })
+                    }
+                  })
+                }
+                .width('100%')
+                .backgroundColor(this.getDetailSubtleFillColor())
+                .borderRadius(14)
+              }
+              .width('100%')
+            }
+
+            if (!this.provider.isPreset) {
+              Divider()
+                .color(this.getDetailNeutralDividerColor())
+
+              Column({ space: 10 }) {
+                Column({ space: 2 }) {
+                  Text($r('app.string.provider_category_label'))
                     .font(getSettingsTypography().itemTitle)
                     .fontColor(getAppUiState().themeTextPrimary)
 
-                  Text(option.description)
+                  Text($r('app.string.provider_category_desc'))
+                    .font(getSettingsTypography().subtitle)
+                    .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                    .fontColor($r('app.color.text_caption'))
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+
+                Row({ space: 10 }) {
+                  this.ProviderCategoryOptionButton($r('app.string.provider_section_standard'), ProviderCategory.STANDARD)
+                  this.ProviderCategoryOptionButton($r('app.string.provider_section_coding_plan'), ProviderCategory.CODING_PLAN)
+                }
+                .width('100%')
+              }
+              .width('100%')
+
+              Divider()
+                .color(this.getDetailNeutralDividerColor())
+
+              Row() {
+                Column() {
+                  Text($r('app.string.provider_requires_api_key'))
+                    .font(getSettingsTypography().itemTitle)
+                    .fontColor(getAppUiState().themeTextPrimary)
+
+                  Text($r('app.string.provider_requires_api_key_desc'))
                     .font(getSettingsTypography().subtitle)
                     .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
                     .fontColor($r('app.color.text_caption'))
                     .margin({ top: 2 })
                 }
                 .alignItems(HorizontalAlign.Start)
-                .margin({ left: 8 })
                 .layoutWeight(1)
+
+                Toggle({ type: ToggleType.Switch, isOn: this.provider.requiresApiKey })
+                  .selectedColor(this.themePrimary)
+                  .systemMaterial(createAppImmersiveMaterial())
+                  .switchPointColor(Color.White)
+                  .onChange((isOn: boolean) => {
+                    if (this.provider !== null) {
+                      this.provider.requiresApiKey = isOn
+                    }
+                  })
               }
               .width('100%')
-              .padding({ left: 8, right: 8, top: 10, bottom: 10 })
-              .onClick(() => {
-                if (this.provider !== null) {
-                  this.provider.apiStyle = option.style
-                }
-              })
-
-              if (index < this.apiStyleOptions.length - 1) {
-                Divider().color(getAppUiState().themePrimaryLight).margin({ left: 40 })
-              }
-            })
+            }
           }
           .width('100%')
-          .backgroundColor(getAppUiState().themeBackground)
-          .borderRadius(8)
-          .margin({ top: 8 })
+          .padding(16)
+          .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+          .backgroundColor(Color.Transparent)
         }
-        .width('100%')
-        .padding({ left: 16, right: 16 })
+      }
 
-        Divider()
-          .color(getAppUiState().themePrimaryLight)
-          .margin({ left: 16, right: 16, top: 16, bottom: 16 })
-
-        if (this.provider?.apiStyle === ApiStyle.OPENAI) {
+      // 卡片 2：认证与连接地址
+      ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+        Column({ space: 14 }) {
+          // API Key
           Column() {
-            Text('OpenAI 协议')
+            Row() {
+              Text($r('app.string.api_key'))
+                .font(getSettingsTypography().fieldLabel)
+                .fontColor($r('app.color.text_secondary'))
+              if (this.provider?.requiresApiKey ?? true) {
+                Text(' *')
+                  .fontSize(13)
+                  .fontColor(Color.Red)
+              }
+            }
+            .width('100%')
+
+            ImmersiveFieldSurface({ cornerRadius: 14, layoutMargin: { top: SETTINGS_HEADING_CONTENT_GAP } }) {
+              Row() {
+                TextInput({ text: this.provider?.apiKey ?? '', placeholder: $r('app.string.provider_api_key_placeholder') })
+                  .type(InputType.Password)
+                  .enableAutoFill(false)
+                  .showPasswordIcon(true)
+                  .fontSize(14)
+                  .fontColor($r('app.color.text_primary'))
+                  .backgroundColor(Color.Transparent)
+                  .layoutWeight(1)
+                  .onChange((value: string) => {
+                    if (this.provider !== null) {
+                      this.provider.apiKey = value
+                    }
+                  })
+
+                Stack({ alignContent: Alignment.TopStart }) {
+                  ImmersiveButtonSurface({
+                    materialFactory: () => (createAppImmersiveMaterial({
+                      materialColor: this.themePrimaryLight,
+                      applyShadow: false,
+                      interactive: true,
+                      lightEffect: { color: undefined }
+                    })),
+                    fallbackShadow: false,
+                    cornerRadius: 16
+                  }) {
+                    Button({ type: ButtonType.Capsule, stateEffect: false }) {
+                      if (this.isTesting) {
+                        LoadingProgress()
+                          .width(16)
+                          .height(16)
+                          .color(this.themePrimary)
+                      } else {
+                        Text($r('app.string.test_connection'))
+                          .fontSize(12.5)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor(this.themePrimary)
+                          .maxLines(1)
+                      }
+                    }
+                    .height(32)
+                    .padding({ left: 12, right: 12 })
+                    .backgroundColor(Color.Transparent)
+                    .borderRadius(16)
+                    .enabled(!this.isTesting)
+                    .onClick(() => {
+                      this.testConnection()
+                    })
+                  }
+                }
+                .height(32)
+                .margin({ left: 8 })
+                .enabled(!this.isTesting)
+                .clip(false)
+              }
+              .width('100%')
+              .height(48)
+              .backgroundColor(Color.Transparent)
+              .borderRadius(14)
+              .padding({ left: 12, right: 8 })
+            }
+          }
+          .width('100%')
+
+          Divider()
+            .color(this.getDetailNeutralDividerColor())
+
+          // API Base URL
+          Column() {
+            Row() {
+              Text($r('app.string.base_url'))
+                .font(getSettingsTypography().fieldLabel)
+                .fontColor($r('app.color.text_secondary'))
+              Text(' *')
+                .fontSize(13)
+                .fontColor(Color.Red)
+            }
+            .width('100%')
+
+            ImmersiveFieldSurface({ cornerRadius: 14, layoutMargin: { top: SETTINGS_HEADING_CONTENT_GAP } }) {
+              TextInput({ text: this.provider?.baseUrl ?? '', placeholder: $r('app.string.provider_base_url_placeholder') })
+                .width('100%')
+                .backgroundColor(Color.Transparent)
+                .fontSize(14)
+                .fontColor($r('app.color.text_primary'))
+                .borderRadius(14)
+                .height(46)
+                .padding({ left: 12, right: 12 })
+                .onChange((value: string) => {
+                  if (this.provider !== null) {
+                    this.provider.baseUrl = value
+                  }
+                })
+            }
+          }
+          .width('100%')
+
+          Divider()
+            .color(this.getDetailNeutralDividerColor())
+
+          // API 路径（可选）
+          Column() {
+            Text($r('app.string.api_path_optional'))
               .font(getSettingsTypography().fieldLabel)
               .fontColor($r('app.color.text_secondary'))
               .width('100%')
 
-            Column() {
-              ForEach(this.openaiTransportOptions, (option: OpenAITransportOption, index: number) => {
-                Row() {
-                  Radio({ value: option.transport, group: 'openaiTransportSheet' })
-                    .checked(this.provider?.openaiTransport === option.transport)
-                    .radioStyle({
-                      checkedBackgroundColor: this.themePrimary,
-                      indicatorColor: Color.White
-                    })
-                    .onChange((isChecked: boolean) => {
-                      if (isChecked && this.provider !== null) {
-                        this.provider.openaiTransport = option.transport
-                      }
-                    })
-
-                  Column() {
-                    Text(option.name)
-                      .font(getSettingsTypography().itemTitle)
-                      .fontColor(getAppUiState().themeTextPrimary)
-
-                    Text(option.description)
-                      .font(getSettingsTypography().subtitle)
-                      .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                      .fontColor($r('app.color.text_caption'))
-                      .margin({ top: 2 })
-                  }
-                  .alignItems(HorizontalAlign.Start)
-                  .margin({ left: 8 })
-                  .layoutWeight(1)
-                }
+            ImmersiveFieldSurface({ cornerRadius: 14, layoutMargin: { top: SETTINGS_HEADING_CONTENT_GAP } }) {
+              TextInput({ text: this.provider?.apiPath ?? '', placeholder: $r('app.string.provider_api_path_placeholder') })
                 .width('100%')
-                .padding({ left: 8, right: 8, top: 10, bottom: 10 })
-                .onClick(() => {
+                .backgroundColor(Color.Transparent)
+                .fontSize(14)
+                .fontColor($r('app.color.text_primary'))
+                .borderRadius(14)
+                .height(46)
+                .padding({ left: 12, right: 12 })
+                .onChange((value: string) => {
                   if (this.provider !== null) {
-                    this.provider.openaiTransport = option.transport
+                    this.provider.apiPath = value
                   }
                 })
-
-                if (index < this.openaiTransportOptions.length - 1) {
-                  Divider().color(getAppUiState().themePrimaryLight).margin({ left: 40 })
-                }
-              })
             }
-            .width('100%')
-            .backgroundColor(getAppUiState().themeBackground)
-            .borderRadius(8)
-            .margin({ top: 8 })
           }
           .width('100%')
-          .padding({ left: 16, right: 16 })
-
-          Divider()
-            .color(getAppUiState().themePrimaryLight)
-            .margin({ left: 16, right: 16, top: 16, bottom: 16 })
         }
+        .width('100%')
+        .padding(16)
+        .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+        .backgroundColor(Color.Transparent)
+      }
 
-        if (this.provider !== null && !this.provider.isPreset) {
-          Column() {
-            Row() {
-              Column() {
-                Text($r('app.string.provider_requires_api_key'))
-                  .font(getSettingsTypography().itemTitle)
-                  .fontColor(getAppUiState().themeTextPrimary)
+      // 卡片 3：高级设置（自定义请求头与余额查询）
+      ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+        Column({ space: 14 }) {
+          Column({ space: 12 }) {
+            Row({ space: 8 }) {
+              Text($r('app.string.provider_custom_headers_title'))
+                .font(getSettingsTypography().itemTitle)
+                .fontColor(getAppUiState().themeTextPrimary)
+                .layoutWeight(1)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-                Text($r('app.string.provider_requires_api_key_desc'))
-                  .font(getSettingsTypography().subtitle)
-                  .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                  .fontColor($r('app.color.text_caption'))
-                  .margin({ top: 2 })
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-
-              Toggle({ type: ToggleType.Switch, isOn: this.provider.requiresApiKey })
+              Toggle({ type: ToggleType.Switch, isOn: this.showProviderCustomHeadersEditor })
                 .selectedColor(this.themePrimary)
                 .systemMaterial(createAppImmersiveMaterial())
                 .switchPointColor(Color.White)
                 .onChange((isOn: boolean) => {
-                  if (this.provider !== null) {
-                    this.provider.requiresApiKey = isOn
-                  }
+                  this.showProviderCustomHeadersEditor = isOn
                 })
             }
             .width('100%')
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16 })
 
-          Divider()
-            .color(getAppUiState().themePrimaryLight)
-            .margin({ left: 16, right: 16, top: 16, bottom: 16 })
-        }
-      }
-
-      // API Key
-      Column() {
-        Row() {
-          Text($r('app.string.api_key'))
-            .font(getSettingsTypography().fieldLabel)
-            .fontColor($r('app.color.text_secondary'))
-          if (this.provider?.requiresApiKey ?? true) {
-            Text(' *')
-              .fontSize(13)
-              .fontColor(Color.Red)
-          }
-        }
-        .width('100%')
-
-        ImmersiveFieldSurface({ cornerRadius: 16, layoutMargin: { top: SETTINGS_HEADING_CONTENT_GAP } }) {
-          Row() {
-            TextInput({ text: this.provider?.apiKey ?? '', placeholder: $r('app.string.provider_api_key_placeholder') })
-              .type(InputType.Password)
-              .enableAutoFill(false)
-              .showPasswordIcon(true)
-              .fontSize(14)
-              .fontColor($r('app.color.text_primary'))
-              .backgroundColor(Color.Transparent)
-              .layoutWeight(1)
-              .onChange((value: string) => {
-                if (this.provider !== null) {
-                  this.provider.apiKey = value
-                }
-              })
-
-            // 测试按钮
-            Stack({ alignContent: Alignment.TopStart }) {
-              ImmersiveButtonSurface({
-                materialFactory: () => (createAppImmersiveMaterial({
-                  materialColor: this.themePrimaryLight,
-                  interactive: true,
-                  lightEffect: { color: undefined }
-                })),
-                cornerRadius: 16
-              }) {
-                Button() {
-                  if (this.isTesting) {
-                    LoadingProgress()
-                      .width(16)
-                      .height(16)
-                      .color(this.themePrimary)
-                  } else {
-                    Text($r('app.string.test_connection'))
-                      .fontSize(13)
-                      .fontColor(this.themePrimary)
+            if (this.showProviderCustomHeadersEditor) {
+              Row() {
+                Stack({ alignContent: Alignment.TopStart }) {
+                  ImmersiveButtonSurface({
+                    materialFactory: () => (createAppImmersiveMaterial({
+                      materialColor: this.themePrimary,
+                      applyShadow: false,
+                      interactive: true,
+                      lightEffect: { color: undefined }
+                    })),
+                    fallbackShadow: false,
+                    cornerRadius: 16
+                  }) {
+                    Button({ type: ButtonType.Capsule, stateEffect: false }) {
+                      Row({ space: 4 }) {
+                        SymbolGlyph($r('sys.symbol.plus'))
+                          .fontSize(13)
+                          .fontColor([Color.White])
+                        Text($r('app.string.provider_custom_headers_add'))
+                          .fontSize(12.5)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor(Color.White)
+                      }
+                    }
+                    .height(32)
+                    .padding({ left: 14, right: 14 })
+                    .backgroundColor(Color.Transparent)
+                    .borderRadius(16)
+                    .onClick(() => {
+                      this.addProviderHeaderEntry()
+                    })
                   }
                 }
                 .height(32)
+                .clip(false)
+
+                Blank()
+              }
+              .width('100%')
+
+              ForEach(this.providerCustomHeaderEntries, (entry: ProviderHeaderEntry, index: number) => {
+                Column({ space: 10 }) {
+                  Row({ space: 8 }) {
+                    Text(`${pickLocalizedText('请求头 ', 'Header ')}${index + 1}`)
+                      .font(getSettingsTypography().itemTitle)
+                      .fontColor(getAppUiState().themeTextPrimary)
+                      .layoutWeight(1)
+
+                    if (this.isSensitiveProviderHeaderName(entry.name)) {
+                      Text($r('app.string.provider_custom_header_sensitive'))
+                        .fontSize(10.5)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor('#D97757')
+                        .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                        .borderRadius(999)
+                        .backgroundColor(this.isDarkMode ? '#4A2D1A' : '#FFF1E8')
+                    }
+
+                    Stack({ alignContent: Alignment.TopStart }) {
+                      ImmersiveButtonSurface({
+                        materialFactory: () => (createAppImmersiveMaterial({
+                          materialColor: Color.Transparent,
+                          applyShadow: false,
+                          interactive: true,
+                          lightEffect: { color: undefined }
+                        })),
+                        fallbackShadow: false,
+                        cornerRadius: 14
+                      }) {
+                        Button($r('app.string.delete'), { type: ButtonType.Capsule, stateEffect: false })
+                          .height(28)
+                          .fontSize(11.5)
+                          .fontWeight(FontWeight.Medium)
+                          .padding({ left: 10, right: 10 })
+                          .backgroundColor(Color.Transparent)
+                          .fontColor($r('app.color.status_error'))
+                          .onClick(() => {
+                            this.removeProviderHeaderEntry(entry.id)
+                          })
+                      }
+                    }
+                    .height(28)
+                    .clip(false)
+                  }
+                  .width('100%')
+                  .alignItems(VerticalAlign.Center)
+
+                  Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
+                    Text($r('app.string.provider_custom_header_name'))
+                      .font(getSettingsTypography().fieldLabel)
+                      .fontColor($r('app.color.text_secondary'))
+                      .width('100%')
+
+                    ImmersiveFieldSurface({ cornerRadius: 14 }) {
+                      TextInput({ text: entry.name, placeholder: $r('app.string.provider_custom_header_name_placeholder') })
+                        .width('100%')
+                        .backgroundColor(Color.Transparent)
+                        .onChange((value: string) => {
+                          this.updateProviderHeaderEntryName(entry.id, value)
+                        })
+                        .fontSize(14)
+                        .height(44)
+                        .borderRadius(14)
+                        .padding({ left: 14, right: 14 })
+                    }
+                  }
+                  .width('100%')
+
+                  Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
+                    Text($r('app.string.provider_custom_header_value'))
+                      .font(getSettingsTypography().fieldLabel)
+                      .fontColor($r('app.color.text_secondary'))
+                      .width('100%')
+
+                    if (this.isSensitiveProviderHeaderName(entry.name)) {
+                      ImmersiveFieldSurface({ cornerRadius: 14 }) {
+                        TextInput({ text: entry.value, placeholder: $r('app.string.provider_custom_header_value_placeholder') })
+                          .width('100%')
+                          .backgroundColor(Color.Transparent)
+                          .onChange((value: string) => {
+                            this.updateProviderHeaderEntryValue(entry.id, value)
+                          })
+                          .type(InputType.Password)
+                          .enableAutoFill(false)
+                          .fontSize(14)
+                          .height(44)
+                          .borderRadius(14)
+                          .padding({ left: 14, right: 14 })
+                      }
+                    } else {
+                      ImmersiveFieldSurface({ cornerRadius: 14 }) {
+                        TextInput({ text: entry.value, placeholder: $r('app.string.provider_custom_header_value_placeholder') })
+                          .width('100%')
+                          .backgroundColor(Color.Transparent)
+                          .onChange((value: string) => {
+                            this.updateProviderHeaderEntryValue(entry.id, value)
+                          })
+                          .fontSize(14)
+                          .height(44)
+                          .borderRadius(14)
+                          .padding({ left: 14, right: 14 })
+                      }
+                    }
+                  }
+                  .width('100%')
+                }
+                .width('100%')
+                .padding(14)
+                .borderRadius(16)
+                .backgroundColor(this.getDetailSubtleFillColor())
+                .border({ width: 1, color: this.getDetailNeutralBorderColor() })
+              }, (entry: ProviderHeaderEntry) => entry.id)
+            }
+          }
+          .width('100%')
+
+          Divider()
+            .color(this.getDetailNeutralDividerColor())
+
+          this.BalanceConfigSection()
+        }
+        .width('100%')
+        .padding(16)
+        .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+        .backgroundColor(Color.Transparent)
+      }
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 4 })
+  }
+
+  // 余额查询配置区
+  @Builder
+  BalanceConfigSection() {
+    Column({ space: 12 }) {
+      Row({ space: 8 }) {
+        Text($r('app.string.balance_config_title'))
+          .font(getSettingsTypography().itemTitle)
+          .fontColor(getAppUiState().themeTextPrimary)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+        Toggle({ type: ToggleType.Switch, isOn: this.balanceConfig.enabled })
+          .selectedColor(this.themePrimary)
+          .systemMaterial(createAppImmersiveMaterial())
+          .switchPointColor(Color.White)
+          .onChange((isOn: boolean) => {
+            this.updateBalanceEnabled(isOn)
+          })
+      }
+      .width('100%')
+
+      if (this.balanceConfig.enabled) {
+        this.BalanceInput($r('app.string.balance_config_url'),
+          $r('app.string.balance_config_url_placeholder'), this.balanceConfig.url, 'url')
+        this.BalanceInput($r('app.string.balance_config_api_path'),
+          $r('app.string.balance_config_api_path_placeholder'), this.balanceConfig.apiPath, 'apiPath')
+        this.BalanceInput($r('app.string.balance_config_balance_path'),
+          $r('app.string.balance_config_balance_path_placeholder'), this.balanceConfig.balanceJsonPath, 'balanceJsonPath')
+        this.BalanceInput($r('app.string.balance_config_currency_path'),
+          $r('app.string.balance_config_currency_path_placeholder'), this.balanceConfig.currencyJsonPath, 'currencyJsonPath')
+        this.BalanceInput($r('app.string.balance_config_currency'),
+          $r('app.string.balance_config_currency_placeholder'), this.balanceConfig.currency, 'currency')
+        this.BalanceInput($r('app.string.balance_config_display_format'),
+          $r('app.string.balance_config_display_format_placeholder'), this.balanceConfig.displayFormat ?? '', 'displayFormat')
+
+        Text($r('app.string.balance_config_display_format_hint'))
+          .fontSize(11.5)
+          .lineHeight(16)
+          .fontColor($r('app.color.text_tertiary'))
+          .width('100%')
+          .margin({ top: -4 })
+
+        Column({ space: 8 }) {
+          Row({ space: 8 }) {
+            Text($r('app.string.balance_config_headers_title'))
+              .font(getSettingsTypography().fieldLabel)
+              .fontColor($r('app.color.text_secondary'))
+              .layoutWeight(1)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+            Stack({ alignContent: Alignment.TopStart }) {
+              ImmersiveButtonSurface({
+                materialFactory: () => (createAppImmersiveMaterial({
+                  materialColor: this.themePrimary,
+                  applyShadow: false,
+                  interactive: true,
+                  lightEffect: { color: undefined }
+                })),
+                fallbackShadow: false,
+                cornerRadius: 15
+              }) {
+                Button({ type: ButtonType.Capsule, stateEffect: false }) {
+                  Row({ space: 4 }) {
+                    SymbolGlyph($r('sys.symbol.plus'))
+                      .fontSize(12.5)
+                      .fontColor([Color.White])
+                    Text($r('app.string.balance_config_headers_add'))
+                      .fontSize(12)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(Color.White)
+                  }
+                }
+                .height(30)
                 .padding({ left: 12, right: 12 })
                 .backgroundColor(Color.Transparent)
-                .borderRadius(16)
-                .enabled(!this.isTesting)
+                .borderRadius(15)
                 .onClick(() => {
-                  this.testConnection()
+                  this.addBalanceHeaderEntry()
                 })
               }
             }
-            .height(32)
-            .margin({ left: 8 })
-            .enabled(!this.isTesting)
+            .height(30)
             .clip(false)
           }
           .width('100%')
-          .height(48)
-          .backgroundColor(Color.Transparent)
-          .borderRadius(16)
-          .padding({ left: 12, right: 8 })
-        }
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16 })
+          .alignItems(VerticalAlign.Center)
 
-      Divider()
-        .color(getAppUiState().themePrimaryLight)
-        .margin({ left: 16, right: 16, top: 16, bottom: 16 })
-
-      // API Base URL
-      Column() {
-        Row() {
-          Text($r('app.string.base_url'))
-            .font(getSettingsTypography().fieldLabel)
-            .fontColor($r('app.color.text_secondary'))
-          Text(' *')
-            .fontSize(13)
-            .fontColor(Color.Red)
-        }
-        .width('100%')
-
-        ImmersiveFieldSurface({ cornerRadius: 16, layoutMargin: { top: SETTINGS_HEADING_CONTENT_GAP } }) {
-          TextInput({ text: this.provider?.baseUrl ?? '', placeholder: $r('app.string.provider_base_url_placeholder') })
+          Text($r('app.string.balance_config_headers_hint'))
+            .fontSize(11.5)
+            .lineHeight(16)
+            .fontColor($r('app.color.text_tertiary'))
             .width('100%')
-            .backgroundColor(Color.Transparent)
-            .fontSize(14)
-            .fontColor($r('app.color.text_primary'))
-            .borderRadius(16)
-            .height(48)
-            .padding({ left: 12, right: 12 })
-            .onChange((value: string) => {
-              if (this.provider !== null) {
-                this.provider.baseUrl = value
-              }
-            })
-        }
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16 })
 
-      Divider()
-        .color(getAppUiState().themePrimaryLight)
-        .margin({ left: 16, right: 16, top: 16, bottom: 16 })
-
-      // API 路径（可选）
-      Column() {
-        Text($r('app.string.api_path_optional'))
-          .font(getSettingsTypography().fieldLabel)
-          .fontColor($r('app.color.text_secondary'))
-          .width('100%')
-
-        ImmersiveFieldSurface({ cornerRadius: 16, layoutMargin: { top: SETTINGS_HEADING_CONTENT_GAP } }) {
-          TextInput({ text: this.provider?.apiPath ?? '', placeholder: $r('app.string.provider_api_path_placeholder') })
-            .width('100%')
-            .backgroundColor(Color.Transparent)
-            .fontSize(14)
-            .fontColor($r('app.color.text_primary'))
-            .borderRadius(16)
-            .height(48)
-            .padding({ left: 12, right: 12 })
-            .onChange((value: string) => {
-              if (this.provider !== null) {
-                this.provider.apiPath = value
-              }
-            })
-        }
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16 })
-
-      Divider()
-        .color(getAppUiState().themePrimaryLight)
-        .margin({ left: 16, right: 16, top: 16, bottom: 16 })
-
-      Column({ space: 12 }) {
-        Row({ space: 8 }) {
-          Text($r('app.string.provider_custom_headers_title'))
-            .font(getSettingsTypography().fieldLabel)
-            .fontColor($r('app.color.text_secondary'))
-            .layoutWeight(1)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-          Toggle({ type: ToggleType.Switch, isOn: this.showProviderCustomHeadersEditor })
-            .selectedColor(this.themePrimary)
-            .systemMaterial(createAppImmersiveMaterial())
-            .switchPointColor(Color.White)
-            .onChange((isOn: boolean) => {
-              this.showProviderCustomHeadersEditor = isOn
-            })
-        }
-        .width('100%')
-
-        if (this.showProviderCustomHeadersEditor) {
-          Row() {
-            Button() {
-              Row({ space: 4 }) {
-                SymbolGlyph($r('sys.symbol.plus'))
-                  .fontSize(13)
-                  .fontColor([Color.White])
-                Text($r('app.string.provider_custom_headers_add'))
-                  .fontSize(12)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(Color.White)
-              }
-            }
-            .height(32)
-            .padding({ left: 14, right: 14 })
-            .type(ButtonType.Capsule)
-            .stateEffect(false)
-            .backgroundColor(this.themePrimary)
-            .onClick(() => {
-              this.addProviderHeaderEntry()
-            })
-            Blank()
-          }
-          .width('100%')
-        }
-
-        if (this.showProviderCustomHeadersEditor) {
-          ForEach(this.providerCustomHeaderEntries, (entry: ProviderHeaderEntry, index: number) => {
+          ForEach(this.balanceHeaderEntries, (entry: ProviderHeaderEntry, index: number) => {
             Column({ space: 10 }) {
-              Row() {
-                Text(`${pickLocalizedText('请求头 ', 'Header ')}${index + 1}`)
+              Row({ space: 8 }) {
+                Text(`${pickLocalizedText('查询请求头 ', 'Query Header ')}${index + 1}`)
                   .font(getSettingsTypography().itemTitle)
                   .fontColor(getAppUiState().themeTextPrimary)
                   .layoutWeight(1)
 
-                if (this.isSensitiveProviderHeaderName(entry.name)) {
+                if (this.shouldMaskBalanceHeaderValue(entry)) {
                   Text($r('app.string.provider_custom_header_sensitive'))
-                    .fontSize(10)
+                    .fontSize(10.5)
                     .fontWeight(FontWeight.Medium)
                     .fontColor('#D97757')
-                    .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                    .padding({ left: 8, right: 8, top: 3, bottom: 3 })
                     .borderRadius(999)
                     .backgroundColor(this.isDarkMode ? '#4A2D1A' : '#FFF1E8')
-                    .margin({ right: 8 })
                 }
 
-                Button($r('app.string.delete'))
-                  .height(28)
-                  .fontSize(11)
-                  .type(ButtonType.Capsule)
-                  .stateEffect(false)
-                  .backgroundColor(getAppUiState().themeSurface)
-                  .border({ width: 1, color: this.isDarkMode ? '#6A3139' : '#F2CBD2' })
-                  .fontColor('#D9485F')
-                  .onClick(() => {
-                    this.removeProviderHeaderEntry(entry.id)
-                  })
+                Stack({ alignContent: Alignment.TopStart }) {
+                  ImmersiveButtonSurface({
+                    materialFactory: () => (createAppImmersiveMaterial({
+                      materialColor: Color.Transparent,
+                      applyShadow: false,
+                      interactive: true,
+                      lightEffect: { color: undefined }
+                    })),
+                    fallbackShadow: false,
+                    cornerRadius: 14
+                  }) {
+                    Button($r('app.string.delete'), { type: ButtonType.Capsule, stateEffect: false })
+                      .height(28)
+                      .fontSize(11.5)
+                      .fontWeight(FontWeight.Medium)
+                      .padding({ left: 10, right: 10 })
+                      .backgroundColor(Color.Transparent)
+                      .fontColor($r('app.color.status_error'))
+                      .onClick(() => {
+                        this.removeBalanceHeaderEntry(entry.id)
+                      })
+                  }
+                }
+                .height(28)
+                .clip(false)
               }
               .width('100%')
+              .alignItems(VerticalAlign.Center)
 
               Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
                 Text($r('app.string.provider_custom_header_name'))
@@ -2334,11 +2617,14 @@ export struct ProviderDetailPanel {
                   .width('100%')
 
                 ImmersiveFieldSurface({ cornerRadius: 14 }) {
-                  TextInput({ text: entry.name, placeholder: $r('app.string.provider_custom_header_name_placeholder') })
+                  TextInput({
+                    text: entry.name,
+                    placeholder: pickLocalizedText('如 api-key、Authorization、User-Agent', 'e.g. api-key, Authorization, User-Agent')
+                  })
                     .width('100%')
                     .backgroundColor(Color.Transparent)
                     .onChange((value: string) => {
-                      this.updateProviderHeaderEntryName(entry.id, value)
+                      this.updateBalanceHeaderEntryName(entry.id, value)
                     })
                     .fontSize(14)
                     .height(44)
@@ -2354,13 +2640,16 @@ export struct ProviderDetailPanel {
                   .fontColor($r('app.color.text_secondary'))
                   .width('100%')
 
-                if (this.isSensitiveProviderHeaderName(entry.name)) {
+                if (this.shouldMaskBalanceHeaderValue(entry)) {
                   ImmersiveFieldSurface({ cornerRadius: 14 }) {
-                    TextInput({ text: entry.value, placeholder: $r('app.string.provider_custom_header_value_placeholder') })
+                    TextInput({
+                      text: entry.value,
+                      placeholder: pickLocalizedText('如 {{apiKey}} 或 Bearer {{apiKey}}', 'e.g. {{apiKey}} or Bearer {{apiKey}}')
+                    })
                       .width('100%')
                       .backgroundColor(Color.Transparent)
                       .onChange((value: string) => {
-                        this.updateProviderHeaderEntryValue(entry.id, value)
+                        this.updateBalanceHeaderEntryValue(entry.id, value)
                       })
                       .type(InputType.Password)
                       .enableAutoFill(false)
@@ -2371,11 +2660,14 @@ export struct ProviderDetailPanel {
                   }
                 } else {
                   ImmersiveFieldSurface({ cornerRadius: 14 }) {
-                    TextInput({ text: entry.value, placeholder: $r('app.string.provider_custom_header_value_placeholder') })
+                    TextInput({
+                      text: entry.value,
+                      placeholder: pickLocalizedText('如 {{apiKey}} 或 Bearer {{apiKey}}', 'e.g. {{apiKey}} or Bearer {{apiKey}}')
+                    })
                       .width('100%')
                       .backgroundColor(Color.Transparent)
                       .onChange((value: string) => {
-                        this.updateProviderHeaderEntryValue(entry.id, value)
+                        this.updateBalanceHeaderEntryValue(entry.id, value)
                       })
                       .fontSize(14)
                       .height(44)
@@ -2388,63 +2680,17 @@ export struct ProviderDetailPanel {
             }
             .width('100%')
             .padding(14)
-            .borderRadius(18)
-            .backgroundColor(getAppUiState().themeBackground)
-            .border({ width: 1, color: getAppUiState().themePrimaryLight })
+            .borderRadius(16)
+            .backgroundColor(this.getDetailSubtleFillColor())
+            .border({ width: 1, color: this.getDetailNeutralBorderColor() })
           }, (entry: ProviderHeaderEntry) => entry.id)
         }
+        .width('100%')
+        .padding({ top: 4 })
       }
-      .width('100%')
-      .padding({ left: 16, right: 16, bottom: 16 })
-
-      Divider()
-        .color(getAppUiState().themePrimaryLight)
-        .margin({ left: 16, right: 16, bottom: 16 })
-
-      this.BalanceConfigSection()
-  }
-  .width('100%')
-  .margin({ left: 16, right: 16, top: 8 })
-}
-
-// 余额查询配置区
-@Builder
-BalanceConfigSection() {
-  Column({ space: 12 }) {
-    Row({ space: 8 }) {
-      Text($r('app.string.balance_config_title'))
-        .font(getSettingsTypography().fieldLabel)
-        .fontColor($r('app.color.text_secondary'))
-        .layoutWeight(1)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-      Toggle({ type: ToggleType.Switch, isOn: this.balanceConfig.enabled })
-        .selectedColor(this.themePrimary)
-        .systemMaterial(createAppImmersiveMaterial())
-        .switchPointColor(Color.White)
-        .onChange((isOn: boolean) => {
-          this.updateBalanceEnabled(isOn)
-        })
     }
     .width('100%')
-
-    if (this.balanceConfig.enabled) {
-      this.BalanceInput($r('app.string.balance_config_url'),
-        $r('app.string.balance_config_url_placeholder'), this.balanceConfig.url, 'url')
-      this.BalanceInput($r('app.string.balance_config_api_path'),
-        $r('app.string.balance_config_api_path_placeholder'), this.balanceConfig.apiPath, 'apiPath')
-      this.BalanceInput($r('app.string.balance_config_balance_path'),
-        $r('app.string.balance_config_balance_path_placeholder'), this.balanceConfig.balanceJsonPath, 'balanceJsonPath')
-      this.BalanceInput($r('app.string.balance_config_currency'),
-        $r('app.string.balance_config_currency_placeholder'), this.balanceConfig.currency, 'currency')
-      this.BalanceInput($r('app.string.balance_config_currency_path'),
-        $r('app.string.balance_config_currency_path_placeholder'), this.balanceConfig.currencyJsonPath, 'currencyJsonPath')
-    }
   }
-  .width('100%')
-  .padding({ left: 16, right: 16, bottom: 16 })
-}
 
 // 单个余额配置输入项；field 指定写入 balanceConfig 的哪个字段
 @Builder
@@ -2472,140 +2718,179 @@ BalanceInput(label: Resource, placeholder: Resource, value: string, field: strin
   .width('100%')
 }
 
-@Builder
-ModelsCard() {
+  @Builder
+  ModelsCard() {
     Column() {
-      // 标题行
-      Row() {
-        Text($r('app.string.provider_models_manage'))
-          .font(getSettingsTypography().sectionTitle)
-          .fontColor(getAppUiState().themeTextPrimary)
+      // 双行操作栏：第一行标题+数量+全开全关，第二行等宽「添加模型 / 获取模型」，避免英文及大字体溢出
+      Column({ space: 10 }) {
+        Row({ space: 8 }) {
+          Row({ space: 6 }) {
+            Text($r('app.string.provider_models_manage'))
+              .font(getSettingsTypography().sectionTitle)
+              .fontColor(getAppUiState().themeTextPrimary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .flexShrink(1)
 
-        Text(` (${this.provider?.models.length ?? 0})`)
-          .fontSize(13)
-          .fontColor($r('app.color.text_secondary'))
+            Text(`${this.provider?.models.length ?? 0}`)
+              .fontSize(11.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.text_tertiary'))
+              .fontFeature('tnum')
+              .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+              .borderRadius(9)
+              .backgroundColor(this.getDetailSubtleFillColor())
+          }
+          .layoutWeight(1)
+          .alignItems(VerticalAlign.Center)
 
-        Blank()
+          // 一键开关按钮
+          if (this.provider !== null && this.provider.models.length > 0) {
+            Stack({ alignContent: Alignment.TopStart }) {
+              ImmersiveButtonSurface({
+                materialFactory: () => (createAppImmersiveMaterial({
+                  materialColor: this.isAllModelsEnabled() ? Color.Transparent : this.themePrimaryLight,
+                  applyShadow: false,
+                  interactive: true,
+                  lightEffect: { color: undefined }
+                })),
+                fallbackShadow: false,
+                cornerRadius: 16
+              }) {
+                Button({ type: ButtonType.Capsule, stateEffect: false }) {
+                  Row({ space: 4 }) {
+                    SymbolGlyph(this.isAllModelsEnabled() ? $r('sys.symbol.xmark_circle') : $r('sys.symbol.checkmark_circle'))
+                      .fontSize(13.5)
+                      .fontColor([this.isAllModelsEnabled() ? $r('app.color.text_secondary') : this.themePrimary])
+                      .symbolEffect(new ReplaceSymbolEffect(EffectScope.WHOLE), this.toggleAllEffectTrigger)
+                    Text(this.isAllModelsEnabled() ? $r('app.string.provider_disable_all') : $r('app.string.provider_enable_all'))
+                      .fontSize(12.5)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.isAllModelsEnabled() ? $r('app.color.text_secondary') : this.themePrimary)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  }
+                  .alignItems(VerticalAlign.Center)
+                }
+                .height(32)
+                .padding({ left: 11, right: 11 })
+                .backgroundColor(Color.Transparent)
+                .borderRadius(16)
+                .onClick(() => {
+                  this.toggleAllEffectTrigger++
+                  if (this.isAllModelsEnabled()) {
+                    this.disableAllModels()
+                  } else {
+                    this.enableAllModels()
+                  }
+                })
+              }
+            }
+            .height(32)
+            .clip(false)
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
 
-        // 一键开关按钮
-        if (this.provider !== null && this.provider.models.length > 0) {
+        // 第二行：手动添加模型 + 获取模型（等宽胶囊，中英文零溢出）
+        Row({ space: 10 }) {
           Stack({ alignContent: Alignment.TopStart }) {
             ImmersiveButtonSurface({
               materialFactory: () => (createAppImmersiveMaterial({
-                materialColor: this.isAllModelsEnabled() ? getAppUiState().themeBackground : this.themePrimaryLight,
+                materialColor: Color.Transparent,
+                applyShadow: false,
                 interactive: true,
                 lightEffect: { color: undefined }
               })),
-              cornerRadius: 16
+              fallbackShadow: false,
+              cornerRadius: 18
             }) {
-              Button() {
-                Row() {
-                  SymbolGlyph(this.isAllModelsEnabled() ? $r('sys.symbol.xmark_circle') : $r('sys.symbol.checkmark_circle'))
+              Button({ type: ButtonType.Capsule, stateEffect: false }) {
+                Row({ space: 5 }) {
+                  SymbolGlyph($r('sys.symbol.plus'))
                     .fontSize(14)
-                    .fontColor([this.isAllModelsEnabled() ? $r('app.color.text_tertiary') : this.themePrimary])
-                    .symbolEffect(new ReplaceSymbolEffect(EffectScope.WHOLE), this.toggleAllEffectTrigger)
-                  Text(this.isAllModelsEnabled() ? $r('app.string.provider_disable_all') : $r('app.string.provider_enable_all'))
+                    .fontColor([this.showAddModelInput ? this.themePrimary : $r('app.color.text_primary')])
+                  Text(pickLocalizedText('添加模型', 'Add Model'))
                     .fontSize(13)
-                    .fontColor(this.isAllModelsEnabled() ? $r('app.color.text_tertiary') : this.themePrimary)
-                    .margin({ left: 4 })
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.showAddModelInput ? this.themePrimary : $r('app.color.text_primary'))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
                 }
+                .justifyContent(FlexAlign.Center)
+                .alignItems(VerticalAlign.Center)
+                .width('100%')
               }
-              .height(32)
-              .padding({ left: 10, right: 10 })
-              .backgroundColor(Color.Transparent)
-              .borderRadius(16)
+              .width('100%')
+              .height(36)
+              .padding({ left: 12, right: 12 })
+              .backgroundColor(this.showAddModelInput ? this.themePrimaryLight : Color.Transparent)
+              .borderRadius(18)
               .onClick(() => {
-                // 触发切换动效
-                this.toggleAllEffectTrigger++
-                if (this.isAllModelsEnabled()) {
-                  this.disableAllModels()
-                } else {
-                  this.enableAllModels()
-                }
+                this.setShowAddModelInput(!this.showAddModelInput)
               })
             }
           }
-          .height(32)
-          .margin({ right: 8 })
+          .layoutWeight(1)
+          .height(36)
+          .clip(false)
+
+          Stack({ alignContent: Alignment.TopStart }) {
+            ImmersiveButtonSurface({
+              materialFactory: () => (createAppImmersiveMaterial({
+                materialColor: this.themePrimary,
+                applyShadow: false,
+                interactive: true,
+                lightEffect: { color: undefined }
+              })),
+              fallbackShadow: false,
+              cornerRadius: 18
+            }) {
+              Button({ type: ButtonType.Capsule, stateEffect: false }) {
+                Row({ space: 5 }) {
+                  if (this.isFetchingModels) {
+                    LoadingProgress()
+                      .width(14)
+                      .height(14)
+                      .color(Color.White)
+                  } else {
+                    SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+                      .fontSize(14)
+                      .fontColor([Color.White])
+                  }
+                  Text(this.isFetchingModels ? $r('app.string.provider_fetching') : $r('app.string.provider_fetch_models'))
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(Color.White)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .justifyContent(FlexAlign.Center)
+                .alignItems(VerticalAlign.Center)
+                .width('100%')
+              }
+              .width('100%')
+              .height(36)
+              .padding({ left: 12, right: 12 })
+              .backgroundColor(Color.Transparent)
+              .borderRadius(18)
+              .enabled(!this.isFetchingModels)
+              .onClick(() => {
+                this.fetchModels()
+              })
+            }
+          }
+          .layoutWeight(1)
+          .height(36)
+          .enabled(!this.isFetchingModels)
+          .opacity(this.isFetchingModels ? 0.65 : 1)
           .clip(false)
         }
-
-        // 手动添加模型按钮
-        Stack({ alignContent: Alignment.TopStart }) {
-          ImmersiveButtonSurface({
-            materialFactory: () => (createAppImmersiveMaterial({
-              materialColor: this.themePrimaryLight,
-              interactive: true,
-              lightEffect: { color: undefined }
-            })),
-            cornerRadius: undefined
-          }) {
-            Button() {
-              SymbolGlyph($r('sys.symbol.plus'))
-                .fontSize(14)
-                .fontColor([this.themePrimary])
-            }
-            .type(ButtonType.Circle)
-            .width(32)
-            .height(32)
-            .backgroundColor(Color.Transparent)
-            .onClick(() => {
-              this.showAddModelInput = !this.showAddModelInput
-              if (!this.showAddModelInput) {
-                this.addModelIdText = ''
-              }
-            })
-          }
-        }
-        .width(32)
-        .height(32)
-        .margin({ right: 8 })
-        .clip(false)
-
-        // 获取模型按钮
-        Stack({ alignContent: Alignment.TopStart }) {
-          ImmersiveButtonSurface({
-            materialFactory: () => (createAppImmersiveMaterial({
-              materialColor: this.themePrimaryLight,
-              interactive: true,
-              lightEffect: { color: undefined }
-            })),
-            cornerRadius: 16
-          }) {
-            Button() {
-              Row() {
-                if (this.isFetchingModels) {
-                  LoadingProgress()
-                    .width(14)
-                    .height(14)
-                    .color(this.themePrimary)
-                } else {
-                  SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-                    .fontSize(14)
-                    .fontColor([this.themePrimary])
-                }
-                Text(this.isFetchingModels ? $r('app.string.provider_fetching') : $r('app.string.provider_fetch_models'))
-                  .fontSize(13)
-                  .fontColor(this.themePrimary)
-                  .margin({ left: 4 })
-              }
-            }
-            .height(32)
-            .padding({ left: 12, right: 12 })
-            .backgroundColor(Color.Transparent)
-            .borderRadius(16)
-            .enabled(!this.isFetchingModels)
-            .onClick(() => {
-              this.fetchModels()
-            })
-          }
-        }
-        .height(32)
-        .enabled(!this.isFetchingModels)
-        .clip(false)
+        .width('100%')
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 12, bottom: 8 })
+      .padding({ left: 16, right: 16, top: 8, bottom: 6 })
 
       // 搜索框
       ModelFilterSearchField({
@@ -2657,8 +2942,7 @@ ModelsCard() {
             buttonType: ButtonType.Circle,
             accessibilityLabel: $r('app.string.cancel'),
             onActivate: (): void => {
-              this.showAddModelInput = false
-              this.addModelIdText = ''
+              this.setShowAddModelInput(false)
               this.getUIContext().getFocusController().clearFocus()
             }
           }) {
@@ -2675,6 +2959,16 @@ ModelsCard() {
         })
         .alignItems(VerticalAlign.Center)
         .clip(false)
+        .transition(TransitionEffect.asymmetric(
+          TransitionEffect.OPACITY
+            .combine(TransitionEffect.translate({ y: -12 }))
+            .combine(TransitionEffect.scale({ x: 0.98, y: 0.95 }))
+            .animation({ curve: curves.springMotion(0.32, 0.85) }),
+          TransitionEffect.OPACITY
+            .combine(TransitionEffect.translate({ y: -10 }))
+            .combine(TransitionEffect.scale({ x: 0.98, y: 0.95 }))
+            .animation({ duration: 180, curve: Curve.EaseIn })
+        ))
       }
 
       // 模型分组列表
@@ -2798,17 +3092,17 @@ ModelsCard() {
           Text($r('app.string.provider_models_not_found'))
             .font(getSettingsTypography().itemTitle)
             .width('100%')
-            .textAlign(TextAlign.Start)
+            .textAlign(TextAlign.Center)
             .fontColor(getAppUiState().themeTextPrimary)
         }
         .width('100%')
-        .padding({ top: 40, bottom: 40 })
+        .padding({ left: 16, right: 16, top: 40, bottom: 40 })
       }
 
     }
     .width('100%')
     .height('100%')
-    .margin({ left: 16, right: 16, top: 8 })
+    .padding({ top: 4 })
   }
 
 
@@ -2855,18 +3149,34 @@ ModelsCard() {
   @Builder
   DeleteButton(model: ModelInfo) {
     Row() {
-      Button() {
-        SymbolGlyph($r('sys.symbol.trash'))
-          .fontSize(18)
-          .fontColor([Color.White])
+      Stack({ alignContent: Alignment.TopStart }) {
+        ImmersiveButtonSurface({
+          materialFactory: () => (createAppImmersiveMaterial({
+            materialColor: '#EF4444',
+            applyShadow: false,
+            interactive: true,
+            lightEffect: { color: undefined }
+          })),
+          fallbackShadow: false,
+          cornerRadius: 14
+        }) {
+          Button({ type: ButtonType.Normal, stateEffect: false }) {
+            SymbolGlyph($r('sys.symbol.trash'))
+              .fontSize(18)
+              .fontColor([Color.White])
+          }
+          .width(56)
+          .height(48)
+          .backgroundColor(Color.Transparent)
+          .borderRadius(14)
+          .onClick(() => {
+            this.deleteModel(model)
+          })
+        }
       }
       .width(56)
       .height(48)
-      .backgroundColor($r('app.color.status_error'))
-      .borderRadius(12)
-      .onClick(() => {
-        this.deleteModel(model)
-      })
+      .clip(false)
     }
     .padding({ left: 8, right: 8 })
     .height(56)
@@ -3099,7 +3409,7 @@ export struct ModelItemCard {
 
       if (this.showDivider) {
         Divider()
-          .color(getAppUiState().themePrimaryLight)
+          .color(getAppUiState().isDarkMode ? '#1AFFFFFF' : '#10000000')
           .margin({ left: 56, right: 16 })
       }
     }
