@@ -1,6 +1,7 @@
 import uiEffect from '@ohos.graphics.uiEffect'
 import { LengthMetrics } from '@kit.ArkUI'
 import {
+  HdsNavigationBackgroundStyle,
   HdsNavigationTitleBarOptions,
   HdsNavigationMenuItemOptions,
   ScrollEffectType,
@@ -41,6 +42,7 @@ export class HdsTopNavigationBlurOptions {
   windowHeightVp: number = 0
   maskExtraHeightVp: number = 20
   blurEffectiveEndOffsetVp: number = TITLE_BAR_BLUR_EFFECTIVE_END_OFFSET
+  enableScrollEffect: boolean = true
   menuItems: Array<HdsNavigationMenuItemOptions> = []
   // HdsNavigation 默认最多展示 3 个菜单图标，超出的会折叠进“更多”。
   // 需要平铺更多入口时由调用方显式抬高。
@@ -59,7 +61,8 @@ export function getHdsTopNavigationBlurEffectiveEndOffset(windowWidthVp: number,
   return TITLE_BAR_BLUR_EFFECTIVE_END_OFFSET
 }
 
-// 聊天页与侧栏使用 HDS 自动跟随滚动的渐变。显式绑定 Scroller 会在快速滑动时连同标题栏一起隐藏模糊层。
+// 聊天页与侧栏常驻渐变模糊：进入对话即位于列表底部且页面内含横向工具排 Scroll，
+// 关闭 enableScrollEffect 并在 originalStyle 启用渐变模糊，避免首帧无模糊或横向滑回最左端把顶部模糊清掉。
 export function createChatTitleBarBlurOptions(stackBuilder: () => void): HdsTopNavigationBlurOptions {
   const state = getAppUiState()
   const options = new HdsTopNavigationBlurOptions()
@@ -71,6 +74,7 @@ export function createChatTitleBarBlurOptions(stackBuilder: () => void): HdsTopN
   options.windowHeightVp = state.windowHeightVp
   options.maskExtraHeightVp = 24
   options.blurEffectiveEndOffsetVp = getHdsTopNavigationBlurEffectiveEndOffset(state.windowWidthVp, state.windowHeightVp)
+  options.enableScrollEffect = false
   options.stackBuilder = stackBuilder
   return options
 }
@@ -121,6 +125,11 @@ export function getHdsTopNavigationBlurRadius(materialType: number, materialLeve
 export function buildHdsTopNavigationTitleBarOptions(
   options: HdsTopNavigationBlurOptions, builderOwner: Object): HdsNavigationTitleBarOptions {
   const useDrawnTitle = shouldUseDrawnNavigation()
+  const blurBackgroundStyle: HdsNavigationBackgroundStyle = {
+    backgroundColor: $r('sys.color.ohos_id_color_background_transparent'),
+    maskExtraHeight: options.maskExtraHeightVp,
+    blurRadius: undefined
+  }
   return {
     padding: {
       start: LengthMetrics.vp(options.startPaddingVp),
@@ -145,7 +154,7 @@ export function buildHdsTopNavigationTitleBarOptions(
       // 顶部两种模式共用原有渐变模糊范围和滚动响应；只替换沉浸材质与按钮外观。
       blurStrategy: undefined,
       scrollEffectOpts: {
-        enableScrollEffect: true,
+        enableScrollEffect: options.enableScrollEffect,
         scrollEffectType: getHdsTopNavigationScrollEffectType(options.materialType),
         blurEffectiveStartOffset: LengthMetrics.vp(TITLE_BAR_BLUR_EFFECTIVE_START_OFFSET),
         blurEffectiveEndOffset: LengthMetrics.vp(options.blurEffectiveEndOffsetVp)
@@ -153,11 +162,7 @@ export function buildHdsTopNavigationTitleBarOptions(
       // 仅切换材质：降级显式传 NONE，恢复后沿用用户所选类型和等级；模糊配置独立保留。
       systemMaterialEffect: getHdsSystemMaterialEffect(options.materialType, options.materialLevel),
       scrollEffectStyle: {
-        backgroundStyle: {
-          backgroundColor: $r('sys.color.ohos_id_color_background_transparent'),
-          maskExtraHeight: options.maskExtraHeightVp,
-          blurRadius: undefined
-        },
+        backgroundStyle: blurBackgroundStyle,
         contentStyle: {
           titleStyle: {
             mainTitleColor: $r('sys.color.font_primary')
@@ -173,7 +178,7 @@ export function buildHdsTopNavigationTitleBarOptions(
         }
       },
       originalStyle: {
-        backgroundStyle: undefined,
+        backgroundStyle: options.enableScrollEffect ? undefined : blurBackgroundStyle,
         contentStyle: {
           titleStyle: {
             mainTitleColor: Color.Black
