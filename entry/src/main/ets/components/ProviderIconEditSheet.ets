@@ -9,13 +9,13 @@ import { ProviderIcon } from './ProviderIcon'
 import {
   generateSoftColor,
   generateSoftColorFromString,
-  getAllSoftColors,
   TRANSPARENT_BG_COLOR,
   extractInitials
 } from '../utils/IconGeneratorUtils'
 import { showToast } from '../utils/ToastUtil'
 import { getAppUiState } from '../state/AppUiState'
 import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { FullGamutColorPickerSheet } from './FullGamutColorPickerSheet'
 
 const ICON_EDIT_MODE_TEXT: string = 'text'
 const ICON_EDIT_MODE_GALLERY: string = 'gallery'
@@ -249,8 +249,11 @@ export struct ProviderIconEditSheet {
         .alignSelf(ItemAlign.Center)
         .bindSheet($$this.showColorPicker, this.ColorPickerSheet(), {
           systemMaterial: createAppImmersiveMaterial(),
-          height: 400,
+          height: SheetSize.FIT_CONTENT,
+          dragBar: true,
           showClose: false,
+          backgroundColor: Color.Transparent,
+          preferType: SheetType.BOTTOM,
           onDisappear: () => {
             this.showColorPicker = false
           }
@@ -476,81 +479,16 @@ export struct ProviderIconEditSheet {
 
   @Builder
   private ColorPickerSheet() {
-    Column() {
-      ImmersiveSheetHeader({
-        titleFont: getSettingsTypography().pageTitle,
-        titleColor: getAppUiState().themeTextPrimary,
-        title: $r('app.string.icon_color_picker_title'),
-        onLeadingClick: (): void => {
-          this.showColorPicker = false
-        }
-      })
-
-      Column({ space: 16 }) {
-
-      Row() {
-        Column() {
-          Text($r('app.string.icon_none'))
-            .fontSize(14)
-            .fontColor($r('app.color.text_tertiary'))
-        }
-        .width(50)
-        .height(50)
-        .borderRadius(10)
-        .border({
-          width: this.bgColor === TRANSPARENT_BG_COLOR ? 3 : 1,
-          color: this.bgColor === TRANSPARENT_BG_COLOR ? this.themePrimary : getAppUiState().themePrimaryLight
-        })
-        .justifyContent(FlexAlign.Center)
-        .onClick(() => {
-          this.bgColor = TRANSPARENT_BG_COLOR
-          this.showColorPicker = false
-        })
-
-        Text($r('app.string.icon_transparent_hint'))
-          .font(getSettingsTypography().subtitle)
-          .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-          .fontColor($r('app.color.text_caption'))
-          .margin({ left: 12 })
+    FullGamutColorPickerSheet({
+      initialColor: this.bgColor,
+      allowTransparent: true,
+      onCancel: (): void => {
+        this.showColorPicker = false
+      },
+      onConfirm: (color: string): void => {
+        this.bgColor = color
+        this.showColorPicker = false
       }
-      .width('100%')
-      .padding({ bottom: 8 })
-
-      Divider().color(getAppUiState().themePrimaryLight)
-
-      Scroll() {
-        Grid() {
-          ForEach(getAllSoftColors(), (color: string) => {
-            GridItem() {
-              Column()
-                .width(50)
-                .height(50)
-                .backgroundColor(color)
-                .borderRadius(10)
-                .border({
-                  width: this.bgColor === color ? 3 : 1,
-                  color: this.bgColor === color ? this.themePrimary : getAppUiState().themePrimaryLight
-                })
-                .onClick(() => {
-                  this.bgColor = color
-                  this.showColorPicker = false
-                })
-            }
-          })
-        }
-        .columnsTemplate('1fr 1fr 1fr 1fr')
-        .rowsGap(12)
-        .columnsGap(12)
-        .width('100%')
-      }
-      .width('100%')
-      .height(250)
-      .scrollBar(BarState.Off)
-      }
-      .width('100%')
-      .padding({ left: 20, right: 20, bottom: 20 })
-    }
-    .width('100%')
-    .backgroundColor(shouldUseWrappedMaterial() ? Color.Transparent : getAppUiState().themeBackground)
+    })
   }
 }

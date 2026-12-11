@@ -477,7 +477,7 @@ struct AssistantManagePage {
     }
     .width('100%')
     .backgroundColor(getAppUiState().themeBackground)
-    .border({ width: { bottom: 1 }, color: getAppUiState().themePrimaryLight })
+    .border({ width: { bottom: 1 }, color: getAppUiState().isDarkMode ? '#1EFFFFFF' : '#12000000' })
   }
 
   @Builder
@@ -568,7 +568,8 @@ struct AssistantManagePage {
     .borderRadius(16)
     .border({
       width: assistant.id === this.editingAssistantId ? 1.5 : 1,
-      color: assistant.id === this.editingAssistantId ? this.themePrimary : getAppUiState().themePrimaryLight
+      color: assistant.id === this.editingAssistantId ? this.themePrimary :
+        (getAppUiState().isDarkMode ? '#22FFFFFF' : '#14000000')
     })
     .onClick(() => {
       this.selectAssistant(assistant)
@@ -579,58 +580,65 @@ struct AssistantManagePage {
   private AssistantRowContent(assistant: Assistant) {
     Column({ space: 10 }) {
       Row({ space: 12 }) {
-        this.AssistantAvatarBadge(assistant.avatarSymbol, this.getAssistantAvatarColor(assistant), 44, 15, 23,
+        this.AssistantAvatarBadge(assistant.avatarSymbol, this.getAssistantAvatarColor(assistant), 44, 14, 22,
           assistant.defaultProviderId, assistant.defaultModelId, assistant.defaultModelName)
 
         Column({ space: 5 }) {
-          Row({ space: 6 }) {
+          Row({ space: 7 }) {
             Text(assistant.name)
-              .font(getSettingsTypography().itemTitle)
+              .fontSize(16)
+              .fontWeight(FontWeight.Bold)
               .fontColor(getAppUiState().themeTextPrimary)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
+              .constraintSize({ maxWidth: '72%' })
 
             Text(assistant.isDefault ? $r('app.string.assistant_default_badge') :
               $r('app.string.assistant_custom_badge'))
               .fontSize(11)
-              .fontColor($r('app.color.text_secondary'))
-              .height(22)
-              .padding({ left: 8, right: 8 })
-              .backgroundColor(getAppUiState().themeBackground)
-              .borderRadius(11)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(assistant.isDefault ? this.themePrimary : getAppUiState().themeTextSecondary)
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .backgroundColor(assistant.isDefault ? getAppUiState().themePrimaryLight :
+                (getAppUiState().isDarkMode ? '#14FFFFFF' : '#0A000000'))
+              .borderRadius(9)
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
 
-          Text(this.getAssistantDefaultModelText(assistant))
-            .font(getSettingsTypography().subtitle)
-            .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-            .fontColor($r('app.color.text_caption'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Row({ space: 5 }) {
+            SymbolGlyph($r('sys.symbol.AI_model'))
+              .fontSize(12)
+              .fontColor([this.themePrimary])
+            Text(this.getAssistantDefaultModelText(assistant))
+              .fontSize(12.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(getAppUiState().themeTextSecondary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
         if (assistant.id === this.editingAssistantId) {
-          SymbolGlyph($r('sys.symbol.checkmark'))
-            .fontSize(18)
-            .fontColor([this.getAssistantAccentColor(assistant)])
+          SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+            .fontSize(20)
+            .fontColor([this.themePrimary])
         }
 
         if (assistant.id !== DEFAULT_ASSISTANT_ID && !assistant.isDefault) {
-          Button() {
+          Button({ type: ButtonType.Circle, stateEffect: true }) {
             SymbolGlyph($r('sys.symbol.trash'))
-              .fontSize(17)
+              .fontSize(16)
               .fontColor([$r('app.color.status_error')])
           }
-          .type(ButtonType.Normal)
-          .stateEffect(false)
-          .width(36)
-          .height(36)
-          .borderRadius(18)
-          .backgroundColor(Color.Transparent)
+          .width(34)
+          .height(34)
+          .backgroundColor(getAppUiState().isDarkMode ? '#18FFFFFF' : '#0A000000')
           .onClick(() => {
             this.deleteAssistant(assistant)
           })
@@ -639,35 +647,54 @@ struct AssistantManagePage {
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      Row({ space: 8 }) {
-        this.AssistantRowMeta($r('app.string.assistant_prompt_label'), this.getAssistantPromptStateText(assistant))
-        this.AssistantRowMeta($r('app.string.assistant_temperature_override'), this.getAssistantTemperatureText(assistant))
+      if (assistant.systemPrompt.trim() !== '') {
+        Stack({ alignContent: Alignment.TopStart }) {
+          Column() {
+            Row()
+              .width(3)
+              .height('100%')
+              .borderRadius(1.5)
+              .backgroundColor(this.getAssistantAccentColor(assistant))
+          }
+          .height(LayoutPolicy.matchParent)
+          .padding({ left: 10, top: 8, bottom: 8 })
+          .hitTestBehavior(HitTestMode.None)
+
+          Text(assistant.systemPrompt.trim())
+            .fontSize(13)
+            .lineHeight(18)
+            .fontColor(getAppUiState().themeTextSecondary)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+            .padding({ left: 20, right: 12, top: 7, bottom: 7 })
+        }
+        .width('100%')
+        .height(LayoutPolicy.wrapContent)
+        .borderRadius(10)
+        .backgroundColor(getAppUiState().isDarkMode ? '#10FFFFFF' : '#06000000')
       }
-      .width('100%')
+
+      if (assistant.temperatureEnabled) {
+        Row({ space: 6 }) {
+          Row({ space: 3 }) {
+            Text($r('app.string.assistant_temperature_override'))
+              .fontSize(11)
+              .fontColor(this.themePrimary)
+            Text(assistant.temperature.toFixed(1))
+              .fontSize(11)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.themePrimary)
+              .fontFeature('tnum')
+          }
+          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+          .borderRadius(8)
+          .backgroundColor(getAppUiState().themePrimaryLight)
+        }
+        .width('100%')
+      }
     }
     .width('100%')
-  }
-
-  @Builder
-  private AssistantRowMeta(label: ResourceStr, value: ResourceStr) {
-    Row({ space: 4 }) {
-      Text(label)
-        .fontSize(11)
-        .fontColor($r('app.color.text_tertiary'))
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-      Text(value)
-        .fontSize(11)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.text_secondary'))
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-    }
-    .layoutWeight(1)
-    .height(28)
-    .padding({ left: 10, right: 10 })
-    .backgroundColor(getAppUiState().themeBackground)
-    .borderRadius(10)
   }
 
   @Builder
@@ -741,7 +768,7 @@ struct AssistantManagePage {
     .padding(16)
     .backgroundColor(getAppUiState().themeSurface)
     .borderRadius(20)
-    .border({ width: 1, color: getAppUiState().themePrimaryLight })
+    .border({ width: 1, color: getAppUiState().isDarkMode ? '#22FFFFFF' : '#14000000' })
   }
 
   @Builder
@@ -839,7 +866,7 @@ struct AssistantManagePage {
     .padding({ left: 8, right: 8 })
     .backgroundColor(getAppUiState().themeBackground)
     .borderRadius(11)
-    .border({ width: 1, color: getAppUiState().themePrimaryLight })
+    .border({ width: 1, color: getAppUiState().isDarkMode ? '#22FFFFFF' : '#14000000' })
   }
 
   @Builder
@@ -911,14 +938,26 @@ struct AssistantManagePage {
             })
         }
 
-        Button() {
+        Stack({ alignContent: Alignment.BottomEnd }) {
           this.FormAssistantAvatarBadge(60, 20, 34)
+
+          Row() {
+            SymbolGlyph($r('sys.symbol.camera'))
+              .fontSize(11)
+              .fontColor([Color.White])
+          }
+          .width(22)
+          .height(22)
+          .borderRadius(11)
+          .backgroundColor(this.themePrimary)
+          .border({ width: 2, color: getAppUiState().themeSurface })
+          .justifyContent(FlexAlign.Center)
+          .alignItems(VerticalAlign.Center)
+          .offset({ x: 3, y: 3 })
         }
         .width(60)
         .height(60)
-        .padding(0)
-        .backgroundColor(Color.Transparent)
-        .borderRadius(20)
+        .clip(false)
         .onClick(() => {
           this.showAvatarEditorSheet = true
         })

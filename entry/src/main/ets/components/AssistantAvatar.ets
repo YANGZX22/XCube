@@ -286,8 +286,10 @@ export struct AssistantAvatarView {
   }
 
   private getAvatarBorderColor(): ResourceColor {
-    return this.avatarBorderWidth === undefined && this.isTransparentTextAvatar() ?
-      getAppUiState().themePrimaryLight : this.avatarBorderColor
+    if (this.avatarBorderWidth === undefined && this.isTransparentTextAvatar()) {
+      return getAppUiState().isDarkMode ? '#26FFFFFF' : '#18000000'
+    }
+    return this.avatarBorderColor
   }
 
   @Builder

@@ -9,7 +9,6 @@ import { createAppImmersiveMaterial, getCardMaterialPreset, isAppMaterialEnabled
 import { MaterialEffectPreset } from '../config/MaterialEffectPreset'
 import { getSettingsTypography } from '../components/settings/SettingsTypography'
 import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
-import { AssistantGreetingNameField } from '../components/AssistantGreetingNameField'
 import { getAppPromptLanguage } from '../utils/LocalizedTextUtils'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/ImmersiveListSurface'
@@ -108,6 +107,7 @@ import { ModelSelectorContent } from '../components/ModelSelector'
 import {
   AssistantAvatarView,
   buildAssistantModelAvatarValue,
+  isImageAssistantAvatar,
   isModelAssistantAvatar,
   normalizeAssistantAvatarValue,
   refreshAssistantAvatarCache
@@ -192,7 +192,8 @@ struct Index {
   @Provider('chatWindowOverlays') private chatOverlays: ChatWindowOverlays = new ChatWindowOverlays()
   @Local browserManagerState: BuiltinBrowserManagerState = getBuiltinBrowserManager().state
   private static readonly COMPACT_TABS_BAR_HEIGHT: number = 56
-  private static readonly ASSISTANT_SWIPE_BUTTON_SIZE: number = 56
+  private static readonly ASSISTANT_SWIPE_ACTION_WIDTH: number = 76
+  private static readonly ASSISTANT_SWIPE_ACTION_GAP: number = 10
   private static readonly TAB_TITLE_BAR_HEIGHT: number = 56
   private static readonly TAB_TITLE_FONT_SIZE: number = 22
   private static readonly TAB_TITLE_VERTICAL_OFFSET: number = -2
@@ -2220,6 +2221,9 @@ struct Index {
       onRefresh: () => {
         this.refreshBalanceResults()
       },
+      onRefreshProvider: (providerId: string) => {
+        this.refreshSingleProviderBalance(providerId)
+      },
       onClose: () => {
         this.showBalanceSheet = false
       }
@@ -2900,7 +2904,65 @@ struct Index {
     } finally {
       if (querySeq === this.balanceQuerySeq) {
         this.balanceSheetState.loading = false
+        this.balanceSheetState.lastUpdatedAt = Date.now()
       }
+    }
+  }
+
+  private async refreshSingleProviderBalance(providerId: string): Promise<void> {
+    if (providerId === '' || this.balanceSheetState.loading) {
+      return
+    }
+    const currentIndex = this.balanceSheetState.results.findIndex(
+      (item: BalanceResult): boolean => item.providerId === providerId
+    )
+    if (currentIndex < 0 || this.balanceSheetState.results[currentIndex].loading) {
+      return
+    }
+    const querySeq = this.balanceQuerySeq
+    const currentItem = this.balanceSheetState.results[currentIndex]
+    const loadingList = this.balanceSheetState.results.slice()
+    loadingList[currentIndex] = {
+      providerId: currentItem.providerId,
+      providerName: currentItem.providerName,
+      providerCategory: currentItem.providerCategory,
+      providerIconType: currentItem.providerIconType,
+      providerIconPath: currentItem.providerIconPath,
+      providerTextIcon: currentItem.providerTextIcon,
+      providerTextIconBgColor: currentItem.providerTextIconBgColor,
+      providerCustomImagePath: currentItem.providerCustomImagePath,
+      providerBrandColor: currentItem.providerBrandColor,
+      loading: true,
+      success: false,
+      balance: '',
+      currency: '',
+      displayText: '',
+      error: '',
+      updatedAt: currentItem.updatedAt
+    }
+    this.balanceSheetState.results = loadingList
+    this.balanceSheetState.revision += 1
+
+    try {
+      const providers = await this.providerViewModel.loadAllProviders()
+      const target = providers.find((p: ModelProvider): boolean => p.id === providerId)
+      if (target === undefined || querySeq !== this.balanceQuerySeq) {
+        return
+      }
+      const updated = await this.providerBalanceService.queryBalance(target)
+      if (querySeq !== this.balanceQuerySeq) {
+        return
+      }
+      const nextList = this.balanceSheetState.results.slice()
+      const idx = nextList.findIndex((item: BalanceResult): boolean => item.providerId === providerId)
+      if (idx >= 0) {
+        nextList[idx] = updated
+        this.balanceSheetState.results = nextList
+        this.balanceSheetState.lastUpdatedAt = Date.now()
+        this.balanceSheetState.revision += 1
+      }
+    } catch (error) {
+      console.error('Index', `Failed to refresh provider balance ${providerId}: ${JSON.stringify(error)}`)
     }
   }
 
@@ -4328,23 +4390,23 @@ struct Index {
 
   @Builder
   private AssistantStatusBadge(label: ResourceStr, color: ResourceColor) {
-    Row({ space: 5 }) {
+    Row({ space: 4 }) {
       Circle()
         .width(6)
         .height(6)
         .fill(color)
       Text(label)
         .fontSize(11)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.text_secondary'))
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.themePrimary)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
-    .height(22)
-    .padding({ left: 8, right: 8 })
-    .backgroundColor(this.themeBackground)
-    .borderRadius(11)
-    .border({ width: 1, color: getAppUiState().themePrimaryLight })
+    .height(21)
+    .padding({ left: 7, right: 8 })
+    .backgroundColor(getAppUiState().themePrimaryLight)
+    .borderRadius(10.5)
+    .border({ width: 0.6, color: withColorAlpha(this.themePrimary, '33') })
   }
 
   @Builder
@@ -4445,7 +4507,11 @@ struct Index {
           }
           .swipeAction({
             start: this.AssistantStartSwipePanel(assistant),
-            end: this.AssistantEndSwipePanel(assistant)
+            end: this.canDeleteAssistant(assistant) ? {
+              builder: () => {
+                this.AssistantEndSwipePanel(assistant)
+              }
+            } : undefined
           })
           .borderRadius(this.isManuscriptMode() ? 0 : LIST_MATERIAL_CARD_RADIUS)
           .clip(false)
@@ -4465,7 +4531,11 @@ struct Index {
           }
           .swipeAction({
             start: this.AssistantStartSwipePanel(assistant),
-            end: this.AssistantEndSwipePanel(assistant)
+            end: this.canDeleteAssistant(assistant) ? {
+              builder: () => {
+                this.AssistantEndSwipePanel(assistant)
+              }
+            } : undefined
           })
           .borderRadius(this.isManuscriptMode() ? 0 : LIST_MATERIAL_CARD_RADIUS)
           .clip(false)
@@ -4526,17 +4596,26 @@ struct Index {
       })
   }
 
+  private canDeleteAssistant(assistant: Assistant): boolean {
+    return assistant.id !== DEFAULT_ASSISTANT_ID && !assistant.isDefault
+  }
+
   @Builder
   private AssistantStartSwipePanel(assistant: Assistant) {
     Row() {
-      this.AssistantSwipeButton($r('sys.symbol.plus'), $r('app.string.new_chat'), this.themePrimary, (): void => {
-        this.assistantListScroller.closeAllSwipeActions()
-        this.openAssistantNewChat(assistant)
-      })
+      this.AssistantSwipeButton($r('sys.symbol.square_and_pencil'), $r('app.string.edit_assistant_short'),
+        this.themePrimary, (): void => {
+          this.assistantListScroller.closeAllSwipeActions()
+          this.openAssistantEditor(assistant)
+        })
     }
-    .width(Index.ASSISTANT_SWIPE_BUTTON_SIZE + 8)
+    .width(Index.ASSISTANT_SWIPE_ACTION_WIDTH + Index.ASSISTANT_SWIPE_ACTION_GAP)
     .height('100%')
-    .padding({ right: 8 })
+    .padding({
+      right: Index.ASSISTANT_SWIPE_ACTION_GAP,
+      top: this.isManuscriptMode() ? 6 : 0,
+      bottom: this.isManuscriptMode() ? 6 : 0
+    })
     .justifyContent(FlexAlign.Start)
     .alignItems(VerticalAlign.Center)
     .clip(false)
@@ -4544,64 +4623,61 @@ struct Index {
 
   @Builder
   private AssistantEndSwipePanel(assistant: Assistant) {
-    Row({ space: 8 }) {
-      this.AssistantSwipeButton($r('sys.symbol.square_and_pencil'), $r('app.string.edit_assistant_short'),
-        this.themePrimary, (): void => {
-          this.assistantListScroller.closeAllSwipeActions()
-          this.openAssistantEditor(assistant)
-        })
-
-      if (assistant.id !== DEFAULT_ASSISTANT_ID && !assistant.isDefault) {
-        this.AssistantSwipeButton($r('sys.symbol.trash'), $r('app.string.delete'), $r('app.color.status_error'),
-          (): void => {
-            this.assistantListScroller.closeAllSwipeActions()
-            this.deleteAssistantFromTab(assistant)
-          })
-      }
+    Row() {
+      this.AssistantSwipeButton($r('sys.symbol.trash'), $r('app.string.delete'), '#EF4444', (): void => {
+        this.assistantListScroller.closeAllSwipeActions()
+        this.deleteAssistantFromTab(assistant)
+      })
     }
-    .width(assistant.id !== DEFAULT_ASSISTANT_ID && !assistant.isDefault ?
-      Index.ASSISTANT_SWIPE_BUTTON_SIZE * 2 + 16 : Index.ASSISTANT_SWIPE_BUTTON_SIZE + 8)
+    .width(Index.ASSISTANT_SWIPE_ACTION_WIDTH + Index.ASSISTANT_SWIPE_ACTION_GAP)
     .height('100%')
-    .padding({ left: 8 })
+    .padding({
+      left: Index.ASSISTANT_SWIPE_ACTION_GAP,
+      top: this.isManuscriptMode() ? 6 : 0,
+      bottom: this.isManuscriptMode() ? 6 : 0
+    })
     .justifyContent(FlexAlign.End)
     .alignItems(VerticalAlign.Center)
     .clip(false)
   }
 
   @Builder
-  private AssistantSwipeButton(symbol: Resource, label: ResourceStr, iconColor: ResourceColor,
+  private AssistantSwipeButton(symbol: Resource, label: ResourceStr, surfaceColor: string,
     onTap: () => void) {
     Stack({ alignContent: Alignment.TopStart }) {
       ImmersiveButtonSurface({
         materialFactory: () => (createAppImmersiveMaterial({
+          materialColor: surfaceColor,
+          applyShadow: true,
           interactive: true,
           lightEffect: { color: undefined }
         })),
-        cornerRadius: undefined
+        fallbackShadow: true,
+        cornerRadius: this.isManuscriptMode() ? 12 : LIST_MATERIAL_CARD_RADIUS
       }) {
-        Button({ type: ButtonType.Circle, stateEffect: false }) {
-          Column() {
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          Column({ space: 6 }) {
             SymbolGlyph(symbol)
-              .fontSize(18)
-              .fontColor([iconColor])
+              .fontSize(20)
+              .fontColor([Color.White])
 
             Text(label)
-              .fontSize(11)
+              .fontSize(12.5)
               .fontWeight(FontWeight.Medium)
-              .fontColor(iconColor)
+              .fontColor(Color.White)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .textAlign(TextAlign.Center)
-              .margin({ top: 2 })
           }
           .width('100%')
-          .height(Index.ASSISTANT_SWIPE_BUTTON_SIZE)
-          .padding({ left: 4, right: 4 })
+          .height('100%')
+          .padding({ left: 6, right: 6 })
           .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Center)
         }
-        .width(Index.ASSISTANT_SWIPE_BUTTON_SIZE)
-        .height(Index.ASSISTANT_SWIPE_BUTTON_SIZE)
+        .width('100%')
+        .height('100%')
+        .borderRadius(this.isManuscriptMode() ? 12 : LIST_MATERIAL_CARD_RADIUS)
         .backgroundColor(Color.Transparent)
         .padding(0)
         .onClick(() => {
@@ -4609,8 +4685,8 @@ struct Index {
         })
       }
     }
-    .width(Index.ASSISTANT_SWIPE_BUTTON_SIZE)
-    .height(Index.ASSISTANT_SWIPE_BUTTON_SIZE)
+    .width(Index.ASSISTANT_SWIPE_ACTION_WIDTH)
+    .height('100%')
     .clip(false)
   }
 
@@ -4830,15 +4906,19 @@ struct Index {
       this.ManuscriptAssistantRow(assistant)
     } else {
       Column() {
-        // 复用列表材质背板与阴影；低版本或主动降级时由背板统一回退到透明模糊。
+        // 仅外层使用一层沉浸光感背板，内部全部使用高对比扁平元素，避免玻璃叠玻璃导致模糊不清晰。
         ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
           Column() {
             this.AssistantJumpCardContent(assistant, featured)
           }
           .width('100%')
-          .padding({ left: 14, right: 14, top: featured ? 14 : 12, bottom: featured ? 14 : 12 })
+          .padding({ left: 16, right: 16, top: featured ? 16 : 14, bottom: featured ? 15 : 14 })
           .backgroundColor(Color.Transparent)
           .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+          .border({
+            width: assistant.id === this.currentAssistantId ? 1 : 0,
+            color: assistant.id === this.currentAssistantId ? withColorAlpha(this.themePrimary, '44') : Color.Transparent
+          })
           .clip(false)
         }
       }
@@ -4858,21 +4938,22 @@ struct Index {
 
   @Builder
   private AssistantJumpCardContent(assistant: Assistant, featured: boolean) {
-    Column({ space: featured ? 12 : 10 }) {
+    Column({ space: 12 }) {
+      // 头部：头像 + 名称/当前标识/模型 + 右上角更多菜单
       Row({ space: 12 }) {
         this.AssistantAvatarBadge(assistant.avatarSymbol, this.getAssistantAvatarColor(assistant), featured ? 48 : 44,
-          featured ? 16 : 15, featured ? 25 : 23, assistant.defaultProviderId, assistant.defaultModelId,
+          featured ? 15 : 14, featured ? 24 : 22, assistant.defaultProviderId, assistant.defaultModelId,
           assistant.defaultModelName)
 
         Column({ space: 5 }) {
-          Row({ space: 6 }) {
+          Row({ space: 7 }) {
             Text(assistant.name)
-              .fontSize(16)
+              .fontSize(17)
               .fontWeight(FontWeight.Bold)
-              .fontColor($r('app.color.text_primary'))
+              .fontColor(getAppUiState().themeTextPrimary)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
+              .constraintSize({ maxWidth: assistant.id === this.currentAssistantId ? '72%' : '100%' })
 
             if (assistant.id === this.currentAssistantId) {
               this.AssistantStatusBadge($r('app.string.assistant_active_badge'), this.getAssistantAccentColor(assistant))
@@ -4881,46 +4962,130 @@ struct Index {
           .width('100%')
           .alignItems(VerticalAlign.Center)
 
-          Text(this.getAssistantDefaultModelText(assistant))
-            .fontSize(12)
-            .fontColor($r('app.color.text_secondary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Row({ space: 5 }) {
+            SymbolGlyph($r('sys.symbol.AI_model'))
+              .fontSize(12)
+              .fontColor([this.themePrimary])
+            Text(this.getAssistantDefaultModelText(assistant))
+              .fontSize(12.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(getAppUiState().themeTextSecondary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
 
-        Column({ space: 5 }) {
-          Row({ space: 3 }) {
-            SymbolGlyph($r('sys.symbol.message'))
-              .fontSize(12)
-              .fontColor([$r('app.color.text_tertiary')])
-            Text(this.getAssistantSessionCount(assistant.id).toString())
-              .fontSize(12)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.text_secondary'))
+        Stack({ alignContent: Alignment.TopStart }) {
+          ImmersiveButtonSurface({
+            materialFactory: () => (createAppImmersiveMaterial({
+              materialColor: Color.Transparent,
+              applyShadow: false,
+              interactive: true,
+              lightEffect: { color: undefined }
+            })),
+            fallbackShadow: false,
+            cornerRadius: 16
+          }) {
+            Button({ type: ButtonType.Circle, stateEffect: false }) {
+              SymbolGlyph($r('sys.symbol.more'))
+                .fontSize(16)
+                .fontColor([getAppUiState().themeTextSecondary])
+            }
+            .width(32)
+            .height(32)
+            .padding(0)
+            .borderRadius(16)
+            .backgroundColor(Color.Transparent)
+            .bindMenu(this.AssistantCardMoreMenu(assistant), getAppMenuOptions({
+              placement: Placement.BottomRight,
+              offset: { x: 0, y: 8 }
+            }))
           }
-          .justifyContent(FlexAlign.End)
-
-          this.AssistantRelativeTimeText(this.getAssistantLastChatTimestamp(assistant.id))
         }
-        .width(74)
-        .alignItems(HorizontalAlign.End)
+        .width(32)
+        .height(32)
+        .clip(false)
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
+      // 角色提示词预览（仅自定义提示词时展示清晰摘录，避免空内容重复占位）
+      if (assistant.systemPrompt.trim() !== '') {
+        Stack({ alignContent: Alignment.TopStart }) {
+          Column() {
+            Row()
+              .width(3)
+              .height('100%')
+              .borderRadius(1.5)
+              .backgroundColor(this.getAssistantAccentColor(assistant))
+          }
+          .height(LayoutPolicy.matchParent)
+          .padding({ left: 10, top: 9, bottom: 9 })
+          .hitTestBehavior(HitTestMode.None)
+
+          Text(assistant.systemPrompt.trim())
+            .fontSize(13)
+            .lineHeight(19)
+            .fontColor(getAppUiState().themeTextSecondary)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+            .padding({ left: 20, right: 12, top: 8, bottom: 8 })
+        }
+        .width('100%')
+        .height(LayoutPolicy.wrapContent)
+        .borderRadius(12)
+        .backgroundColor(getAppUiState().isDarkMode ? '#12FFFFFF' : '#07000000')
+      }
+
+      // 元信息条：对话数、最近活跃时间与自定义参数胶囊
       Row({ space: 8 }) {
-        this.AssistantListMetaItem($r('app.string.assistant_prompt_label'), this.getAssistantPromptStateText(assistant))
-        this.AssistantListMetaItem($r('app.string.assistant_temperature_override'), this.getAssistantTemperatureText(assistant))
+        Row({ space: 5 }) {
+          SymbolGlyph($r('sys.symbol.message'))
+            .fontSize(12)
+            .fontColor([getAppUiState().themeTextSecondary])
+          Text(this.getAssistantSessionCount(assistant.id).toString())
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(getAppUiState().themeTextSecondary)
+            .fontFeature('tnum')
+
+          Text('·')
+            .fontSize(12)
+            .fontColor(getAppUiState().themeTextTertiary)
+
+          this.AssistantRelativeTimeText(this.getAssistantLastChatTimestamp(assistant.id))
+        }
+        .alignItems(VerticalAlign.Center)
+        .layoutWeight(1)
+
+        if (assistant.temperatureEnabled) {
+          Row({ space: 3 }) {
+            Text($r('app.string.assistant_temperature_override'))
+              .fontSize(11)
+              .fontColor(this.themePrimary)
+            Text(assistant.temperature.toFixed(1))
+              .fontSize(11)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.themePrimary)
+              .fontFeature('tnum')
+          }
+          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+          .borderRadius(8)
+          .backgroundColor(getAppUiState().themePrimaryLight)
+        }
       }
       .width('100%')
+      .alignItems(VerticalAlign.Center)
 
-      Text(this.getAssistantPromptPreviewText(assistant))
-        .fontSize(12)
-        .fontColor($r('app.color.text_tertiary'))
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      Divider()
+        .strokeWidth(0.5)
+        .color(getAppUiState().themeDivider)
         .width('100%')
 
       this.AssistantCardActions(assistant)
@@ -4930,7 +5095,7 @@ struct Index {
 
   @Builder
   private AssistantCardActions(assistant: Assistant) {
-    Row({ space: 8 }) {
+    Row({ space: 10 }) {
       this.AssistantCardActionButton($r('sys.symbol.plus'), $r('app.string.new_chat'), true, (): void => {
         this.openAssistantNewChat(assistant)
       })
@@ -4938,38 +5103,6 @@ struct Index {
       this.AssistantCardActionButton($r('sys.symbol.message'), $r('app.string.assistant_view_chats'), false, (): void => {
         this.openAssistantSessions(assistant)
       })
-
-      Stack({ alignContent: Alignment.TopStart }) {
-        ImmersiveButtonSurface({
-          materialFactory: () => (createAppImmersiveMaterial({
-            materialColor: Color.Transparent,
-            applyShadow: false,
-            interactive: true,
-            lightEffect: { color: undefined }
-          })),
-          fallbackShadow: false,
-          cornerRadius: 17
-        }) {
-          Button() {
-            SymbolGlyph($r('sys.symbol.dot_grid_2x2'))
-              .fontSize(18)
-              .fontColor([$r('app.color.text_secondary')])
-          }
-          .width(40)
-          .height(34)
-          .borderRadius(17)
-          .padding(0)
-          .backgroundColor(Color.Transparent)
-          .stateEffect(false)
-          .bindMenu(this.AssistantCardMoreMenu(assistant), getAppMenuOptions({
-            placement: Placement.BottomRight,
-            offset: { x: 0, y: 8 }
-          }))
-        }
-      }
-      .width(40)
-      .height(34)
-      .clip(false)
     }
     .width('100%')
     .alignItems(VerticalAlign.Center)
@@ -4980,24 +5113,24 @@ struct Index {
     Stack({ alignContent: Alignment.TopStart }) {
       ImmersiveButtonSurface({
         materialFactory: () => (createAppImmersiveMaterial({
-          materialColor: primary ? this.themePrimary : this.themePrimaryLight,
+          materialColor: primary ? this.themePrimary : Color.Transparent,
           applyShadow: false,
           interactive: true,
           lightEffect: { color: undefined }
         })),
         fallbackShadow: false,
-        cornerRadius: 17
+        cornerRadius: 18
       }) {
-        Button() {
-          Row({ space: 5 }) {
+        Button({ type: ButtonType.Capsule, stateEffect: false }) {
+          Row({ space: 6 }) {
             SymbolGlyph(symbol)
-              .fontSize(15)
-              .fontColor([primary ? Color.White : this.themePrimary])
+              .fontSize(14)
+              .fontColor([primary ? Color.White : getAppUiState().themeTextPrimary])
 
             Text(label)
-              .fontSize(12)
+              .fontSize(13)
               .fontWeight(FontWeight.Medium)
-              .fontColor(primary ? Color.White : this.themePrimary)
+              .fontColor(primary ? Color.White : getAppUiState().themeTextPrimary)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
@@ -5005,19 +5138,18 @@ struct Index {
           .alignItems(VerticalAlign.Center)
           .width('100%')
         }
-        .height(34)
-        .borderRadius(17)
-        .padding({ left: 10, right: 10 })
+        .width('100%')
+        .height(36)
+        .padding({ left: 12, right: 12 })
         .backgroundColor(Color.Transparent)
-        .stateEffect(false)
+        .borderRadius(18)
         .onClick(() => {
           onTap()
         })
-        .width('100%')
       }
     }
     .layoutWeight(1)
-    .height(34)
+    .height(36)
     .clip(false)
   }
 
@@ -5049,73 +5181,48 @@ struct Index {
   }
 
   @Builder
-  private AssistantListMetaItem(label: ResourceStr, value: ResourceStr) {
-    Stack() {
-      ImmersiveListSurface({ isImmersive: true, cornerRadius: 10 }) {
-        Row({ space: 4 }) {
-          Text(label)
-            .fontSize(11)
-            .fontColor($r('app.color.text_tertiary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(value)
-            .fontSize(11)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_secondary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        .width('100%')
-        .height(28)
-        .padding({ left: 10, right: 10 })
-        .backgroundColor(Color.Transparent)
-        .borderRadius(10)
-      }
-    }
-    .layoutWeight(1)
-    .clip(false)
-    .hitTestBehavior(HitTestMode.Transparent)
-  }
-
-  @Builder
   private AssistantRelativeTimeText(timestamp: number) {
     Row({ space: 0 }) {
       if (timestamp <= 0) {
         Text($r('app.string.assistant_no_chat_time'))
-          .fontSize(11)
-          .fontColor($r('app.color.text_tertiary'))
+          .fontSize(12)
+          .fontColor(getAppUiState().themeTextSecondary)
       } else if (this.isJustNow(timestamp)) {
         Text($r('app.string.time_just_now'))
-          .fontSize(11)
-          .fontColor($r('app.color.text_tertiary'))
+          .fontSize(12)
+          .fontColor(getAppUiState().themeTextSecondary)
       } else if (this.isMinutesAgo(timestamp)) {
         Text(this.getMinutesAgoValue(timestamp))
-          .fontSize(11)
-          .fontColor($r('app.color.text_tertiary'))
+          .fontSize(12)
+          .fontColor(getAppUiState().themeTextSecondary)
         Text($r('app.string.time_minutes_ago_suffix'))
-          .fontSize(11)
-          .fontColor($r('app.color.text_tertiary'))
+          .fontSize(12)
+          .fontColor(getAppUiState().themeTextSecondary)
       } else if (this.isHoursAgo(timestamp)) {
         Text(this.getHoursAgoValue(timestamp))
-          .fontSize(11)
-          .fontColor($r('app.color.text_tertiary'))
+          .fontSize(12)
+          .fontColor(getAppUiState().themeTextSecondary)
         Text($r('app.string.time_hours_ago_suffix'))
-          .fontSize(11)
-          .fontColor($r('app.color.text_tertiary'))
+          .fontSize(12)
+          .fontColor(getAppUiState().themeTextSecondary)
       } else if (this.isDaysAgo(timestamp)) {
         Text(this.getDaysAgoValue(timestamp))
-          .fontSize(11)
-          .fontColor($r('app.color.text_tertiary'))
+          .fontSize(12)
+          .fontColor(getAppUiState().themeTextSecondary)
         Text($r('app.string.time_days_ago_suffix'))
-          .fontSize(11)
-          .fontColor($r('app.color.text_tertiary'))
+          .fontSize(12)
+          .fontColor(getAppUiState().themeTextSecondary)
       } else {
         Text(this.formatDateMMDD(timestamp))
-          .fontSize(11)
-          .fontColor($r('app.color.text_tertiary'))
+          .fontSize(12)
+          .fontColor(getAppUiState().themeTextSecondary)
       }
     }
     .justifyContent(FlexAlign.End)
+  }
+
+  private getAssistantEditorDividerColor(): string {
+    return this.isDarkMode ? '#1AFFFFFF' : '#10000000'
   }
 
   @Builder
@@ -5123,45 +5230,22 @@ struct Index {
     Column() {
       this.AssistantEditorHeader()
 
-      Divider()
-        .color(getAppUiState().themePrimaryLight)
-        .margin({ left: 20, right: 20 })
-
       Scroll() {
         Row() {
-          Column() {
-            this.AssistantNameAvatarRow()
-
-            AssistantGreetingNameField({
-              value: this.assistantFormGreetingName,
-              onChange: (name: string): void => { this.assistantFormGreetingName = name }
-            }).margin({ bottom: 16 })
-
-            Divider()
-              .color(getAppUiState().themePrimaryLight)
-              .margin({ left: 16, right: 16 })
-
+          Column({ space: 14 }) {
+            this.AssistantEditorHeroAvatar()
+            this.AssistantIdentityCard()
             this.AssistantPromptEditor()
-
-            Divider()
-              .color(getAppUiState().themePrimaryLight)
-              .margin({ left: 16, right: 16 })
-
-            this.AssistantDefaultModelRow()
-
-            Divider()
-              .color(getAppUiState().themePrimaryLight)
-              .margin({ left: 16, right: 16 })
-
-            this.AssistantTemperatureRow()
+            this.AssistantBehaviorCard()
           }
           .width('100%')
           .constraintSize({ maxWidth: 640 })
         }
         .width('100%')
         .justifyContent(FlexAlign.Center)
-        .padding({ left: 16, right: 16, bottom: 28 })
+        .padding({ left: 18, right: 18, top: 8, bottom: 32 })
       }
+      .align(Alignment.Top)
       .layoutWeight(1)
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
@@ -5169,6 +5253,122 @@ struct Index {
     .width('100%')
     .height('100%')
     .backgroundColor(Color.Transparent)
+  }
+
+  @Builder
+  private AssistantEditorHeroAvatar() {
+    Column({ space: 8 }) {
+      Stack({ alignContent: Alignment.BottomEnd }) {
+        Stack() {
+          this.AssistantFormAvatarBadge(76, 24, 36)
+        }
+        .width(76)
+        .height(76)
+        .borderRadius(24)
+        .shadow({
+          radius: 18,
+          color: this.isDarkMode ? '#3D000000' : '#18000000',
+          offsetX: 0,
+          offsetY: 5
+        })
+
+        Row() {
+          SymbolGlyph($r('sys.symbol.camera'))
+            .fontSize(12)
+            .fontColor([Color.White])
+        }
+        .width(24)
+        .height(24)
+        .borderRadius(12)
+        .backgroundColor(this.themePrimary)
+        .border({ width: 2, color: this.themeBackground })
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+        .offset({ x: 3, y: 3 })
+      }
+      .width(76)
+      .height(76)
+      .clip(false)
+
+      Text($r('app.string.assistant_avatar_tap_to_edit'))
+        .fontSize(12)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_tertiary'))
+    }
+    .width('100%')
+    .padding({ top: 4, bottom: 4 })
+    .alignItems(HorizontalAlign.Center)
+    .onClick(() => {
+      this.showAssistantAvatarEditorSheet = true
+    })
+  }
+
+  @Builder
+  private AssistantIdentityCard() {
+    ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+      Column({ space: 14 }) {
+        Column({ space: 7 }) {
+          Text($r('app.string.assistant_name'))
+            .fontSize(12.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_secondary'))
+            .width('100%')
+
+          ImmersiveFieldSurface({ cornerRadius: 14 }) {
+            TextInput({ text: this.assistantFormName, placeholder: $r('app.string.assistant_name_placeholder') })
+              .width('100%')
+              .height(46)
+              .fontSize(15)
+              .fontColor($r('app.color.text_primary'))
+              .placeholderColor($r('app.color.text_tertiary'))
+              .backgroundColor(Color.Transparent)
+              .borderRadius(14)
+              .padding({ left: 14, right: 14 })
+              .onChange((text: string) => {
+                this.assistantFormName = text
+              })
+          }
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+
+        Divider()
+          .color(this.getAssistantEditorDividerColor())
+
+        Column({ space: 7 }) {
+          Text($r('app.string.assistant_greeting_name'))
+            .fontSize(12.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_secondary'))
+            .width('100%')
+
+          ImmersiveFieldSurface({ cornerRadius: 14 }) {
+            TextInput({
+              text: this.assistantFormGreetingName,
+              placeholder: $r('app.string.assistant_greeting_name_placeholder')
+            })
+              .width('100%')
+              .height(46)
+              .fontSize(15)
+              .fontColor($r('app.color.text_primary'))
+              .placeholderColor($r('app.color.text_tertiary'))
+              .backgroundColor(Color.Transparent)
+              .borderRadius(14)
+              .padding({ left: 14, right: 14 })
+              .accessibilityText($r('app.string.assistant_greeting_name'))
+              .onChange((name: string) => {
+                this.assistantFormGreetingName = name
+              })
+          }
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+      .padding(16)
+      .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+      .backgroundColor(Color.Transparent)
+    }
   }
 
   @Builder
@@ -5188,7 +5388,7 @@ struct Index {
 
   @Builder
   private AssistantAvatarBadge(symbol: string, color: string, size: number, radius: number, fontSize: number,
-    modelProviderId: string = '', modelId: string = '', modelName: string = '', themedBorder: boolean = false) {
+    modelProviderId: string = '', modelId: string = '', modelName: string = '') {
     Stack() {
       ForEach([this.getAssistantAvatarRenderKey(symbol, color, size, radius, fontSize, modelProviderId, modelId,
         modelName)], (_renderKey: string) => {
@@ -5208,10 +5408,6 @@ struct Index {
     .width(size)
     .height(size)
     .borderRadius(radius)
-    .border({
-      width: themedBorder ? 1 : 0,
-      color: themedBorder ? this.themePrimaryLight : Color.Transparent
-    })
   }
 
   @Builder
@@ -5238,67 +5434,6 @@ struct Index {
   }
 
   @Builder
-  private AssistantNameAvatarRow() {
-    Column({ space: 8 }) {
-      Text($r('app.string.assistant_name'))
-        .fontSize(13)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.text_primary'))
-        .width('100%')
-
-      Row({ space: 12 }) {
-        ImmersiveFieldSurface({ cornerRadius: 16, layoutWeightValue: 1 }) {
-          TextInput({ text: this.assistantFormName, placeholder: $r('app.string.assistant_name_placeholder') })
-            .width('100%')
-            .backgroundColor(Color.Transparent)
-            .height(52)
-            .fontSize(15)
-            .fontColor($r('app.color.text_primary'))
-            .placeholderColor($r('app.color.text_tertiary'))
-            .borderRadius(16)
-            .padding({ left: 14, right: 14 })
-            .onChange((text: string) => {
-              this.assistantFormName = text
-            })
-        }
-
-        Stack({ alignContent: Alignment.TopStart }) {
-          ImmersiveButtonSurface({
-            materialFactory: () => (createAppImmersiveMaterial({
-              materialColor: Color.Transparent,
-              applyShadow: false,
-              interactive: true,
-              lightEffect: { color: undefined }
-            })),
-            fallbackShadow: false,
-            cornerRadius: 20
-          }) {
-            Button() {
-              this.AssistantFormAvatarBadge(60, 20, 34)
-            }
-            .width(60)
-            .height(60)
-            .padding(0)
-            .backgroundColor(Color.Transparent)
-            .borderRadius(20)
-            .stateEffect(false)
-            .onClick(() => {
-              this.showAssistantAvatarEditorSheet = true
-            })
-          }
-        }
-        .width(60)
-        .height(60)
-        .clip(false)
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-    }
-    .width('100%')
-    .padding({ top: 16, bottom: 16 })
-  }
-
-  @Builder
   private AssistantAvatarEditorSheetBuilder() {
     AssistantAvatarEditorSheet({
       avatarValue: this.assistantFormAvatarSymbol,
@@ -5320,44 +5455,77 @@ struct Index {
 
   @Builder
   private AssistantPromptEditor() {
-    Column({ space: 8 }) {
-      Text($r('app.string.assistant_prompt'))
-        .fontSize(13)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.text_primary'))
-        .width('100%')
+    ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+      Column({ space: 8 }) {
+        Row() {
+          Text($r('app.string.assistant_prompt'))
+            .fontSize(12.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_secondary'))
+            .layoutWeight(1)
 
-      ImmersiveFieldSurface({ cornerRadius: 16 }) {
-        TextArea({ text: this.assistantFormSystemPrompt, placeholder: $r('app.string.assistant_prompt_placeholder') })
-          .width('100%')
-          .backgroundColor(Color.Transparent)
-          .height(150)
-          .fontSize(14)
-          .fontColor($r('app.color.text_primary'))
-          .placeholderColor($r('app.color.text_tertiary'))
-          .borderRadius(16)
-          .padding(14)
-          .onChange((value: string) => {
-            this.assistantFormSystemPrompt = value
-          })
+          if (this.assistantFormSystemPrompt.trim().length > 0) {
+            Text(this.assistantFormSystemPrompt.trim().length.toString())
+              .fontSize(11)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.text_tertiary'))
+              .fontFeature('tnum')
+              .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+              .borderRadius(8)
+              .backgroundColor(this.isDarkMode ? '#18FFFFFF' : '#0D000000')
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        ImmersiveFieldSurface({ cornerRadius: 14 }) {
+          TextArea({ text: this.assistantFormSystemPrompt, placeholder: $r('app.string.assistant_prompt_placeholder') })
+            .width('100%')
+            .height(148)
+            .fontSize(14)
+            .lineHeight(20)
+            .fontColor($r('app.color.text_primary'))
+            .placeholderColor($r('app.color.text_tertiary'))
+            .backgroundColor(Color.Transparent)
+            .borderRadius(14)
+            .padding(12)
+            .onChange((value: string) => {
+              this.assistantFormSystemPrompt = value
+            })
+        }
       }
+      .width('100%')
+      .padding(16)
+      .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+      .backgroundColor(Color.Transparent)
     }
-    .width('100%')
-    .padding({ top: 16, bottom: 16 })
   }
 
   @Builder
-  private AssistantDefaultModelRow() {
-    Stack() {
-      ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+  private AssistantBehaviorCard() {
+    ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+      Column({ space: 14 }) {
+        // 默认模型
         Row({ space: 12 }) {
+          Row() {
+            SymbolGlyph($r('sys.symbol.AI_model'))
+              .fontSize(17)
+              .fontColor([this.themePrimary])
+          }
+          .width(36)
+          .height(36)
+          .borderRadius(10)
+          .backgroundColor(this.themePrimaryLight)
+          .justifyContent(FlexAlign.Center)
+          .alignItems(VerticalAlign.Center)
+
           Column({ space: 2 }) {
             Text($r('app.string.assistant_default_model'))
-              .fontSize(14)
+              .fontSize(14.5)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.text_primary'))
             Text(this.getAssistantFormDefaultModelText())
-              .fontSize(12)
+              .fontSize(12.5)
               .fontColor($r('app.color.text_secondary'))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -5377,16 +5545,16 @@ struct Index {
                 fallbackShadow: false,
                 cornerRadius: 17
               }) {
-                Button() {
+                Button({ type: ButtonType.Circle, stateEffect: false }) {
                   SymbolGlyph($r('sys.symbol.xmark'))
-                    .fontSize(16)
+                    .fontSize(15)
                     .fontColor([$r('app.color.text_secondary')])
                 }
                 .width(34)
                 .height(34)
+                .padding(0)
                 .borderRadius(17)
                 .backgroundColor(Color.Transparent)
-                .stateEffect(false)
                 .onClick(() => {
                   this.clearAssistantDefaultModel()
                 })
@@ -5398,72 +5566,88 @@ struct Index {
           }
 
           SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(16)
+            .fontSize(15)
             .fontColor([$r('app.color.text_tertiary')])
         }
         .width('100%')
-        .padding({ left: 14, right: 12, top: 12, bottom: 12 })
-        .backgroundColor(Color.Transparent)
-        .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+        .alignItems(VerticalAlign.Center)
         .onClick(() => {
           this.showAssistantModelSheet = true
           this.loadAssistantProvidersIfNeeded()
         })
-      }
-    }
-    .width('100%')
-    .margin({ top: 16, bottom: 16 })
-    .clip(false)
-    .hitTestBehavior(HitTestMode.Transparent)
-  }
 
-  @Builder
-  private AssistantTemperatureRow() {
-    Column({ space: 10 }) {
-      Row() {
-        Text($r('app.string.assistant_temperature_override'))
-          .fontSize(14)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
-          .layoutWeight(1)
+        Divider()
+          .color(this.getAssistantEditorDividerColor())
 
-        Toggle({ type: ToggleType.Switch, isOn: this.assistantFormTemperatureEnabled })
-          .selectedColor(this.themePrimary)
-          .systemMaterial(createAppImmersiveMaterial())
-          .switchPointColor(Color.White)
-          .onChange((value: boolean) => {
-            this.assistantFormTemperatureEnabled = value
-          })
-      }
-      .width('100%')
+        // 覆盖温度
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            Text($r('app.string.assistant_temperature_override'))
+              .fontSize(14.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.text_primary'))
 
-      if (this.assistantFormTemperatureEnabled) {
-        Row({ space: 10 }) {
-          Slider({ value: this.assistantFormTemperature, min: 0, max: 2, step: 0.1, style: SliderStyle.InSet })
-            .layoutWeight(1)
-            .systemMaterial(createAppImmersiveMaterial())
-            .selectedColor(this.themePrimaryLight)
-            .trackColor(Color.White)
-            .blockColor(this.themePrimary)
-            .blockBorderColor(this.themePrimary)
-            .blockBorderWidth(1)
-            .showSteps(false)
-            .showTips(false)
-            .onChange((value: number, _mode: SliderChangeMode) => {
-              this.assistantFormTemperature = Math.round(value * 10) / 10
-            })
-          Text(this.assistantFormTemperature.toFixed(1))
-            .fontSize(13)
-            .fontColor($r('app.color.text_secondary'))
-            .width(34)
-            .textAlign(TextAlign.End)
+            if (this.assistantFormTemperatureEnabled) {
+              Text(this.assistantFormTemperature.toFixed(1))
+                .fontSize(12)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.themePrimary)
+                .fontFeature('tnum')
+                .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+                .borderRadius(8)
+                .backgroundColor(this.themePrimaryLight)
+            }
+
+            Blank().layoutWeight(1)
+
+            Toggle({ type: ToggleType.Switch, isOn: this.assistantFormTemperatureEnabled })
+              .selectedColor(this.themePrimary)
+              .systemMaterial(createAppImmersiveMaterial())
+              .switchPointColor(Color.White)
+              .onChange((value: boolean) => {
+                this.assistantFormTemperatureEnabled = value
+              })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          if (this.assistantFormTemperatureEnabled) {
+            Row({ space: 10 }) {
+              Text('0.0')
+                .fontSize(11.5)
+                .fontColor($r('app.color.text_tertiary'))
+                .fontFeature('tnum')
+
+              Slider({ value: this.assistantFormTemperature, min: 0, max: 2, step: 0.1, style: SliderStyle.InSet })
+                .layoutWeight(1)
+                .systemMaterial(createAppImmersiveMaterial())
+                .selectedColor(this.themePrimaryLight)
+                .trackColor(Color.White)
+                .blockColor(this.themePrimary)
+                .blockBorderColor(this.themePrimary)
+                .blockBorderWidth(1)
+                .showSteps(false)
+                .showTips(false)
+                .onChange((value: number, _mode: SliderChangeMode) => {
+                  this.assistantFormTemperature = Math.round(value * 10) / 10
+                })
+
+              Text('2.0')
+                .fontSize(11.5)
+                .fontColor($r('app.color.text_tertiary'))
+                .fontFeature('tnum')
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+          }
         }
         .width('100%')
       }
+      .width('100%')
+      .padding(16)
+      .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+      .backgroundColor(Color.Transparent)
     }
-    .width('100%')
-    .padding({ top: 16, bottom: 16 })
-    .backgroundColor(Color.Transparent)
   }
 
   @Builder
@@ -5556,6 +5740,18 @@ struct Index {
     })
   }
 
+  private isCurrentAssistantMediaAvatar(): boolean {
+    const symbol = this.getCurrentAssistantSymbol()
+    return isImageAssistantAvatar(symbol) || isModelAssistantAvatar(symbol)
+  }
+
+  private getCurrentAssistantSwitchMaterialColor(): ResourceColor {
+    if (this.isCurrentAssistantMediaAvatar() || this.getCurrentAssistantColor() === TRANSPARENT_BG_COLOR) {
+      return Color.Transparent
+    }
+    return withColorAlpha(this.getCurrentAssistantColor(), 'CC')
+  }
+
   @Builder
   private AssistantSwitchAvatar() {
     if (!this.isManuscriptMode() && shouldUseWrappedMaterial()) {
@@ -5563,9 +5759,8 @@ struct Index {
         surfaceWidth: 36,
         surfaceHeight: 36,
         cornerRadius: 12,
-        // 保留头像色相，同时让材质透射和光照可见；透明底色不叠加染色。
-        materialColor: this.getCurrentAssistantColor() === TRANSPARENT_BG_COLOR ? Color.Transparent :
-          withColorAlpha(this.getCurrentAssistantColor(), 'CC'),
+        // 图片/模型/透明头像不叠加底色染色，避免头像周围出现蓝色光晕边框。
+        materialColor: this.getCurrentAssistantSwitchMaterialColor(),
         interactive: true,
         applyShadow: true,
         accessibilityLabel: this.getCurrentAssistantName(),
@@ -5580,7 +5775,7 @@ struct Index {
           radius: 12,
           fontSize: 20,
           cacheKey: this.assistantAvatarRenderTick,
-          contentOnly: true
+          contentOnly: !this.isCurrentAssistantMediaAvatar()
         })
       }
     } else {
@@ -5787,7 +5982,7 @@ struct Index {
     ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
       Row({ space: 12 }) {
         this.AssistantAvatarBadge(assistant.avatarSymbol, this.getAssistantAvatarColor(assistant), 42, 14, 22,
-          assistant.defaultProviderId, assistant.defaultModelId, assistant.defaultModelName, true)
+          assistant.defaultProviderId, assistant.defaultModelId, assistant.defaultModelName)
 
         Column({ space: 5 }) {
           Row({ space: 6 }) {

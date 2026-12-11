@@ -1,8 +1,8 @@
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
-import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
+import { getSettingsTypography, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
-import { getBlurBottomShadow } from '../utils/BlurShadowUtils'
+import { ImmersiveListSurface } from './ImmersiveListSurface'
 import { fileIo, fileUri } from '@kit.CoreFileKit'
 import { photoAccessHelper } from '@kit.MediaLibraryKit'
 import {
@@ -20,12 +20,21 @@ import {
   sanitizeAssistantQqNumber,
 } from './AssistantAvatar'
 import { getAppUiState } from '../state/AppUiState'
-import { generateSoftColor, getAllSoftColors, TRANSPARENT_BG_COLOR } from '../utils/IconGeneratorUtils'
+import { generateSoftColor, TRANSPARENT_BG_COLOR } from '../utils/IconGeneratorUtils'
 import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { FullGamutColorPickerSheet } from './FullGamutColorPickerSheet'
 
 const ASSISTANT_AVATAR_MODE_QQ: string = 'qq'
 const ASSISTANT_AVATAR_MODE_GALLERY: string = 'gallery'
 const ASSISTANT_AVATAR_DIR: string = 'assistant_avatars'
+const QUICK_AVATAR_SWATCHES: string[] = [
+  '#7A68F0',
+  '#4A90E2',
+  '#4CC790',
+  '#F59E0B',
+  '#F06A6A',
+  '#EC4899'
+]
 
 @ComponentV2
 export struct AssistantAvatarEditorSheet {
@@ -47,12 +56,24 @@ export struct AssistantAvatarEditorSheet {
   @Local showColorPicker: boolean = false
   @Local isPickingImage: boolean = false
 
+  private get isDarkMode(): boolean {
+    return getAppUiState().isDarkMode
+  }
+
   private get themePrimary(): string {
     return getAppUiState().themePrimary
   }
 
   private get themePrimaryLight(): string {
     return getAppUiState().themePrimaryLight
+  }
+
+  private get neutralBorderColor(): string {
+    return this.isDarkMode ? '#22FFFFFF' : '#14000000'
+  }
+
+  private get neutralDividerColor(): string {
+    return this.isDarkMode ? '#1AFFFFFF' : '#10000000'
   }
 
   aboutToAppear(): void {
@@ -222,16 +243,21 @@ export struct AssistantAvatarEditorSheet {
     this.galleryValue = ''
   }
 
+  private isColorMatch(color: string): boolean {
+    return this.tempAvatarColor.trim().toUpperCase() === color.trim().toUpperCase()
+  }
+
   private confirmAvatarValue(): void {
     const nextValue = normalizeAssistantAvatarValue(this.getPreviewValue())
+    const nextColor = this.tempAvatarColor !== '' ? this.tempAvatarColor : this.themePrimary
     const applyAvatarValue = this.$avatarValue
     const applyAvatarColor = this.$avatarColor
     applyAvatarValue(nextValue)
-    applyAvatarColor(this.tempAvatarColor !== '' ? this.tempAvatarColor : this.themePrimary)
+    applyAvatarColor(nextColor)
     this.onClose()
     setTimeout(() => {
       applyAvatarValue(nextValue)
-      applyAvatarColor(this.tempAvatarColor !== '' ? this.tempAvatarColor : this.themePrimary)
+      applyAvatarColor(nextColor)
     }, 30)
   }
 
@@ -252,426 +278,603 @@ export struct AssistantAvatarEditorSheet {
       })
 
       Column({ space: 18 }) {
-        AssistantAvatarView({
-        value: this.getPreviewValue(),
-        color: this.tempAvatarColor,
-        avatarSize: 88,
-        radius: 28,
-        fontSize: 42,
-        modelProviderId: this.defaultProviderId,
-        modelId: this.defaultModelId,
-        modelName: this.defaultModelName
-      })
-        .alignSelf(ItemAlign.Center)
-        .bindSheet($$this.showColorPicker, this.ColorPickerSheet(), {
-          height: 400,
-          showClose: false,
-          backgroundColor: Color.Transparent,
-          systemMaterial: createAppImmersiveMaterial(),
-          onDisappear: () => {
-            this.showColorPicker = false
-          }
+        // 顶部无蓝框预览区
+        Stack() {
+          AssistantAvatarView({
+            value: this.getPreviewValue(),
+            color: this.tempAvatarColor,
+            avatarSize: 88,
+            radius: 26,
+            fontSize: 40,
+            modelProviderId: this.defaultProviderId,
+            modelId: this.defaultModelId,
+            modelName: this.defaultModelName
+          })
+        }
+        .width(88)
+        .height(88)
+        .borderRadius(26)
+        .shadow({
+          radius: 20,
+          color: this.isDarkMode ? '#40000000' : '#1A000000',
+          offsetX: 0,
+          offsetY: 6
         })
+        .alignSelf(ItemAlign.Center)
 
-      Column({ space: 8 }) {
-        Row({ space: 8 }) {
-          this.SourceButton(ASSISTANT_AVATAR_MODE_SYMBOL, $r('app.string.assistant_avatar_source_text'))
-          this.SourceButton(ASSISTANT_AVATAR_MODE_MODEL, $r('app.string.assistant_avatar_source_model'))
-          this.SourceButton(ASSISTANT_AVATAR_MODE_IMAGE, $r('app.string.assistant_avatar_source_link'))
+        // 单行分段模式切换栏（沉浸光感交互按钮）
+        ImmersiveListSurface({ isImmersive: true, cornerRadius: 18 }) {
+          Row({ space: 4 }) {
+            this.SourceTab(ASSISTANT_AVATAR_MODE_SYMBOL, $r('sys.symbol.textformat'),
+              $r('app.string.assistant_avatar_source_text'))
+            this.SourceTab(ASSISTANT_AVATAR_MODE_MODEL, $r('sys.symbol.AI_model'),
+              $r('app.string.assistant_avatar_source_model'))
+            this.SourceTab(ASSISTANT_AVATAR_MODE_IMAGE, $r('sys.symbol.link'),
+              $r('app.string.assistant_avatar_source_link'))
+            this.SourceTab(ASSISTANT_AVATAR_MODE_QQ, $r('sys.symbol.person'),
+              $r('app.string.assistant_avatar_type_qq'))
+            this.SourceTab(ASSISTANT_AVATAR_MODE_GALLERY, $r('sys.symbol.ohos_photo'),
+              $r('app.string.assistant_avatar_source_gallery'))
+          }
+          .width('100%')
+          .padding(4)
+          .borderRadius(18)
+          .backgroundColor(Color.Transparent)
         }
-        .width('100%')
 
-        Row({ space: 8 }) {
-          this.SourceButton(ASSISTANT_AVATAR_MODE_QQ, $r('app.string.assistant_avatar_type_qq'))
-          this.SourceButton(ASSISTANT_AVATAR_MODE_GALLERY, $r('app.string.assistant_avatar_source_gallery'))
+        // 当前模式配置面板（沉浸光感卡片）
+        if (this.editMode === ASSISTANT_AVATAR_MODE_SYMBOL) {
+          this.TextAvatarPanel()
+        } else if (this.editMode === ASSISTANT_AVATAR_MODE_MODEL) {
+          this.ModelAvatarPanel()
+        } else if (this.editMode === ASSISTANT_AVATAR_MODE_IMAGE) {
+          this.LinkAvatarPanel()
+        } else if (this.editMode === ASSISTANT_AVATAR_MODE_QQ) {
+          this.QqAvatarPanel()
+        } else {
+          this.GalleryAvatarPanel()
         }
-        .width('100%')
+
+        // 独立宿主节点：全色域背景色选择器
+        Column()
+          .width(0)
+          .height(0)
+          .bindSheet($$this.showColorPicker, this.ColorPickerSheet(), {
+            height: SheetSize.FIT_CONTENT,
+            dragBar: true,
+            showClose: false,
+            backgroundColor: Color.Transparent,
+            systemMaterial: createAppImmersiveMaterial(),
+            preferType: SheetType.BOTTOM,
+            onDisappear: () => {
+              this.showColorPicker = false
+            }
+          })
       }
       .width('100%')
+      .padding({ left: 20, right: 20, top: 10, bottom: 26 })
+    }
+    .width('100%')
+    .backgroundColor(Color.Transparent)
+  }
 
-      if (this.editMode === ASSISTANT_AVATAR_MODE_SYMBOL) {
-        Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
+  @Builder
+  private SourceTab(mode: string, icon: Resource, label: ResourceStr) {
+    Stack({ alignContent: Alignment.TopStart }) {
+      ImmersiveButtonSurface({
+        materialFactory: () => (createAppImmersiveMaterial({
+          materialColor: this.editMode === mode ? this.themePrimary : Color.Transparent,
+          applyShadow: false,
+          interactive: true,
+          lightEffect: { color: undefined }
+        })),
+        fallbackShadow: false,
+        cornerRadius: 14
+      }) {
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          Column({ space: 3 }) {
+            SymbolGlyph(icon)
+              .fontSize(15)
+              .fontColor([this.editMode === mode ? Color.White : $r('app.color.text_secondary')])
+            Text(label)
+              .fontSize(11)
+              .fontWeight(this.editMode === mode ? FontWeight.Medium : FontWeight.Normal)
+              .fontColor(this.editMode === mode ? Color.White : $r('app.color.text_secondary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+        }
+        .width('100%')
+        .height(48)
+        .padding(0)
+        .borderRadius(14)
+        .backgroundColor(Color.Transparent)
+        .onClick(() => {
+          this.editMode = mode
+          if (mode === ASSISTANT_AVATAR_MODE_SYMBOL && this.textValue === '') {
+            this.textValue = 'AI'
+          }
+        })
+      }
+    }
+    .layoutWeight(1)
+    .height(48)
+    .clip(false)
+  }
+
+  @Builder
+  private TextAvatarPanel() {
+    ImmersiveListSurface({ isImmersive: true, cornerRadius: 20 }) {
+      Column({ space: 14 }) {
+        Column({ space: 8 }) {
           Text($r('app.string.assistant_avatar_text_label'))
-            .font(getSettingsTypography().fieldLabel)
+            .fontSize(12.5)
+            .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.text_secondary'))
             .width('100%')
-          ImmersiveFieldSurface({ cornerRadius: 16 }) {
+
+          ImmersiveFieldSurface({ cornerRadius: 14 }) {
             TextInput({ text: this.textValue, placeholder: $r('app.string.assistant_avatar_text_placeholder') })
               .width('100%')
-              .backgroundColor(Color.Transparent)
-              .height(46)
+              .height(44)
               .maxLength(8)
               .fontSize(15)
               .fontColor($r('app.color.text_primary'))
               .placeholderColor($r('app.color.text_tertiary'))
-              .borderRadius(16)
+              .backgroundColor(Color.Transparent)
+              .borderRadius(14)
               .padding({ left: 14, right: 14 })
               .onChange((text: string) => {
                 this.textValue = text
               })
           }
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
 
-          this.TextAvatarColorRow()
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-      } else if (this.editMode === ASSISTANT_AVATAR_MODE_MODEL) {
-        Column({ space: 8 }) {
-          Text($r('app.string.assistant_avatar_model_hint'))
-            .font(getSettingsTypography().subtitle)
-            .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-            .fontColor($r('app.color.text_caption'))
-            .width('100%')
-          Text(this.defaultModelName !== '' ? this.defaultModelName :
-            $r('app.string.assistant_avatar_model_missing'))
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.defaultModelName !== '' ? $r('app.color.text_primary') : $r('app.color.text_tertiary'))
-            .width('100%')
-            .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-            .backgroundColor(Color.Transparent)
-            .borderRadius(16)
-            .border({ width: 1, color: this.themePrimaryLight })
-            .backdropBlur(16)
-            .shadow(getBlurBottomShadow())
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-      } else if (this.editMode === ASSISTANT_AVATAR_MODE_IMAGE) {
-        Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
-          Text($r('app.string.assistant_avatar_link_label'))
-            .font(getSettingsTypography().fieldLabel)
-            .fontColor($r('app.color.text_secondary'))
-            .width('100%')
-          ImmersiveFieldSurface({ cornerRadius: 16 }) {
-            TextInput({ text: this.linkValue, placeholder: $r('app.string.assistant_avatar_link_placeholder') })
-              .width('100%')
+        Divider()
+          .color(this.neutralDividerColor)
+
+        Column({ space: 12 }) {
+          Row({ space: 10 }) {
+            if (this.tempAvatarColor === TRANSPARENT_BG_COLOR) {
+              Column() {
+                Text($r('app.string.icon_none'))
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.text_tertiary'))
+              }
+              .width(36)
+              .height(36)
+              .borderRadius(10)
               .backgroundColor(Color.Transparent)
-              .height(46)
-              .fontSize(14)
-              .fontColor($r('app.color.text_primary'))
-              .placeholderColor($r('app.color.text_tertiary'))
-              .borderRadius(16)
-              .border({ width: 1, color: this.themePrimaryLight })
-              .padding({ left: 14, right: 14 })
-              .onChange((text: string) => {
-                this.linkValue = text
-              })
-          }
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-      } else if (this.editMode === ASSISTANT_AVATAR_MODE_QQ) {
-        Column({ space: 10 }) {
-          Row({ space: 8 }) {
-            ImmersiveFieldSurface({ cornerRadius: 16, layoutWeightValue: 1 }) {
-              TextInput({ text: this.qqNumberValue, placeholder: $r('app.string.assistant_avatar_qq_placeholder') })
-                .width('100%')
-                .backgroundColor(Color.Transparent)
-                .height(46)
-                .maxLength(12)
-                .fontSize(14)
-                .fontColor($r('app.color.text_primary'))
-                .placeholderColor($r('app.color.text_tertiary'))
-                .borderRadius(16)
-                .padding({ left: 14, right: 14 })
-                .onChange((text: string) => {
-                  this.useCustomQqAvatar(text)
-                })
+              .border({ width: 1, color: this.neutralBorderColor })
+              .justifyContent(FlexAlign.Center)
+            } else {
+              Column()
+                .width(36)
+                .height(36)
+                .borderRadius(10)
+                .backgroundColor(this.tempAvatarColor)
+                .border({ width: 1, color: this.neutralBorderColor })
             }
+
+            Column({ space: 2 }) {
+              Text($r('app.string.assistant_avatar_background_color'))
+                .fontSize(13.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.text_primary'))
+              Text(this.tempAvatarColor === TRANSPARENT_BG_COLOR ? $r('app.string.icon_transparent_hint') :
+                this.tempAvatarColor.toUpperCase())
+                .fontSize(12)
+                .fontColor($r('app.color.text_tertiary'))
+                .maxLines(1)
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+
+            // 随机颜色（沉浸光感按钮）
             Stack({ alignContent: Alignment.TopStart }) {
               ImmersiveButtonSurface({
                 materialFactory: () => (createAppImmersiveMaterial({
-                    materialColor: Color.Transparent,
-                    applyShadow: false,
-                    interactive: true,
-                    lightEffect: { color: undefined }
-                  })),
-                fallbackShadow: false,
-                cornerRadius: 16
-              }) {
-                Button($r('app.string.assistant_avatar_random_qq'))
-                  .height(46)
-                  .fontSize(14)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.themePrimary)
-                  .backgroundColor(Color.Transparent)
-                  .borderRadius(16)
-                  .border({ width: 1, color: this.themePrimaryLight })
-                  .padding({ left: 14, right: 14 })
-                  .onClick(() => {
-                    this.useRandomQqAvatar()
-                  })
-              }
-            }
-            .height(46)
-            .clip(false)
-          }
-          .width('100%')
-        }
-        .width('100%')
-      } else {
-        Column({ space: 10 }) {
-          Text($r('app.string.assistant_avatar_gallery_hint'))
-            .font(getSettingsTypography().subtitle)
-            .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-            .fontColor($r('app.color.text_caption'))
-            .width('100%')
-          Stack({ alignContent: Alignment.TopStart }) {
-            ImmersiveButtonSurface({
-              materialFactory: () => (createAppImmersiveMaterial({
-                  materialColor: this.themePrimary,
+                  materialColor: Color.Transparent,
                   applyShadow: false,
                   interactive: true,
                   lightEffect: { color: undefined }
                 })),
-              fallbackShadow: false,
-              cornerRadius: 18
-            }) {
-              Button(this.isPickingImage ? $r('app.string.loading') : $r('app.string.assistant_avatar_pick_gallery'))
-                .width('100%')
-                .height(46)
-                .fontSize(15)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Color.White)
+                fallbackShadow: false,
+                cornerRadius: 17
+              }) {
+                Button({ type: ButtonType.Circle, stateEffect: false }) {
+                  SymbolGlyph($r('sys.symbol.wand_and_stars'))
+                    .fontSize(15)
+                    .fontColor([$r('app.color.text_primary')])
+                }
+                .width(34)
+                .height(34)
+                .padding(0)
                 .backgroundColor(Color.Transparent)
-                .borderRadius(18)
-                .hitTestBehavior(this.isPickingImage ? HitTestMode.None : HitTestMode.Block)
+                .borderRadius(17)
                 .onClick(() => {
-                  this.pickGalleryImage()
+                  this.tempAvatarColor = generateSoftColor()
                 })
+              }
             }
+            .width(34)
+            .height(34)
+            .clip(false)
+
+            // 打开全色域调色盘（沉浸光感按钮）
+            Stack({ alignContent: Alignment.TopStart }) {
+              ImmersiveButtonSurface({
+                materialFactory: () => (createAppImmersiveMaterial({
+                  materialColor: Color.Transparent,
+                  applyShadow: false,
+                  interactive: true,
+                  lightEffect: { color: undefined }
+                })),
+                fallbackShadow: false,
+                cornerRadius: 17
+              }) {
+                Button({ type: ButtonType.Normal, stateEffect: false }) {
+                  Row({ space: 4 }) {
+                    SymbolGlyph($r('sys.symbol.paintbrush_pointed_waveform'))
+                      .fontSize(13)
+                      .fontColor([this.themePrimary])
+                    Text($r('app.string.icon_select_color'))
+                      .fontSize(12.5)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.themePrimary)
+                  }
+                  .alignItems(VerticalAlign.Center)
+                }
+                .height(34)
+                .padding({ left: 12, right: 12 })
+                .borderRadius(17)
+                .backgroundColor(Color.Transparent)
+                .onClick(() => {
+                  this.showColorPicker = true
+                })
+              }
+            }
+            .height(34)
+            .clip(false)
           }
           .width('100%')
-          .height(46)
-          .opacity(this.isPickingImage ? 0.55 : 1)
-          .clip(false)
+          .alignItems(VerticalAlign.Center)
+
+          // 快捷推荐色圆点 + 无背景 + 更多入口
+          Row({ space: 8 }) {
+            Column() {
+              Text($r('app.string.icon_none'))
+                .fontSize(10.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.tempAvatarColor === TRANSPARENT_BG_COLOR ? this.themePrimary :
+                  $r('app.color.text_tertiary'))
+            }
+            .width(28)
+            .height(28)
+            .borderRadius(14)
+            .backgroundColor(Color.Transparent)
+            .border({
+              width: this.tempAvatarColor === TRANSPARENT_BG_COLOR ? 2 : 1,
+              color: this.tempAvatarColor === TRANSPARENT_BG_COLOR ? this.themePrimary : this.neutralBorderColor
+            })
+            .justifyContent(FlexAlign.Center)
+            .onClick(() => {
+              this.tempAvatarColor = TRANSPARENT_BG_COLOR
+            })
+
+            ForEach(QUICK_AVATAR_SWATCHES, (color: string) => {
+              Stack() {
+                Column()
+                  .width(28)
+                  .height(28)
+                  .borderRadius(14)
+                  .backgroundColor(color)
+                  .border({
+                    width: this.isColorMatch(color) ? 2 : 1,
+                    color: this.isColorMatch(color) ? this.themePrimary : this.neutralBorderColor
+                  })
+
+                if (this.isColorMatch(color)) {
+                  SymbolGlyph($r('sys.symbol.checkmark'))
+                    .fontSize(12)
+                    .fontColor([Color.White])
+                }
+              }
+              .width(28)
+              .height(28)
+              .onClick(() => {
+                this.tempAvatarColor = color
+              })
+            }, (color: string) => color)
+
+            Blank().layoutWeight(1)
+
+            Stack({ alignContent: Alignment.TopStart }) {
+              ImmersiveButtonSurface({
+                materialFactory: () => (createAppImmersiveMaterial({
+                  materialColor: Color.Transparent,
+                  applyShadow: false,
+                  interactive: true,
+                  lightEffect: { color: undefined }
+                })),
+                fallbackShadow: false,
+                cornerRadius: 14
+              }) {
+                Button({ type: ButtonType.Circle, stateEffect: false }) {
+                  SymbolGlyph($r('sys.symbol.chevron_right'))
+                    .fontSize(13)
+                    .fontColor([$r('app.color.text_secondary')])
+                }
+                .width(28)
+                .height(28)
+                .padding(0)
+                .borderRadius(14)
+                .backgroundColor(Color.Transparent)
+                .onClick(() => {
+                  this.showColorPicker = true
+                })
+              }
+            }
+            .width(28)
+            .height(28)
+            .clip(false)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
         }
         .width('100%')
-        .alignItems(HorizontalAlign.Start)
-      }
       }
       .width('100%')
-      .padding({ left: 20, right: 20, top: 18, bottom: 28 })
+      .padding(16)
+      .borderRadius(20)
+      .backgroundColor(Color.Transparent)
     }
-    .width('100%')
-    .backgroundColor(Color.Transparent)
   }
 
   @Builder
-  private TextAvatarColorRow() {
-    Column({ space: 8 }) {
-      Row() {
-        Text($r('app.string.assistant_avatar_background_color'))
-          .font(getSettingsTypography().fieldLabel)
-          .fontColor($r('app.color.text_secondary'))
-          .layoutWeight(1)
-        Stack({ alignContent: Alignment.TopStart }) {
-          ImmersiveButtonSurface({
-            materialFactory: () => (createAppImmersiveMaterial({
-                materialColor: Color.Transparent,
-                applyShadow: false,
-                interactive: true,
-                lightEffect: { color: undefined }
-              })),
-            fallbackShadow: false,
-            cornerRadius: 16
-          }) {
-            Button($r('app.string.icon_random_generate'))
-              .height(32)
-              .fontSize(12)
-              .type(ButtonType.Normal)
-              .borderRadius(16)
-              .backgroundColor(Color.Transparent)
-              .fontColor($r('app.color.text_primary'))
-              .padding({ left: 12, right: 12 })
-              .stateEffect(false)
-              .onClick(() => {
-                this.tempAvatarColor = generateSoftColor()
-              })
+  private ModelAvatarPanel() {
+    ImmersiveListSurface({ isImmersive: true, cornerRadius: 20 }) {
+      Column({ space: 10 }) {
+        Row({ space: 10 }) {
+          Row() {
+            SymbolGlyph($r('sys.symbol.AI_model'))
+              .fontSize(18)
+              .fontColor([this.themePrimary])
           }
-        }
-        .height(32)
-        .clip(false)
-      }
-      .width('100%')
+          .width(36)
+          .height(36)
+          .borderRadius(10)
+          .backgroundColor(this.themePrimaryLight)
+          .justifyContent(FlexAlign.Center)
+          .alignItems(VerticalAlign.Center)
 
-      Row({ space: 12 }) {
-        if (this.tempAvatarColor === TRANSPARENT_BG_COLOR) {
-          Column() {
-            Text($r('app.string.icon_none'))
+          Column({ space: 2 }) {
+            Text(this.defaultModelName !== '' ? this.defaultModelName :
+              $r('app.string.assistant_avatar_model_missing'))
+              .fontSize(14.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.defaultModelName !== '' ? $r('app.color.text_primary') : $r('app.color.text_tertiary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text($r('app.string.assistant_avatar_model_hint'))
               .fontSize(12)
+              .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
               .fontColor($r('app.color.text_tertiary'))
           }
-          .width(40)
-          .height(40)
-          .borderRadius(10)
-          .border({ width: 1, color: getAppUiState().themePrimaryLight })
-          .justifyContent(FlexAlign.Center)
-        } else {
-          Column()
-            .width(40)
-            .height(40)
-            .backgroundColor(this.tempAvatarColor)
-            .borderRadius(10)
-            .border({ width: 1, color: getAppUiState().themePrimaryLight })
-        }
-
-        Text(this.tempAvatarColor === TRANSPARENT_BG_COLOR ? $r('app.string.icon_transparent_hint') :
-          this.tempAvatarColor)
-          .font(getSettingsTypography().subtitle)
-          .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-          .fontColor($r('app.color.text_caption'))
           .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+      .padding(16)
+      .borderRadius(20)
+      .backgroundColor(Color.Transparent)
+    }
+  }
 
-        Stack({ alignContent: Alignment.TopStart }) {
-          ImmersiveButtonSurface({
-            materialFactory: () => (createAppImmersiveMaterial({
+  @Builder
+  private LinkAvatarPanel() {
+    ImmersiveListSurface({ isImmersive: true, cornerRadius: 20 }) {
+      Column({ space: 8 }) {
+        Text($r('app.string.assistant_avatar_link_label'))
+          .fontSize(12.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_secondary'))
+          .width('100%')
+
+        ImmersiveFieldSurface({ cornerRadius: 14 }) {
+          Row({ space: 8 }) {
+            TextInput({ text: this.linkValue, placeholder: $r('app.string.assistant_avatar_link_placeholder') })
+              .layoutWeight(1)
+              .height(44)
+              .fontSize(14)
+              .fontColor($r('app.color.text_primary'))
+              .placeholderColor($r('app.color.text_tertiary'))
+              .backgroundColor(Color.Transparent)
+              .padding({ left: 14, right: 8 })
+              .onChange((text: string) => {
+                this.linkValue = text
+              })
+
+            if (this.linkValue !== '') {
+              Row() {
+                SymbolGlyph($r('sys.symbol.xmark_circle_fill'))
+                  .fontSize(16)
+                  .fontColor([$r('app.color.text_tertiary')])
+              }
+              .width(34)
+              .height(34)
+              .justifyContent(FlexAlign.Center)
+              .alignItems(VerticalAlign.Center)
+              .onClick(() => {
+                this.linkValue = ''
+              })
+            }
+          }
+          .width('100%')
+          .height(44)
+          .borderRadius(14)
+          .backgroundColor(Color.Transparent)
+          .alignItems(VerticalAlign.Center)
+        }
+      }
+      .width('100%')
+      .padding(16)
+      .borderRadius(20)
+      .backgroundColor(Color.Transparent)
+      .alignItems(HorizontalAlign.Start)
+    }
+  }
+
+  @Builder
+  private QqAvatarPanel() {
+    ImmersiveListSurface({ isImmersive: true, cornerRadius: 20 }) {
+      Column({ space: 8 }) {
+        Text($r('app.string.assistant_avatar_qq_number'))
+          .fontSize(12.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_secondary'))
+          .width('100%')
+
+        Row({ space: 10 }) {
+          ImmersiveFieldSurface({ cornerRadius: 14, layoutWeightValue: 1 }) {
+            TextInput({ text: this.qqNumberValue, placeholder: $r('app.string.assistant_avatar_qq_placeholder') })
+              .width('100%')
+              .height(44)
+              .maxLength(12)
+              .fontSize(14)
+              .fontColor($r('app.color.text_primary'))
+              .placeholderColor($r('app.color.text_tertiary'))
+              .backgroundColor(Color.Transparent)
+              .borderRadius(14)
+              .padding({ left: 14, right: 14 })
+              .onChange((text: string) => {
+                this.useCustomQqAvatar(text)
+              })
+          }
+
+          Stack({ alignContent: Alignment.TopStart }) {
+            ImmersiveButtonSurface({
+              materialFactory: () => (createAppImmersiveMaterial({
                 materialColor: Color.Transparent,
                 applyShadow: false,
                 interactive: true,
                 lightEffect: { color: undefined }
               })),
-            fallbackShadow: false,
-            cornerRadius: 16
-          }) {
-            Button($r('app.string.icon_select_color'))
-              .height(32)
-              .fontSize(12)
-              .type(ButtonType.Normal)
-              .borderRadius(16)
+              fallbackShadow: false,
+              cornerRadius: 14
+            }) {
+              Button({ type: ButtonType.Normal, stateEffect: false }) {
+                Row({ space: 5 }) {
+                  SymbolGlyph($r('sys.symbol.wand_and_stars'))
+                    .fontSize(14)
+                    .fontColor([this.themePrimary])
+                  Text($r('app.string.assistant_avatar_random_qq'))
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.themePrimary)
+                }
+                .alignItems(VerticalAlign.Center)
+              }
+              .height(44)
+              .padding({ left: 14, right: 14 })
+              .borderRadius(14)
               .backgroundColor(Color.Transparent)
-              .fontColor($r('app.color.text_primary'))
-              .padding({ left: 12, right: 12 })
-              .stateEffect(false)
               .onClick(() => {
-                this.showColorPicker = true
+                this.useRandomQqAvatar()
               })
+            }
+          }
+          .height(44)
+          .clip(false)
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .padding(16)
+      .borderRadius(20)
+      .backgroundColor(Color.Transparent)
+      .alignItems(HorizontalAlign.Start)
+    }
+  }
+
+  @Builder
+  private GalleryAvatarPanel() {
+    ImmersiveListSurface({ isImmersive: true, cornerRadius: 20 }) {
+      Column({ space: 12 }) {
+        Text($r('app.string.assistant_avatar_gallery_hint'))
+          .fontSize(13)
+          .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+          .fontColor($r('app.color.text_secondary'))
+          .width('100%')
+
+        Stack({ alignContent: Alignment.TopStart }) {
+          ImmersiveButtonSurface({
+            materialFactory: () => (createAppImmersiveMaterial({
+              materialColor: this.themePrimary,
+              applyShadow: false,
+              interactive: true,
+              lightEffect: { color: undefined }
+            })),
+            fallbackShadow: false,
+            cornerRadius: 23
+          }) {
+            Button({ type: ButtonType.Normal, stateEffect: false }) {
+              Row({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.ohos_photo'))
+                  .fontSize(17)
+                  .fontColor([Color.White])
+                Text(this.isPickingImage ? $r('app.string.loading') : $r('app.string.assistant_avatar_pick_gallery'))
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Color.White)
+              }
+              .alignItems(VerticalAlign.Center)
+            }
+            .width('100%')
+            .height(46)
+            .borderRadius(23)
+            .backgroundColor(Color.Transparent)
+            .hitTestBehavior(this.isPickingImage ? HitTestMode.None : HitTestMode.Block)
+            .onClick(() => {
+              this.pickGalleryImage()
+            })
           }
         }
-        .height(32)
+        .width('100%')
+        .height(46)
+        .opacity(this.isPickingImage ? 0.55 : 1)
         .clip(false)
       }
       .width('100%')
+      .padding(16)
+      .borderRadius(20)
+      .backgroundColor(Color.Transparent)
+      .alignItems(HorizontalAlign.Start)
     }
-    .width('100%')
   }
 
   @Builder
   private ColorPickerSheet() {
-    Column() {
-      ImmersiveSheetHeader({
-        titleFont: getSettingsTypography().pageTitle,
-        titleColor: getAppUiState().themeTextPrimary,
-        title: $r('app.string.icon_color_picker_title'),
-        onLeadingClick: (): void => {
-          this.showColorPicker = false
-        }
-      })
-
-      Column({ space: 16 }) {
-
-      Row() {
-        Column() {
-          Text($r('app.string.icon_none'))
-            .fontSize(14)
-            .fontColor($r('app.color.text_tertiary'))
-        }
-        .width(50)
-        .height(50)
-        .borderRadius(10)
-        .border({
-          width: this.tempAvatarColor === TRANSPARENT_BG_COLOR ? 3 : 1,
-          color: this.tempAvatarColor === TRANSPARENT_BG_COLOR ? this.themePrimary : getAppUiState().themePrimaryLight
-        })
-        .justifyContent(FlexAlign.Center)
-        .onClick(() => {
-          this.tempAvatarColor = TRANSPARENT_BG_COLOR
-          this.showColorPicker = false
-        })
-
-        Text($r('app.string.icon_transparent_hint'))
-          .font(getSettingsTypography().subtitle)
-          .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-          .fontColor($r('app.color.text_caption'))
-          .margin({ left: 12 })
+    FullGamutColorPickerSheet({
+      initialColor: this.tempAvatarColor,
+      allowTransparent: true,
+      onCancel: (): void => {
+        this.showColorPicker = false
+      },
+      onConfirm: (color: string): void => {
+        this.tempAvatarColor = color
+        this.showColorPicker = false
       }
-      .width('100%')
-      .padding({ bottom: 8 })
-
-      Divider().color(getAppUiState().themePrimaryLight)
-
-      Scroll() {
-        Grid() {
-          ForEach(getAllSoftColors(), (color: string) => {
-            GridItem() {
-              Column()
-                .width(50)
-                .height(50)
-                .backgroundColor(color)
-                .borderRadius(10)
-                .border({
-                  width: this.tempAvatarColor === color ? 3 : 1,
-                  color: this.tempAvatarColor === color ? this.themePrimary : getAppUiState().themePrimaryLight
-                })
-                .onClick(() => {
-                  this.tempAvatarColor = color
-                  this.showColorPicker = false
-                })
-            }
-          })
-        }
-        .columnsTemplate('1fr 1fr 1fr 1fr')
-        .rowsGap(12)
-        .columnsGap(12)
-        .width('100%')
-      }
-      .width('100%')
-      .height(250)
-      .scrollBar(BarState.Off)
-      }
-      .width('100%')
-      .padding({ left: 20, right: 20, bottom: 20 })
-    }
-    .width('100%')
-    .backgroundColor(Color.Transparent)
-  }
-
-  @Builder
-  private SourceButton(mode: string, label: ResourceStr) {
-    Stack({ alignContent: Alignment.TopStart }) {
-      ImmersiveButtonSurface({
-        materialFactory: () => (createAppImmersiveMaterial({
-            materialColor: this.editMode === mode ? this.themePrimary : Color.Transparent,
-            applyShadow: false,
-            interactive: true,
-            lightEffect: { color: undefined }
-          })),
-        fallbackShadow: false,
-        cornerRadius: 19
-      }) {
-        Button(label)
-          .height(38)
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.editMode === mode ? Color.White : $r('app.color.text_secondary'))
-          .backgroundColor(Color.Transparent)
-          .borderRadius(19)
-          .border({
-            width: this.editMode === mode ? 0 : 1,
-            color: this.themePrimaryLight
-          })
-          .onClick(() => {
-            this.editMode = mode
-            if (mode === ASSISTANT_AVATAR_MODE_SYMBOL && this.textValue === '') {
-              this.textValue = 'AI'
-            }
-          })
-        .width('100%')
-      }
-    }
-    .layoutWeight(1)
-    .height(38)
-    .clip(false)
+    })
   }
 }
