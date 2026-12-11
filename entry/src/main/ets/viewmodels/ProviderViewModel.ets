@@ -16,7 +16,8 @@ import {
   ModelParametersJson,
   BillingTimePeriod,
   BillingTimePeriodJson,
-  ProviderIconType
+  ProviderIconType,
+  normalizeProviderCategory
 } from '../models/ChatModels'
 import {
   getPresetProviderIconPath,
@@ -25,6 +26,7 @@ import {
   getPresetProviderById,
   getAutoInitializedPresetProviders,
   isPresetProviderApiKeyRequired,
+  getPresetProviderCategory,
   applyPresetIconDefaults,
   getPresetProviderLogoUrl
 } from '../config/PresetProviders'
@@ -210,6 +212,7 @@ export class ProviderViewModel {
     target.isPreset = source.isPreset
     target.iconSymbol = source.iconSymbol
     target.balanceConfigJson = source.balanceConfigJson
+    target.category = source.category
   }
 
   // 测试服务商连接
@@ -297,6 +300,9 @@ export class ProviderViewModel {
       : OpenAITransport.CHAT_COMPLETIONS
     provider.customHeadersJson = config.customHeadersJson !== undefined ? config.customHeadersJson : ''
     provider.balanceConfigJson = config.balanceConfigJson !== undefined ? config.balanceConfigJson : ''
+    provider.category = provider.isPreset
+      ? getPresetProviderCategory(config.id)
+      : normalizeProviderCategory(config.category)
 
     // 设置图标类型相关字段
     provider.iconType = (config.iconType !== undefined && config.iconType !== '') ? config.iconType as ProviderIconType : ProviderIconType.SVG
@@ -508,12 +514,40 @@ export class ProviderViewModel {
     return $r('app.color.primary')
   }
 
-  // 获取测试连接的优先模型
+  private isNonChatTestModelId(modelId: string): boolean {
+    const normalized = modelId.trim().toLowerCase()
+    return normalized.includes('embedding') ||
+      normalized.includes('rerank') ||
+      normalized.includes('tts') ||
+      normalized.includes('asr') ||
+      normalized.includes('speech') ||
+      normalized.includes('audio') ||
+      normalized.includes('whisper') ||
+      normalized.includes('transcribe') ||
+      normalized.includes('ocr') ||
+      normalized.includes('image') ||
+      normalized.includes('video') ||
+      normalized.includes('diffusion') ||
+      normalized.includes('voice') ||
+      normalized.includes('clone')
+  }
+
+  // 获取测试连接的优先模型（优先选择常规对话模型，避开 ASR / TTS / Embedding 等专用模型）
   private getPreferredModelId(provider: ModelProvider): string {
     for (let i = 0; i < provider.models.length; i++) {
       const model = provider.models[i]
-      if (model.isEnabled) {
+      if (model.isEnabled && !this.isNonChatTestModelId(model.id)) {
         return model.id
+      }
+    }
+    for (let i = 0; i < provider.models.length; i++) {
+      if (!this.isNonChatTestModelId(provider.models[i].id)) {
+        return provider.models[i].id
+      }
+    }
+    for (let i = 0; i < provider.models.length; i++) {
+      if (provider.models[i].isEnabled) {
+        return provider.models[i].id
       }
     }
     if (provider.models.length > 0) {
@@ -552,12 +586,7 @@ export class ProviderViewModel {
     }
 
     for (let i = 0; i < modelIds.length; i++) {
-      const normalizedModelId = modelIds[i].toLowerCase()
-      if (!normalizedModelId.includes('embedding') &&
-        !normalizedModelId.includes('rerank') &&
-        !normalizedModelId.includes('tts') &&
-        !normalizedModelId.includes('speech') &&
-        !normalizedModelId.includes('audio')) {
+      if (!this.isNonChatTestModelId(modelIds[i])) {
         return modelIds[i]
       }
     }
@@ -650,6 +679,7 @@ export class ProviderViewModel {
         provider.iconPath = ''
         provider.apiPath = ''
         provider.openaiTransport = preset.openaiTransport !== undefined ? preset.openaiTransport : OpenAITransport.CHAT_COMPLETIONS
+        provider.category = getPresetProviderCategory(preset.id)
         applyPresetIconDefaults(provider, preset.id)
         await this.saveProvider(provider)
       }

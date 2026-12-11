@@ -43,8 +43,9 @@ interface ModelsDevApi {
 }
 
 const PROVIDER_ALIASES: Record<string, string> = {
-  'gemini': 'google', 'kimi': 'moonshotai', 'moonshot': 'moonshotai', 'mimo': 'xiaomi', 'qwen': 'alibaba',
-  'zhipu': 'zhipuai', 'grok': 'xai'
+  'gemini': 'google', 'kimi': 'moonshotai', 'kimi_coding_plan': 'moonshotai', 'moonshot': 'moonshotai',
+  'mimo': 'xiaomi', 'mimo_token_plan': 'xiaomi', 'qwen': 'alibaba',
+  'zhipu': 'zhipuai', 'glm_coding_plan': 'zhipuai', 'grok': 'xai'
 }
 
 // models.dev 供应商结构

@@ -8,7 +8,7 @@ import { InteractiveMaterialButton } from '../components/InteractiveMaterialButt
 import { NavigationBackIcon } from '../components/NavigationBackIcon'
 import { SETTINGS_COMPACT_TITLE_HEIGHT } from '../components/settings/SettingsCompactPageHeader'
 import { SymbolGlyphModifier } from '@kit.ArkUI'
-import { ModelProvider, ModelInfo, ProviderType } from '../models/ChatModels'
+import { ModelProvider, ModelInfo, ProviderType, ProviderCategory } from '../models/ChatModels'
 import { ProviderViewModel } from '../viewmodels/ProviderViewModel'
 import { showToast } from '../utils/ToastUtil'
 import {
@@ -45,7 +45,9 @@ import { ProviderDetailRouteParams } from './ProviderDetailPage'
 import {
   ProviderManageTabKey,
   filterProvidersByTab,
-  reorderProvidersWithinTab
+  filterProvidersByTabAndCategory,
+  reorderProvidersWithinTab,
+  reorderProvidersWithinTabAndCategory
 } from '../config/ProviderOrderUtils'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
@@ -328,12 +330,12 @@ struct ModelManagePage {
       : `${enabledModelCount} enabled models`
     const message = enabledModelCount > 0
       ? pickLocalizedText(
-        `将打开一个新的对话窗口并调用 model-config 技能，读取当前 ${enabledProviderCount} 个已启用服务商的 ${enabledModelCount} 个模型，通过联网检索自动填写或更新配置（如最大上下文长度、计费与余额查询）。`,
-        `Open a new chat with the model-config skill to read ${modelLabel} across ${providerLabel}, search online, and automatically fill in or update settings (such as max context length, billing, and balance query).`
+        `将打开一个新的对话窗口并调用 model-config 技能，读取当前 ${enabledProviderCount} 个已启用服务商（含 Coding Plan）的 ${enabledModelCount} 个模型，通过联网检索自动填写或更新配置（如最大上下文长度、计费与余额查询）。`,
+        `Open a new chat with the model-config skill to read ${modelLabel} across ${providerLabel} (including Coding Plans), search online, and automatically fill in or update settings (such as max context length, billing, and balance query).`
       )
       : pickLocalizedText(
-        '当前暂无已启用的模型。仍可新开一个对话并调用 model-config 技能，或先启用服务商和模型后再使用。',
-        'No models are enabled yet. You can still open a new chat with the model-config skill, or enable providers and models first.'
+        '当前暂无已启用的模型。仍可新开一个对话并调用 model-config 技能，或先启用服务商 / Coding Plan 及模型后再使用。',
+        'No models are enabled yet. You can still open a new chat with the model-config skill, or enable providers / Coding Plans and models first.'
       )
 
     this.getUIContext().showAlertDialog({
@@ -525,6 +527,23 @@ struct ModelManagePage {
     for (let i = 0; i < tabProviders.length; i++) {
       if (this.matchesSearch(tabProviders[i])) {
         result.push(tabProviders[i])
+      }
+    }
+    return result
+  }
+
+  private getFilteredProvidersByTabAndCategory(
+    tabKey: ProviderManageTabKey,
+    category: ProviderCategory
+  ): ModelProvider[] {
+    const groupProviders = filterProvidersByTabAndCategory(this.allProviders, tabKey, category)
+    if (this.searchKeywords.trim() === '') {
+      return groupProviders
+    }
+    const result: ModelProvider[] = []
+    for (let i = 0; i < groupProviders.length; i++) {
+      if (this.matchesSearch(groupProviders[i])) {
+        result.push(groupProviders[i])
       }
     }
     return result
@@ -956,6 +975,53 @@ struct ModelManagePage {
   }
 
   @Builder
+  private ProviderSectionHeader(title: Resource, count: number, isFirstSection: boolean) {
+    Row({ space: 6 }) {
+      Text(title)
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_secondary'))
+
+      Text(`${count}`)
+        .fontSize(11)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_tertiary'))
+        .fontFeature('tnum')
+        .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+        .borderRadius(9)
+        .backgroundColor(getAppUiState().isDarkMode ? '#18FFFFFF' : '#0B000000')
+    }
+    .width('100%')
+    .padding({
+      left: 20,
+      right: 20,
+      top: isFirstSection ? 4 : 12,
+      bottom: 6
+    })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  private ProviderListCardRow(provider: ModelProvider) {
+    ListItem({ style: ListItemStyle.NONE }) {
+      ProviderCardItem({
+        provider: provider,
+        searchKeywords: this.searchKeywords,
+        active: !this.detailCreateMode && this.selectedProviderId === provider.id,
+        onCardClick: () => {
+          this.openProviderDetail(provider.id)
+        },
+        onToggleEnabled: () => {
+          this.toggleProviderEnabled(provider)
+        }
+      })
+    }
+    .margin({ left: 16, right: 16 })
+    .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+    .clip(false)
+  }
+
+  @Builder
   private FloatingProviderList(tabKey: ProviderManageTabKey, scroller: ListScroller) {
     List({ space: 8, scroller: scroller }) {
       ListItem() {
@@ -971,36 +1037,73 @@ struct ModelManagePage {
           this.LoadingView()
         }
       } else {
-        Repeat<ModelProvider>(this.getProviderListDataSourceByTab(tabKey))
-          .each((obj: RepeatItem<ModelProvider>) => {
-            ListItem({ style: ListItemStyle.NONE }) {
-              ProviderCardItem({
-                provider: obj.item,
-                searchKeywords: this.searchKeywords,
-                active: !this.detailCreateMode && this.selectedProviderId === obj.item.id,
-                onCardClick: () => {
-                  this.openProviderDetail(obj.item.id)
-                },
-                onToggleEnabled: () => {
-                  this.toggleProviderEnabled(obj.item)
+        if (tabKey === ProviderManageTabKey.ENABLED) {
+          Repeat<ModelProvider>(this.getProviderListDataSourceByTab(tabKey))
+            .each((obj: RepeatItem<ModelProvider>) => {
+              this.ProviderListCardRow(obj.item)
+            })
+            .key((item: ModelProvider) => item.id)
+            .virtualScroll({ totalCount: this.getProviderListDataSourceByTab(tabKey).length })
+            .onMove((from: number, to: number) => {
+              if (this.searchKeywords.trim() !== '') {
+                return
+              }
+              this.allProviders = reorderProvidersWithinTab(this.allProviders, tabKey, from, to)
+              this.saveOrder()
+            })
+        } else {
+          if (this.getFilteredProvidersByTabAndCategory(tabKey, ProviderCategory.STANDARD).length > 0) {
+            ListItem() {
+              this.ProviderSectionHeader(
+                $r('app.string.provider_section_standard'),
+                this.getFilteredProvidersByTabAndCategory(tabKey, ProviderCategory.STANDARD).length,
+                true
+              )
+            }
+            .focusable(false)
+            .selectable(false)
+
+            ForEach(this.getFilteredProvidersByTabAndCategory(tabKey, ProviderCategory.STANDARD),
+              (provider: ModelProvider) => {
+                this.ProviderListCardRow(provider)
+              }, (item: ModelProvider) => item.id)
+              .onMove((from: number, to: number) => {
+                if (this.searchKeywords.trim() !== '') {
+                  return
                 }
+                this.allProviders = reorderProvidersWithinTabAndCategory(
+                  this.allProviders, tabKey, ProviderCategory.STANDARD, from, to
+                )
+                this.saveOrder()
               })
+          }
+
+          if (this.getFilteredProvidersByTabAndCategory(tabKey, ProviderCategory.CODING_PLAN).length > 0) {
+            ListItem() {
+              this.ProviderSectionHeader(
+                $r('app.string.provider_section_coding_plan'),
+                this.getFilteredProvidersByTabAndCategory(tabKey, ProviderCategory.CODING_PLAN).length,
+                this.getFilteredProvidersByTabAndCategory(tabKey, ProviderCategory.STANDARD).length === 0
+              )
             }
-            .margin({ left: 16, right: 16 })
-            .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-            .clip(false)
-          })
-          .key((item: ModelProvider) => {
-            return item.id
-          })
-          .virtualScroll({ totalCount: this.getProviderListDataSourceByTab(tabKey).length })
-          .onMove((from: number, to: number) => {
-            if (this.searchKeywords.trim() !== '') {
-              return
-            }
-            this.allProviders = reorderProvidersWithinTab(this.allProviders, tabKey, from, to)
-            this.saveOrder()
-          })
+            .focusable(false)
+            .selectable(false)
+
+            ForEach(this.getFilteredProvidersByTabAndCategory(tabKey, ProviderCategory.CODING_PLAN),
+              (provider: ModelProvider) => {
+                this.ProviderListCardRow(provider)
+              }, (item: ModelProvider) => item.id)
+              .onMove((from: number, to: number) => {
+                if (this.searchKeywords.trim() !== '') {
+                  return
+                }
+                this.allProviders = reorderProvidersWithinTabAndCategory(
+                  this.allProviders, tabKey, ProviderCategory.CODING_PLAN, from, to
+                )
+                this.saveOrder()
+              })
+          }
+        }
 
         if (this.searchKeywords.trim() !== '' && this.getFilteredProvidersByTab(tabKey).length === 0) {
           ListItem() {
@@ -1028,47 +1131,6 @@ struct ModelManagePage {
             .padding({ top: 60, bottom: 60 })
             .justifyContent(FlexAlign.Center)
           }
-        }
-
-        ListItem() {
-          Column() {
-            Stack({ alignContent: Alignment.TopStart }) {
-              ImmersiveButtonSurface({
-                materialFactory: () => (createAppImmersiveMaterial({
-                  materialColor: Color.Transparent,
-                  interactive: true,
-                  lightEffect: { color: undefined }
-                })),
-                cornerRadius: 24
-              }) {
-                Button() {
-                  Row() {
-                    SymbolGlyph($r('sys.symbol.plus_circle'))
-                      .fontSize(22)
-                      .fontColor([this.themePrimary])
-
-                    Text($r('app.string.add_custom_provider'))
-                      .fontSize(15)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(this.themePrimary)
-                      .margin({ left: 8 })
-                  }
-                }
-                .width('100%')
-                .height(56)
-                .backgroundColor(Color.Transparent)
-                .borderRadius(24)
-                .onClick(() => {
-                  this.openCreateProvider()
-                })
-              }
-            }
-            .width('100%')
-            .height(56)
-            .clip(false)
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 8 })
         }
       }
 
@@ -1109,36 +1171,73 @@ struct ModelManagePage {
             this.LoadingView()
           }
         } else {
-          Repeat<ModelProvider>(this.getProviderListDataSource())
-            .each((obj: RepeatItem<ModelProvider>) => {
-              ListItem({ style: ListItemStyle.NONE }) {
-                ProviderCardItem({
-                  provider: obj.item,
-                  searchKeywords: this.searchKeywords,
-                  active: !this.detailCreateMode && this.selectedProviderId === obj.item.id,
-                  onCardClick: () => {
-                    this.openProviderDetail(obj.item.id)
-                  },
-                  onToggleEnabled: () => {
-                    this.toggleProviderEnabled(obj.item)
+          if (this.currentTabKey === ProviderManageTabKey.ENABLED) {
+            Repeat<ModelProvider>(this.getProviderListDataSource())
+              .each((obj: RepeatItem<ModelProvider>) => {
+                this.ProviderListCardRow(obj.item)
+              })
+              .key((item: ModelProvider) => item.id)
+              .virtualScroll({ totalCount: this.getProviderListDataSource().length })
+              .onMove((from: number, to: number) => {
+                if (this.searchKeywords.trim() !== '') {
+                  return
+                }
+                this.allProviders = reorderProvidersWithinTab(this.allProviders, this.currentTabKey, from, to)
+                this.saveOrder()
+              })
+          } else {
+            if (this.getFilteredProvidersByTabAndCategory(this.currentTabKey, ProviderCategory.STANDARD).length > 0) {
+              ListItem() {
+                this.ProviderSectionHeader(
+                  $r('app.string.provider_section_standard'),
+                  this.getFilteredProvidersByTabAndCategory(this.currentTabKey, ProviderCategory.STANDARD).length,
+                  true
+                )
+              }
+              .focusable(false)
+              .selectable(false)
+
+              ForEach(this.getFilteredProvidersByTabAndCategory(this.currentTabKey, ProviderCategory.STANDARD),
+                (provider: ModelProvider) => {
+                  this.ProviderListCardRow(provider)
+                }, (item: ModelProvider) => item.id)
+                .onMove((from: number, to: number) => {
+                  if (this.searchKeywords.trim() !== '') {
+                    return
                   }
+                  this.allProviders = reorderProvidersWithinTabAndCategory(
+                    this.allProviders, this.currentTabKey, ProviderCategory.STANDARD, from, to
+                  )
+                  this.saveOrder()
                 })
+            }
+
+            if (this.getFilteredProvidersByTabAndCategory(this.currentTabKey, ProviderCategory.CODING_PLAN).length > 0) {
+              ListItem() {
+                this.ProviderSectionHeader(
+                  $r('app.string.provider_section_coding_plan'),
+                  this.getFilteredProvidersByTabAndCategory(this.currentTabKey, ProviderCategory.CODING_PLAN).length,
+                  this.getFilteredProvidersByTabAndCategory(this.currentTabKey, ProviderCategory.STANDARD).length === 0
+                )
               }
-              .margin({ left: 16, right: 16 })
-              .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-              .clip(false)
-            })
-            .key((item: ModelProvider) => {
-              return item.id
-            })
-            .virtualScroll({ totalCount: this.getProviderListDataSource().length })
-            .onMove((from: number, to: number) => {
-              if (this.searchKeywords.trim() !== '') {
-                return
-              }
-              this.allProviders = reorderProvidersWithinTab(this.allProviders, this.currentTabKey, from, to)
-              this.saveOrder()
-            })
+              .focusable(false)
+              .selectable(false)
+
+              ForEach(this.getFilteredProvidersByTabAndCategory(this.currentTabKey, ProviderCategory.CODING_PLAN),
+                (provider: ModelProvider) => {
+                  this.ProviderListCardRow(provider)
+                }, (item: ModelProvider) => item.id)
+                .onMove((from: number, to: number) => {
+                  if (this.searchKeywords.trim() !== '') {
+                    return
+                  }
+                  this.allProviders = reorderProvidersWithinTabAndCategory(
+                    this.allProviders, this.currentTabKey, ProviderCategory.CODING_PLAN, from, to
+                  )
+                  this.saveOrder()
+                })
+            }
+          }
 
           if (this.searchKeywords.trim() !== '' && this.getFilteredProviders().length === 0) {
             ListItem() {
@@ -1166,47 +1265,6 @@ struct ModelManagePage {
               .padding({ top: 60, bottom: 60 })
               .justifyContent(FlexAlign.Center)
             }
-          }
-
-          ListItem() {
-            Column() {
-              Stack({ alignContent: Alignment.TopStart }) {
-                ImmersiveButtonSurface({
-                  materialFactory: () => (createAppImmersiveMaterial({
-                    materialColor: Color.Transparent,
-                    interactive: true,
-                    lightEffect: { color: undefined }
-                  })),
-                  cornerRadius: 24
-                }) {
-                  Button() {
-                    Row() {
-                      SymbolGlyph($r('sys.symbol.plus_circle'))
-                        .fontSize(22)
-                        .fontColor([this.themePrimary])
-
-                      Text($r('app.string.add_custom_provider'))
-                        .fontSize(15)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor(this.themePrimary)
-                        .margin({ left: 8 })
-                    }
-                  }
-                  .width('100%')
-                  .height(56)
-                  .backgroundColor(Color.Transparent)
-                  .borderRadius(24)
-                  .onClick(() => {
-                    this.openCreateProvider()
-                  })
-                }
-              }
-              .width('100%')
-              .height(56)
-              .clip(false)
-            }
-            .width('100%')
-            .padding({ left: 16, right: 16, top: 8 })
           }
         }
 
@@ -1236,36 +1294,73 @@ struct ModelManagePage {
         this.LoadingView()
       } else {
         List({ space: 8, scroller: this.providerListScroller }) {
-          Repeat<ModelProvider>(this.getProviderListDataSource())
-            .each((obj: RepeatItem<ModelProvider>) => {
-              ListItem({ style: ListItemStyle.NONE }) {
-                ProviderCardItem({
-                  provider: obj.item,
-                  searchKeywords: this.searchKeywords,
-                  active: !this.detailCreateMode && this.selectedProviderId === obj.item.id,
-                  onCardClick: () => {
-                    this.openProviderDetail(obj.item.id)
-                  },
-                  onToggleEnabled: () => {
-                    this.toggleProviderEnabled(obj.item)
+          if (this.currentTabKey === ProviderManageTabKey.ENABLED) {
+            Repeat<ModelProvider>(this.getProviderListDataSource())
+              .each((obj: RepeatItem<ModelProvider>) => {
+                this.ProviderListCardRow(obj.item)
+              })
+              .key((item: ModelProvider) => item.id)
+              .virtualScroll({ totalCount: this.getProviderListDataSource().length })
+              .onMove((from: number, to: number) => {
+                if (this.searchKeywords.trim() !== '') {
+                  return
+                }
+                this.allProviders = reorderProvidersWithinTab(this.allProviders, this.currentTabKey, from, to)
+                this.saveOrder()
+              })
+          } else {
+            if (this.getFilteredProvidersByTabAndCategory(this.currentTabKey, ProviderCategory.STANDARD).length > 0) {
+              ListItem() {
+                this.ProviderSectionHeader(
+                  $r('app.string.provider_section_standard'),
+                  this.getFilteredProvidersByTabAndCategory(this.currentTabKey, ProviderCategory.STANDARD).length,
+                  true
+                )
+              }
+              .focusable(false)
+              .selectable(false)
+
+              ForEach(this.getFilteredProvidersByTabAndCategory(this.currentTabKey, ProviderCategory.STANDARD),
+                (provider: ModelProvider) => {
+                  this.ProviderListCardRow(provider)
+                }, (item: ModelProvider) => item.id)
+                .onMove((from: number, to: number) => {
+                  if (this.searchKeywords.trim() !== '') {
+                    return
                   }
+                  this.allProviders = reorderProvidersWithinTabAndCategory(
+                    this.allProviders, this.currentTabKey, ProviderCategory.STANDARD, from, to
+                  )
+                  this.saveOrder()
                 })
+            }
+
+            if (this.getFilteredProvidersByTabAndCategory(this.currentTabKey, ProviderCategory.CODING_PLAN).length > 0) {
+              ListItem() {
+                this.ProviderSectionHeader(
+                  $r('app.string.provider_section_coding_plan'),
+                  this.getFilteredProvidersByTabAndCategory(this.currentTabKey, ProviderCategory.CODING_PLAN).length,
+                  this.getFilteredProvidersByTabAndCategory(this.currentTabKey, ProviderCategory.STANDARD).length === 0
+                )
               }
-              .margin({ left: 16, right: 16 })
-              .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-              .clip(false)
-            })
-            .key((item: ModelProvider) => {
-              return item.id
-            })
-            .virtualScroll({ totalCount: this.getProviderListDataSource().length })
-            .onMove((from: number, to: number) => {
-              if (this.searchKeywords.trim() !== '') {
-                return
-              }
-              this.allProviders = reorderProvidersWithinTab(this.allProviders, this.currentTabKey, from, to)
-              this.saveOrder()
-            })
+              .focusable(false)
+              .selectable(false)
+
+              ForEach(this.getFilteredProvidersByTabAndCategory(this.currentTabKey, ProviderCategory.CODING_PLAN),
+                (provider: ModelProvider) => {
+                  this.ProviderListCardRow(provider)
+                }, (item: ModelProvider) => item.id)
+                .onMove((from: number, to: number) => {
+                  if (this.searchKeywords.trim() !== '') {
+                    return
+                  }
+                  this.allProviders = reorderProvidersWithinTabAndCategory(
+                    this.allProviders, this.currentTabKey, ProviderCategory.CODING_PLAN, from, to
+                  )
+                  this.saveOrder()
+                })
+            }
+          }
 
           if (this.searchKeywords.trim() !== '' && this.getFilteredProviders().length === 0) {
             ListItem() {
@@ -1293,47 +1388,6 @@ struct ModelManagePage {
               .padding({ top: 60, bottom: 60 })
               .justifyContent(FlexAlign.Center)
             }
-          }
-
-          ListItem() {
-            Column() {
-              Stack({ alignContent: Alignment.TopStart }) {
-                ImmersiveButtonSurface({
-                  materialFactory: () => (createAppImmersiveMaterial({
-                    materialColor: Color.Transparent,
-                    interactive: true,
-                    lightEffect: { color: undefined }
-                  })),
-                  cornerRadius: 24
-                }) {
-                  Button() {
-                    Row() {
-                      SymbolGlyph($r('sys.symbol.plus_circle'))
-                        .fontSize(22)
-                        .fontColor([this.themePrimary])
-
-                      Text($r('app.string.add_custom_provider'))
-                        .fontSize(15)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor(this.themePrimary)
-                        .margin({ left: 8 })
-                    }
-                  }
-                  .width('100%')
-                  .height(56)
-                  .backgroundColor(Color.Transparent)
-                  .borderRadius(24)
-                  .onClick(() => {
-                    this.openCreateProvider()
-                  })
-                }
-              }
-              .width('100%')
-              .height(56)
-              .clip(false)
-            }
-            .width('100%')
-            .padding({ left: 16, right: 16, top: 8 })
           }
 
           ListItem() {

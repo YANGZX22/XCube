@@ -279,7 +279,8 @@ export class DatabaseService {
         sort_order INTEGER DEFAULT 0,
         is_preset INTEGER DEFAULT 0,
         icon_path TEXT DEFAULT '',
-        custom_headers_json TEXT DEFAULT ''
+        custom_headers_json TEXT DEFAULT '',
+        provider_category TEXT DEFAULT 'standard'
       )
     `
 
@@ -341,6 +342,7 @@ export class DatabaseService {
       await this.addProviderCustomHeadersColumnIfNeeded()
       await this.addProviderRequiresApiKeyColumnIfNeeded()
       await this.addProviderBalanceConfigColumnIfNeeded()
+      await this.addProviderCategoryColumnIfNeeded()
       // 尝试添加同步相关字段（为 WebDAV 同步预留）
       await this.addSyncColumnsIfNeeded()
       // 尝试添加会话元信息字段（用于会话列表增强）
@@ -631,6 +633,18 @@ export class DatabaseService {
       await this.rdbStore.executeSql(`ALTER TABLE ${TableNames.PROVIDERS} ADD COLUMN balance_config_json TEXT DEFAULT ''`)
     } catch (error) {
       console.info('DatabaseService', 'balance_config_json column may already exist')
+    }
+  }
+
+  // 添加 provider_category 字段（区分常规服务商与 Coding Plan）
+  private async addProviderCategoryColumnIfNeeded(): Promise<void> {
+    if (this.rdbStore === null) {
+      return
+    }
+    try {
+      await this.rdbStore.executeSql(`ALTER TABLE ${TableNames.PROVIDERS} ADD COLUMN provider_category TEXT DEFAULT 'standard'`)
+    } catch (error) {
+      console.info('DatabaseService', 'provider_category column may already exist')
     }
   }
 
@@ -1698,6 +1712,20 @@ export class DatabaseService {
     }
   }
 
+  private collectAttachmentsFromResponseTimeline(raw: string): MessageAttachment[] {
+    const attachments: MessageAttachment[] = []
+    if (raw === '') {
+      return attachments
+    }
+    const segments = this.parseResponseTimeline(raw)
+    for (let i = 0; i < segments.length; i++) {
+      for (let j = 0; j < segments[i].attachments.length; j++) {
+        attachments.push(segments[i].attachments[j])
+      }
+    }
+    return attachments
+  }
+
   private async collectSessionAttachmentFilePaths(
     store: relationalStore.RdbStore,
     sessionId: string
@@ -1719,6 +1747,24 @@ export class DatabaseService {
       }
     } finally {
       attachmentResultSet.close()
+    }
+
+    const timelineResultSet = await store.querySql(
+      `SELECT response_timeline_json FROM ${TableNames.MESSAGES}
+       WHERE session_id = ? AND COALESCE(response_timeline_json, '') <> ''`,
+      [sessionId]
+    )
+    try {
+      while (timelineResultSet.goToNextRow()) {
+        const timelineAttachments = this.collectAttachmentsFromResponseTimeline(
+          timelineResultSet.getString(timelineResultSet.getColumnIndex('response_timeline_json')) || ''
+        )
+        for (let i = 0; i < timelineAttachments.length; i++) {
+          this.appendUniqueAttachmentFilePath(filePaths, timelineAttachments[i].filePath)
+        }
+      }
+    } finally {
+      timelineResultSet.close()
     }
 
     const sessionResultSet = await store.querySql(
@@ -1771,6 +1817,29 @@ export class DatabaseService {
       } finally {
         resultSet.close()
       }
+
+      const timelineResultSet = await store.querySql(
+        `SELECT response_timeline_json FROM ${TableNames.MESSAGES}
+         WHERE id = ? AND COALESCE(response_timeline_json, '') <> ''`,
+        [messageIds[i]]
+      )
+      try {
+        if (timelineResultSet.goToNextRow()) {
+          const timelineAttachments = this.collectAttachmentsFromResponseTimeline(
+            timelineResultSet.getString(timelineResultSet.getColumnIndex('response_timeline_json')) || ''
+          )
+          for (let j = 0; j < timelineAttachments.length; j++) {
+            const attachmentId = timelineAttachments[j].id.trim()
+            const filePath = timelineAttachments[j].filePath.trim()
+            this.appendUniqueAttachmentFilePath(snapshot.filePaths, filePath)
+            if (sessionId !== '' && attachmentId !== '') {
+              snapshot.registryRemovals.push(new AttachmentRegistryRemoval(sessionId, attachmentId))
+            }
+          }
+        }
+      } finally {
+        timelineResultSet.close()
+      }
     }
     return snapshot
   }
@@ -1808,6 +1877,26 @@ export class DatabaseService {
       }
     } finally {
       sessionResultSet.close()
+    }
+
+    const timelineResultSet = await store.querySql(
+      `SELECT m.response_timeline_json AS response_timeline_json
+       FROM ${TableNames.MESSAGES} m
+       INNER JOIN ${TableNames.SESSIONS} s ON s.id = m.session_id
+       WHERE COALESCE(m.response_timeline_json, '') <> ''`
+    )
+    try {
+      const timelineIdx = timelineResultSet.getColumnIndex('response_timeline_json')
+      while (timelineResultSet.goToNextRow()) {
+        const timelineAttachments = this.collectAttachmentsFromResponseTimeline(
+          timelineResultSet.getString(timelineIdx) || ''
+        )
+        for (let i = 0; i < timelineAttachments.length; i++) {
+          this.appendUniqueAttachmentFilePath(filePaths, timelineAttachments[i].filePath)
+        }
+      }
+    } finally {
+      timelineResultSet.close()
     }
     return filePaths
   }
@@ -1896,6 +1985,28 @@ export class DatabaseService {
       }
     } finally {
       sessionResultSet.close()
+    }
+
+    const timelineResultSet = await store.querySql(
+      `SELECT m.response_timeline_json AS response_timeline_json
+       FROM ${TableNames.MESSAGES} m
+       INNER JOIN ${TableNames.SESSIONS} s ON s.id = m.session_id
+       WHERE COALESCE(m.response_timeline_json, '') <> ''`
+    )
+    try {
+      const timelineIdx = timelineResultSet.getColumnIndex('response_timeline_json')
+      while (timelineResultSet.goToNextRow()) {
+        const timelineAttachments = this.collectAttachmentsFromResponseTimeline(
+          timelineResultSet.getString(timelineIdx) || ''
+        )
+        for (let i = 0; i < timelineAttachments.length; i++) {
+          if (timelineAttachments[i].filePath.trim() === normalizedPath) {
+            return true
+          }
+        }
+      }
+    } finally {
+      timelineResultSet.close()
     }
     return false
   }
@@ -2159,6 +2270,29 @@ export class DatabaseService {
       }
     } finally {
       sessionResultSet.close()
+    }
+
+    const timelineResultSet = await store.querySql(
+      `SELECT m.response_timeline_json AS response_timeline_json
+       FROM ${TableNames.MESSAGES} m
+       INNER JOIN ${TableNames.SESSIONS} s ON s.id = m.session_id
+       WHERE COALESCE(m.response_timeline_json, '') <> ''`
+    )
+    try {
+      const timelineIdx = timelineResultSet.getColumnIndex('response_timeline_json')
+      while (timelineResultSet.goToNextRow()) {
+        const timelineAttachments = this.collectAttachmentsFromResponseTimeline(
+          timelineResultSet.getString(timelineIdx) || ''
+        )
+        for (let i = 0; i < timelineAttachments.length; i++) {
+          const path = timelineAttachments[i].filePath.trim()
+          if (path !== '') {
+            referenced.add(path)
+          }
+        }
+      }
+    } finally {
+      timelineResultSet.close()
     }
     return referenced
   }
@@ -2460,7 +2594,8 @@ export class DatabaseService {
       const data = JSON.parse(raw) as AssistantResponseSegmentJson[]
       for (let i = 0; i < data.length; i++) {
         const segment = AssistantResponseSegment.fromJson(data[i])
-        if (segment.content !== '' || segment.toolCallIds.length > 0 || segment.replyAnnotations.length > 0) {
+        if (segment.content !== '' || segment.toolCallIds.length > 0 ||
+          segment.replyAnnotations.length > 0 || segment.attachments.length > 0) {
           segments.push(segment)
         }
       }
@@ -2875,7 +3010,8 @@ export class DatabaseService {
       text_icon: provider.textIcon,
       text_icon_bg_color: provider.textIconBgColor,
       custom_image_path: provider.customImagePath,
-      balance_config_json: provider.balanceConfigJson
+      balance_config_json: provider.balanceConfigJson,
+      provider_category: provider.category
     }
 
     try {
@@ -3002,6 +3138,13 @@ export class DatabaseService {
         } catch (e) {
           balanceConfigJson = ''
         }
+        let category = 'standard'
+        try {
+          const rawCategory = resultSet.getString(resultSet.getColumnIndex('provider_category'))
+          category = rawCategory !== '' ? rawCategory : 'standard'
+        } catch (e) {
+          category = 'standard'
+        }
 
         const config: ProviderConfig = {
           id: resultSet.getString(resultSet.getColumnIndex('id')),
@@ -3024,7 +3167,8 @@ export class DatabaseService {
           textIcon: textIcon,
           textIconBgColor: textIconBgColor,
           customImagePath: customImagePath,
-          balanceConfigJson: balanceConfigJson
+          balanceConfigJson: balanceConfigJson,
+          category: category
         }
         providers.push(config)
       }
@@ -3699,6 +3843,7 @@ export interface ProviderConfig {
   textIconBgColor: string  // 文字图标背景色
   customImagePath: string  // 自定义图片路径
   balanceConfigJson: string  // 余额查询配置 JSON
+  category: string  // 服务商分组分类（standard / coding_plan）
 }
 
 // 导出单例实例获取方法

@@ -1,4 +1,4 @@
-import { ModelProvider } from '../models/ChatModels'
+import { ModelProvider, ProviderCategory } from '../models/ChatModels'
 
 export enum ProviderManageTabKey {
   ENABLED = 'enabled',
@@ -10,6 +10,21 @@ export function filterProvidersByTab(providers: ModelProvider[], tabKey: Provide
   const shouldIncludeEnabled = tabKey === ProviderManageTabKey.ENABLED
   for (let i = 0; i < providers.length; i++) {
     if (providers[i].isConnected === shouldIncludeEnabled) {
+      result.push(providers[i])
+    }
+  }
+  return result
+}
+
+export function filterProvidersByTabAndCategory(
+  providers: ModelProvider[],
+  tabKey: ProviderManageTabKey,
+  category: ProviderCategory
+): ModelProvider[] {
+  const result: ModelProvider[] = []
+  const shouldIncludeEnabled = tabKey === ProviderManageTabKey.ENABLED
+  for (let i = 0; i < providers.length; i++) {
+    if (providers[i].isConnected === shouldIncludeEnabled && providers[i].category === category) {
       result.push(providers[i])
     }
   }
@@ -51,6 +66,42 @@ export function reorderProvidersWithinTab(
     if (allProviders[i].isConnected === shouldIncludeEnabled) {
       nextProviders.push(tabProviders[tabIndex])
       tabIndex++
+    } else {
+      nextProviders.push(allProviders[i])
+    }
+  }
+  return nextProviders
+}
+
+export function reorderProvidersWithinTabAndCategory(
+  allProviders: ModelProvider[],
+  tabKey: ProviderManageTabKey,
+  category: ProviderCategory,
+  from: number,
+  to: number
+): ModelProvider[] {
+  if (from === to || from < 0 || to < 0) {
+    return allProviders
+  }
+
+  const shouldIncludeEnabled = tabKey === ProviderManageTabKey.ENABLED
+  const groupProviders = filterProvidersByTabAndCategory(allProviders, tabKey, category)
+  if (from >= groupProviders.length || to >= groupProviders.length) {
+    return allProviders
+  }
+
+  const moved = groupProviders.splice(from, 1)
+  if (moved.length === 0) {
+    return allProviders
+  }
+  groupProviders.splice(to, 0, moved[0])
+
+  const nextProviders: ModelProvider[] = []
+  let groupIndex = 0
+  for (let i = 0; i < allProviders.length; i++) {
+    if (allProviders[i].isConnected === shouldIncludeEnabled && allProviders[i].category === category) {
+      nextProviders.push(groupProviders[groupIndex])
+      groupIndex++
     } else {
       nextProviders.push(allProviders[i])
     }

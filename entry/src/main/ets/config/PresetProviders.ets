@@ -3,7 +3,7 @@
  * 定义内置的模型供应商，这些供应商不可删除
  */
 
-import { ProviderType, ApiStyle, OpenAITransport, ProviderIconType, ModelProvider } from '../models/ChatModels'
+import { ProviderType, ApiStyle, OpenAITransport, ProviderIconType, ProviderCategory, ModelProvider } from '../models/ChatModels'
 import { DEFAULT_PRIMARY_COLOR } from './ThemeDefaults'
 import { buildLobeIconUrl } from '../utils/LobeIconResolver'
 
@@ -14,6 +14,7 @@ export interface PresetProviderConfig {
   type: ProviderType
   apiStyle: ApiStyle
   openaiTransport?: OpenAITransport
+  category?: ProviderCategory
   baseUrl: string
   autoInitialize?: boolean // 是否在服务商管理中默认创建；默认为 true
   requiresApiKey?: boolean
@@ -264,6 +265,49 @@ const PRESET_PROVIDERS: PresetProviderConfig[] = [
     textIcon: '🦙',
     textIconBgColor: '',
     lobeIconFileName: 'ollama'
+  },
+  // ============ Coding Plan / Token Plan ============
+  {
+    id: 'mimo_token_plan',
+    name: 'MiMo Token Plan',
+    type: ProviderType.CUSTOM,
+    apiStyle: ApiStyle.OPENAI,
+    openaiTransport: OpenAITransport.CHAT_COMPLETIONS,
+    category: ProviderCategory.CODING_PLAN,
+    baseUrl: 'https://token-plan-cn.xiaomimimo.com/v1',
+    iconPath: '',
+    brandColorHex: '#FF6900',
+    textIcon: 'Mi',
+    textIconBgColor: '#FF6900',
+    lobeIconFileName: 'xiaomimimo'
+  },
+  {
+    id: 'glm_coding_plan',
+    name: 'GLM Coding Plan',
+    type: ProviderType.CUSTOM,
+    apiStyle: ApiStyle.OPENAI,
+    openaiTransport: OpenAITransport.CHAT_COMPLETIONS,
+    category: ProviderCategory.CODING_PLAN,
+    baseUrl: 'https://open.bigmodel.cn/api/coding/paas/v4',
+    iconPath: '',
+    brandColorHex: '#3B82F6',
+    textIcon: 'GLM',
+    textIconBgColor: '#3B82F6',
+    lobeIconFileName: 'zhipu-color'
+  },
+  {
+    id: 'kimi_coding_plan',
+    name: 'Kimi Coding Plan',
+    type: ProviderType.CUSTOM,
+    apiStyle: ApiStyle.ANTHROPIC,
+    openaiTransport: OpenAITransport.CHAT_COMPLETIONS,
+    category: ProviderCategory.CODING_PLAN,
+    baseUrl: 'https://api.kimi.com/coding',
+    iconPath: '',
+    brandColorHex: '#0F172A',
+    textIcon: 'K',
+    textIconBgColor: '#0F172A',
+    lobeIconFileName: 'kimi-color'
   }
 ]
 
@@ -361,6 +405,14 @@ export function isPresetProviderApiKeyRequired(providerId: string): boolean {
     return preset.requiresApiKey
   }
   return true
+}
+
+export function getPresetProviderCategory(providerId: string): ProviderCategory {
+  const preset = getPresetProviderById(providerId)
+  if (preset !== null && preset.category !== undefined) {
+    return preset.category
+  }
+  return ProviderCategory.STANDARD
 }
 
 /**

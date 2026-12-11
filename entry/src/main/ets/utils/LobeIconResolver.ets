@@ -154,7 +154,7 @@ const PROVIDER_ICON_MAPPINGS: LobeIconMapping[] = [
   new LobeIconMapping('alibabacloud-color', ['alibaba', 'alibabacloud', 'bailian']),
   new LobeIconMapping('kimi-color', ['kimi']),
   new LobeIconMapping('moonshot', ['moonshot']),
-  new LobeIconMapping('zhipu-color', ['zhipu', 'zhipuai', 'bigmodel']),
+  new LobeIconMapping('zhipu-color', ['zhipu', 'zhipuai', 'bigmodel', 'glm']),
   new LobeIconMapping('volcengine-color', ['doubao', 'volcengine']),
   new LobeIconMapping('minimax-color', ['minimax']),
   new LobeIconMapping('elevenlabs', ['elevenlabs']),

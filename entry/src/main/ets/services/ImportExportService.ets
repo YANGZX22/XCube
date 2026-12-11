@@ -18,6 +18,7 @@ import {
   ApiStyle,
   OpenAITransport,
   ProviderIconType,
+  normalizeProviderCategory,
   MessageAttachment,
   AttachmentType,
   ContextCompactionUiState,
@@ -29,6 +30,7 @@ import {
   AssistantResponseSegmentJson
 } from '../models/ChatModels'
 import { Assistant, DEFAULT_ASSISTANT_ID } from '../models/AssistantModels'
+import { getPresetProviderCategory } from '../config/PresetProviders'
 import { DatabaseService } from './DatabaseService'
 import { AttachmentStorageService } from './AttachmentStorageService'
 import { getPreferencesService, PreferenceKeys, RETIRED_PREFERENCE_KEYS } from './PreferencesService'
@@ -117,6 +119,7 @@ export interface ProviderExportData {
   textIconBgColor: string
   customImagePath: string
   balanceConfigJson?: string
+  category?: string
 }
 
 export interface AssistantExportData {
@@ -487,7 +490,8 @@ export class ImportExportService {
         textIcon: p.textIcon,
         textIconBgColor: p.textIconBgColor,
         customImagePath: p.customImagePath,
-        balanceConfigJson: p.balanceConfigJson
+        balanceConfigJson: p.balanceConfigJson,
+        category: p.category
       }
       providers.push(providerData)
     }
@@ -1321,6 +1325,9 @@ export class ImportExportService {
     provider.textIconBgColor = providerData.textIconBgColor
     provider.customImagePath = providerData.customImagePath
     provider.balanceConfigJson = providerData.balanceConfigJson !== undefined ? providerData.balanceConfigJson : ''
+    provider.category = provider.isPreset
+      ? getPresetProviderCategory(provider.id)
+      : normalizeProviderCategory(providerData.category)
     provider.models = models
 
     // 保存到数据库

@@ -114,7 +114,7 @@ export function isKnownReasoningModelId(modelId: string): boolean {
   const normalized = normalizeRoutedModelId(modelId)
   return isOpenAIReasoningModel(normalized) || isAdaptiveClaudeModel(normalized) ||
     /^gemini-(?:2\.5|3(?:[.-]|$))/.test(normalized) || /^deepseek-(?:r1|v4|reasoner)/.test(normalized) ||
-    /^(?:qwen3(?!.*(?:embedding|reranker|instruct-2507))|qwq|qvq|minimax-m2|kimi-k2(?:\.[567]|-thinking)|kimi-k3)/.test(normalized)
+    /^(?:qwen3(?!.*(?:embedding|reranker|instruct-2507))|qwq|qvq|minimax-m2|kimi-k2(?:\.[567]|-thinking)|kimi-k3|kimi-for-coding|k2p5|mimo-v2(?:\.\d+)?-(?:pro|flash|omni)|glm-(?:4\.[5-9]|5))/.test(normalized)
 }
 
 function isOpenAIReasoningModel(id: string): boolean {
@@ -128,16 +128,17 @@ function isOpenAIReasoningModel(id: string): boolean {
 const STREAM_USAGE_PROVIDER_IDS: string[] = [
   'openai', 'deepseek', 'openrouter', 'groq', 'together', 'nvidia',
   'siliconflow', 'qwen', 'kimi', 'zhipu', 'doubao', 'minimax',
-  'aihubmix', 'grok', 'mimo'
+  'aihubmix', 'grok', 'mimo', 'mimo_token_plan', 'glm_coding_plan', 'kimi_coding_plan'
 ]
 
 const STREAM_USAGE_HOST_MARKERS: string[] = [
   'api.openai.com', 'api.deepseek.com', 'openrouter.ai', 'api.groq.com',
   'api.together.ai', 'integrate.api.nvidia.com', 'api.siliconflow.cn',
   'dashscope.aliyuncs.com', 'dashscope-intl.aliyuncs.com', 'api.moonshot.cn',
-  'api.moonshot.ai', 'open.bigmodel.cn', 'ark.cn-beijing.volces.com',
-  'api.minimaxi.com', 'api.minimax.chat', 'api.minimax.io', 'aihubmix.com',
-  'api.x.ai', 'api.xiaomimimo.com', 'token-plan-cn.xiaomimimo.com'
+  'api.moonshot.ai', 'api.kimi.com', 'api.kimi.ai', 'open.bigmodel.cn', 'api.z.ai',
+  'ark.cn-beijing.volces.com', 'api.minimaxi.com', 'api.minimax.chat', 'api.minimax.io',
+  'aihubmix.com', 'api.x.ai', 'api.xiaomimimo.com', 'token-plan-cn.xiaomimimo.com',
+  'token-plan-sgp.xiaomimimo.com', 'token-plan-ams.xiaomimimo.com'
 ]
 
 export function supportsOpenAIUsageInStreaming(info: CompatibilityProviderInfo): boolean {
@@ -177,7 +178,10 @@ function isOfficialAnthropicProvider(info: CompatibilityProviderInfo): boolean {
 
 function isOfficialZhipuProvider(info: CompatibilityProviderInfo): boolean {
   const normalizedBaseUrl = normalizeCompatibilityBaseUrl(info.baseUrl)
-  return info.providerId === 'zhipu' || normalizedBaseUrl.includes('open.bigmodel.cn')
+  return info.providerId === 'zhipu' ||
+    info.providerId === 'glm_coding_plan' ||
+    normalizedBaseUrl.includes('open.bigmodel.cn') ||
+    normalizedBaseUrl.includes('api.z.ai')
 }
 
 function isDashScopeProvider(info: CompatibilityProviderInfo): boolean {
@@ -191,9 +195,23 @@ function isMoonshotProvider(info: CompatibilityProviderInfo): boolean {
   const normalizedBaseUrl = normalizeCompatibilityBaseUrl(info.baseUrl)
   return info.providerId === 'moonshot' ||
     info.providerId === 'kimi' ||
+    info.providerId === 'kimi_coding_plan' ||
     normalizedBaseUrl.includes('api.moonshot.cn') ||
     normalizedBaseUrl.includes('api.moonshot.ai') ||
+    normalizedBaseUrl.includes('api.kimi.com') ||
+    normalizedBaseUrl.includes('api.kimi.ai') ||
     normalizedBaseUrl.includes('platform.moonshot')
+}
+
+export function isKimiCodingCompatibleProvider(info: CompatibilityProviderInfo): boolean {
+  const normalizedBaseUrl = normalizeCompatibilityBaseUrl(info.baseUrl)
+  return info.providerId === 'kimi_coding_plan' ||
+    normalizedBaseUrl.includes('api.kimi.com/coding') ||
+    normalizedBaseUrl.includes('api.kimi.ai/coding')
+}
+
+function isKimiCodingProvider(info: CompatibilityProviderInfo): boolean {
+  return isKimiCodingCompatibleProvider(info)
 }
 
 function isOfficialDeepSeekProvider(info: CompatibilityProviderInfo): boolean {
@@ -219,11 +237,15 @@ function isSiliconFlowProvider(info: CompatibilityProviderInfo): boolean {
   return info.providerId === 'siliconflow' || normalizedBaseUrl.includes('api.siliconflow.cn')
 }
 
-function isMiMoProvider(info: CompatibilityProviderInfo): boolean {
+export function isMiMoCompatibleProvider(info: CompatibilityProviderInfo): boolean {
   const normalizedBaseUrl = normalizeCompatibilityBaseUrl(info.baseUrl)
   return info.providerId === 'mimo' ||
-    normalizedBaseUrl.includes('api.xiaomimimo.com') ||
-    normalizedBaseUrl.includes('token-plan-cn.xiaomimimo.com')
+    info.providerId === 'mimo_token_plan' ||
+    normalizedBaseUrl.includes('xiaomimimo.com')
+}
+
+function isMiMoProvider(info: CompatibilityProviderInfo): boolean {
+  return isMiMoCompatibleProvider(info)
 }
 
 export function isMiniMaxModelId(modelId: string): boolean {
@@ -381,6 +403,20 @@ export function resolveProviderCompatibilityProfile(info: CompatibilityProviderI
       staticModels: [],
       defaultTestModel: '',
       anthropicAuthStrategy: AnthropicAuthStrategy.API_KEY,
+      anthropicBearerRetryOnAuthFailure: false,
+      openAIStreamContentMode: OpenAIStreamContentMode.INCREMENTAL,
+      preserveAssistantReasoningDetails: false,
+      reasoningControlMode: ReasoningControlMode.EFFORT,
+      defaultReasoningRequestStrategy: ReasoningRequestStrategy.ANTHROPIC_THINKING
+    }
+  }
+
+  if (info.apiStyle === ApiStyle.ANTHROPIC && isKimiCodingProvider(info)) {
+    return {
+      modelDiscoveryStrategy: ModelDiscoveryStrategy.REMOTE_ENDPOINT,
+      staticModels: [],
+      defaultTestModel: '',
+      anthropicAuthStrategy: AnthropicAuthStrategy.BEARER,
       anthropicBearerRetryOnAuthFailure: false,
       openAIStreamContentMode: OpenAIStreamContentMode.INCREMENTAL,
       preserveAssistantReasoningDetails: false,

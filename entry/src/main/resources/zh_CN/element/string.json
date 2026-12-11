@@ -306,31 +306,55 @@
     },
     {
       "name": "balance_config_balance_path",
-      "value": "余额 JSON 路径"
+      "value": "主数值路径 / 计算公式"
     },
     {
       "name": "balance_config_balance_path_placeholder",
-      "value": "留空默认 balance_infos[0].total_balance"
+      "value": "如 data.balance 或 data.cash + data.gift"
     },
     {
       "name": "balance_config_currency",
-      "value": "币种（固定文本）"
+      "value": "固定单位或后缀（可选）"
     },
     {
       "name": "balance_config_currency_placeholder",
-      "value": "可留空，如 CNY"
+      "value": "如 CNY、USD、%，未取到附加字段时生效"
     },
     {
       "name": "balance_config_currency_path",
-      "value": "币种 JSON 路径（优先）"
+      "value": "附加字段路径 / 公式（可选）"
     },
     {
       "name": "balance_config_currency_path_placeholder",
-      "value": "留空默认 balance_infos[0].currency"
+      "value": "币种、赠送余额或总额度路径，留空则用下方单位"
+    },
+    {
+      "name": "balance_config_display_format",
+      "value": "自定义展示格式（可选）"
+    },
+    {
+      "name": "balance_config_display_format_placeholder",
+      "value": "如 ¥{value+extra:.2f}、余 {value} / {extra}"
+    },
+    {
+      "name": "balance_config_display_format_hint",
+      "value": "留空默认展示「主数值 单位」；可用 {value}（主数值）、{extra}（附加字段/单位）或直接写 JSON 路径做加减乘除与条件计算，支持 :.2f 保留小数"
+    },
+    {
+      "name": "balance_config_headers_title",
+      "value": "查询请求头（可选）"
+    },
+    {
+      "name": "balance_config_headers_hint",
+      "value": "留空默认携带 Authorization: Bearer <API Key>；支持 {{apiKey}} 自动填入当前服务商密钥"
+    },
+    {
+      "name": "balance_config_headers_add",
+      "value": "添加请求头"
     },
     {
       "name": "new_chat",
-      "value": "新建"
+      "value": "新建对话"
     },
     {
       "name": "assistant_greeting_name",
@@ -3239,6 +3263,42 @@
     {
       "name": "manuscript_tab_settings",
       "value": "设置"
+    },
+    {
+      "name": "color_picker_hex_label",
+      "value": "六位 RGB 色值"
+    },
+    {
+      "name": "color_picker_hex_invalid",
+      "value": "请输入 6 位十六进制色值（如 7A68F0）"
+    },
+    {
+      "name": "color_picker_presets_label",
+      "value": "常用色板"
+    },
+    {
+      "name": "color_picker_transparent_short",
+      "value": "无背景"
+    },
+    {
+      "name": "assistant_avatar_tap_to_edit",
+      "value": "点击更换头像"
+    },
+    {
+      "name": "provider_section_standard",
+      "value": "服务商"
+    },
+    {
+      "name": "provider_section_coding_plan",
+      "value": "Coding Plan"
+    },
+    {
+      "name": "provider_category_label",
+      "value": "服务商分组"
+    },
+    {
+      "name": "provider_category_desc",
+      "value": "选择归入「服务商」或「Coding Plan」分组"
     }
   ]
 }

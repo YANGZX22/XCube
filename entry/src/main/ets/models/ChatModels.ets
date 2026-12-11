@@ -199,12 +199,24 @@ export enum AssistantResponseSegmentType {
   USER_GUIDANCE = 'user_guidance'
 }
 
+export interface MessageAttachmentJson {
+  id: string
+  type: string
+  name: string
+  filePath: string
+  mimeType: string
+  size: number
+  imageWidth?: number
+  imageHeight?: number
+}
+
 export interface AssistantResponseSegmentJson {
   id: string
   type: string
   content: string
   toolCallIds: string[]
   replyAnnotations?: ReplyAnnotation[]
+  attachments?: MessageAttachmentJson[]
 }
 
 @ObservedV2
@@ -214,6 +226,7 @@ export class AssistantResponseSegment {
   @Trace content: string
   @Trace toolCallIds: string[]
   @Trace replyAnnotations: ReplyAnnotation[] = []
+  @Trace attachments: MessageAttachment[] = []
 
   constructor(id: string = '', type: string = AssistantResponseSegmentType.CONTENT, content: string = '',
     toolCallIds: string[] = []) {
@@ -231,16 +244,55 @@ export class AssistantResponseSegment {
       ? json.type : AssistantResponseSegmentType.CONTENT
     const segment = new AssistantResponseSegment(json.id || '', type, json.content || '', json.toolCallIds || [])
     segment.replyAnnotations = normalizeReplyAnnotations(json.replyAnnotations)
+    if (Array.isArray(json.attachments)) {
+      const restored: MessageAttachment[] = []
+      for (let i = 0; i < json.attachments.length; i++) {
+        const item = json.attachments[i]
+        if (!item) {
+          continue
+        }
+        const attachment = new MessageAttachment(
+          item.id || '',
+          item.type === AttachmentType.IMAGE ? AttachmentType.IMAGE : AttachmentType.FILE,
+          item.name || '',
+          item.filePath || '',
+          item.mimeType || '',
+          item.size || 0
+        )
+        attachment.imageWidth = item.imageWidth || 0
+        attachment.imageHeight = item.imageHeight || 0
+        restored.push(attachment)
+      }
+      segment.attachments = restored
+    }
     return segment
   }
 
   toJson(): AssistantResponseSegmentJson {
+    let serializedAttachments: MessageAttachmentJson[] | undefined = undefined
+    if (this.attachments.length > 0) {
+      serializedAttachments = []
+      for (let i = 0; i < this.attachments.length; i++) {
+        const item = this.attachments[i]
+        serializedAttachments.push({
+          id: item.id,
+          type: item.type,
+          name: item.name,
+          filePath: item.filePath,
+          mimeType: item.mimeType,
+          size: item.size,
+          imageWidth: item.imageWidth > 0 ? item.imageWidth : undefined,
+          imageHeight: item.imageHeight > 0 ? item.imageHeight : undefined
+        })
+      }
+    }
     return {
       id: this.id,
       type: this.type,
       content: this.content,
       toolCallIds: this.toolCallIds.slice(),
-      replyAnnotations: this.replyAnnotations.length > 0 ? this.replyAnnotations : undefined
+      replyAnnotations: this.replyAnnotations.length > 0 ? this.replyAnnotations : undefined,
+      attachments: serializedAttachments
     }
   }
 }
@@ -1090,6 +1142,16 @@ export enum OpenAITransport {
   RESPONSES = 'responses'
 }
 
+// 服务商分类：常规服务商 / Coding Plan
+export enum ProviderCategory {
+  STANDARD = 'standard',
+  CODING_PLAN = 'coding_plan'
+}
+
+export function normalizeProviderCategory(raw?: string): ProviderCategory {
+  return raw === ProviderCategory.CODING_PLAN ? ProviderCategory.CODING_PLAN : ProviderCategory.STANDARD
+}
+
 // 模型提供商信息
 @ObservedV2
 export class ModelProvider {
@@ -1118,6 +1180,8 @@ export class ModelProvider {
   @Trace customImagePath: string = ''
   // 余额查询配置（JSON 字符串，结构见 ProviderBalanceService.ProviderBalanceConfig）
   @Trace balanceConfigJson: string = ''
+  // 服务商分组分类（标准服务商 / Coding Plan）
+  @Trace category: ProviderCategory = ProviderCategory.STANDARD
 
   constructor(
     id: string,
@@ -1152,6 +1216,7 @@ export class ModelProvider {
     this.textIconBgColor = ''
     this.customImagePath = ''
     this.balanceConfigJson = ''
+    this.category = ProviderCategory.STANDARD
   }
 }
 

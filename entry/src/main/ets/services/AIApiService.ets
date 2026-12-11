@@ -26,7 +26,9 @@ import {
 import {
   AnthropicAuthStrategy,
   CompatibilityProviderInfo,
+  isKimiCodingCompatibleProvider,
   isKnownReasoningModelId,
+  isMiMoCompatibleProvider,
   ModelDiscoveryStrategy,
   OpenAIStreamContentMode,
   ProviderCompatibilityProfile,
@@ -250,6 +252,7 @@ interface TestRequestBody {
   model: string
   messages: MessageContent[]
   max_tokens?: number
+  max_completion_tokens?: number
 }
 
 // OpenAI 工具定义接口（用于 API 请求）
@@ -310,6 +313,7 @@ interface OpenAIRequestBody {
   messages: (MessageContent | MultimodalMessageContent | ToolResultMessageContent | AssistantMessageWithToolCalls)[]
   temperature?: number
   max_tokens?: number
+  max_completion_tokens?: number
   stream?: boolean
   stream_options?: OpenAIStreamOptions
   reasoning_effort?: string  // OpenAI/OpenAI-compatible 推理级别: none, low, medium, high, xhigh/max
@@ -1865,11 +1869,14 @@ export class AIApiService {
       }
       requestBodyStr = JSON.stringify(googleBody)
     } else if (config.apiStyle === ApiStyle.ANTHROPIC) {
+      const compatibilityInfo = this.toCompatibilityInfo(config)
+      const isKimiCoding = isKimiCodingCompatibleProvider(compatibilityInfo)
+      const isMiMo = isMiMoCompatibleProvider(compatibilityInfo)
       const anthropicBody: AnthropicRequestBody = {
         model: testModel,
         messages: [{ role: 'user', content: 'Hi' }],
-        max_tokens: 100,
-        temperature: sendParameters ? 0.7 : undefined
+        max_tokens: isKimiCoding || isMiMo ? 1024 : 100,
+        temperature: sendParameters && !isKimiCoding && !isMiMo ? 0.7 : undefined
       }
       requestBodyStr = JSON.stringify(anthropicBody)
     } else if (this.shouldUseOpenAIResponses(config)) {
@@ -1880,10 +1887,12 @@ export class AIApiService {
       }
       requestBodyStr = JSON.stringify(responsesBody)
     } else {
+      const useMiMoMaxCompletionTokens = isMiMoCompatibleProvider(this.toCompatibilityInfo(config))
       const openaiBody: TestRequestBody = {
         model: testModel,
         messages: testMessages,
-        max_tokens: sendParameters ? 100 : undefined
+        max_tokens: sendParameters && !useMiMoMaxCompletionTokens ? 100 : undefined,
+        max_completion_tokens: sendParameters && useMiMoMaxCompletionTokens ? 1024 : undefined
       }
       requestBodyStr = JSON.stringify(openaiBody)
     }
@@ -1929,7 +1938,10 @@ export class AIApiService {
     const url = this.buildModelsUrl(config)
     const headers = this.buildHeaders(config)
 
-    const response = await this.httpService.get(url, headers)
+    let response = await this.httpService.get(url, headers)
+    if (!response.success && this.shouldRetryMiniMaxAnthropicWithBearer(config, response.statusCode)) {
+      response = await this.httpService.get(url, this.buildHeaders(config, AnthropicAuthStrategy.BEARER))
+    }
 
     if (!response.success) {
       return {
@@ -2078,9 +2090,12 @@ export class AIApiService {
       'Content-Type': 'application/json'
     }
 
+    const isMiMo = isMiMoCompatibleProvider(this.toCompatibilityInfo(config))
     if (config.apiStyle === ApiStyle.ANTHROPIC) {
       const resolvedAuthStrategy = anthropicAuthStrategy ?? this.getCompatibilityProfile(config).anthropicAuthStrategy
-      if (resolvedAuthStrategy === AnthropicAuthStrategy.BEARER && config.apiKey !== '') {
+      if (isMiMo && config.apiKey !== '') {
+        headers['api-key'] = config.apiKey
+      } else if (resolvedAuthStrategy === AnthropicAuthStrategy.BEARER && config.apiKey !== '') {
         headers['Authorization'] = `Bearer ${config.apiKey}`
       } else {
         headers['x-api-key'] = config.apiKey
@@ -2088,8 +2103,10 @@ export class AIApiService {
       headers['anthropic-version'] = '2023-06-01'
     } else if (config.apiStyle === ApiStyle.GOOGLE) {
       // Google API key 通过 URL 参数传递，不需要额外的 header
-    } else if (config.providerType === ProviderType.AZURE) {
-      headers['api-key'] = config.apiKey
+    } else if (config.providerType === ProviderType.AZURE || isMiMo) {
+      if (config.apiKey !== '') {
+        headers['api-key'] = config.apiKey
+      }
     } else if (config.apiKey !== '') {
       headers['Authorization'] = `Bearer ${config.apiKey}`
     }
@@ -2489,12 +2506,13 @@ export class AIApiService {
       }
 
       const systemPrompt = systemPrompts.join('\n\n')
+      const omitAnthropicTemperature = isKimiCodingCompatibleProvider(this.toCompatibilityInfo(config))
       if (systemPrompt !== '') {
         const bodyWithSystem: AnthropicRequestBody = {
           model: model,
           messages: anthropicMessages,
           max_tokens: maxTokens,
-          temperature: sendParameters ? temperature : undefined,
+          temperature: sendParameters && !omitAnthropicTemperature ? temperature : undefined,
           system: systemPrompt
         }
         this.applyAnthropicReasoningConfig(
@@ -2511,7 +2529,7 @@ export class AIApiService {
         model: model,
         messages: anthropicMessages,
         max_tokens: maxTokens,
-        temperature: sendParameters ? temperature : undefined
+        temperature: sendParameters && !omitAnthropicTemperature ? temperature : undefined
       }
       this.applyAnthropicReasoningConfig(
         body,
@@ -2795,11 +2813,13 @@ export class AIApiService {
       }
     }
 
+    const useMiMoMaxCompletionTokens = isMiMoCompatibleProvider(this.toCompatibilityInfo(config))
     const requestBody: OpenAIRequestBody = {
       model: model,
       messages: openaiMessages,
       temperature: sendSampling ? temperature : undefined,
-      max_tokens: sendParameters ? maxTokens : undefined
+      max_tokens: sendParameters && !useMiMoMaxCompletionTokens ? maxTokens : undefined,
+      max_completion_tokens: sendParameters && useMiMoMaxCompletionTokens ? maxTokens : undefined
     }
 
     // 添加模型参数（仅在非默认值时发送，避免不支持这些参数的 API 返回 400）

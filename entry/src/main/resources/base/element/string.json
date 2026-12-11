@@ -306,31 +306,55 @@
     },
     {
       "name": "balance_config_balance_path",
-      "value": "Balance JSON Path"
+      "value": "Primary Value Path / Formula"
     },
     {
       "name": "balance_config_balance_path_placeholder",
-      "value": "Blank defaults to balance_infos[0].total_balance"
+      "value": "e.g. data.balance or data.cash + data.gift"
     },
     {
       "name": "balance_config_currency",
-      "value": "Currency (fixed text)"
+      "value": "Fixed Unit or Suffix (optional)"
     },
     {
       "name": "balance_config_currency_placeholder",
-      "value": "Optional, e.g. CNY"
+      "value": "e.g. CNY, USD, %; used if secondary field is empty"
     },
     {
       "name": "balance_config_currency_path",
-      "value": "Currency JSON Path (preferred)"
+      "value": "Secondary Field Path / Formula (optional)"
     },
     {
       "name": "balance_config_currency_path_placeholder",
-      "value": "Blank defaults to balance_infos[0].currency"
+      "value": "Currency, bonus, or quota limit; blank uses unit below"
+    },
+    {
+      "name": "balance_config_display_format",
+      "value": "Custom Display Format (optional)"
+    },
+    {
+      "name": "balance_config_display_format_placeholder",
+      "value": "e.g. {value:.2f} {extra}, {value} / {extra}"
+    },
+    {
+      "name": "balance_config_display_format_hint",
+      "value": "Blank shows \"value unit\". Supports {value}, {extra}, JSON paths, math/logic (+ - * / ? :), and :.2f precision."
+    },
+    {
+      "name": "balance_config_headers_title",
+      "value": "Query Request Headers (optional)"
+    },
+    {
+      "name": "balance_config_headers_hint",
+      "value": "Defaults to Authorization: Bearer <API Key>; use {{apiKey}} to insert this provider's API key"
+    },
+    {
+      "name": "balance_config_headers_add",
+      "value": "Add Header"
     },
     {
       "name": "new_chat",
-      "value": "New"
+      "value": "New Chat"
     },
     {
       "name": "assistant_greeting_name",
@@ -3275,6 +3299,42 @@
     {
       "name": "manuscript_tab_settings",
       "value": "SETTINGS"
+    },
+    {
+      "name": "color_picker_hex_label",
+      "value": "Hex RGB"
+    },
+    {
+      "name": "color_picker_hex_invalid",
+      "value": "Enter a 6-digit hex color (e.g. 7A68F0)"
+    },
+    {
+      "name": "color_picker_presets_label",
+      "value": "Recommended"
+    },
+    {
+      "name": "color_picker_transparent_short",
+      "value": "None"
+    },
+    {
+      "name": "assistant_avatar_tap_to_edit",
+      "value": "Tap to change avatar"
+    },
+    {
+      "name": "provider_section_standard",
+      "value": "Providers"
+    },
+    {
+      "name": "provider_section_coding_plan",
+      "value": "Coding Plan"
+    },
+    {
+      "name": "provider_category_label",
+      "value": "Provider Group"
+    },
+    {
+      "name": "provider_category_desc",
+      "value": "Show this entry under Providers or Coding Plan"
     }
   ]
 }

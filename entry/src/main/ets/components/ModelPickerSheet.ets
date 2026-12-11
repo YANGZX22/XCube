@@ -1,4 +1,6 @@
+import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { getSettingsTypography, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
+import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
 import { ModelFilterSearchField } from './ModelFilterSearchField'
 import { ModelListMaterialHost } from './ModelListMaterialHost'
 import { ModelInfo } from '../models/ChatModels'
@@ -14,6 +16,7 @@ import { buildModelIconRenderData, ModelIconRenderData } from '../utils/ModelIco
 import { getAppUiState } from '../state/AppUiState'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 
 interface PickerHeaderParams {
   group: PickerModelGroup
@@ -43,6 +46,8 @@ export struct ModelPickerSheet {
   @Local selectedIds: Set<string> = new Set<string>()
   @Local showSelectedOnly: boolean = false
   @Local activeGroupName: string = ''
+  @Local selectAllEffectTrigger: number = 0
+  @Local selectedOnlyEffectTrigger: number = 0
 
   @Event onConfirm: (selectedIds: string[]) => void = () => {}
   @Event onCancel: () => void = () => {}
@@ -240,63 +245,133 @@ export struct ModelPickerSheet {
     })
   }
 
+  private getSelectionCountText(): string {
+    return pickLocalizedText(
+      `已选 ${this.selectedIds.size} / ${this.availableModels.length}`,
+      `${this.selectedIds.size} / ${this.availableModels.length} selected`
+    )
+  }
+
+  private getNeutralDividerColor(): string {
+    return this.isDarkMode ? '#1AFFFFFF' : '#10000000'
+  }
+
+  @Builder
+  private ToolbarCapsuleButton(
+    icon: Resource,
+    label: ResourceStr,
+    badgeText: string,
+    active: boolean,
+    isEnabled: boolean,
+    effectTrigger: number,
+    onTap: () => void
+  ) {
+    Stack({ alignContent: Alignment.TopStart }) {
+      ImmersiveButtonSurface({
+        materialFactory: () => (createAppImmersiveMaterial({
+          materialColor: Color.Transparent,
+          applyShadow: false,
+          interactive: true,
+          lightEffect: { color: undefined }
+        })),
+        fallbackShadow: false,
+        cornerRadius: 16
+      }) {
+        Button({ type: ButtonType.Capsule, stateEffect: false }) {
+          Row({ space: 4 }) {
+            SymbolGlyph(icon)
+              .fontSize(13)
+              .fontColor([active ? Color.White :
+                (isEnabled ? $r('app.color.text_primary') : $r('app.color.text_tertiary'))])
+              .symbolEffect(new ReplaceSymbolEffect(EffectScope.WHOLE), effectTrigger)
+
+            Text(label)
+              .fontSize(12.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(active ? Color.White :
+                (isEnabled ? $r('app.color.text_primary') : $r('app.color.text_tertiary')))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+            if (badgeText !== '') {
+              Text(badgeText)
+                .fontSize(11.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(active ? '#DDFFFFFF' : $r('app.color.text_tertiary'))
+                .fontFeature('tnum')
+                .maxLines(1)
+            }
+          }
+          .alignItems(VerticalAlign.Center)
+        }
+        .height(32)
+        .padding({ left: 11, right: 11 })
+        .backgroundColor(active ? withColorAlpha(this.themePrimary, 'E6') : Color.Transparent)
+        .borderRadius(16)
+        .enabled(isEnabled)
+        .onClick(() => {
+          if (isEnabled) {
+            onTap()
+          }
+        })
+      }
+    }
+    .height(32)
+    .opacity(isEnabled ? 1 : 0.45)
+    .clip(false)
+  }
+
   @Builder
   SelectionToolbar() {
-    Row({ space: 12 }) {
-      Text(`已选 ${this.selectedIds.size} / ${this.availableModels.length}`)
-        .fontSize(15)
+    Flex({
+      wrap: FlexWrap.Wrap,
+      justifyContent: FlexAlign.SpaceBetween,
+      alignItems: ItemAlign.Center
+    }) {
+      Text(this.getSelectionCountText())
+        .fontSize(13.5)
         .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.text_primary'))
+        .fontColor($r('app.color.text_secondary'))
+        .fontFeature('tnum')
+        .maxLines(1)
+        .margin({ right: 8, top: 4, bottom: 4 })
 
-      Blank()
-
-      Button() {
-        Row({ space: 6 }) {
-          Text(this.isAllSelected()
+      Row({ space: 8 }) {
+        this.ToolbarCapsuleButton(
+          this.isAllSelected() ? $r('sys.symbol.xmark_circle') : $r('sys.symbol.checkmark_circle'),
+          this.isAllSelected()
             ? $r('app.string.model_picker_deselect_all')
-            : $r('app.string.model_picker_select_filtered'))
-            .fontSize(13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.getCurrentResultCount() > 0 ? this.themePrimary : $r('app.color.text_tertiary'))
-
-          if (!this.isAllSelected()) {
-            Text(`${this.getCurrentResultCount()}`)
-              .fontSize(12)
-              .fontColor($r('app.color.text_tertiary'))
+            : $r('app.string.model_picker_select_filtered'),
+          !this.isAllSelected() && this.getCurrentResultCount() > 0 ? `${this.getCurrentResultCount()}` : '',
+          false,
+          this.getCurrentResultCount() > 0,
+          this.selectAllEffectTrigger,
+          (): void => {
+            this.selectAllEffectTrigger++
+            this.toggleSelectAll()
           }
-        }
-      }
-      .type(ButtonType.Normal)
-      .stateEffect(false)
-      .height(28)
-      .padding(0)
-      .backgroundColor(Color.Transparent)
-      .enabled(this.getCurrentResultCount() > 0)
-      .opacity(this.getCurrentResultCount() > 0 ? 1 : 0.45)
-      .onClick(() => {
-        if (this.getCurrentResultCount() > 0) {
-          this.toggleSelectAll()
-        }
-      })
+        )
 
-      Button() {
-        Text(this.showSelectedOnly ? $r('app.string.model_picker_show_all') : $r('app.string.model_picker_show_selected'))
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.showSelectedOnly ? this.themePrimary : $r('app.color.text_secondary'))
+        this.ToolbarCapsuleButton(
+          this.showSelectedOnly ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.eye'),
+          this.showSelectedOnly
+            ? $r('app.string.model_picker_show_all')
+            : $r('app.string.model_picker_show_selected'),
+          '',
+          this.showSelectedOnly,
+          this.showSelectedOnly || this.selectedCountInFiltered > 0,
+          this.selectedOnlyEffectTrigger,
+          (): void => {
+            this.selectedOnlyEffectTrigger++
+            this.toggleSelectedOnly()
+          }
+        )
       }
-      .height(32)
-      .padding({ left: 12, right: 12 })
-      .backgroundColor(this.showSelectedOnly ? this.themePrimaryLight : getAppUiState().themeSurface)
-      .borderRadius(16)
-      .enabled(this.showSelectedOnly || this.selectedCountInFiltered > 0)
-      .opacity(this.showSelectedOnly || this.selectedCountInFiltered > 0 ? 1 : 0.45)
-      .onClick(() => {
-        this.toggleSelectedOnly()
-      })
+      .alignItems(VerticalAlign.Center)
+      .margin({ top: 4, bottom: 4 })
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 8 })
+    .padding({ left: 16, right: 16, top: 4, bottom: 4 })
   }
 
   @Builder
@@ -306,25 +381,39 @@ export struct ModelPickerSheet {
         Scroll() {
           Row({ space: 8 }) {
             ForEach(this.groups, (group: PickerModelGroup) => {
-              Button() {
-                Text(group.name)
-                  .fontSize(13)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.activeGroupName === group.name
-                    ? Color.White
-                    : $r('app.color.text_secondary'))
+              Stack({ alignContent: Alignment.TopStart }) {
+                ImmersiveButtonSurface({
+                  materialFactory: () => (createAppImmersiveMaterial({
+                    materialColor: Color.Transparent,
+                    applyShadow: false,
+                    interactive: true,
+                    lightEffect: { color: undefined }
+                  })),
+                  fallbackShadow: false,
+                  cornerRadius: 16
+                }) {
+                  Button({ type: ButtonType.Capsule, stateEffect: false }) {
+                    Text(group.name)
+                      .fontSize(12.5)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.activeGroupName === group.name
+                        ? Color.White
+                        : $r('app.color.text_secondary'))
+                      .maxLines(1)
+                  }
+                  .height(32)
+                  .padding({ left: 12, right: 12 })
+                  .backgroundColor(this.activeGroupName === group.name
+                    ? withColorAlpha(this.themePrimary, 'E6')
+                    : Color.Transparent)
+                  .borderRadius(16)
+                  .onClick(() => {
+                    this.activeGroupName = this.activeGroupName === group.name ? '' : group.name
+                  })
+                }
               }
-              .type(ButtonType.Normal)
-              .stateEffect(false)
               .height(32)
-              .padding({ left: 12, right: 12 })
-              .backgroundColor(this.activeGroupName === group.name
-                ? this.themePrimary
-                : getAppUiState().themeSurface)
-              .borderRadius(16)
-              .onClick(() => {
-                this.activeGroupName = this.activeGroupName === group.name ? '' : group.name
-              })
+              .clip(false)
             }, (group: PickerModelGroup) => `jump::${group.name}`)
           }
           .padding({ left: 16, right: 16, top: 4, bottom: 4 })
@@ -457,7 +546,7 @@ export struct ModelPickerSheet {
 
       if (this.shouldShowDivider($$.groupPosition)) {
         Divider()
-          .color(getAppUiState().themePrimaryLight)
+          .color(this.getNeutralDividerColor())
           .margin({ left: 54, right: 12 })
       }
     }
