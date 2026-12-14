@@ -172,6 +172,19 @@ export class AttachmentStorageService {
     }
   }
 
+  // 从文件路径同步读取原始字节（供虚拟终端将输入附件无损导入工作区）
+  readBytesSync(filePath: string): Uint8Array {
+    const file = fileIo.openSync(filePath, fileIo.OpenMode.READ_ONLY)
+    try {
+      const stat = fileIo.statSync(file.fd)
+      const buffer = new ArrayBuffer(stat.size)
+      fileIo.readSync(file.fd, buffer)
+      return new Uint8Array(buffer)
+    } finally {
+      fileIo.closeSync(file)
+    }
+  }
+
   // 从文件路径读取 base64 数据（用于发送 API）
   async readAsBase64(filePath: string, attachment?: MessageAttachment): Promise<string> {
     try {

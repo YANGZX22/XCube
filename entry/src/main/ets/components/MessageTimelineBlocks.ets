@@ -1,5 +1,6 @@
 import { AssistantResponseSegment, ToolCall } from '../models/ChatModels'
 import { ToolCallCardEntry } from './ToolCallCard'
+import { MessageWorkspaceChangesPayload } from './WorkspaceFileDiffCard'
 
 // 工具调用渲染分组：同一工具（同名 + 同来源）的多次调用合并成一张卡片
 export class ToolCallRenderGroup {
@@ -40,17 +41,19 @@ export enum TimelineBlockKind {
   BARS = 'bars',
   VCHART = 'vchart',
   MAP = 'map',
+  WORKSPACE_CHANGES = 'workspace_changes',
   ATTACHMENTS = 'attachments',
   COMPACTION = 'compaction',
   GUIDANCE = 'guidance',
   CONTENT = 'content'
 }
 
-// 能并进同一个块的"条"：工具结果、追问、思考、搜索结果
+// 能并进同一个块的"条"：工具结果、工作区变更、追问、思考、搜索结果
 export enum TimelineBarKind {
   REASONING = 'reasoning',
   LEGACY_REASONING = 'legacy_reasoning',
   TOOL = 'tool',
+  WORKSPACE_CHANGES = 'workspace_changes',
   ASK_USER = 'ask_user',
   SEARCH = 'search'
 }
@@ -64,6 +67,7 @@ const EMPTY_SEGMENT: AssistantResponseSegment = new AssistantResponseSegment()
 const EMPTY_TOOL_GROUP: ToolCallRenderGroup = new ToolCallRenderGroup()
 const EMPTY_VCHART_PAYLOAD: MessageVChartPayload = new MessageVChartPayload('', '', '', '')
 const EMPTY_MAP_PAYLOAD: MessageMapPayload = new MessageMapPayload('', '')
+const EMPTY_WORKSPACE_CHANGES_PAYLOAD: MessageWorkspaceChangesPayload = new MessageWorkspaceChangesPayload('', [])
 
 export class TimelineBar {
   // identity 只描述"这是哪一条"，块内位置变了才需要重画分割线，所以位置也编进 key
@@ -78,6 +82,7 @@ export class TimelineBar {
   segment: AssistantResponseSegment = EMPTY_SEGMENT
   toolGroup: ToolCallRenderGroup = EMPTY_TOOL_GROUP
   askUserCalls: ToolCall[] = []
+  workspaceChanges: MessageWorkspaceChangesPayload = EMPTY_WORKSPACE_CHANGES_PAYLOAD
 
   constructor(kind: TimelineBarKind, identity: string, contentKey: string) {
     this.kind = kind
@@ -114,6 +119,12 @@ export class TimelineBar {
   static search(identity: string, signature: string): TimelineBar {
     return new TimelineBar(TimelineBarKind.SEARCH, identity, identity + '_' + signature)
   }
+
+  static workspaceChanges(payload: MessageWorkspaceChangesPayload, identity: string, signature: string): TimelineBar {
+    const bar = new TimelineBar(TimelineBarKind.WORKSPACE_CHANGES, identity, identity + '_' + signature)
+    bar.workspaceChanges = payload
+    return bar
+  }
 }
 
 export class TimelineBlock {
@@ -132,6 +143,7 @@ export class TimelineBlock {
   segment: AssistantResponseSegment = EMPTY_SEGMENT
   vchart: MessageVChartPayload = EMPTY_VCHART_PAYLOAD
   map: MessageMapPayload = EMPTY_MAP_PAYLOAD
+  workspaceChanges: MessageWorkspaceChangesPayload = EMPTY_WORKSPACE_CHANGES_PAYLOAD
 
   constructor(kind: TimelineBlockKind, contentKey: string = '') {
     this.kind = kind

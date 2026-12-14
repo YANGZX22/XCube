@@ -10,7 +10,8 @@ const LEGACY_TOOL_ID_MAP: Record<string, string> = {
   'pdf_to_text': 'pdf_toolkit',
   'image_to_text': 'image_toolkit',
   'docx_to_text': 'docx_toolkit',
-  'xlsx_to_text': 'xlsx_toolkit'
+  'xlsx_to_text': 'xlsx_toolkit',
+  'workspace_terminal': 'python_sandbox'
 }
 
 // 入参必须已经过 trim + 小写 + 分隔符归一，与各调用方自己的归一化保持一致。

@@ -7,11 +7,80 @@ function normalizeToolId(value: string): string {
 }
 
 function extractPythonSandboxAction(payload: string): string {
+  if (/["']request_full_access["']\s*:\s*(?:true|["']true["'])/i.test(payload)) {
+    return 'request_full_access'
+  }
   const actionMatch = payload.match(/["']action["']\s*:\s*["']([A-Za-z0-9_-]+)["']/i)
   if (actionMatch !== null && actionMatch.length > 1) {
     return normalizeToolId(actionMatch[1])
   }
+  if (/["']command["']\s*:/.test(payload)) {
+    return 'terminal'
+  }
   return /["']code["']\s*:/.test(payload) ? 'run' : ''
+}
+
+export function extractWorkspaceTerminalCommandHeadline(argumentsJson: string, resultContent: string = ''): string {
+  const tryReadCommand = (raw: string): string => {
+    const trimmed = raw.trim()
+    if (trimmed === '') {
+      return ''
+    }
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, Object>
+      if (typeof parsed['command'] === 'string' && `${parsed['command']}`.trim() !== '') {
+        return `${parsed['command']}`.trim()
+      }
+      if (parsed['request_full_access'] === true || `${parsed['request_full_access'] ?? ''}` === 'true') {
+        const reason = typeof parsed['reason'] === 'string' ? `${parsed['reason']}`.trim() : ''
+        return reason !== '' ? `request-full-access (${reason})` : 'request-full-access'
+      }
+      const action = typeof parsed['action'] === 'string' ? `${parsed['action']}`.trim() : ''
+      const path = typeof parsed['path'] === 'string' ? `${parsed['path']}`.trim() : ''
+      if (action !== '') {
+        return path !== '' ? `${action} ${path}` : action
+      }
+      if (typeof parsed['code'] === 'string' && `${parsed['code']}`.trim() !== '') {
+        return `python3 -c "${`${parsed['code']}`.trim().split('\n')[0]}"`
+      }
+    } catch (_err) {
+      const cmdMatch = trimmed.match(/["']command["']\s*:\s*["']([^"'\r\n]{1,120})/)
+      if (cmdMatch !== null && cmdMatch.length > 1) {
+        return cmdMatch[1].trim()
+      }
+    }
+    return ''
+  }
+
+  const rawCmd = tryReadCommand(argumentsJson) || tryReadCommand(resultContent)
+  if (rawCmd === '') {
+    return ''
+  }
+  const lines = rawCmd.replace(/\r\n/g, '\n').split('\n')
+  const nonEmpty: string[] = []
+  let inHeredocDelimiter = ''
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim()
+    if (inHeredocDelimiter !== '') {
+      if (line === inHeredocDelimiter) {
+        inHeredocDelimiter = ''
+      }
+      continue
+    }
+    if (line === '' || line.startsWith('#')) {
+      continue
+    }
+    const hd = /<<-?\s*['"]?([A-Za-z0-9_]+)['"]?/.exec(line)
+    if (hd !== null && hd.length > 1) {
+      inHeredocDelimiter = hd[1]
+    }
+    nonEmpty.push(line)
+  }
+  if (nonEmpty.length === 0) {
+    return rawCmd.substring(0, 80)
+  }
+  const first = nonEmpty[0].length > 72 ? `${nonEmpty[0].substring(0, 72)}...` : nonEmpty[0]
+  return nonEmpty.length > 1 ? `${first} (+${nonEmpty.length - 1})` : first
 }
 
 export function resolvePythonSandboxAction(argumentsJson: string, resultContent: string = ''): string {
@@ -21,6 +90,8 @@ export function resolvePythonSandboxAction(argumentsJson: string, resultContent:
 
 export function getLocalizedPythonSandboxActionLabel(action: string): string {
   switch (normalizeToolId(action)) {
+    case 'terminal':
+      return pickLocalizedText('执行命令', 'Run Command')
     case 'run':
       return pickLocalizedText('运行代码', 'Run Code')
     case 'write_file':
@@ -85,7 +156,7 @@ export function getLocalizedBuiltinToolName(toolId: string, fallback: string = '
     case 'use_skill':
       return 'Skill'
     case 'python_sandbox':
-      return pickLocalizedText('工作区', 'Workspace')
+      return pickLocalizedText('工作区终端', 'Workspace Terminal')
     case 'math_chart':
       return pickLocalizedText('数学绘图', 'Math & Charts')
     case 'read_schedule':
@@ -159,8 +230,8 @@ export function getLocalizedBuiltinToolDescription(toolId: string, fallback: str
       return pickLocalizedText('使用你添加的技能处理任务。',
         'Handle tasks with your custom skills.')
     case 'python_sandbox':
-      return pickLocalizedText('管理会话文件、运行 Python。',
-        'Manage files, and run Python.')
+      return pickLocalizedText('在虚拟终端中管理工作区文件并运行 Python 3。',
+        'Manage workspace files and run Python 3 in a virtual terminal.')
     case 'math_chart':
       return pickLocalizedText('分析数据并绘制图表。',
         'Analyze data and create charts.')
@@ -200,9 +271,17 @@ export function getLocalizedBuiltinToolDescription(toolId: string, fallback: str
   }
 }
 
+export function isBuiltinToolSourceLabel(sourceLabel: string): boolean {
+  const trimmed = sourceLabel.trim()
+  if (trimmed === '') {
+    return false
+  }
+  const normalized = normalizeToolId(trimmed)
+  return trimmed === '内置工具' || trimmed === 'Built-in' || normalized === 'builtin' || normalized === 'built_in'
+}
+
 export function getLocalizedToolSourceLabel(sourceLabel: string): string {
-  const normalized = normalizeToolId(sourceLabel)
-  if (sourceLabel.trim() === '内置工具' || normalized === 'builtin' || normalized === 'built_in') {
+  if (isBuiltinToolSourceLabel(sourceLabel)) {
     return pickLocalizedText('内置工具', 'Built-in')
   }
   return sourceLabel

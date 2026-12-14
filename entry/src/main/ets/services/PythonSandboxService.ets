@@ -1,4 +1,7 @@
 export class PythonSandboxRequest {
+  command?: string
+  cwd?: string
+  request_full_access?: boolean | string
   action?: string
   url?: string
   reason?: string

@@ -1,5 +1,8 @@
 import { MessageAttachment } from '../models/ChatModels'
-import { isPythonSandboxFileAttachmentId } from './PythonSandboxArtifactLink'
+import {
+  isPythonSandboxFileAttachmentId,
+  isPythonSandboxImageAttachmentId
+} from './PythonSandboxArtifactLink'
 
 export function isDocxDocumentAttachment(attachment: MessageAttachment): boolean {
   const mimeType = attachment.mimeType.toLowerCase()
@@ -28,6 +31,7 @@ export class RegisteredDocumentAttachment {
   size: number = 0
   imageWidth: number = 0
   imageHeight: number = 0
+  base64Data: string = ''
 
   constructor(sessionId: string, attachment: MessageAttachment) {
     this.sessionId = sessionId
@@ -38,6 +42,9 @@ export class RegisteredDocumentAttachment {
     this.size = attachment.size
     this.imageWidth = attachment.imageWidth
     this.imageHeight = attachment.imageHeight
+    if (attachment.filePath.trim() === '' && attachment.base64Data !== '') {
+      this.base64Data = attachment.base64Data
+    }
   }
 }
 
@@ -64,13 +71,11 @@ export class DocumentAttachmentRegistryService {
     }
     for (let i = 0; i < attachments.length; i++) {
       const attachment = attachments[i]
-      if ((!this.isPdfAttachment(attachment) && !this.isImageAttachment(attachment) &&
-        !isOfficeOpenXmlDocumentAttachment(attachment) &&
-        !isPythonSandboxFileAttachmentId(attachment.id)) ||
-        attachment.filePath.trim() === '') {
+      if (attachment.id.trim() === '' ||
+        (attachment.filePath.trim() === '' && attachment.base64Data.trim() === '')) {
         continue
       }
-      sessionDocuments.set(attachment.id, new RegisteredDocumentAttachment(normalizedSessionId, attachment))
+      sessionDocuments.set(attachment.id.trim(), new RegisteredDocumentAttachment(normalizedSessionId, attachment))
     }
   }
 
@@ -92,6 +97,19 @@ export class DocumentAttachmentRegistryService {
       documents.push(value)
     })
     return documents
+  }
+
+  listInputAttachments(sessionId: string): RegisteredDocumentAttachment[] {
+    const all = this.listAttachments(sessionId)
+    const filtered: RegisteredDocumentAttachment[] = []
+    for (let i = 0; i < all.length; i++) {
+      const id = all[i].attachmentId
+      if (isPythonSandboxFileAttachmentId(id) || isPythonSandboxImageAttachmentId(id)) {
+        continue
+      }
+      filtered.push(all[i])
+    }
+    return filtered
   }
 
   unregisterAttachment(sessionId: string, attachmentId: string): void {

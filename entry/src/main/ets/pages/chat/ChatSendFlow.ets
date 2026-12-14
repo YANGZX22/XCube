@@ -76,6 +76,7 @@ export interface ChatSendFlowDependencies {
   onShowToast: (message: string | Resource) => void
   onCanvasDocumentUpdated?: () => void
   onPlanUpdated?: () => void
+  onWorkspaceUpdated?: () => void
 }
 
 export class ChatSendFlow {
@@ -286,6 +287,15 @@ export class ChatSendFlow {
       return true
     }
     return toolCall.functionName.trim().toLowerCase().replace(/[\s\-]+/g, '_') === PLAN_MODE_TOOL_ID
+  }
+
+  private isWorkspaceToolCall(toolCall: ToolCall): boolean {
+    const id = toolCall.toolId.trim()
+    if (id === 'python_sandbox' || id.startsWith('python_workspace_')) {
+      return true
+    }
+    const fn = toolCall.functionName.trim().toLowerCase().replace(/[\s\-]+/g, '_')
+    return fn === 'python_sandbox' || fn.startsWith('python_workspace_')
   }
 
   private buildExecutionPlan(
@@ -527,6 +537,7 @@ export class ChatSendFlow {
     console.info('ChatSendFlow', `[Function Calling] 启用工具: ${enabledToolIds.join(', ')}`)
     let shouldRefreshCanvasDocument = false
     let shouldRefreshPlan = false
+    let shouldRefreshWorkspace = false
 
     const toolCallbacks: ToolCallCallbacks = {
       onToolCallStarted: (toolCalls: ToolCall[]): void => {
@@ -539,6 +550,10 @@ export class ChatSendFlow {
           if (this.isPlanModeToolCall(toolCalls[i])) {
             shouldRefreshPlan = true
           }
+          if (this.isWorkspaceToolCall(toolCalls[i])) {
+            shouldRefreshWorkspace = true
+            this.deps.onWorkspaceUpdated?.()
+          }
         }
       },
       onToolCallCompleted: (results: ToolResult[]): void => {
@@ -550,6 +565,10 @@ export class ChatSendFlow {
         if (shouldRefreshPlan && this.deps.onPlanUpdated !== undefined) {
           shouldRefreshPlan = false
           this.deps.onPlanUpdated()
+        }
+        if (shouldRefreshWorkspace && this.deps.onWorkspaceUpdated !== undefined) {
+          shouldRefreshWorkspace = false
+          this.deps.onWorkspaceUpdated()
         }
       },
       onSearching: (query: string): void => {

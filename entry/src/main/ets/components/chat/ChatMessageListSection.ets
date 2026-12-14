@@ -56,6 +56,8 @@ export struct ChatMessageListSection {
   @Event onReviewSentAnnotations: (notes: ReplyAnnotation[]) => void = () => {}
   @Event onOpenLink: (title: string, url: string) => void = (_title: string, _url: string): void => {}
   @Event onOpenMap: (visualizationJson: string) => void = (_visualizationJson: string): void => {}
+  @Event onOpenWorkspace: (initialPath: string, initialView: string) => void =
+    (_initialPath: string, _initialView: string): void => {}
   @Event onTTS: (messageId: string, content: string) => void = (_messageId: string, _content: string): void => {}
   @Event onTTSStop: () => void = (): void => {}
   @Event onAskUserAnswer: (toolCallId: string, answerJson: string) => void =
@@ -382,6 +384,9 @@ export struct ChatMessageListSection {
                 },
                 onOpenMap: (visualizationJson: string): void => {
                   this.onOpenMap(visualizationJson)
+                },
+                onOpenWorkspace: (initialPath: string, initialView: string): void => {
+                  this.onOpenWorkspace(initialPath, initialView)
                 },
                 onTTS: (messageId: string, content: string): void => {
                   this.onTTS(messageId, content)

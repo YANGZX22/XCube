@@ -448,6 +448,12 @@ export struct ChatToolExecutionApprovalSheetContent {
         return pickLocalizedText('链接', 'URL')
       case 'page':
         return pickLocalizedText('页码', 'Page')
+      case 'command':
+        return pickLocalizedText('终端命令', 'Command')
+      case 'reason':
+        return pickLocalizedText('申请用途', 'Reason')
+      case 'request_full_access':
+        return pickLocalizedText('申请完全权限', 'Request Full Access')
       default:
         return pickLocalizedText('参数', 'Argument')
     }

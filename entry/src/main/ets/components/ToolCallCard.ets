@@ -7,10 +7,12 @@ import { statusPulseDots } from './TypingDots'
 import { VisualEffectsMode } from '../models/ThemeColors'
 import { MANUSCRIPT_COMPACT_BAR_HEIGHT } from '../utils/ManuscriptVisualUtils'
 import {
+  extractWorkspaceTerminalCommandHeadline,
   getLocalizedBuiltinToolName,
   getLocalizedPythonSandboxActionLabel,
   resolvePythonSandboxAction,
-  getLocalizedToolSourceLabel
+  getLocalizedToolSourceLabel,
+  isBuiltinToolSourceLabel
 } from '../utils/ToolDisplayTextUtils'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import {
@@ -36,6 +38,118 @@ export class ToolCallCardEntry {
   }
 }
 
+class ParsedTerminalEntryViewData {
+  command: string = ''
+  collapsedCommand: string = ''
+  commandHasMore: boolean = false
+  commandLineCount: number = 1
+  cwd: string = '/workspace'
+  exitCode: number = 0
+  hasResult: boolean = false
+  isError: boolean = false
+  stdout: string = ''
+  stderr: string = ''
+  warnings: string[] = []
+  changeSummaryText: string = ''
+  durationMs: number = 0
+}
+
+function parseTerminalEntryViewData(entry: ToolCallCardEntry): ParsedTerminalEntryViewData {
+  const data = new ParsedTerminalEntryViewData()
+  const rawArgs = entry.toolCall.arguments.trim()
+  if (rawArgs !== '') {
+    try {
+      const parsedArgs = JSON.parse(rawArgs) as Record<string, Object>
+      if (typeof parsedArgs['command'] === 'string' && `${parsedArgs['command']}`.trim() !== '') {
+        data.command = `${parsedArgs['command']}`.trim()
+      } else if (parsedArgs['request_full_access'] === true || `${parsedArgs['request_full_access'] ?? ''}` === 'true') {
+        const reason = typeof parsedArgs['reason'] === 'string' ? `${parsedArgs['reason']}`.trim() : ''
+        data.command = reason !== '' ? `request-full-access # ${reason}` : 'request-full-access'
+      } else if (typeof parsedArgs['action'] === 'string' && `${parsedArgs['action']}`.trim() !== '') {
+        const act = `${parsedArgs['action']}`.trim()
+        const path = typeof parsedArgs['path'] === 'string' ? `${parsedArgs['path']}`.trim() : ''
+        data.command = path !== '' ? `${act} ${path}` : act
+      } else if (typeof parsedArgs['code'] === 'string' && `${parsedArgs['code']}`.trim() !== '') {
+        data.command = `python3 - << 'PY'\n${`${parsedArgs['code']}`.trim()}\nPY`
+      }
+      if (typeof parsedArgs['cwd'] === 'string' && `${parsedArgs['cwd']}`.trim() !== '') {
+        const c = `${parsedArgs['cwd']}`.trim()
+        data.cwd = c.startsWith('/') ? c : `/workspace/${c}`
+      }
+    } catch (_err) {
+      data.command = extractWorkspaceTerminalCommandHeadline(rawArgs)
+    }
+  }
+
+  if (entry.toolResult !== null) {
+    data.hasResult = true
+    data.isError = entry.toolResult.isError
+    const rawRes = entry.toolResult.content.trim()
+    try {
+      const parsedRes = JSON.parse(rawRes) as Record<string, Object>
+      if (data.command === '' && typeof parsedRes['command'] === 'string') {
+        data.command = `${parsedRes['command']}`.trim()
+      }
+      if (typeof parsedRes['cwd'] === 'string' && `${parsedRes['cwd']}`.trim() !== '') {
+        data.cwd = `${parsedRes['cwd']}`.trim()
+      }
+      if (typeof parsedRes['exitCode'] === 'number') {
+        data.exitCode = parsedRes['exitCode'] as number
+      } else {
+        data.exitCode = (parsedRes['ok'] === false || data.isError) ? 1 : 0
+      }
+      if (typeof parsedRes['stdout'] === 'string') {
+        data.stdout = `${parsedRes['stdout']}`.trimEnd()
+      } else if (Array.isArray(parsedRes['stdout'] as Array<Object>)) {
+        data.stdout = (parsedRes['stdout'] as string[]).join('\n').trimEnd()
+      } else if (typeof parsedRes['content'] === 'string' && `${parsedRes['content']}`.trim() !== '') {
+        data.stdout = `${parsedRes['content']}`.trimEnd()
+      } else if (typeof parsedRes['message'] === 'string' && `${parsedRes['message']}`.trim() !== '') {
+        data.stdout = `${parsedRes['message']}`.trimEnd()
+      }
+      if (typeof parsedRes['stderr'] === 'string' && `${parsedRes['stderr']}`.trim() !== '') {
+        data.stderr = `${parsedRes['stderr']}`.trimEnd()
+      } else if (typeof parsedRes['error'] === 'string' && `${parsedRes['error']}`.trim() !== '') {
+        data.stderr = `${parsedRes['error']}`.trimEnd()
+      }
+      if (Array.isArray(parsedRes['warnings'] as Array<Object>)) {
+        const w = parsedRes['warnings'] as string[]
+        for (let i = 0; i < w.length; i++) {
+          if (typeof w[i] === 'string' && w[i].trim() !== '') {
+            data.warnings.push(w[i].trim())
+          }
+        }
+      }
+      if (typeof parsedRes['changeSummaryText'] === 'string') {
+        data.changeSummaryText = `${parsedRes['changeSummaryText']}`.trim()
+      }
+      if (typeof parsedRes['durationMs'] === 'number') {
+        data.durationMs = parsedRes['durationMs'] as number
+      }
+      if (data.exitCode !== 0) {
+        data.isError = true
+      }
+    } catch (_err) {
+      data.stdout = rawRes
+      data.exitCode = data.isError ? 1 : 0
+    }
+  }
+
+  if (data.command === '') {
+    data.command = pickLocalizedText('准备命令...', 'Preparing command...')
+  }
+  const cmdLines = data.command.replace(/\r\n/g, '\n').split('\n')
+  data.commandLineCount = cmdLines.length
+  if (cmdLines.length > 6) {
+    data.collapsedCommand = `${cmdLines.slice(0, 5).join('\n')}\n... (${cmdLines.length - 5} lines)`
+    data.commandHasMore = true
+  } else {
+    data.collapsedCommand = data.command
+    data.commandHasMore = false
+  }
+  return data
+}
+
 // 获取工具显示名称
 function getToolDisplayName(toolCall: ToolCall): string | Resource {
   const raw = toolCall.functionName as string | null | undefined
@@ -59,6 +173,8 @@ export struct ToolCallCard {
   @Param embedded: boolean = false
   // 子智能体卡片点击“实时预览”时触发（由宿主打开 bindSheet）
   @Event onSubAgentPreview: () => void = (): void => {}
+  // 工作区终端卡片点击“终端”时触发（由宿主打开工作区终端面板）
+  @Event onWorkspaceTerminalOpen: () => void = (): void => {}
   @Local isExpanded: boolean = false
   @Local rawArgumentIndices: number[] = []
   @Local rawResultIndices: number[] = []
@@ -107,11 +223,25 @@ export struct ToolCallCard {
     if (!this.isPythonSandboxCard()) {
       return ''
     }
+    let targetEntry: ToolCallCardEntry | null = null
     if (this.isExecuting) {
       for (let i = this.entries.length - 1; i >= 0; i--) {
         if (this.entries[i].toolResult === null) {
-          return getLocalizedPythonSandboxActionLabel(this.getPythonEntryAction(this.entries[i]))
+          targetEntry = this.entries[i]
+          break
         }
+      }
+    }
+    if (targetEntry === null && this.entries.length > 0) {
+      targetEntry = this.entries[this.entries.length - 1]
+    }
+    if (targetEntry !== null) {
+      const headline = extractWorkspaceTerminalCommandHeadline(
+        targetEntry.toolCall.arguments,
+        targetEntry.toolResult !== null ? targetEntry.toolResult.content : ''
+      )
+      if (headline !== '') {
+        return `$ ${headline}`
       }
     }
     const actions: string[] = []
@@ -132,12 +262,22 @@ export struct ToolCallCard {
   }
 
   private getToolHeaderText(): string | Resource {
-    const toolName = getToolDisplayName(this.getPrimaryCall())
-    const operationLabel = this.getPythonOperationLabel()
-    if (operationLabel === '') {
-      return toolName
+    if (this.isPythonSandboxCard()) {
+      return getLocalizedBuiltinToolName('python_sandbox')
     }
-    return `${getLocalizedBuiltinToolName('python_sandbox')} · ${operationLabel}`
+    return getToolDisplayName(this.getPrimaryCall())
+  }
+
+  private isPythonOperationMonospace(label: string): boolean {
+    return label.startsWith('$ ')
+  }
+
+  private shouldShowSourceLabel(): boolean {
+    const label = this.getPrimaryCall().sourceLabel.trim()
+    if (label === '') {
+      return false
+    }
+    return !isBuiltinToolSourceLabel(label)
   }
 
   private hasAnyResult(): boolean {
@@ -255,26 +395,55 @@ export struct ToolCallCard {
           // 工具图标：与工具中心、工具选择面板取同一套图标
           this.ToolIcon()
 
-          // 工具名称
-          Text(this.getToolHeaderText())
-            .fontSize(13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.isManuscriptMode || this.isExecuting
-              ? this.themePrimary : $r('app.color.text_secondary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.MARQUEE })
-            .marqueeOptions({
-              start: true,
-              step: 3,
-              loop: -1,
-              fromStart: true,
-              delay: 1200,
-              fadeout: true
-            })
-            .flexShrink(1)
-            .margin({ left: 6 })
+          // 工具名称与工作区终端等宽命令内容
+          if (this.isPythonSandboxCard() && this.getPythonOperationLabel() !== '') {
+            Text(`${getLocalizedBuiltinToolName('python_sandbox')} · `)
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.isManuscriptMode || this.isExecuting
+                ? this.themePrimary : $r('app.color.text_secondary'))
+              .maxLines(1)
+              .flexShrink(0)
+              .margin({ left: 6 })
 
-          if (this.getPrimaryCall().sourceLabel.trim() !== '') {
+            Text(this.getPythonOperationLabel())
+              .fontFamily(this.isPythonOperationMonospace(this.getPythonOperationLabel()) ? 'monospace' : '')
+              .fontSize(this.isPythonOperationMonospace(this.getPythonOperationLabel()) ? 12 : 13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.isManuscriptMode || this.isExecuting
+                ? this.themePrimary : $r('app.color.text_secondary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.MARQUEE })
+              .marqueeOptions({
+                start: true,
+                step: 3,
+                loop: -1,
+                fromStart: true,
+                delay: 1200,
+                fadeout: true
+              })
+              .flexShrink(1)
+          } else {
+            Text(this.getToolHeaderText())
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.isManuscriptMode || this.isExecuting
+                ? this.themePrimary : $r('app.color.text_secondary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.MARQUEE })
+              .marqueeOptions({
+                start: true,
+                step: 3,
+                loop: -1,
+                fromStart: true,
+                delay: 1200,
+                fadeout: true
+              })
+              .flexShrink(1)
+              .margin({ left: 6 })
+          }
+
+          if (this.shouldShowSourceLabel()) {
             Text(getLocalizedToolSourceLabel(this.getPrimaryCall().sourceLabel))
               .fontSize(10)
               .fontColor($r('app.color.text_tertiary'))
@@ -343,6 +512,31 @@ export struct ToolCallCard {
                 this.onSubAgentPreview()
               })
           }
+
+          // 工作区终端卡片：一键进入工作区终端面板
+          if (this.isPythonSandboxCard()) {
+            Row({ space: 3 }) {
+              Row()
+                .width(1)
+                .height(10)
+                .backgroundColor(getAppUiState().themePrimaryLight)
+                .margin({ right: 3 })
+
+              Text(pickLocalizedText('终端', 'Terminal'))
+                .fontSize(10)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.themePrimary)
+
+              SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
+                .fontSize(10)
+                .fontColor([this.themePrimary])
+            }
+              .flexShrink(0)
+              .margin({ left: 8 })
+              .onClick(() => {
+                this.onWorkspaceTerminalOpen()
+              })
+          }
         }
         .layoutWeight(1)
         .height('100%')
@@ -397,7 +591,11 @@ export struct ToolCallCard {
       if (this.isExpanded && this.hasAnyResult()) {
         Column({ space: 8 }) {
           ForEach(this.entries, (entry: ToolCallCardEntry, index: number) => {
-            this.EntryDetail(entry, index)
+            if (this.isPythonSandboxCard()) {
+              this.TerminalEntryDetail(entry, index)
+            } else {
+              this.EntryDetail(entry, index)
+            }
           }, (entry: ToolCallCardEntry, index: number) => entry.toolCall.id + '_' + index.toString())
         }
         .width('100%')
@@ -421,6 +619,159 @@ export struct ToolCallCard {
       offsetX: 0,
       offsetY: 3
     })
+  }
+
+  @Builder
+  TerminalEntryDetail(entry: ToolCallCardEntry, index: number) {
+    this.TerminalEntryDetailView(parseTerminalEntryViewData(entry), index)
+  }
+
+  @Builder
+  private TerminalEntryDetailView(view: ParsedTerminalEntryViewData, index: number) {
+    Column({ space: 6 }) {
+      Column({ space: 6 }) {
+        // 顶部状态栏：工作目录 + 退出码与耗时
+        Row({ space: 6 }) {
+          if (this.entries.length > 1) {
+            Text(`#${index + 1}`)
+              .fontFamily('monospace')
+              .fontSize(10)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.themePrimary)
+          }
+
+          Text(view.cwd)
+            .fontFamily('monospace')
+            .fontSize(10.5)
+            .fontColor($r('app.color.text_tertiary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+
+          if (view.durationMs > 0) {
+            Text(view.durationMs >= 1000 ? `${(view.durationMs / 1000).toFixed(1)}s` : `${view.durationMs}ms`)
+              .fontFamily('monospace')
+              .fontSize(10)
+              .fontColor($r('app.color.text_tertiary'))
+          }
+
+          if (view.hasResult) {
+            Text(view.exitCode === 0 ? 'Exit 0' : `Exit ${view.exitCode}`)
+              .fontFamily('monospace')
+              .fontSize(10)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(view.exitCode === 0
+                ? (this.isDarkMode ? '#4ADE80' : '#15803D')
+                : (this.isDarkMode ? '#F87171' : '#B91C1C'))
+              .padding({ left: 6, right: 6, top: 1.5, bottom: 1.5 })
+              .borderRadius(5)
+              .backgroundColor(view.exitCode === 0
+                ? (this.isDarkMode ? 'rgba(74, 222, 128, 0.16)' : 'rgba(21, 128, 61, 0.10)')
+                : (this.isDarkMode ? 'rgba(248, 113, 113, 0.16)' : 'rgba(185, 28, 28, 0.10)'))
+          } else {
+            Text(pickLocalizedText('运行中...', 'Running...'))
+              .fontSize(10)
+              .fontColor(this.themePrimary)
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        // 命令行
+        Text(`$ ${this.isRawArgumentsShown(index) ? view.command : view.collapsedCommand}`)
+          .width('100%')
+          .fontFamily('monospace')
+          .fontSize(11.5)
+          .lineHeight(17)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+
+        if (view.commandHasMore) {
+          Row() {
+            Text(this.isRawArgumentsShown(index)
+              ? pickLocalizedText('收起完整脚本', 'Collapse full script')
+              : pickLocalizedText(`展开完整脚本（共 ${view.commandLineCount} 行）`,
+                `Show full script (${view.commandLineCount} lines)`))
+              .fontSize(10.5)
+              .fontColor(this.themePrimary)
+              .onClick(() => {
+                this.toggleRawArguments(index)
+              })
+            Blank()
+          }
+          .width('100%')
+        }
+
+        // 标准输出 / 错误输出
+        if (view.stdout !== '' || view.stderr !== '' || view.warnings.length > 0) {
+          Row()
+            .width('100%')
+            .height(0.5)
+            .backgroundColor(this.isManuscriptMode
+              ? getAppUiState().themeDivider
+              : withColorAlpha(this.themePrimary, this.isDarkMode ? '33' : '22'))
+
+          Scroll() {
+            Column({ space: 4 }) {
+              if (view.stdout !== '') {
+                Text(view.stdout)
+                  .width('100%')
+                  .fontFamily('monospace')
+                  .fontSize(11)
+                  .lineHeight(16.5)
+                  .fontColor($r('app.color.text_secondary'))
+              }
+              if (view.stderr !== '') {
+                Text(view.stderr)
+                  .width('100%')
+                  .fontFamily('monospace')
+                  .fontSize(11)
+                  .lineHeight(16.5)
+                  .fontColor($r('app.color.status_error'))
+              }
+              if (view.warnings.length > 0) {
+                Text(view.warnings.join('\n'))
+                  .width('100%')
+                  .fontFamily('monospace')
+                  .fontSize(10.5)
+                  .lineHeight(15.5)
+                  .fontColor($r('app.color.status_warning'))
+              }
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+          }
+          .width('100%')
+          .constraintSize({ maxHeight: 200 })
+        }
+
+        if (view.changeSummaryText !== '') {
+          Row({ space: 4 }) {
+            SymbolGlyph($r('sys.symbol.doc_text'))
+              .fontSize(11)
+              .fontColor([this.themePrimary])
+            Text(view.changeSummaryText)
+              .fontSize(10.5)
+              .fontColor(this.themePrimary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .width('100%')
+          .padding({ top: 2 })
+        }
+      }
+      .width('100%')
+      .padding(10)
+      .borderRadius(this.isManuscriptMode ? 3 : 9)
+      .backgroundColor(this.isDarkMode ? 'rgba(15, 23, 42, 0.55)' : 'rgba(248, 250, 252, 0.85)')
+      .border({
+        width: this.isManuscriptMode ? 1 : 0.5,
+        color: this.isManuscriptMode
+          ? getAppUiState().themeDivider
+          : withColorAlpha(this.themePrimary, this.isDarkMode ? '45' : '28')
+      })
+    }
+    .width('100%')
   }
 
   @Builder
@@ -669,9 +1020,8 @@ export struct ToolCallCard {
     return resolvedCount > 0 && this.getFailedResultCount() === resolvedCount
   }
 
-  // Python 工具不展示成功/失败状态图标（按产品要求）
   private shouldHideStatusIcon(): boolean {
-    return this.isPythonSandboxCard()
+    return false
   }
 
   private isSubAgentCard(): boolean {

@@ -6,6 +6,7 @@ import { AppStorageKeys } from '../config/AppStorageKeys'
 import { getAppUiState, setAppUiStateValue } from '../state/AppUiState'
 import { PythonWorkspaceSessionCoordinator } from './PythonWorkspaceSessionCoordinator'
 import { decodeWorkspaceContent, decodeWorkspaceText, encodeWorkspaceBytes, getWorkspaceMimeType } from '../utils/WorkspaceFileCodec'
+import { WorkspaceFileSnapshotItem } from '../utils/WorkspaceDiffUtils'
 import {
   PYTHON_MAX_WORKSPACE_FILES,
   PYTHON_MAX_WORKSPACE_FILE_BYTES,
@@ -15,6 +16,7 @@ import {
 const PYTHON_WORKSPACES_DIRECTORY: string = 'python_workspaces'
 const PYTHON_WORKSPACE_DIRECTORY_PREFIX: string = 'session_'
 const FULL_ACCESS_PREFIX: string = 'grant_'
+const TERMINAL_STATE_PREFIX: string = 'terminal_'
 export const PYTHON_WORKSPACE_MAX_FILES: number = PYTHON_MAX_WORKSPACE_FILES
 export const PYTHON_WORKSPACE_MAX_FILE_BYTES: number = PYTHON_MAX_WORKSPACE_FILE_BYTES
 export const PYTHON_WORKSPACE_MAX_TOTAL_BYTES: number = PYTHON_MAX_WORKSPACE_TOTAL_BYTES
@@ -209,6 +211,115 @@ export class PythonWorkspaceService {
   private getFullAccessMarker(sessionId: string): string {
     const encodedId = encodePythonWorkspaceSessionDirectory(sessionId).slice(PYTHON_WORKSPACE_DIRECTORY_PREFIX.length)
     return `${this.rootDirectory}/${FULL_ACCESS_PREFIX}${encodedId}`
+  }
+
+  private getTerminalStateFile(sessionId: string): string {
+    const encodedId = encodePythonWorkspaceSessionDirectory(sessionId).slice(PYTHON_WORKSPACE_DIRECTORY_PREFIX.length)
+    return `${this.rootDirectory}/${TERMINAL_STATE_PREFIX}${encodedId}`
+  }
+
+  readTerminalStateJson(sessionId: string): string {
+    if (!this.isReady() || sessionId.trim() === '' || this.sessionCoordinator.isDeleted(sessionId)) {
+      return ''
+    }
+    try {
+      const target = this.getTerminalStateFile(sessionId)
+      if (!this.pathExists(target)) {
+        return ''
+      }
+      const file = fileIo.openSync(target, fileIo.OpenMode.READ_ONLY)
+      try {
+        const size = fileIo.statSync(file.fd).size
+        if (size <= 0 || size > 2 * 1024 * 1024) {
+          return ''
+        }
+        const buffer = new ArrayBuffer(size)
+        const readCount = fileIo.readSync(file.fd, buffer)
+        if (readCount <= 0) {
+          return ''
+        }
+        return util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(buffer, 0, readCount))
+      } finally {
+        fileIo.closeSync(file)
+      }
+    } catch (_error) {
+      return ''
+    }
+  }
+
+  writeTerminalStateJson(sessionId: string, json: string): void {
+    if (!this.isReady() || sessionId.trim() === '' || this.sessionCoordinator.isDeleted(sessionId)) {
+      return
+    }
+    try {
+      const target = this.getTerminalStateFile(sessionId)
+      const bytes = this.encodeContent(json)
+      const file = fileIo.openSync(
+        target,
+        fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC
+      )
+      try {
+        fileIo.writeSync(file.fd, bytes.buffer)
+      } finally {
+        fileIo.closeSync(file)
+      }
+      this.notifyWorkspaceChanged()
+    } catch (_error) {
+    }
+  }
+
+  clearTerminalState(sessionId: string): void {
+    if (!this.isReady() || sessionId.trim() === '') {
+      return
+    }
+    try {
+      const target = this.getTerminalStateFile(sessionId)
+      if (this.pathExists(target)) {
+        fileIo.unlinkSync(target)
+        this.notifyWorkspaceChanged()
+      }
+    } catch (_error) {
+    }
+  }
+
+  async fetchExternalBytes(sessionId: string, source: string, isCancelled: () => boolean): Promise<Uint8Array> {
+    if (!this.hasFullAccess(sessionId)) {
+      throw new Error('网络访问需要工作区完全权限，请先申请 request_full_access')
+    }
+    const target = url.URL.parseURL(source.trim())
+    if ((target.protocol !== 'https:' && target.protocol !== 'http:') || !target.hostname ||
+      target.username || target.password) {
+      throw new Error('请求地址必须是 HTTP 或 HTTPS 网址')
+    }
+    if (isCancelled()) throw new Error('下载已取消')
+    if (this.downloads.has(sessionId)) throw new Error('当前工作区已有下载正在进行')
+    const request = http.createHttp()
+    this.downloads.set(sessionId, request)
+    try {
+      const response = await request.request(target.href, {
+        method: http.RequestMethod.GET,
+        expectDataType: http.HttpDataType.ARRAY_BUFFER,
+        maxLimit: PYTHON_WORKSPACE_MAX_FILE_BYTES,
+        usingCache: false,
+        connectTimeout: 15000,
+        readTimeout: 60000
+      })
+      if (this.downloads.get(sessionId) !== request || !this.hasFullAccess(sessionId) || isCancelled()) {
+        throw new Error('下载已取消')
+      }
+      if (response.responseCode < 200 || response.responseCode >= 300) {
+        throw new Error(`HTTP ${response.responseCode}`)
+      }
+      if (!(response.result instanceof ArrayBuffer)) {
+        return new Uint8Array(0)
+      }
+      return new Uint8Array(response.result)
+    } finally {
+      if (this.downloads.get(sessionId) === request) {
+        this.downloads.delete(sessionId)
+        request.destroy()
+      }
+    }
   }
 
   async downloadFile(sessionId: string, rawPath: string, source: string, isCancelled: () => boolean,
@@ -461,6 +572,20 @@ export class PythonWorkspaceService {
     return path
   }
 
+  captureFileSnapshots(sessionId: string): WorkspaceFileSnapshotItem[] {
+    const infos = this.listFiles(sessionId)
+    const items: WorkspaceFileSnapshotItem[] = []
+    for (let i = 0; i < infos.length; i++) {
+      items.push(new WorkspaceFileSnapshotItem(
+        infos[i].path,
+        this.readBytes(sessionId, infos[i].path),
+        infos[i].modifiedAt,
+        infos[i].mimeType
+      ))
+    }
+    return items
+  }
+
   snapshot(sessionId: string): PythonWorkspaceFileData[] {
     const infos = this.listFiles(sessionId)
     const snapshot: PythonWorkspaceFileData[] = []
@@ -553,11 +678,14 @@ export class PythonWorkspaceService {
     const directory = this.getSessionDirectory(sessionId)
     this.stopFullAccess(sessionId)
     const marker = this.getFullAccessMarker(sessionId)
+    const terminalState = this.getTerminalStateFile(sessionId)
     const granted = this.pathExists(marker)
+    const hasTerminalState = this.pathExists(terminalState)
     const hasDirectory = this.pathExists(directory)
     if (granted) fileIo.unlinkSync(marker)
+    if (hasTerminalState) fileIo.unlinkSync(terminalState)
     if (hasDirectory) this.deleteRecursively(directory)
-    if (granted || hasDirectory) this.notifyWorkspaceChanged()
+    if (granted || hasTerminalState || hasDirectory) this.notifyWorkspaceChanged()
     return true
   }
 
@@ -582,21 +710,27 @@ export class PythonWorkspaceService {
       const entryPath = `${this.rootDirectory}/${entries[i]}`
       const stat = fileIo.statSync(entryPath)
       const isGrant = stat.isFile() && entries[i].startsWith(FULL_ACCESS_PREFIX)
-      if (!stat.isDirectory() && !isGrant) {
+      const isTerminalState = stat.isFile() && entries[i].startsWith(TERMINAL_STATE_PREFIX)
+      const isSidecarFile = isGrant || isTerminalState
+      if (!stat.isDirectory() && !isSidecarFile) {
         continue
       }
-      const owner = isGrant ? PYTHON_WORKSPACE_DIRECTORY_PREFIX + entries[i].slice(FULL_ACCESS_PREFIX.length) : entries[i]
-      const fileCount = isGrant ? 1 : this.countFiles(entryPath)
+      const owner = isGrant
+        ? PYTHON_WORKSPACE_DIRECTORY_PREFIX + entries[i].slice(FULL_ACCESS_PREFIX.length)
+        : isTerminalState
+          ? PYTHON_WORKSPACE_DIRECTORY_PREFIX + entries[i].slice(TERMINAL_STATE_PREFIX.length)
+          : entries[i]
+      const fileCount = isSidecarFile ? 1 : this.countFiles(entryPath)
       result.scannedFiles += fileCount
       // fileIo.Stat.mtime is in seconds; cleanupStartedAt and the grace period are milliseconds.
-      const modifiedAt = (isGrant ? stat.mtime : this.getLatestModifiedAt(entryPath)) * 1000
+      const modifiedAt = (isSidecarFile ? stat.mtime : this.getLatestModifiedAt(entryPath)) * 1000
       if (validDirectories.includes(owner) || activeDirectories.includes(owner) ||
         modifiedAt > cleanupStartedAt - PYTHON_WORKSPACE_CACHE_GRACE_PERIOD_MS) {
         continue
       }
-      const entryBytes = isGrant ? stat.size : this.computeDirectoryBytes(entryPath)
+      const entryBytes = isSidecarFile ? stat.size : this.computeDirectoryBytes(entryPath)
       try {
-        if (isGrant) fileIo.unlinkSync(entryPath)
+        if (isSidecarFile) fileIo.unlinkSync(entryPath)
         else this.deleteRecursively(entryPath)
         result.deletedFiles += fileCount
         result.freedBytes += entryBytes
@@ -632,16 +766,22 @@ export class PythonWorkspaceService {
         try {
           const stat = fileIo.statSync(entryPath)
           const isGrant = stat.isFile() && entries[i].startsWith(FULL_ACCESS_PREFIX)
-          if (!stat.isDirectory() && !isGrant) {
+          const isTerminalState = stat.isFile() && entries[i].startsWith(TERMINAL_STATE_PREFIX)
+          const isSidecarFile = isGrant || isTerminalState
+          if (!stat.isDirectory() && !isSidecarFile) {
             continue
           }
-          const owner = isGrant ? PYTHON_WORKSPACE_DIRECTORY_PREFIX + entries[i].slice(FULL_ACCESS_PREFIX.length) : entries[i]
-          const modifiedAt = (isGrant ? stat.mtime : this.getLatestModifiedAt(entryPath)) * 1000
+          const owner = isGrant
+            ? PYTHON_WORKSPACE_DIRECTORY_PREFIX + entries[i].slice(FULL_ACCESS_PREFIX.length)
+            : isTerminalState
+              ? PYTHON_WORKSPACE_DIRECTORY_PREFIX + entries[i].slice(TERMINAL_STATE_PREFIX.length)
+              : entries[i]
+          const modifiedAt = (isSidecarFile ? stat.mtime : this.getLatestModifiedAt(entryPath)) * 1000
           if (validDirectories.includes(owner) || activeDirectories.includes(owner) ||
             modifiedAt > asOfMs - PYTHON_WORKSPACE_CACHE_GRACE_PERIOD_MS) {
             continue
           }
-          totalBytes += isGrant ? stat.size : this.computeDirectoryBytes(entryPath)
+          totalBytes += isSidecarFile ? stat.size : this.computeDirectoryBytes(entryPath)
         } catch (_entryErr) {
         }
       }

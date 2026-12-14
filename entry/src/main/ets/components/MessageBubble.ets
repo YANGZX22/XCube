@@ -26,6 +26,12 @@ import { AskUserCard } from './AskUserCard'
 import { HtmlPreviewCard } from './HtmlPreviewCard'
 import { VChartCard } from './VChartCard'
 import { MapResultCard } from './map/MapResultCard'
+import {
+  extractWorkspaceChangesFromToolResults,
+  MessageWorkspaceChangesPayload,
+  WorkspaceFileDiffCard,
+  WorkspaceTurnSummaryCard
+} from './WorkspaceFileDiffCard'
 import { shouldDisplayMapResult } from '../services/MapKitService'
 import { statusPulseDots, TypingDots } from './TypingDots'
 import { ThinkingStatusIndicator } from './ThinkingStatusIndicator'
@@ -40,7 +46,7 @@ import {
   getAppMenuOptions
 } from '../utils/WrappedMaterialSupport'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
-import { MAP_SEARCH_ROUTE_TOOL_ID, MATH_CHART_TOOL_ID } from '../config/BuiltinTools'
+import { MAP_SEARCH_ROUTE_TOOL_ID, MATH_CHART_TOOL_ID, PYTHON_SANDBOX_TOOL_ID } from '../config/BuiltinTools'
 import { formatBillingAmount, getMessageCacheHitPercent } from '../utils/ModelBillingUtils'
 import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
 import { resolveChatSerifFontFamily } from '../utils/ChatSerifFontUtils'
@@ -284,6 +290,8 @@ export struct MessageBubble {
   @Event onReviewSentAnnotations: (notes: ReplyAnnotation[]) => void = () => {}
   @Event onOpenLink: (title: string, url: string) => void = () => {}
   @Event onOpenMap: (visualizationJson: string) => void = (_visualizationJson: string): void => {}
+  @Event onOpenWorkspace: (initialPath: string, initialView: string) => void =
+    (_initialPath: string, _initialView: string): void => {}
   // TTS朗读回调
   @Event onTTS: (messageId: string, content: string) => void = () => {}
   @Event onTTSStop: () => void = () => {}
@@ -2477,6 +2485,42 @@ export struct MessageBubble {
       }
       appendTimelineBar(blocks, TimelineBar.tool(group, identity, signature))
     }
+    this.appendWorkspaceChangesBar(blocks, toolCallIds, keyScope)
+  }
+
+  private appendWorkspaceChangesBar(blocks: TimelineBlock[], toolCallIds: string[], keyScope: string): void {
+    const workspaceChanges = this.getWorkspaceChangesPayload(toolCallIds, keyScope)
+    if (workspaceChanges !== null) {
+      const sig = `${workspaceChanges.changes.length}_${workspaceChanges.totalAddedLines}_${workspaceChanges.totalRemovedLines}`
+      appendTimelineBar(blocks, TimelineBar.workspaceChanges(workspaceChanges, 'ws_changes_' + keyScope, sig))
+    }
+  }
+
+  @Computed
+  private get turnWorkspaceChangesSummary(): MessageWorkspaceChangesPayload | null {
+    if (this.message.isGenerating || this.message.toolCalls.length === 0) {
+      return null
+    }
+    return this.getWorkspaceChangesPayload([], `${this.message.id}_turn_summary`)
+  }
+
+  private getWorkspaceChangesPayload(toolCallIds: string[], keyScope: string): MessageWorkspaceChangesPayload | null {
+    const calls = this.timelineToolIndex.getCalls(toolCallIds)
+    const resultContents: string[] = []
+    for (let i = 0; i < calls.length; i++) {
+      const normalized = this.normalizeToolFunctionName(calls[i].functionName)
+      if (normalized !== PYTHON_SANDBOX_TOOL_ID && normalized !== 'workspace_terminal') {
+        continue
+      }
+      const res = this.findToolResultForCall(calls[i].id)
+      if (res !== null && res.content.trim() !== '') {
+        resultContents.push(res.content)
+      }
+    }
+    if (resultContents.length === 0) {
+      return null
+    }
+    return extractWorkspaceChangesFromToolResults(keyScope, resultContents)
   }
 
   private appendChartAndMapBlocks(blocks: TimelineBlock[], toolCallIds: string[]): void {
@@ -2792,6 +2836,17 @@ export struct MessageBubble {
           this.onAskUserOpen(toolCallId)
         }
       })
+    } else if (bar.kind === TimelineBarKind.WORKSPACE_CHANGES) {
+      WorkspaceFileDiffCard({
+        payload: bar.workspaceChanges,
+        embedded: true,
+        onOpenWorkspaceFile: (path: string): void => {
+          this.onOpenWorkspace(path, 'files')
+        },
+        onOpenWorkspace: (): void => {
+          this.onOpenWorkspace('', 'files')
+        }
+      })
     } else if (bar.kind === TimelineBarKind.SEARCH) {
       SearchReferenceCard({
         query: this.extractSearchQuery(),
@@ -2806,6 +2861,9 @@ export struct MessageBubble {
         embedded: true,
         onSubAgentPreview: (): void => {
           this.showSubAgentPreviewSheet = true
+        },
+        onWorkspaceTerminalOpen: (): void => {
+          this.onOpenWorkspace('', 'terminal')
         }
       })
     }
@@ -2817,6 +2875,16 @@ export struct MessageBubble {
     ForEach(this.getTimelineBlocks(listId), (block: TimelineBlock) => {
       if (block.kind === TimelineBlockKind.BARS) {
         this.TimelineBarGroupBlock(block)
+      } else if (block.kind === TimelineBlockKind.WORKSPACE_CHANGES) {
+        WorkspaceFileDiffCard({
+          payload: block.workspaceChanges,
+          onOpenWorkspaceFile: (path: string): void => {
+            this.onOpenWorkspace(path, 'files')
+          },
+          onOpenWorkspace: (): void => {
+            this.onOpenWorkspace('', 'files')
+          }
+        })
       } else if (block.kind === TimelineBlockKind.VCHART) {
         VChartCard({
           specJson: block.vchart.specJson,
@@ -2945,6 +3013,18 @@ export struct MessageBubble {
                     .transition(TransitionEffect.OPACITY.animation({ duration: 200 }))
                 }
               }
+            }
+
+            if (this.turnWorkspaceChangesSummary !== null) {
+              WorkspaceTurnSummaryCard({
+                payload: this.turnWorkspaceChangesSummary,
+                onOpenWorkspaceFile: (path: string): void => {
+                  this.onOpenWorkspace(path, 'files')
+                },
+                onOpenWorkspace: (): void => {
+                  this.onOpenWorkspace('', 'files')
+                }
+              })
             }
           }
           .width('100%')

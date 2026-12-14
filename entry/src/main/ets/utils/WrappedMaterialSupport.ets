@@ -130,7 +130,7 @@ export class WrappedMaterialModifier implements AttributeModifier<CommonAttribut
     this.fallbackShadow = fallbackShadow
   }
 
-  applyNormalAttribute(instance: CommonAttribute): void {
+  private applyStateMaterial(instance: CommonAttribute): void {
     const apiAvailable = isWrappedMaterialApiAvailable()
     if (this.useMaterial) {
       instance.systemMaterial(this.material ?? uiMaterial.Material.empty)
@@ -144,5 +144,21 @@ export class WrappedMaterialModifier implements AttributeModifier<CommonAttribut
         instance.shadow(getBlurBottomShadow())
       }
     }
+  }
+
+  applyNormalAttribute(instance: CommonAttribute): void {
+    this.applyStateMaterial(instance)
+  }
+
+  applyPressedAttribute(instance: CommonAttribute): void {
+    this.applyStateMaterial(instance)
+  }
+
+  applyFocusedAttribute(instance: CommonAttribute): void {
+    this.applyStateMaterial(instance)
+  }
+
+  applyDisabledAttribute(instance: CommonAttribute): void {
+    this.applyStateMaterial(instance)
   }
 }

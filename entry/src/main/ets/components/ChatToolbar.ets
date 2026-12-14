@@ -356,6 +356,7 @@ export struct ChatToolbar {
         surfaceWidth: 36,
         surfaceHeight: 36,
         buttonType: ButtonType.Circle,
+        activeState: $$.state !== 'idle',
         colorInvert: this.invertToolbarColors,
         applyShadow: false,
         onActivate: (): void => {
@@ -423,6 +424,7 @@ export struct ChatToolbar {
       InteractiveMaterialButton({
         surfaceWidth: this.getToolChipWidth(),
         surfaceHeight: this.getToolbarChipBarHeight(),
+        activeState: this.hasSelectedTools,
         colorInvert: this.invertToolbarColors,
         applyShadow: false,
         onActivate: () => {
@@ -480,6 +482,7 @@ export struct ChatToolbar {
         InteractiveMaterialButton({
           surfaceWidth: this.getReasoningChipWidth(),
           surfaceHeight: this.getToolbarChipBarHeight(),
+          activeState: this.isReasoningEnabled(),
           colorInvert: this.invertToolbarColors,
           applyShadow: false,
           onActivate: () => {
@@ -575,6 +578,7 @@ export struct ChatToolbar {
         InteractiveMaterialButton({
           surfaceWidth: this.knowledgeWorkspaceChipWidth,
           surfaceHeight: this.getToolbarChipBarHeight(),
+          activeState: this.knowledgeEnabled,
           colorInvert: this.invertToolbarColors,
           isEnabled: this.knowledgeAvailable,
           accessibilityLabel: this.knowledgeAccessibilityLabel,
@@ -649,6 +653,7 @@ export struct ChatToolbar {
       InteractiveMaterialButton({
         surfaceWidth: this.getPageChipWidth(page),
         surfaceHeight: this.getToolbarChipBarHeight(),
+        activeState: this.isPageChipActive(page),
         colorInvert: this.invertToolbarColors,
         applyShadow: false,
         onActivate: (): void => {

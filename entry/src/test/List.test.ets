@@ -42,6 +42,7 @@ import workspaceFileCodecTest from './WorkspaceFileCodec.test';
 import nativeFileInputTest from './NativeFileInput.test';
 import pdfPageSelectionTest from './PdfPageSelection.test';
 import handAdaptiveTest from './HandAdaptive.test';
+import workspaceTerminalTest from './WorkspaceTerminal.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -88,4 +89,5 @@ export default function testsuite() {
   nativeFileInputTest();
   pdfPageSelectionTest();
   handAdaptiveTest();
+  workspaceTerminalTest();
 }

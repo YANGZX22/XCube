@@ -11,6 +11,7 @@ import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
 import { ImmersiveMaterialAnchor } from '../components/ImmersiveMaterialBackdrop'
 import { BuiltinBrowserState } from '../services/BuiltinBrowserService'
 import { getBuiltinBrowserManager } from '../services/BuiltinBrowserManager'
+import { getWorkspaceTerminalService } from '../services/WorkspaceTerminalService'
 import { BUILTIN_BROWSER_TOOL_ID, parseBrowserRequest } from '../services/BuiltinBrowserPolicy'
 import { sortToolsForDisplay } from '../utils/ToolDisplayOrderUtils'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
@@ -1892,16 +1893,43 @@ export struct ChatPage {
   }
 
   private onPythonWorkspaceRefreshChanged(): void {
-    if (this.isPageVisible) {
-      this.refreshWorkspaceActive()
+    this.refreshWorkspaceActive()
+  }
+
+  private hasWorkspaceToolTextInReply(message: ChatMessage | undefined): boolean {
+    if (message === undefined || message.toolCalls.length === 0) {
+      return false
     }
+    for (let i = 0; i < message.toolCalls.length; i++) {
+      const tc = message.toolCalls[i]
+      const fn = tc.functionName.trim().toLowerCase().replace(/[\s\-]+/g, '_')
+      const id = tc.toolId.trim()
+      if ((id === 'python_sandbox' || id.startsWith('python_workspace_') ||
+        fn === 'python_sandbox' || fn.startsWith('python_workspace_')) &&
+        tc.arguments.length > 0) {
+        return true
+      }
+    }
+    return false
+  }
+
+  private isWorkspaceToolbarActive(): boolean {
+    return this.workspaceActive || this.hasWorkspaceToolTextInReply(this.activeComposerReply)
   }
 
   private refreshWorkspaceActive(): void {
     try {
+      const sid = this.sessionId.trim()
       const workspace = ServiceRegistry.pythonWorkspace()
-      this.workspaceActive = this.sessionId.trim() !== '' && workspace.isReady() &&
-        workspace.listFiles(this.sessionId).length > 0
+      if (sid === '' || !workspace.isReady()) {
+        this.workspaceActive = false
+        return
+      }
+      const hasFiles = workspace.listFiles(sid).length > 0
+      const hasDirs = !hasFiles && workspace.listDirectories(sid).length > 0
+      const hasTerminalText = !hasFiles && !hasDirs &&
+        getWorkspaceTerminalService().getSessionRecords(sid).length > 0
+      this.workspaceActive = hasFiles || hasDirs || hasTerminalText
     } catch (error) {
       console.warn('ChatPage', `Failed to refresh Python workspace state: ${JSON.stringify(error)}`)
       this.workspaceActive = false
@@ -1959,6 +1987,7 @@ export struct ChatPage {
     this.branchPointIndex = session.branchPointIndex
     this.syncActiveSessionBinding()
     if (sessionChanged) {
+      this.refreshWorkspaceActive()
       this.loadCanvasDocumentState(false).catch((error: Error): void => {
         console.error('ChatPage', `Failed to sync canvas after session resolve: ${JSON.stringify(error)}`)
       })
@@ -2198,13 +2227,28 @@ export struct ChatPage {
   }
 
   // 工作区是独立页面，压到当前聊天的导航栈上，返回即回到会话
-  private handleWorkspaceOpen(): void {
+  private handleWorkspaceOpen(initialPath: string = '', initialView: string = ''): void {
     this.safeStopInputSession()
+    this.openWorkspacePageAfterDraftFlush(initialPath, initialView).catch((error: Object): void => {
+      console.error('ChatPage', `Failed to open Python workspace page: ${JSON.stringify(error)}`)
+    })
+  }
+
+  private async openWorkspacePageAfterDraftFlush(initialPath: string, initialView: string): Promise<void> {
+    if (this.sessionId === '' && this.hasDraftContent()) {
+      try {
+        await this.flushDraftAutosave(true)
+      } catch (error) {
+        console.warn('ChatPage', `Failed to flush draft before opening workspace: ${JSON.stringify(error)}`)
+      }
+    }
     this.navPathStack.pushPath({
       name: 'PythonWorkspacePage',
       param: {
         sessionId: this.sessionId,
-        sessionTitle: this.sessionTitle
+        sessionTitle: this.sessionTitle,
+        initialPath: initialPath,
+        initialView: initialView
       } as PythonWorkspacePageParams
     })
   }
@@ -3580,6 +3624,9 @@ export struct ChatPage {
         this.loadPlanState(false).catch((error: Error): void => {
           console.error('ChatPage', `Failed to refresh plan after tool call: ${JSON.stringify(error)}`)
         })
+      },
+      onWorkspaceUpdated: (): void => {
+        this.refreshWorkspaceActive()
       }
     }
     this.sendFlow = new ChatSendFlow(deps)
@@ -4272,6 +4319,9 @@ export struct ChatPage {
           onOpenMap: (visualizationJson: string): void => {
             this.handleMapOpen(visualizationJson)
           },
+          onOpenWorkspace: (initialPath: string, initialView: string): void => {
+            this.handleWorkspaceOpen(initialPath, initialView)
+          },
           onTTS: (messageId: string, content: string): void => {
             this.handleTTS(messageId, content)
           },
@@ -4422,7 +4472,7 @@ export struct ChatPage {
               },
               knowledgeEnabled: this.knowledgeConversationEnabled,
               knowledgeAvailable: this.isKnowledgeConversationAvailable(),
-              workspaceActive: this.workspaceActive,
+              workspaceActive: this.isWorkspaceToolbarActive(),
               browserActive: this.browserState.hasPage,
               browserModelActive: this.browserState.sessionId === this.sessionId &&
                 this.browserState.modelRequestActive && this.browserState.owner === 'model',
@@ -6096,6 +6146,9 @@ export struct ChatPage {
     this.branchCount = session.branchCount
     this.branchPointIndex = session.branchPointIndex
     this.syncActiveSessionBinding()
+    if (previousId !== session.id) {
+      this.refreshWorkspaceActive()
+    }
   }
 
   private async prepareCurrentSessionForTransition(): Promise<void> {
@@ -6122,6 +6175,7 @@ export struct ChatPage {
       this.branchCount = 1
       this.branchPointIndex = -1
       this.isNewEmptySession = false
+      this.workspaceActive = false
       this.syncActiveSessionBinding()
     }
   }
@@ -6129,6 +6183,7 @@ export struct ChatPage {
   private shouldDeleteEmptySessionOnDisappear(): boolean {
     return this.isNewEmptySession &&
       this.browserState.sessionId === '' &&
+      !this.workspaceActive &&
       !this.isSending &&
       this.currentTaskId === '' &&
       this.messages.length === 0 &&

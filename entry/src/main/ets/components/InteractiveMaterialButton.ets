@@ -15,6 +15,7 @@ export struct InteractiveMaterialButton {
   @Param buttonType: ButtonType = ButtonType.Normal
   @Param buttonPadding: number = 0
   @Param isEnabled: boolean = true
+  @Param activeState: boolean = false
   @Param interactive: boolean = true
   @Param materialColor: ResourceColor = Color.Transparent
   @Param colorInvert: boolean = false
@@ -34,6 +35,14 @@ export struct InteractiveMaterialButton {
       interactive: this.interactive,
       lightEffect: {}
     })
+  }
+
+  @Computed
+  private get materialRenderStateKey(): string {
+    const colorKey = typeof this.materialColor === 'string' || typeof this.materialColor === 'number'
+      ? `${this.materialColor}`
+      : 'res'
+    return `${this.isEnabled}_${this.activeState}_${this.colorInvert}_${colorKey}`
   }
 
   private getAccessibilityLabel(): string {
@@ -106,30 +115,32 @@ export struct InteractiveMaterialButton {
     Stack({ alignContent: Alignment.TopStart }) {
       if (this.surfaceWidth > 0 && this.surfaceHeight > 0) {
         if (shouldUseWrappedMaterial()) {
-          Tabs() {
-            TabContent() {}
-              .tabBar(this.MaterialBar())
-          }
-          .barHeight(this.surfaceHeight + IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2)
-          // 水平底部 TabBar 已提供材质作用域，不需要与空内容区重叠。
-          // 避免 overlap 注入宿主厚模糊，导致回顶/回底等动态按钮出现时闪底色。
-          .barOverlap(false)
-          .barPosition(BarPosition.End)
-          .vertical(false)
-          .barMode(BarMode.Fixed)
-          .scrollable(false)
-          .fadingEdge(false)
-          .width(this.surfaceWidth + IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2)
-          .height(this.surfaceHeight + IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2)
-          .backgroundColor(Color.Transparent)
-          .clip(false)
-          .divider(null)
-          .barBackgroundColor(Color.Transparent)
-          .barBackgroundBlurStyle(BlurStyle.NONE)
-          .hitTestBehavior(HitTestMode.Transparent)
-          // 保留子 Button 的原生命中和手势，不全局拒绝内建识别器，也不隐藏按钮无障碍节点。
-          .accessibilityLevel('no')
-          .position({ x: -IMMERSIVE_MATERIAL_SHADOW_OUTSET, y: -IMMERSIVE_MATERIAL_SHADOW_OUTSET })
+          ForEach([this.materialRenderStateKey], (_stateKey: string) => {
+            Tabs() {
+              TabContent() {}
+                .tabBar(this.MaterialBar())
+            }
+            .barHeight(this.surfaceHeight + IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2)
+            // 水平底部 TabBar 已提供材质作用域，不需要与空内容区重叠。
+            // 避免 overlap 注入宿主厚模糊，导致回顶/回底等动态按钮出现时闪底色。
+            .barOverlap(false)
+            .barPosition(BarPosition.End)
+            .vertical(false)
+            .barMode(BarMode.Fixed)
+            .scrollable(false)
+            .fadingEdge(false)
+            .width(this.surfaceWidth + IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2)
+            .height(this.surfaceHeight + IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2)
+            .backgroundColor(Color.Transparent)
+            .clip(false)
+            .divider(null)
+            .barBackgroundColor(Color.Transparent)
+            .barBackgroundBlurStyle(BlurStyle.NONE)
+            .hitTestBehavior(HitTestMode.Transparent)
+            // 保留子 Button 的原生命中和手势，不全局拒绝内建识别器，也不隐藏按钮无障碍节点。
+            .accessibilityLevel('no')
+            .position({ x: -IMMERSIVE_MATERIAL_SHADOW_OUTSET, y: -IMMERSIVE_MATERIAL_SHADOW_OUTSET })
+          }, (stateKey: string): string => stateKey)
         } else {
           this.MaterialBar()
         }
