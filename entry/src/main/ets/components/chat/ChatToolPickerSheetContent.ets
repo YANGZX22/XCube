@@ -6,7 +6,7 @@ import { getAppUiState } from '../../state/AppUiState'
 import { withColorAlpha } from '../../utils/ColorAlphaUtils'
 import { pickLocalizedText } from '../../utils/LocalizedTextUtils'
 import { getLocalizedBuiltinToolDescription, getLocalizedBuiltinToolName } from '../../utils/ToolDisplayTextUtils'
-import { ImmersiveSheetHeader } from '../ImmersiveSheetHeader'
+import { HdsSheetContainer } from '../HdsSheetContainer'
 import { resolveToolSymbolResource } from '../../utils/ToolIconUtils'
 import { BuiltinToolDisplayGroup, getBuiltinToolDisplayGroups } from '../../utils/ToolDisplayOrderUtils'
 
@@ -242,25 +242,24 @@ export struct ChatToolPickerSheetContent {
   }
 
   build() {
-    Column() {
-      ImmersiveSheetHeader({
-        title: pickLocalizedText('选择工具', 'Choose Tools'),
-        trailingSymbol: $r('sys.symbol.arrow_clockwise'),
-        showTrailing: true,
-        trailingButtonEnabled: !this.isRefreshingMcpToolAvailability,
-        trailingLoading: this.isRefreshingMcpToolAvailability,
-        leadingColor: this.themePrimary,
-        trailingColor: this.themePrimary,
-        onLeadingClick: (): void => {
-          this.onClose()
-        },
-        onTrailingClick: (): void => {
-          this.onRefresh()
-        }
-      })
-
-      Scroll() {
-        Column({ space: 18 }) {
+    HdsSheetContainer({
+      title: pickLocalizedText('选择工具', 'Choose Tools'),
+      showTrailing: true,
+      trailingSymbol: $r('sys.symbol.arrow_clockwise'),
+      trailingEnabled: !this.isRefreshingMcpToolAvailability,
+      trailingLoading: this.isRefreshingMcpToolAvailability,
+      trailingColor: this.themePrimary,
+      trailingLabel: pickLocalizedText('刷新工具', 'Refresh tools'),
+      fillHeight: false,
+      initialFitHeight: 420,
+      onBack: (): void => {
+        this.onClose()
+      },
+      onTrailingClick: (): void => {
+        this.onRefresh()
+      }
+    }) {
+      Column({ space: 18 }) {
           if (!this.hasVisibleChatTools()) {
             Column({ space: 8 }) {
               Column() {
@@ -512,13 +511,7 @@ export struct ChatToolPickerSheetContent {
         .width('100%')
         .justifyContent(FlexAlign.Start)
         .alignItems(HorizontalAlign.Start)
-        .padding({ left: 16, right: 16, bottom: 24 })
-      }
-      .width('100%')
-      .constraintSize({ maxHeight: 520 })
-      .scrollBar(BarState.Off)
+        .padding({ left: 16, right: 16, top: 4, bottom: 24 })
     }
-    .width('100%')
-    .backgroundColor(Color.Transparent)
   }
 }

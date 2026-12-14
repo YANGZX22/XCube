@@ -2,6 +2,7 @@ import { MarkdownRenderer } from '../services/PreferencesService'
 import { getAppUiState } from '../state/AppUiState'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
+import { HdsSheetContainer } from './HdsSheetContainer'
 
 export const WHATS_NEW_TARGET_VERSION: string = '2.2.10'
 
@@ -721,44 +722,18 @@ export struct WhatsNewSheet {
   }
 
   build() {
-    Column() {
-      // 精简顶栏
-      Row() {
-        Row({ space: 6 }) {
-          Text(`v${this.versionName}`)
-            .fontSize(12)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.themePrimary)
-            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-            .borderRadius(99)
-            .backgroundColor(this.themePrimaryLight)
-
-          Text(pickLocalizedText('新版本功能', "What's New"))
-            .fontSize(15)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.themeTextPrimary)
-        }
-
-        Blank()
-
-        Button({ type: ButtonType.Circle, stateEffect: true }) {
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(15)
-            .fontColor([this.themeTextSecondary])
-        }
-        .width(30)
-        .height(30)
-        .backgroundColor(this.skeletonSoftColor)
-        .onClick(() => {
-          this.onClose()
-        })
+    HdsSheetContainer({
+      title: pickLocalizedText(`v${this.versionName} 新版本功能`, `What's New in v${this.versionName}`),
+      titleColor: this.themeTextPrimary,
+      fillHeight: false,
+      initialFitHeight: 490,
+      onBack: (): void => {
+        this.onClose()
       }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-      .padding({ left: 18, right: 16, top: 10, bottom: 8 })
-
-      // 紧凑视觉轮播区
-      Swiper(this.swiperController) {
+    }) {
+      Column() {
+        // 紧凑视觉轮播区
+        Swiper(this.swiperController) {
         this.SlidePage(
           0,
           pickLocalizedText('引用框与隐藏折叠栏', 'Callouts & Collapsibles'),
@@ -830,8 +805,9 @@ export struct WhatsNewSheet {
         top: 6,
         bottom: Math.max(14, this.bottomInsetVp + 8)
       })
+      }
+      .width('100%')
+      .backgroundColor(Color.Transparent)
     }
-    .width('100%')
-    .backgroundColor(Color.Transparent)
   }
 }

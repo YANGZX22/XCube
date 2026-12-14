@@ -48,7 +48,7 @@ import {
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { MAP_SEARCH_ROUTE_TOOL_ID, MATH_CHART_TOOL_ID, PYTHON_SANDBOX_TOOL_ID } from '../config/BuiltinTools'
 import { formatBillingAmount, getMessageCacheHitPercent } from '../utils/ModelBillingUtils'
-import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { HdsSheetContainer } from './HdsSheetContainer'
 import { resolveChatSerifFontFamily } from '../utils/ChatSerifFontUtils'
 import {
   ensureManuscriptFonts,
@@ -686,8 +686,8 @@ export struct MessageBubble {
     )
     .bindSheet($$this.showLatexPreview, this.LatexPreviewSheet(), {
       systemMaterial: createAppImmersiveMaterial(),
-      height: '25%',
-      detents: ['25%'],
+      height: '32%',
+      detents: ['32%', '50%'],
       dragBar: true,
       showClose: false,
       maskColor: '#00000000'
@@ -944,14 +944,13 @@ export struct MessageBubble {
 
   @Builder
   LatexPreviewSheet() {
-    Column() {
-      ImmersiveSheetHeader({
-        title: '公式预览',
-        onLeadingClick: (): void => {
-          this.showLatexPreview = false
-        }
-      })
-
+    HdsSheetContainer({
+      title: pickLocalizedText('公式预览', 'Formula Preview'),
+      fillHeight: true,
+      onBack: (): void => {
+        this.showLatexPreview = false
+      }
+    }) {
       if (this.latexPreviewPixelMap !== undefined) {
         Scroll() {
           Row() {
@@ -964,17 +963,15 @@ export struct MessageBubble {
           .justifyContent(FlexAlign.Start)
         }
         .width('100%')
-        .layoutWeight(1)
+        .height('100%')
         .scrollable(ScrollDirection.Horizontal)
         .scrollBar(BarState.Auto)
       } else {
         Blank()
-          .layoutWeight(1)
+          .width('100%')
+          .height('100%')
       }
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(Color.Transparent)
   }
 
   // 获取显示内容（编辑模式下使用预览内容）

@@ -14,7 +14,7 @@ import {
   AsrResultCallback,
   AsrErrorCallback
 } from '../services/SherpaAsrService'
-import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { HdsSheetContainer } from './HdsSheetContainer'
 
 // 录音浮层状态
 enum VoiceState {
@@ -227,66 +227,68 @@ export struct VoiceInputSheet {
   }
 
   build() {
-    Column() {
-      ImmersiveSheetHeader({
-        title: $r('app.string.voice_input'),
-        onLeadingClick: (): void => {
-          this.onClose()
-        }
-      })
+    HdsSheetContainer({
+      title: $r('app.string.voice_input'),
+      fillHeight: false,
+      initialFitHeight: 340,
+      onBack: (): void => {
+        this.onClose()
+      }
+    }) {
+      Column() {
+        // 状态提示
+        Text(this.getStatusText())
+          .fontSize(15)
+          .fontColor($r('app.color.text_secondary'))
+          .margin({ top: 12, bottom: 28 })
 
-      // 状态提示
-      Text(this.getStatusText())
-        .fontSize(15)
-        .fontColor($r('app.color.text_secondary'))
-        .margin({ top: 12, bottom: 28 })
+        // 麦克风按钮 + 波纹
+        Stack({ alignContent: Alignment.Center }) {
+          // 波纹
+          Circle()
+            .width(96)
+            .height(96)
+            .fill(this.themePrimary)
+            .opacity(this.rippleOpacity)
+            .scale({ x: this.rippleScale, y: this.rippleScale })
 
-      // 麦克风按钮 + 波纹
-      Stack({ alignContent: Alignment.Center }) {
-        // 波纹
-        Circle()
+          Column() {
+            SymbolGlyph($r('sys.symbol.mic'))
+              .fontSize(40)
+              .fontColor([this.isDarkMode ? Color.White : this.themePrimary])
+          }
           .width(96)
           .height(96)
-          .fill(this.themePrimary)
-          .opacity(this.rippleOpacity)
-          .scale({ x: this.rippleScale, y: this.rippleScale })
-
-        Column() {
-          SymbolGlyph($r('sys.symbol.mic'))
-            .fontSize(40)
-            .fontColor([this.isDarkMode ? Color.White : this.themePrimary])
+          .borderRadius(48)
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+          .backgroundColor(this.isBusy()
+            ? withColorAlpha(this.themePrimary, '66')
+            : withColorAlpha(this.themeUserBubble, '40'))
+          .scale({ x: this.pressed ? 1.08 : 1, y: this.pressed ? 1.08 : 1 })
+          .animation({ duration: 150, curve: Curve.EaseOut })
+          .onTouch((event: TouchEvent) => {
+            if (event.type === TouchType.Down) {
+              this.pressed = true
+              void this.onPressStart()
+            } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+              this.pressed = false
+              this.onPressEnd()
+            }
+          })
         }
-        .width(96)
-        .height(96)
-        .borderRadius(48)
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
-        .backgroundColor(this.isBusy()
-          ? withColorAlpha(this.themePrimary, '66')
-          : withColorAlpha(this.themeUserBubble, '40'))
-        .scale({ x: this.pressed ? 1.08 : 1, y: this.pressed ? 1.08 : 1 })
-        .animation({ duration: 150, curve: Curve.EaseOut })
-        .onTouch((event: TouchEvent) => {
-          if (event.type === TouchType.Down) {
-            this.pressed = true
-            void this.onPressStart()
-          } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-            this.pressed = false
-            this.onPressEnd()
-          }
-        })
-      }
-      .width(150)
-      .height(150)
+        .width(150)
+        .height(150)
 
-      Text('按住麦克风说话，松开自动识别')
-        .fontSize(12)
-        .fontColor($r('app.color.text_tertiary'))
-        .margin({ top: 28, bottom: 16 })
+        Text('按住麦克风说话，松开自动识别')
+          .fontSize(12)
+          .fontColor($r('app.color.text_tertiary'))
+          .margin({ top: 28, bottom: 20 })
+      }
+      .width('100%')
+      .padding({ left: 24, right: 24 })
+      .alignItems(HorizontalAlign.Center)
+      .justifyContent(FlexAlign.Center)
     }
-    .width('100%')
-    .padding({ left: 24, right: 24 })
-    .alignItems(HorizontalAlign.Center)
-    .justifyContent(FlexAlign.Center)
   }
 }

@@ -32,7 +32,7 @@ import {
   getHdsTopNavigationContentTopPadding,
   getHdsStatusBarContentColor
 } from '../utils/HdsVisualEffectUtil'
-import { ImmersiveSheetHeader } from '../components/ImmersiveSheetHeader'
+import { HdsSheetContainer } from '../components/HdsSheetContainer'
 
 let assistantManagePathStack: NavPathStack | null = null
 
@@ -1077,17 +1077,15 @@ struct AssistantManagePage {
 
   @Builder
   private ModelSheetBuilder() {
-    Column() {
-      ImmersiveSheetHeader({
-        titleFont: getSettingsTypography().pageTitle,
-        titleColor: getAppUiState().themeTextPrimary,
-        title: $r('app.string.assistant_default_model'),
-        materialFeedback: false,
-        onLeadingClick: (): void => {
-          this.showModelSheet = false
-        }
-      })
-
+    HdsSheetContainer({
+      title: $r('app.string.assistant_default_model'),
+      titleFont: getSettingsTypography().pageTitle,
+      titleColor: getAppUiState().themeTextPrimary,
+      fillHeight: true,
+      onBack: (): void => {
+        this.showModelSheet = false
+      }
+    }) {
       ModelSelectorContent({
         currentModelId: this.formDefaultModelId,
         currentProviderId: this.formDefaultProviderId,
@@ -1108,9 +1106,6 @@ struct AssistantManagePage {
         }
       })
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(Color.Transparent)
   }
 
   build() {

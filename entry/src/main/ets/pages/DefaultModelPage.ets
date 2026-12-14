@@ -3,7 +3,7 @@ import { getSettingsTypography, SETTINGS_SUBTITLE_LINE_HEIGHT } from '../compone
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/ImmersiveListSurface'
 import { PromptTemplateEditor, PromptVariable } from '../components/settings/PromptTemplateEditor'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
-import { ImmersiveSheetHeader } from '../components/ImmersiveSheetHeader'
+import { HdsSheetContainer } from '../components/HdsSheetContainer'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 // 默认模型配置页面
 import { DefaultModelService } from '../services/DefaultModelService'
@@ -381,18 +381,16 @@ struct DefaultModelPage {
 
   @Builder
   PromptEditSheet() {
-    Column() {
-      ImmersiveSheetHeader({
-        titleFont: getSettingsTypography().pageTitle,
-        titleColor: getAppUiState().themeTextPrimary,
-        title: $r('app.string.default_model_prompt_edit_title_title'),
-        materialFeedback: false,
-        showTrailing: true,
-        trailingColor: this.themePrimary,
-        onLeadingClick: (): void => { this.showPromptSheet = false },
-        onTrailingClick: (): void => { this.savePrompt() }
-      })
-
+    HdsSheetContainer({
+      title: $r('app.string.default_model_prompt_edit_title_title'),
+      titleFont: getSettingsTypography().pageTitle,
+      titleColor: getAppUiState().themeTextPrimary,
+      showTrailing: true,
+      trailingColor: this.themePrimary,
+      fillHeight: true,
+      onBack: (): void => { this.showPromptSheet = false },
+      onTrailingClick: (): void => { this.savePrompt() }
+    }) {
       Column() {
         PromptTemplateEditor({
           editorId: 'default_model_prompt_editor',
@@ -418,13 +416,10 @@ struct DefaultModelPage {
         .margin({ top: 12 })
       }
       .width('100%')
-      .layoutWeight(1)
+      .height('100%')
       .alignItems(HorizontalAlign.Start)
       .padding({ left: 16, right: 16, top: 8, bottom: 16 })
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(Color.Transparent)
   }
 
   private openPromptEditor(): void {

@@ -4,7 +4,7 @@ import { ImmersiveFieldSurface } from '../ImmersiveFieldSurface'
 import { ToolPreviewEntry } from '../../utils/ToolPayloadSummaryUtils'
 import { getAppUiState } from '../../state/AppUiState'
 import { pickLocalizedText } from '../../utils/LocalizedTextUtils'
-import { ImmersiveSheetHeader } from '../ImmersiveSheetHeader'
+import { HdsSheetContainer } from '../HdsSheetContainer'
 
 @ComponentV2
 export struct ChatToolExecutionApprovalSheetContent {
@@ -41,16 +41,16 @@ export struct ChatToolExecutionApprovalSheetContent {
   }
 
   build() {
-    Column() {
-      ImmersiveSheetHeader({
-        title: this.titleText.trim() !== ''
-          ? this.titleText
-          : pickLocalizedText('确认工具调用', 'Approve Tool Call'),
-        onLeadingClick: (): void => {
-          this.onCancel()
-        }
-      })
-
+    HdsSheetContainer({
+      title: this.titleText.trim() !== ''
+        ? this.titleText
+        : pickLocalizedText('确认工具调用', 'Approve Tool Call'),
+      fillHeight: false,
+      initialFitHeight: 380,
+      onBack: (): void => {
+        this.onCancel()
+      }
+    }) {
       Column({ space: 16 }) {
         if (this.approvalMessage.trim() !== '') {
           Text(this.approvalMessage)
@@ -336,10 +336,8 @@ export struct ChatToolExecutionApprovalSheetContent {
       .width('100%')
       }
       .width('100%')
-      .padding({ left: 20, right: 20, bottom: 24 })
+      .padding({ left: 20, right: 20, top: 4, bottom: 24 })
     }
-    .width('100%')
-    .backgroundColor(Color.Transparent)
   }
 
   @Builder

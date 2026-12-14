@@ -21,7 +21,7 @@ import {
 } from './AssistantAvatar'
 import { getAppUiState } from '../state/AppUiState'
 import { generateSoftColor, TRANSPARENT_BG_COLOR } from '../utils/IconGeneratorUtils'
-import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { HdsSheetContainer } from './HdsSheetContainer'
 import { FullGamutColorPickerSheet } from './FullGamutColorPickerSheet'
 
 const ASSISTANT_AVATAR_MODE_QQ: string = 'qq'
@@ -262,21 +262,21 @@ export struct AssistantAvatarEditorSheet {
   }
 
   build() {
-    Column() {
-      ImmersiveSheetHeader({
-        titleFont: getSettingsTypography().pageTitle,
-        titleColor: getAppUiState().themeTextPrimary,
-        title: $r('app.string.assistant_avatar_edit_title'),
-        showTrailing: true,
-        trailingColor: this.themePrimary,
-        onLeadingClick: (): void => {
-          this.onClose()
-        },
-        onTrailingClick: (): void => {
-          this.confirmAvatarValue()
-        }
-      })
-
+    HdsSheetContainer({
+      title: $r('app.string.assistant_avatar_edit_title'),
+      titleFont: getSettingsTypography().pageTitle,
+      titleColor: getAppUiState().themeTextPrimary,
+      showTrailing: true,
+      trailingColor: this.themePrimary,
+      fillHeight: false,
+      initialFitHeight: 460,
+      onBack: (): void => {
+        this.onClose()
+      },
+      onTrailingClick: (): void => {
+        this.confirmAvatarValue()
+      }
+    }) {
       Column({ space: 18 }) {
         // 顶部无蓝框预览区
         Stack() {
@@ -354,8 +354,6 @@ export struct AssistantAvatarEditorSheet {
       .width('100%')
       .padding({ left: 20, right: 20, top: 10, bottom: 26 })
     }
-    .width('100%')
-    .backgroundColor(Color.Transparent)
   }
 
   @Builder

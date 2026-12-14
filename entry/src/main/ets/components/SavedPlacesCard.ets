@@ -16,7 +16,7 @@ import { getAppUiState } from '../state/AppUiState'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { showSnackBar, SnackBarDisplayOptions, SnackBarTone } from '../utils/ToastUtil'
 import { ChatFloatingImmersiveButton } from './ChatFloatingImmersiveButton'
-import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { HdsSheetContainer } from './HdsSheetContainer'
 
 const DEFAULT_PICKER_CENTER: mapCommon.LatLng = { latitude: 39.9042, longitude: 116.4074 }
 const INVALID_COORDINATE: number = 1000
@@ -480,21 +480,21 @@ struct SavedPlaceEditorSheetContent {
   }
 
   build() {
-    Column() {
-      ImmersiveSheetHeader({
-        titleFont: getSettingsTypography().pageTitle,
-        titleColor: getAppUiState().themeTextPrimary,
-        title: this.originalPlace.id !== ''
-          ? pickLocalizedText('编辑常用地点', 'Edit Saved Place')
-          : pickLocalizedText('添加常用地点', 'Add Saved Place'),
-        showTrailing: true,
-        trailingColor: this.themePrimary,
-        trailingButtonEnabled: this.canSave(),
-        trailingLoading: this.isSaving,
-        onLeadingClick: (): void => this.onClose(),
-        onTrailingClick: (): void => this.handleSave()
-      })
-
+    HdsSheetContainer({
+      title: this.originalPlace.id !== ''
+        ? pickLocalizedText('编辑常用地点', 'Edit Saved Place')
+        : pickLocalizedText('添加常用地点', 'Add Saved Place'),
+      titleFont: getSettingsTypography().pageTitle,
+      titleColor: getAppUiState().themeTextPrimary,
+      showTrailing: true,
+      trailingColor: this.themePrimary,
+      trailingEnabled: this.canSave(),
+      trailingLoading: this.isSaving,
+      fillHeight: true,
+      backgroundColorValue: getAppUiState().themeBackground,
+      onBack: (): void => this.onClose(),
+      onTrailingClick: (): void => this.handleSave()
+    }) {
       Column({ space: 12 }) {
         ImmersiveFieldSurface({ cornerRadius: 14 }) {
           TextInput({
@@ -688,12 +688,9 @@ struct SavedPlaceEditorSheetContent {
         }
       }
       .width('100%')
-      .layoutWeight(1)
+      .height('100%')
       .padding({ left: 16, right: 16, bottom: 16 })
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(getAppUiState().themeBackground)
   }
 }
 

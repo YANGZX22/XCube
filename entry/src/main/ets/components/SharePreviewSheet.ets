@@ -10,7 +10,7 @@ import { common } from '@kit.AbilityKit'
 import { display } from '@kit.ArkUI'
 import { getAppUiState } from '../state/AppUiState'
 import { preloadModelIcon, resolveShareModelIdentity } from '../utils/ProviderIconUtils'
-import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { HdsSheetContainer } from './HdsSheetContainer'
 import { ShareDocumentCard } from './ShareDocumentCard'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 
@@ -96,18 +96,18 @@ export struct SharePreviewSheet {
   }
 
   build() {
-    Column() {
-      ImmersiveSheetHeader({
-        title: this.documentMode
-          ? pickLocalizedText('分享 Canvas 文稿', 'Share Canvas document')
-          : $r('app.string.share_title'),
-        onLeadingClick: (): void => {
-          this.onClose()
-        }
-      })
-
-      // 分享模式选择
-      Row() {
+    HdsSheetContainer({
+      title: this.documentMode
+        ? pickLocalizedText('分享 Canvas 文稿', 'Share Canvas document')
+        : $r('app.string.share_title'),
+      fillHeight: true,
+      onBack: (): void => {
+        this.onClose()
+      }
+    }) {
+      Column() {
+        // 分享模式选择
+        Row() {
         this.ModeButton($r('app.string.share_mode_image'), ShareMode.IMAGE, $r('sys.symbol.picture'))
         this.ModeButton($r('app.string.share_mode_markdown'), ShareMode.MARKDOWN, $r('sys.symbol.doc_text'))
         this.ModeButton($r('app.string.share_mode_text'), ShareMode.TEXT, $r('sys.symbol.text_alignleft'))
@@ -205,10 +205,11 @@ export struct SharePreviewSheet {
         .onClick(() => {
           this.handleShare()
         })
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(Color.Transparent)
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(Color.Transparent)
   }
 
   @Builder

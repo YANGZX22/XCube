@@ -9,6 +9,7 @@ import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../ImmersiveLis
 import { AiThemePreview } from '../chat/AiThemePreview'
 import { getSettingsTypography, SETTINGS_SUBTITLE_LINE_HEIGHT } from './SettingsTypography'
 import { ThemePaletteSwatches } from './ThemePaletteSwatches'
+import { HdsSheetContainer } from '../HdsSheetContainer'
 
 @ComponentV2
 export struct AiThemeCard {
@@ -34,16 +35,26 @@ export struct AiThemeCard {
   @Builder
   private SavedPreview() {
     if (this.approved) {
-      Scroll() {
-        AiThemePreview({
-          palette: this.approved, inSheet: true,
-          onApplied: (): void => { this.previewOpen = false }
-        })
+      HdsSheetContainer({
+        title: $r('app.string.theme_color_ai'),
+        titleFont: getSettingsTypography().pageTitle,
+        titleColor: getAppUiState().themeTextPrimary,
+        fillHeight: false,
+        initialFitHeight: 420,
+        maxFitHeightRatio: 0.78,
+        onBack: (): void => {
+          this.previewOpen = false
+        }
+      }) {
+        Column() {
+          AiThemePreview({
+            palette: this.approved, inSheet: true,
+            onApplied: (): void => { this.previewOpen = false }
+          })
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 4, bottom: 16 })
       }
-      .width('100%')
-      .constraintSize({ maxHeight: (getAppUiState().windowHeightVp || 760) * 0.72 })
-      .scrollBar(BarState.Auto)
-      .padding({ left: 12, right: 12, top: 8, bottom: 12 })
     }
   }
 
@@ -105,7 +116,7 @@ export struct AiThemeCard {
     }
     .width('100%')
     .bindSheet($$this.previewOpen, this.SavedPreview(), {
-      height: SheetSize.FIT_CONTENT, dragBar: true, showClose: true,
+      height: SheetSize.FIT_CONTENT, dragBar: true, showClose: false,
       preferType: SheetType.BOTTOM, backgroundColor: Color.Transparent,
       blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
       systemMaterial: createAppImmersiveMaterial()

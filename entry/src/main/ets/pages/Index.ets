@@ -177,7 +177,7 @@ import {
   KnowledgeRerankSelection
 } from '../services/KnowledgeRerankService'
 import { KnowledgeRerankSelectSheetContent } from '../components/KnowledgeRerankSelectSheetContent'
-import { ImmersiveSheetHeader } from '../components/ImmersiveSheetHeader'
+import { HDS_SHEET_CONTENT_TOP_PADDING, HdsSheetContainer } from '../components/HdsSheetContainer'
 import { PromptTemplateEditor, SYSTEM_PROMPT_VARIABLES } from '../components/settings/PromptTemplateEditor'
 import { SystemPromptActions } from '../components/settings/PromptEditorButton'
 import {
@@ -5248,9 +5248,19 @@ struct Index {
 
   @Builder
   private AssistantEditorSheetBuilder() {
-    Column() {
-      this.AssistantEditorHeader()
-
+    HdsSheetContainer({
+      title: this.getAssistantEditorTitle(),
+      showTrailing: true,
+      trailingColor: this.themePrimary,
+      fillHeight: true,
+      overlayTitleBar: true,
+      onBack: (): void => {
+        this.showAssistantEditorSheet = false
+      },
+      onTrailingClick: (): void => {
+        this.saveAssistantEditor()
+      }
+    }) {
       Scroll() {
         Row() {
           Column({ space: 14 }) {
@@ -5264,16 +5274,14 @@ struct Index {
         }
         .width('100%')
         .justifyContent(FlexAlign.Center)
-        .padding({ left: 18, right: 18, top: 8, bottom: 32 })
+        .padding({ left: 18, right: 18, top: HDS_SHEET_CONTENT_TOP_PADDING, bottom: 32 })
       }
       .align(Alignment.Top)
-      .layoutWeight(1)
+      .width('100%')
+      .height('100%')
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(Color.Transparent)
   }
 
   @Builder
@@ -5390,21 +5398,6 @@ struct Index {
       .borderRadius(LIST_MATERIAL_CARD_RADIUS)
       .backgroundColor(Color.Transparent)
     }
-  }
-
-  @Builder
-  private AssistantEditorHeader() {
-    ImmersiveSheetHeader({
-      title: this.getAssistantEditorTitle(),
-      showTrailing: true,
-      trailingColor: this.themePrimary,
-      onLeadingClick: (): void => {
-        this.showAssistantEditorSheet = false
-      },
-      onTrailingClick: (): void => {
-        this.saveAssistantEditor()
-      }
-    })
   }
 
   @Builder
@@ -5673,15 +5666,13 @@ struct Index {
 
   @Builder
   private AssistantModelSheetBuilder() {
-    Column() {
-      ImmersiveSheetHeader({
-        title: $r('app.string.assistant_default_model'),
-        materialFeedback: false,
-        onLeadingClick: (): void => {
-          this.showAssistantModelSheet = false
-        }
-      })
-
+    HdsSheetContainer({
+      title: $r('app.string.assistant_default_model'),
+      fillHeight: true,
+      onBack: (): void => {
+        this.showAssistantModelSheet = false
+      }
+    }) {
       ModelSelectorContent({
         currentModelId: this.assistantFormDefaultModelId,
         currentProviderId: this.assistantFormDefaultProviderId,
@@ -5701,11 +5692,7 @@ struct Index {
           this.showAssistantModelSheet = false
         }
       })
-      .layoutWeight(1)
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(Color.Transparent)
   }
 
   private async checkAndPresentWhatsNewSheet(): Promise<void> {
@@ -5852,14 +5839,14 @@ struct Index {
 
   @Builder
   private AssistantSwitchSheetBuilder() {
-    Column() {
-      ImmersiveSheetHeader({
-        title: $r('app.string.assistant_switch_title'),
-        onLeadingClick: (): void => {
-          this.showAssistantSwitchSheet = false
-        }
-      })
-
+    HdsSheetContainer({
+      title: $r('app.string.assistant_switch_title'),
+      fillHeight: true,
+      overlayTitleBar: true,
+      onBack: (): void => {
+        this.showAssistantSwitchSheet = false
+      }
+    }) {
       if (this.assistants.length === 0) {
         Column() {
           IndexEmptyStateCard({
@@ -5869,10 +5856,18 @@ struct Index {
           })
         }
         .width('100%')
-        .layoutWeight(1)
+        .height('100%')
+        .padding({ top: HDS_SHEET_CONTENT_TOP_PADDING })
         .justifyContent(FlexAlign.Center)
       } else {
         List({ space: 8 }) {
+          ListItem() {
+            Column()
+              .height(HDS_SHEET_CONTENT_TOP_PADDING - 8)
+          }
+          .focusable(false)
+          .selectable(false)
+
           ForEach(this.assistants, (assistant: Assistant) => {
             ListItem({ style: ListItemStyle.NONE }) {
               this.AssistantSwitchSheetRow(assistant)
@@ -5887,17 +5882,13 @@ struct Index {
           .selectable(false)
         }
         .width('100%')
-        .height(0)
-        .layoutWeight(1)
-        .padding({ left: 16, right: 16, top: 6 })
+        .height('100%')
+        .padding({ left: 16, right: 16 })
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
         .cachedCount(4)
       }
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(Color.Transparent)
   }
 
   @Builder
@@ -6649,45 +6640,46 @@ struct Index {
 
   @Builder
   SettingsSheetBuilder() {
-    Column() {
+    HdsSheetContainer({
+      title: getSettingsSheetTitleText(this.activeSettingsSheetType),
+      titleFont: getSettingsTypography().pageTitle,
+      titleColor: getAppUiState().themeTextPrimary,
+      fillHeight: false,
+      initialFitHeight: 280,
+      onBack: (): void => {
+        this.closeAllSettingsSheets()
+      }
+    }) {
       Column() {
-        ImmersiveSheetHeader({
-          titleFont: getSettingsTypography().pageTitle,
-          titleColor: getAppUiState().themeTextPrimary,
-          title: getSettingsSheetTitleText(this.activeSettingsSheetType),
-          leadingColor: this.themePrimary,
-          onLeadingClick: (): void => {
-            this.closeAllSettingsSheets()
-          }
-        })
-
-        IndexSettingsSheetContent({
-          settingsSheetType: this.activeSettingsSheetType,
-          currentThemeMode: this.currentThemeMode,
-          currentLanguage: this.currentLanguage,
-          notifyEnabled: this.notifyEnabled,
-          notifyOnComplete: this.notifyOnComplete,
-          notifyOnFailed: this.notifyOnFailed,
-          chatInputEnterKeySend: this.chatInputEnterKeySend,
-          chatOrderedResponseHistory: this.chatOrderedResponseHistory,
-          chatPasteLongTextAsAttachment: this.chatPasteLongTextAsAttachment,
-          chatInFlightSendAction: this.chatInFlightSendAction,
-          chatAutoArchiveEnabled: this.chatAutoArchiveEnabled,
-          chatAutoArchiveDays: this.chatAutoArchiveDays,
-          handAdaptiveEnabled: this.handAdaptiveEnabled,
-          handAdaptiveFollowTarget: this.handAdaptiveFollowTarget,
-          handAdaptiveUnsupported: this.handAdaptiveUnsupported,
-          callbacks: this.buildSettingsSheetCallbacks()
-        })
+        Column() {
+          IndexSettingsSheetContent({
+            settingsSheetType: this.activeSettingsSheetType,
+            currentThemeMode: this.currentThemeMode,
+            currentLanguage: this.currentLanguage,
+            notifyEnabled: this.notifyEnabled,
+            notifyOnComplete: this.notifyOnComplete,
+            notifyOnFailed: this.notifyOnFailed,
+            chatInputEnterKeySend: this.chatInputEnterKeySend,
+            chatOrderedResponseHistory: this.chatOrderedResponseHistory,
+            chatPasteLongTextAsAttachment: this.chatPasteLongTextAsAttachment,
+            chatInFlightSendAction: this.chatInFlightSendAction,
+            chatAutoArchiveEnabled: this.chatAutoArchiveEnabled,
+            chatAutoArchiveDays: this.chatAutoArchiveDays,
+            handAdaptiveEnabled: this.handAdaptiveEnabled,
+            handAdaptiveFollowTarget: this.handAdaptiveFollowTarget,
+            handAdaptiveUnsupported: this.handAdaptiveUnsupported,
+            callbacks: this.buildSettingsSheetCallbacks()
+          })
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: 560 })
+        .backgroundColor(Color.Transparent)
       }
       .width('100%')
-      .constraintSize({ maxWidth: 560 })
+      .padding({ top: 4, bottom: 8 })
+      .alignItems(HorizontalAlign.Center)
       .backgroundColor(Color.Transparent)
-      .borderRadius({ topLeft: 28, topRight: 28, bottomLeft: 28, bottomRight: 28 })
     }
-    .width('100%')
-    .padding({ top: 8, bottom: 8 })
-    .backgroundColor(Color.Transparent)
   }
 
   @Builder
@@ -6850,41 +6842,41 @@ struct Index {
 
   @Builder
   SystemPromptSheetBuilder() {
-    Column() {
-      ImmersiveSheetHeader({
-        title: $r('app.string.system_prompt_edit_title'),
-        titleAlignment: TextAlign.Start,
-        onLeadingClick: (): void => {
-          this.showSystemPromptSheet = false
-        }
-      })
+    HdsSheetContainer({
+      title: $r('app.string.system_prompt_edit_title'),
+      fillHeight: true,
+      onBack: (): void => {
+        this.showSystemPromptSheet = false
+      }
+    }) {
+      Column() {
+        Text($r('app.string.system_prompt_hint'))
+          .fontSize(12)
+          .fontColor($r('app.color.text_secondary'))
+          .textAlign(TextAlign.Start)
+          .padding({ left: 16, right: 16, top: 4, bottom: 8 })
+          .width('100%')
 
-      Text($r('app.string.system_prompt_hint'))
-        .fontSize(12)
-        .fontColor($r('app.color.text_secondary'))
-        .textAlign(TextAlign.Start)
-        .padding({ left: 16, right: 16, bottom: 8 })
-        .width('100%')
+        PromptTemplateEditor({
+          editorId: 'system_prompt_sheet_editor',
+          text: this.customSystemPrompt,
+          variables: SYSTEM_PROMPT_VARIABLES,
+          placeholder: $r('app.string.system_prompt_placeholder'),
+          onTextChange: (value: string): void => { this.customSystemPrompt = value }
+        })
+        .padding({ left: 16, right: 16 })
+        .layoutWeight(1)
 
-      PromptTemplateEditor({
-        editorId: 'system_prompt_sheet_editor',
-        text: this.customSystemPrompt,
-        variables: SYSTEM_PROMPT_VARIABLES,
-        placeholder: $r('app.string.system_prompt_placeholder'),
-        onTextChange: (value: string): void => { this.customSystemPrompt = value }
-      })
-      .padding({ left: 16, right: 16 })
-      .layoutWeight(1)
-
-      SystemPromptActions({
-        onReset: () => this.resetSystemPrompt(),
-        onSave: () => { this.saveSystemPrompt() }
-      })
-        .padding({ left: 16, right: 16, top: 12, bottom: 12 + this.px2vp(this.bottomAvoidHeight) })
+        SystemPromptActions({
+          onReset: () => this.resetSystemPrompt(),
+          onSave: () => { this.saveSystemPrompt() }
+        })
+          .padding({ left: 16, right: 16, top: 12, bottom: 12 + this.px2vp(this.bottomAvoidHeight) })
+      }
+      .width('100%')
+      .height('100%')
+      .alignItems(HorizontalAlign.Start)
     }
-    .width('100%')
-    .height('100%')
-    .alignItems(HorizontalAlign.Start)
   }
 
   // ========== 多选模式相关方法 ==========

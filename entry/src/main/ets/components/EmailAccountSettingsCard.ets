@@ -17,11 +17,10 @@ import { ServiceRegistry } from '../services/ServiceRegistry'
 import { getAppUiState } from '../state/AppUiState'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
-import { getSettingsSheetContentMaxHeight } from '../utils/SettingsPageLayoutHelper'
 import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { showSnackBar, SnackBarDisplayOptions, SnackBarTone } from '../utils/ToastUtil'
 import { ChatFloatingImmersiveButton } from './ChatFloatingImmersiveButton'
-import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { HdsSheetContainer } from './HdsSheetContainer'
 import { SETTINGS_FORM_VALUE_FONT_SIZE, SettingsFormSelect } from './settings/SettingsFormSelect'
 
 interface EmailConfigurationError {
@@ -592,20 +591,20 @@ export struct EmailAccountSettingsCard {
 
   @Builder
   private ConfigSheetContent() {
-    Column() {
-      ImmersiveSheetHeader({
-        titleFont: getSettingsTypography().pageTitle,
-        titleColor: getAppUiState().themeTextPrimary,
-        title: pickLocalizedText('邮箱授权', 'Mailbox Authorization'),
-        leadingButtonEnabled: !this.isWorking,
-        onLeadingClick: (): void => {
-          if (!this.isWorking) {
-            this.showConfigSheet = false
-          }
+    HdsSheetContainer({
+      title: pickLocalizedText('邮箱授权', 'Mailbox Authorization'),
+      titleFont: getSettingsTypography().pageTitle,
+      titleColor: getAppUiState().themeTextPrimary,
+      backEnabled: !this.isWorking,
+      fillHeight: false,
+      initialFitHeight: 480,
+      onBack: (): void => {
+        if (!this.isWorking) {
+          this.showConfigSheet = false
         }
-      })
-      Scroll() {
-        Column({ space: 12 }) {
+      }
+    }) {
+      Column({ space: 12 }) {
           this.EmailAddressInput()
           this.DisplayNameInput()
           this.UsernameInput()
@@ -695,15 +694,8 @@ export struct EmailAccountSettingsCard {
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
-        .padding({ left: 16, right: 16, bottom: 24 })
-      }
-      .width('100%')
-      .constraintSize({ maxHeight: getSettingsSheetContentMaxHeight(getAppUiState().windowHeightVp) })
-      .flexShrink(1)
-      .scrollBar(BarState.Off)
+        .padding({ left: 16, right: 16, top: 4, bottom: 24 })
     }
-    .width('100%')
-    .backgroundColor(Color.Transparent)
   }
 
   build() {

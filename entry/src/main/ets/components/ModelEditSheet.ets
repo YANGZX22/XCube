@@ -28,7 +28,7 @@ import {
   parseBillingPrice
 } from '../utils/ModelBillingUtils'
 import { showToast } from '../utils/ToastUtil'
-import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { HDS_SHEET_CONTENT_TOP_PADDING, HdsSheetContainer } from './HdsSheetContainer'
 import { DEFAULT_MODEL_CONTEXT_WINDOW_TOKENS } from '../utils/ContextWindowUtils'
 import { availableReasoningStrategies, CompatibilityProviderInfo, declaredReasoningOptions,
   isKnownReasoningModelId, isReasoningBudgetLevel, ReasoningRequestStrategy,
@@ -539,78 +539,91 @@ export struct ModelEditSheet {
     }
   }
 
-  build() {
+  @Builder
+  private ModelEditBodyContent() {
     Column() {
-      this.HeaderBar()
-
       Divider()
         .color(getAppUiState().themePrimaryLight)
         .margin({ left: 20, right: 20 })
 
-      Scroll() {
-        Column() {
-          // 核心信息区
-          this.ModelIdSection()
+      Column() {
+        // 核心信息区
+        this.ModelIdSection()
 
-          Divider()
-            .color(getAppUiState().themePrimaryLight)
-            .margin({ left: 16, right: 16 })
+        Divider()
+          .color(getAppUiState().themePrimaryLight)
+          .margin({ left: 16, right: 16 })
 
-          this.ModelNameSection()
+        this.ModelNameSection()
 
-          Divider()
-            .color(getAppUiState().themePrimaryLight)
-            .margin({ left: 16, right: 16 })
+        Divider()
+          .color(getAppUiState().themePrimaryLight)
+          .margin({ left: 16, right: 16 })
 
-          this.ContextLengthSection()
+        this.ContextLengthSection()
 
-          Divider()
-            .color(getAppUiState().themePrimaryLight)
-            .margin({ left: 16, right: 16 })
+        Divider()
+          .color(getAppUiState().themePrimaryLight)
+          .margin({ left: 16, right: 16 })
 
-          // 能力标签区
-          this.CapabilityChipsSection()
+        // 能力标签区
+        this.CapabilityChipsSection()
 
-          Divider()
-            .color(getAppUiState().themePrimaryLight)
-            .margin({ left: 16, right: 16 })
+        Divider()
+          .color(getAppUiState().themePrimaryLight)
+          .margin({ left: 16, right: 16 })
 
-          this.BillingSection()
+        this.BillingSection()
 
-          Divider()
-            .color(getAppUiState().themePrimaryLight)
-            .margin({ left: 16, right: 16 })
+        Divider()
+          .color(getAppUiState().themePrimaryLight)
+          .margin({ left: 16, right: 16 })
 
-          // 可折叠高级参数区
-          this.AdvancedParametersSection()
-        }
-        .width('100%')
-        .padding({ left: 20, right: 20, bottom: 34 })
+        // 可折叠高级参数区
+        this.AdvancedParametersSection()
       }
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
-      .layoutWeight(this.shouldUseFullHeight ? 1 : 0)
+      .width('100%')
+      .padding({ left: 20, right: 20, bottom: 34 })
     }
     .width('100%')
-    .height(this.shouldUseFullHeight ? '100%' : 'auto')
-    .backgroundColor(Color.Transparent)
   }
 
-  @Builder
-  HeaderBar() {
-    ImmersiveSheetHeader({
+  build() {
+    HdsSheetContainer({
+      title: pickLocalizedText('编辑模型', 'Edit Model'),
       titleFont: getSettingsTypography().pageTitle,
       titleColor: getAppUiState().themeTextPrimary,
-      title: '编辑模型',
       showTrailing: true,
       trailingColor: this.themePrimary,
-      onLeadingClick: (): void => {
+      fillHeight: this.shouldUseFullHeight,
+      overlayTitleBar: this.shouldUseFullHeight,
+      initialFitHeight: 460,
+      onBack: (): void => {
         this.onCancel()
       },
       onTrailingClick: (): void => {
         this.saveDraft()
       }
-    })
+    }) {
+      if (this.shouldUseFullHeight) {
+        Scroll() {
+          Column() {
+            Blank()
+              .width('100%')
+              .height(HDS_SHEET_CONTENT_TOP_PADDING)
+            this.ModelEditBodyContent()
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .height('100%')
+        .align(Alignment.Top)
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+      } else {
+        this.ModelEditBodyContent()
+      }
+    }
   }
 
   @Builder

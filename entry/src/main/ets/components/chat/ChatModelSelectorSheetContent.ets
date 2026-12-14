@@ -3,7 +3,7 @@ import { getSettingsTypography } from '../settings/SettingsTypography'
 import { ModelProvider, ModelInfo, ModelInfoExtendedJson } from '../../models/ChatModels'
 import { ModelSelectorContent } from '../ModelSelector'
 import { ModelEditSheet } from '../ModelEditSheet'
-import { ImmersiveSheetHeader } from '../ImmersiveSheetHeader'
+import { HdsSheetContainer } from '../HdsSheetContainer'
 
 @ComponentV2
 export struct ChatModelSelectorSheetContent {
@@ -46,17 +46,15 @@ export struct ChatModelSelectorSheetContent {
 
   build() {
     if (this.activePanel === 'selector') {
-      Column() {
-        ImmersiveSheetHeader({
-          titleFont: getSettingsTypography().pageTitle,
-          titleColor: getAppUiState().themeTextPrimary,
-          title: $r('app.string.select_model'),
-          materialFeedback: false,
-          onLeadingClick: (): void => {
-            this.onClose()
-          }
-        })
-
+      HdsSheetContainer({
+        title: $r('app.string.select_model'),
+        titleFont: getSettingsTypography().pageTitle,
+        titleColor: getAppUiState().themeTextPrimary,
+        fillHeight: true,
+        onBack: (): void => {
+          this.onClose()
+        }
+      }) {
         ModelSelectorContent({
           providers: this.providers,
           currentModelId: this.currentModelId,
@@ -70,9 +68,6 @@ export struct ChatModelSelectorSheetContent {
           }
         })
       }
-      .width('100%')
-      .height('100%')
-      .backgroundColor(Color.Transparent)
     } else {
       // 编辑页直接作为 Sheet 内容，避免无高度的中间容器截断内部 Scroll。
       this.ModelEditSheetBuilder()

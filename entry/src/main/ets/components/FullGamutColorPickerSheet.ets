@@ -3,7 +3,7 @@ import { getAppUiState } from '../state/AppUiState'
 import { generateSoftColor, getAllSoftColors, TRANSPARENT_BG_COLOR } from '../utils/IconGeneratorUtils'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
-import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { HdsSheetContainer } from './HdsSheetContainer'
 import { getSettingsTypography } from './settings/SettingsTypography'
 
 class RgbColor {
@@ -311,21 +311,21 @@ export struct FullGamutColorPickerSheet {
   }
 
   build() {
-    Column() {
-      ImmersiveSheetHeader({
-        titleFont: getSettingsTypography().pageTitle,
-        titleColor: getAppUiState().themeTextPrimary,
-        title: $r('app.string.icon_color_picker_title'),
-        showTrailing: true,
-        trailingColor: this.themePrimary,
-        onLeadingClick: (): void => {
-          this.onCancel()
-        },
-        onTrailingClick: (): void => {
-          this.onConfirm(this.currentResultColor)
-        }
-      })
-
+    HdsSheetContainer({
+      title: $r('app.string.icon_color_picker_title'),
+      titleFont: getSettingsTypography().pageTitle,
+      titleColor: getAppUiState().themeTextPrimary,
+      showTrailing: true,
+      trailingColor: this.themePrimary,
+      fillHeight: false,
+      initialFitHeight: 460,
+      onBack: (): void => {
+        this.onCancel()
+      },
+      onTrailingClick: (): void => {
+        this.onConfirm(this.currentResultColor)
+      }
+    }) {
       Column({ space: 16 }) {
         // 1. 全色域 2D 饱和度 × 明度色彩选择框
         Stack({ alignContent: Alignment.TopStart }) {
@@ -623,7 +623,5 @@ export struct FullGamutColorPickerSheet {
       .width('100%')
       .padding({ left: 20, right: 20, top: 8, bottom: 24 })
     }
-    .width('100%')
-    .backgroundColor(Color.Transparent)
   }
 }

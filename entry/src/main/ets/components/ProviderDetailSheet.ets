@@ -81,7 +81,7 @@ import {
   getHdsTopNavigationContentTopPadding,
   getHdsStatusBarContentColor
 } from '../utils/HdsVisualEffectUtil'
-import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { HdsSheetContainer } from './HdsSheetContainer'
 
 @Extend(TextInput)
 function providerTitleFont(font: SettingsFont) {
@@ -1236,15 +1236,35 @@ export struct ProviderDetailPanel {
       .mode(NavigationMode.Stack)
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
     } else {
-      Column() {
-        this.SheetHeader()
-        this.PanelMainContent()
-        this.UnifiedSheetHost()
+      HdsSheetContainer({
+        title: this.isCreateMode ? $r('app.string.add_custom_provider') :
+          (this.provider?.name ?? $r('app.string.provider_detail_title')),
+        titleFont: getSettingsTypography().pageTitle,
+        titleColor: getAppUiState().themeTextPrimary,
+        showTrailing: true,
+        trailingSymbol: this.headerSaveSymbol(),
+        trailingColor: this.themePrimary,
+        showSecondaryTrailing: !this.isCreateMode && this.provider !== null && !this.provider.isPreset,
+        fillHeight: true,
+        backgroundColorValue: this.presentationMode === ProviderDetailPresentationMode.SHEET ? Color.Transparent
+          : getAppUiState().themeBackground,
+        onBack: (): void => {
+          this.onClose()
+        },
+        onSecondaryTrailingClick: (): void => {
+          this.showDeleteConfirmDialog()
+        },
+        onTrailingClick: (): void => {
+          this.saveConfigAndClose()
+        }
+      }) {
+        Column() {
+          this.PanelMainContent()
+          this.UnifiedSheetHost()
+        }
+        .width('100%')
+        .height('100%')
       }
-      .width('100%')
-      .height('100%')
-      .backgroundColor(this.presentationMode === ProviderDetailPresentationMode.SHEET ? Color.Transparent
-        : getAppUiState().themeBackground)
     }
   }
 
@@ -1508,172 +1528,6 @@ export struct ProviderDetailPanel {
     .height(56)
     .padding({ left: 64, right: 84 })
     .alignItems(VerticalAlign.Center)
-  }
-
-  @Builder
-  SheetHeader() {
-    if (this.isStandalonePagePresentation()) {
-      Column({ space: 6 }) {
-        Column()
-          .width('100%')
-          .height(this.px2vp(this.topAvoidHeight))
-
-        Row({ space: 8 }) {
-          Button() {
-            SymbolGlyph(this.headerLeadingSymbol())
-              .fontSize(18)
-              .fontColor([$r('app.color.text_primary')])
-          }
-          .type(ButtonType.Normal)
-          .stateEffect(false)
-          .width(32)
-          .height(32)
-          .padding(0)
-          .backgroundColor(Color.Transparent)
-          .onClick(() => {
-            this.onClose()
-          })
-
-          Column({ space: 2 }) {
-            Text($r('app.string.provider_detail_title'))
-              .font(getSettingsTypography().pageTitle)
-              .fontColor(getAppUiState().themeTextPrimary)
-              .width('100%')
-            Text(this.currentTabIndex === 0 ? $r('app.string.provider_api_config') : $r('app.string.provider_models_manage'))
-              .font(getSettingsTypography().subtitle)
-              .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-              .fontColor($r('app.color.text_caption'))
-              .width('100%')
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
-
-          if (!this.isCreateMode && this.provider !== null && !this.provider.isPreset) {
-            Button() {
-              SymbolGlyph($r('sys.symbol.clean'))
-                .fontSize(18)
-                .fontColor([$r('app.color.status_error')])
-            }
-            .type(ButtonType.Circle)
-            .width(36)
-            .height(36)
-            .backgroundColor(getAppUiState().themePrimaryLight)
-            .onClick(() => {
-              this.showDeleteConfirmDialog()
-            })
-          }
-
-          Button() {
-            SymbolGlyph(this.headerSaveSymbol())
-              .fontSize(18)
-              .fontColor([Color.White])
-          }
-          .type(ButtonType.Circle)
-          .width(36)
-          .height(36)
-          .backgroundColor(this.themePrimary)
-          .onClick(() => {
-            this.saveConfigAndClose()
-          })
-        }
-        .width('100%')
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, bottom: 6 })
-      .backgroundColor(getAppUiState().themeBackground)
-    } else if (this.isDetailPanePresentation()) {
-      Column() {
-        Row({ space: 10 }) {
-          Button() {
-            SymbolGlyph(this.headerLeadingSymbol())
-              .fontSize(18)
-              .fontColor([$r('app.color.text_secondary')])
-          }
-          .type(ButtonType.Circle)
-          .width(36)
-          .height(36)
-          .backgroundColor(getAppUiState().themePrimaryLight)
-          .onClick(() => {
-            this.onClose()
-          })
-
-          Column({ space: 2 }) {
-            Text(this.isCreateMode ? $r('app.string.add_custom_provider') :
-              (this.provider?.name ?? $r('app.string.provider_detail_title')))
-              .font(getSettingsTypography().pageTitle)
-              .fontColor(getAppUiState().themeTextPrimary)
-              .width('100%')
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-            Text(this.currentTabIndex === 0 ? $r('app.string.provider_api_config') :
-              $r('app.string.provider_models_manage'))
-              .font(getSettingsTypography().subtitle)
-              .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-              .fontColor($r('app.color.text_caption'))
-              .width('100%')
-          }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
-
-          if (!this.isCreateMode && this.provider !== null && !this.provider.isPreset) {
-            Button() {
-              SymbolGlyph($r('sys.symbol.clean'))
-                .fontSize(18)
-                .fontColor([$r('app.color.status_error')])
-            }
-            .type(ButtonType.Circle)
-            .width(36)
-            .height(36)
-            .backgroundColor(getAppUiState().themePrimaryLight)
-            .onClick(() => {
-              this.showDeleteConfirmDialog()
-            })
-          }
-
-          Button() {
-            SymbolGlyph(this.headerSaveSymbol())
-              .fontSize(18)
-              .fontColor([Color.White])
-          }
-          .type(ButtonType.Circle)
-          .width(36)
-          .height(36)
-          .backgroundColor(this.themePrimary)
-          .onClick(() => {
-            this.saveConfigAndClose()
-          })
-        }
-        .width('100%')
-        .height(64)
-        .padding({ left: 24, right: 24 })
-        .alignItems(VerticalAlign.Center)
-      }
-      .width('100%')
-      .backgroundColor(getAppUiState().themeBackground)
-      .border({ width: { bottom: 1 }, color: this.getDetailNeutralDividerColor() })
-    } else {
-      ImmersiveSheetHeader({
-        titleFont: getSettingsTypography().pageTitle,
-        titleColor: getAppUiState().themeTextPrimary,
-        title: this.isCreateMode ? $r('app.string.add_custom_provider') :
-          (this.provider?.name ?? $r('app.string.provider_detail_title')),
-        leadingSymbol: this.headerLeadingSymbol(),
-        trailingSymbol: this.headerSaveSymbol(),
-        showTrailing: true,
-        showSecondaryTrailing: !this.isCreateMode && this.provider !== null && !this.provider.isPreset,
-        trailingColor: this.themePrimary,
-        onLeadingClick: (): void => {
-          this.onClose()
-        },
-        onSecondaryTrailingClick: (): void => {
-          this.showDeleteConfirmDialog()
-        },
-        onTrailingClick: (): void => {
-          this.saveConfigAndClose()
-        }
-      })
-    }
   }
 
   @Builder

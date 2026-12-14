@@ -11,7 +11,7 @@ import { LengthMetricsUnit } from '@kit.ArkUI'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { HdsNavigation, HdsNavigationTitleBarOptions, HdsNavigationTitleMode } from '@kit.UIDesignKit'
 import { SettingsCompactTitleBarContent } from '../components/settings/SettingsCompactPageHeader'
-import { ImmersiveSheetHeader } from '../components/ImmersiveSheetHeader'
+import { HDS_SHEET_CONTENT_TOP_PADDING, HdsSheetContainer } from '../components/HdsSheetContainer'
 import { WhatsNewSheet } from '../components/WhatsNewSheet'
 import { THEME_SETTINGS_TAB_FONT, ThemeModeSettingsRouteParams } from './ThemeModeSettingsPage'
 import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
@@ -297,18 +297,16 @@ struct AboutPage {
 
   @Builder
   private LicensesSheetBuilder() {
-    Column() {
-      ImmersiveSheetHeader({
-        titleFont: getSettingsTypography().pageTitle,
-        titleColor: getAppUiState().themeTextPrimary,
-        title: $r('app.string.about_license_sheet_title'),
-        showLeading: true,
-        showTrailing: false,
-        onLeadingClick: () => {
-          this.showLicensesSheet = false
-        }
-      })
-
+    HdsSheetContainer({
+      title: $r('app.string.about_license_sheet_title'),
+      titleFont: getSettingsTypography().pageTitle,
+      titleColor: getAppUiState().themeTextPrimary,
+      fillHeight: true,
+      overlayTitleBar: true,
+      onBack: (): void => {
+        this.showLicensesSheet = false
+      }
+    }) {
       Scroll() {
         Row() {
           Column({ space: 16 }) {
@@ -324,19 +322,17 @@ struct AboutPage {
           }
           .width('100%')
           .constraintSize({ maxWidth: 720 })
-          .padding({ left: 20, right: 20, bottom: 32 })
+          .padding({ left: 20, right: 20, top: HDS_SHEET_CONTENT_TOP_PADDING, bottom: 32 })
         }
         .width('100%')
         .justifyContent(FlexAlign.Center)
       }
       .width('100%')
-      .layoutWeight(1)
+      .height('100%')
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(Color.Transparent)
   }
 
   private getStorageSummarySubtitle(): string {
@@ -415,7 +411,9 @@ struct AboutPage {
     Image($r('app.media.apptest'))
       .width(30)
       .height(30)
-      .objectFit(ImageFit.Contain)
+      .borderRadius(10)
+      .clip(true)
+      .objectFit(ImageFit.Cover)
       .draggable(false)
   }
 

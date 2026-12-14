@@ -3,7 +3,7 @@ import { webview } from '@kit.ArkWeb'
 import { pasteboard } from '@kit.BasicServicesKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { getAppUiState, observeAppUiState } from '../state/AppUiState'
-import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { HdsSheetContainer } from './HdsSheetContainer'
 import { ChatRichContentSurface } from './ChatRichContentSurface'
 import { VisualEffectsMode } from '../models/ThemeColors'
 import { MANUSCRIPT_BODY_FONT, MANUSCRIPT_COMPACT_BAR_HEIGHT } from '../utils/ManuscriptVisualUtils'
@@ -445,23 +445,20 @@ export struct HtmlPreviewCard {
 
   @Builder
   FullScreenBuilder() {
-    Column() {
-      ImmersiveSheetHeader({
-        title: pickLocalizedText('HTML 预览', 'HTML Preview'),
-        onLeadingClick: (): void => {
-          this.showFullScreen = false
-        }
-      })
-
+    HdsSheetContainer({
+      title: pickLocalizedText('HTML 预览', 'HTML Preview'),
+      fillHeight: true,
+      backgroundColorValue: $r('app.color.background'),
+      onBack: (): void => {
+        this.showFullScreen = false
+      }
+    }) {
       Web({ src: this.getDataUrl(), controller: this.fullScreenWebController })
         .width('100%')
-        .layoutWeight(1)
+        .height('100%')
         .javaScriptAccess(true)
         .domStorageAccess(true)
         .backgroundColor(this.isDarkMode ? '#1a1a1a' : '#ffffff')
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor($r('app.color.background'))
   }
 }

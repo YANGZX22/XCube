@@ -202,7 +202,7 @@ import {
   MANUSCRIPT_PANEL_TOP_OFFSET_VP
 } from '../utils/ManuscriptVisualUtils'
 import { ManuscriptWorkingMark } from '../components/chat/ManuscriptWorkingIndicator'
-import { ImmersiveSheetHeader } from '../components/ImmersiveSheetHeader'
+import { HdsSheetContainer } from '../components/HdsSheetContainer'
 import { MapRoutePageParams } from './MapRoutePage'
 import { PythonWorkspacePageParams } from './PythonWorkspacePage'
 import {
@@ -2338,18 +2338,18 @@ export struct ChatPage {
 
   @Builder
   private MessageWebSheetBuilder() {
-    Column() {
-      ImmersiveSheetHeader({
-        title: this.messageWebSheetTitle !== '' ? this.messageWebSheetTitle : $r('app.string.common_web_page'),
-        onLeadingClick: (): void => {
-          this.showMessageWebSheet = false
-        }
-      })
-
+    HdsSheetContainer({
+      title: this.messageWebSheetTitle !== '' ? this.messageWebSheetTitle : $r('app.string.common_web_page'),
+      fillHeight: true,
+      backgroundColorValue: this.themeBackground,
+      onBack: (): void => {
+        this.showMessageWebSheet = false
+      }
+    }) {
       if (this.messageWebSheetUrl !== '') {
         Web({ src: this.messageWebSheetUrl, controller: this.messageSheetWebController })
           .width('100%')
-          .layoutWeight(1)
+          .height('100%')
       } else {
         Column() {
           Text($r('app.string.common_invalid_link'))
@@ -2357,25 +2357,22 @@ export struct ChatPage {
             .fontColor($r('app.color.text_secondary'))
         }
         .width('100%')
-        .layoutWeight(1)
+        .height('100%')
         .justifyContent(FlexAlign.Center)
       }
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(this.themeBackground)
   }
 
   @Builder
   private PdfPreviewSheetBuilder() {
-    Column() {
-      ImmersiveSheetHeader({
-        title: this.pdfPreviewTitle !== '' ? this.pdfPreviewTitle : pickLocalizedText('PDF 预览', 'PDF Preview'),
-        onLeadingClick: (): void => {
-          this.closePdfPreview()
-        }
-      })
-
+    HdsSheetContainer({
+      title: this.pdfPreviewTitle !== '' ? this.pdfPreviewTitle : pickLocalizedText('PDF 预览', 'PDF Preview'),
+      fillHeight: true,
+      backgroundColorValue: this.themeBackground,
+      onBack: (): void => {
+        this.closePdfPreview()
+      }
+    }) {
       if (this.pdfPreviewError !== '') {
         Column({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
@@ -2388,7 +2385,7 @@ export struct ChatPage {
             .textAlign(TextAlign.Center)
         }
         .width('100%')
-        .layoutWeight(1)
+        .height('100%')
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
         .padding(24)
@@ -2404,7 +2401,7 @@ export struct ChatPage {
             .fontColor($r('app.color.text_secondary'))
         }
         .width('100%')
-        .layoutWeight(1)
+        .height('100%')
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
       } else if (this.pdfPreviewPath !== '') {
@@ -2416,12 +2413,9 @@ export struct ChatPage {
           pageFit: pdfService.PageFit.FIT_WIDTH
         })
           .width('100%')
-          .layoutWeight(1)
+          .height('100%')
       }
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(this.themeBackground)
   }
 
   private scheduleInitialBottomAlignmentRetries(force: boolean = false): void {

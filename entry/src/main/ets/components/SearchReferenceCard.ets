@@ -3,7 +3,7 @@ import { SearchReference } from '../models/ChatModels'
 import { webview } from '@kit.ArkWeb'
 import { getAppUiState } from '../state/AppUiState'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
-import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { HdsSheetContainer } from './HdsSheetContainer'
 import { VisualEffectsMode } from '../models/ThemeColors'
 import {
   buildTimelineBarExpandTransition,
@@ -206,18 +206,18 @@ export struct SearchReferenceCard {
 
   @Builder
   WebSheetBuilder() {
-    Column() {
-      ImmersiveSheetHeader({
-        title: this.sheetTitle !== '' ? this.sheetTitle : $r('app.string.common_web_page'),
-        onLeadingClick: (): void => {
-          this.showWebSheet = false
-        }
-      })
-
+    HdsSheetContainer({
+      title: this.sheetTitle !== '' ? this.sheetTitle : $r('app.string.common_web_page'),
+      fillHeight: true,
+      backgroundColorValue: $r('app.color.background'),
+      onBack: (): void => {
+        this.showWebSheet = false
+      }
+    }) {
       if (this.sheetUrl !== '') {
         Web({ src: this.sheetUrl, controller: this.sheetWebController })
           .width('100%')
-          .layoutWeight(1)
+          .height('100%')
       } else {
         Column() {
           Text($r('app.string.common_invalid_link'))
@@ -225,13 +225,10 @@ export struct SearchReferenceCard {
             .fontColor($r('app.color.text_secondary'))
         }
         .width('100%')
-        .layoutWeight(1)
+        .height('100%')
         .justifyContent(FlexAlign.Center)
       }
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor($r('app.color.background'))
   }
 
   @Builder

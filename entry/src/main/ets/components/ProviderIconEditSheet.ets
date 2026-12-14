@@ -14,7 +14,7 @@ import {
 } from '../utils/IconGeneratorUtils'
 import { showToast } from '../utils/ToastUtil'
 import { getAppUiState } from '../state/AppUiState'
-import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { HdsSheetContainer } from './HdsSheetContainer'
 import { FullGamutColorPickerSheet } from './FullGamutColorPickerSheet'
 
 const ICON_EDIT_MODE_TEXT: string = 'text'
@@ -218,21 +218,22 @@ export struct ProviderIconEditSheet {
   }
 
   build() {
-    Column() {
-      ImmersiveSheetHeader({
-        titleFont: getSettingsTypography().pageTitle,
-        titleColor: getAppUiState().themeTextPrimary,
-        title: $r('app.string.icon_edit_title'),
-        showTrailing: true,
-        trailingColor: this.themePrimary,
-        onLeadingClick: (): void => {
-          this.onClose()
-        },
-        onTrailingClick: (): void => {
-          this.confirmSave()
-        }
-      })
-
+    HdsSheetContainer({
+      title: $r('app.string.icon_edit_title'),
+      titleFont: getSettingsTypography().pageTitle,
+      titleColor: getAppUiState().themeTextPrimary,
+      showTrailing: true,
+      trailingColor: this.themePrimary,
+      fillHeight: false,
+      initialFitHeight: 420,
+      backgroundColorValue: shouldUseWrappedMaterial() ? Color.Transparent : getAppUiState().themeBackground,
+      onBack: (): void => {
+        this.onClose()
+      },
+      onTrailingClick: (): void => {
+        this.confirmSave()
+      }
+    }) {
       Column({ space: 16 }) {
         ProviderIcon({
         iconType: this.getPreviewIconType(),
@@ -290,8 +291,6 @@ export struct ProviderIconEditSheet {
       .width('100%')
       .padding({ left: 20, right: 20, top: 18, bottom: 28 })
     }
-    .width('100%')
-    .backgroundColor(shouldUseWrappedMaterial() ? Color.Transparent : getAppUiState().themeBackground)
   }
 
   @Builder

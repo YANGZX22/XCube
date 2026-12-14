@@ -6,7 +6,7 @@ import { getAppUiState } from '../state/AppUiState'
 import { ProviderCategory } from '../models/ChatModels'
 import { BalanceResult } from '../services/ProviderBalanceService'
 import { ProviderIcon } from './ProviderIcon'
-import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { HdsSheetContainer } from './HdsSheetContainer'
 import { ImmersiveListSurface } from './ImmersiveListSurface'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
@@ -100,31 +100,31 @@ export struct ProviderBalanceSheet {
   }
 
   build() {
-    Column() {
-      ImmersiveSheetHeader({
-        title: $r('app.string.balance_query'),
-        trailingSymbol: $r('sys.symbol.arrow_clockwise'),
-        showTrailing: true,
-        trailingButtonEnabled: !this.isAnyItemLoading(),
-        trailingLoading: this.state.loading,
-        leadingColor: this.themePrimary,
-        trailingColor: this.themePrimary,
-        onLeadingClick: (): void => {
-          this.onClose()
-        },
-        onTrailingClick: (): void => {
-          this.onRefresh()
-        }
-      })
+    HdsSheetContainer({
+      title: $r('app.string.balance_query'),
+      showTrailing: true,
+      trailingSymbol: $r('sys.symbol.arrow_clockwise'),
+      trailingEnabled: !this.isAnyItemLoading(),
+      trailingLoading: this.state.loading,
+      trailingColor: this.themePrimary,
+      trailingLabel: pickLocalizedText('刷新余额', 'Refresh balance'),
+      fillHeight: false,
+      initialFitHeight: 340,
+      onBack: (): void => {
+        this.onClose()
+      },
+      onTrailingClick: (): void => {
+        this.onRefresh()
+      }
+    }) {
+      Column() {
+        if (this.state.results.length === 0 && this.state.loading) {
+          this.LoadingStateCard()
+        } else if (this.state.results.length === 0) {
+          this.EmptyStateCard()
+        } else {
+          this.SummaryStrip()
 
-      if (this.state.results.length === 0 && this.state.loading) {
-        this.LoadingStateCard()
-      } else if (this.state.results.length === 0) {
-        this.EmptyStateCard()
-      } else {
-        this.SummaryStrip()
-
-        Scroll() {
           Column() {
             ImmersiveListSurface({ isImmersive: true, cornerRadius: 20 }) {
               Column() {
@@ -148,14 +148,10 @@ export struct ProviderBalanceSheet {
           .width('100%')
           .padding({ left: 16, right: 16, top: 2, bottom: 28 })
         }
-        .width('100%')
-        .constraintSize({ maxHeight: 460 })
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
       }
+      .width('100%')
+      .padding({ bottom: 6 })
     }
-    .width('100%')
-    .padding({ bottom: 6 })
   }
 
   @Builder

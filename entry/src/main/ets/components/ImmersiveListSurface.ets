@@ -15,6 +15,7 @@ export struct ImmersiveListSurface {
   @Param isImmersive: boolean = false
   @Param receivePointLight: boolean = false
   @Param layoutWidth: Length = '100%'
+  @Param layoutHeight: Length | undefined = undefined
   @Param cornerRadius: number | BorderRadiuses = LIST_MATERIAL_CARD_RADIUS
   @Local surfaceWidth: number = 0
   @Local surfaceHeight: number = 0
@@ -39,6 +40,7 @@ export struct ImmersiveListSurface {
       this.content()
     }
     .width(this.layoutWidth)
+    .height(this.layoutHeight)
     // 受光边缘与卡片圆角对齐，前景 Row 的固定描边保留在独立节点上。
     .borderRadius(this.receivePointLight ? this.cornerRadius : 0)
     .visualEffect(this.receivePointLight ? buildPointLightBorderEffect() : undefined)

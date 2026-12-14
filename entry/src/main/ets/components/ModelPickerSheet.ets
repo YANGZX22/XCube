@@ -15,7 +15,7 @@ import { PickerModelGroup } from '../config/ProviderDetailShared'
 import { buildModelIconRenderData, ModelIconRenderData } from '../utils/ModelIconRenderUtils'
 import { getAppUiState } from '../state/AppUiState'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
-import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { HdsSheetContainer } from './HdsSheetContainer'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 
 interface PickerHeaderParams {
@@ -201,36 +201,32 @@ export struct ModelPickerSheet {
   }
 
   build() {
-    Column() {
-      this.SheetHeader()
-      this.SearchBar()
-      this.SelectionToolbar()
-      this.GroupJumpTags()
-      ModelListMaterialHost({ useMaterial: this.displayedGroups.length > 0 }) {
-        this.ModelList()
-      }
-    }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(Color.Transparent)
-  }
-
-  @Builder
-  SheetHeader() {
-    ImmersiveSheetHeader({
+    HdsSheetContainer({
+      title: $r('app.string.select_models'),
       titleFont: getSettingsTypography().pageTitle,
       titleColor: getAppUiState().themeTextPrimary,
-      title: $r('app.string.select_models'),
-      materialFeedback: false,
       showTrailing: true,
       trailingColor: this.themePrimary,
-      onLeadingClick: (): void => {
+      fillHeight: true,
+      onBack: (): void => {
         this.onCancel()
       },
       onTrailingClick: (): void => {
         this.confirmSelection()
       }
-    })
+    }) {
+      Column() {
+        this.SearchBar()
+        this.SelectionToolbar()
+        this.GroupJumpTags()
+        ModelListMaterialHost({ useMaterial: this.displayedGroups.length > 0 }) {
+          this.ModelList()
+        }
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(Color.Transparent)
+    }
   }
 
   @Builder
@@ -256,16 +252,16 @@ export struct ModelPickerSheet {
     return this.isDarkMode ? '#1AFFFFFF' : '#10000000'
   }
 
+  private getActiveChipBackground(active: boolean): ResourceColor {
+    return active ? withColorAlpha(this.themePrimary, this.isDarkMode ? '33' : '1F') : Color.Transparent
+  }
+
+  private getActiveChipBorderColor(active: boolean): ResourceColor {
+    return active ? withColorAlpha(this.themePrimary, this.isDarkMode ? '70' : '4D') : Color.Transparent
+  }
+
   @Builder
-  private ToolbarCapsuleButton(
-    icon: Resource,
-    label: ResourceStr,
-    badgeText: string,
-    active: boolean,
-    isEnabled: boolean,
-    effectTrigger: number,
-    onTap: () => void
-  ) {
+  private SelectAllToolbarButton() {
     Stack({ alignContent: Alignment.TopStart }) {
       ImmersiveButtonSurface({
         materialFactory: () => (createAppImmersiveMaterial({
@@ -279,25 +275,29 @@ export struct ModelPickerSheet {
       }) {
         Button({ type: ButtonType.Capsule, stateEffect: false }) {
           Row({ space: 4 }) {
-            SymbolGlyph(icon)
+            SymbolGlyph(this.isAllSelected() ? $r('sys.symbol.xmark_circle') : $r('sys.symbol.checkmark_circle'))
               .fontSize(13)
-              .fontColor([active ? Color.White :
-                (isEnabled ? $r('app.color.text_primary') : $r('app.color.text_tertiary'))])
-              .symbolEffect(new ReplaceSymbolEffect(EffectScope.WHOLE), effectTrigger)
+              .fontColor([this.isAllSelected() ? this.themePrimary :
+                (this.getCurrentResultCount() > 0 ? $r('app.color.text_primary') : $r('app.color.text_tertiary'))])
+              .symbolEffect(new ReplaceSymbolEffect(EffectScope.WHOLE), this.selectAllEffectTrigger)
+              .animation({ duration: 220, curve: Curve.EaseOut })
 
-            Text(label)
+            Text(this.isAllSelected()
+              ? $r('app.string.model_picker_deselect_all')
+              : $r('app.string.model_picker_select_filtered'))
               .fontSize(12.5)
               .fontWeight(FontWeight.Medium)
-              .fontColor(active ? Color.White :
-                (isEnabled ? $r('app.color.text_primary') : $r('app.color.text_tertiary')))
+              .fontColor(this.isAllSelected() ? this.themePrimary :
+                (this.getCurrentResultCount() > 0 ? $r('app.color.text_primary') : $r('app.color.text_tertiary')))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .animation({ duration: 220, curve: Curve.EaseOut })
 
-            if (badgeText !== '') {
-              Text(badgeText)
+            if (!this.isAllSelected() && this.getCurrentResultCount() > 0) {
+              Text(`${this.getCurrentResultCount()}`)
                 .fontSize(11.5)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(active ? '#DDFFFFFF' : $r('app.color.text_tertiary'))
+                .fontColor($r('app.color.text_tertiary'))
                 .fontFeature('tnum')
                 .maxLines(1)
             }
@@ -306,18 +306,86 @@ export struct ModelPickerSheet {
         }
         .height(32)
         .padding({ left: 11, right: 11 })
-        .backgroundColor(active ? withColorAlpha(this.themePrimary, 'E6') : Color.Transparent)
+        .backgroundColor(this.getActiveChipBackground(this.isAllSelected()))
         .borderRadius(16)
-        .enabled(isEnabled)
+        .border({
+          width: 0.8,
+          color: this.getActiveChipBorderColor(this.isAllSelected())
+        })
+        .animation({ duration: 220, curve: Curve.EaseOut })
+        .enabled(this.getCurrentResultCount() > 0)
         .onClick(() => {
-          if (isEnabled) {
-            onTap()
+          if (this.getCurrentResultCount() > 0) {
+            this.selectAllEffectTrigger++
+            this.toggleSelectAll()
           }
         })
       }
     }
     .height(32)
-    .opacity(isEnabled ? 1 : 0.45)
+    .opacity(this.getCurrentResultCount() > 0 ? 1 : 0.45)
+    .clip(false)
+  }
+
+  @Builder
+  private SelectedOnlyToolbarButton() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      ImmersiveButtonSurface({
+        materialFactory: () => (createAppImmersiveMaterial({
+          materialColor: Color.Transparent,
+          applyShadow: false,
+          interactive: true,
+          lightEffect: { color: undefined }
+        })),
+        fallbackShadow: false,
+        cornerRadius: 16
+      }) {
+        Button({ type: ButtonType.Capsule, stateEffect: false }) {
+          Row({ space: 4 }) {
+            SymbolGlyph(this.showSelectedOnly ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.eye'))
+              .fontSize(13)
+              .fontColor([this.showSelectedOnly ? this.themePrimary :
+                ((this.showSelectedOnly || this.selectedCountInFiltered > 0)
+                  ? $r('app.color.text_primary')
+                  : $r('app.color.text_tertiary'))])
+              .symbolEffect(new ReplaceSymbolEffect(EffectScope.WHOLE), this.selectedOnlyEffectTrigger)
+              .animation({ duration: 220, curve: Curve.EaseOut })
+
+            Text(this.showSelectedOnly
+              ? $r('app.string.model_picker_show_all')
+              : $r('app.string.model_picker_show_selected'))
+              .fontSize(12.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.showSelectedOnly ? this.themePrimary :
+                ((this.showSelectedOnly || this.selectedCountInFiltered > 0)
+                  ? $r('app.color.text_primary')
+                  : $r('app.color.text_tertiary')))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .animation({ duration: 220, curve: Curve.EaseOut })
+          }
+          .alignItems(VerticalAlign.Center)
+        }
+        .height(32)
+        .padding({ left: 11, right: 11 })
+        .backgroundColor(this.getActiveChipBackground(this.showSelectedOnly))
+        .borderRadius(16)
+        .border({
+          width: 0.8,
+          color: this.getActiveChipBorderColor(this.showSelectedOnly)
+        })
+        .animation({ duration: 220, curve: Curve.EaseOut })
+        .enabled(this.showSelectedOnly || this.selectedCountInFiltered > 0)
+        .onClick(() => {
+          if (this.showSelectedOnly || this.selectedCountInFiltered > 0) {
+            this.selectedOnlyEffectTrigger++
+            this.toggleSelectedOnly()
+          }
+        })
+      }
+    }
+    .height(32)
+    .opacity(this.showSelectedOnly || this.selectedCountInFiltered > 0 ? 1 : 0.45)
     .clip(false)
   }
 
@@ -337,35 +405,8 @@ export struct ModelPickerSheet {
         .margin({ right: 8, top: 4, bottom: 4 })
 
       Row({ space: 8 }) {
-        this.ToolbarCapsuleButton(
-          this.isAllSelected() ? $r('sys.symbol.xmark_circle') : $r('sys.symbol.checkmark_circle'),
-          this.isAllSelected()
-            ? $r('app.string.model_picker_deselect_all')
-            : $r('app.string.model_picker_select_filtered'),
-          !this.isAllSelected() && this.getCurrentResultCount() > 0 ? `${this.getCurrentResultCount()}` : '',
-          false,
-          this.getCurrentResultCount() > 0,
-          this.selectAllEffectTrigger,
-          (): void => {
-            this.selectAllEffectTrigger++
-            this.toggleSelectAll()
-          }
-        )
-
-        this.ToolbarCapsuleButton(
-          this.showSelectedOnly ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.eye'),
-          this.showSelectedOnly
-            ? $r('app.string.model_picker_show_all')
-            : $r('app.string.model_picker_show_selected'),
-          '',
-          this.showSelectedOnly,
-          this.showSelectedOnly || this.selectedCountInFiltered > 0,
-          this.selectedOnlyEffectTrigger,
-          (): void => {
-            this.selectedOnlyEffectTrigger++
-            this.toggleSelectedOnly()
-          }
-        )
+        this.SelectAllToolbarButton()
+        this.SelectedOnlyToolbarButton()
       }
       .alignItems(VerticalAlign.Center)
       .margin({ top: 4, bottom: 4 })
@@ -375,45 +416,60 @@ export struct ModelPickerSheet {
   }
 
   @Builder
+  private GroupJumpChip(groupName: string, label: ResourceStr) {
+    Stack({ alignContent: Alignment.TopStart }) {
+      ImmersiveButtonSurface({
+        materialFactory: () => (createAppImmersiveMaterial({
+          materialColor: Color.Transparent,
+          applyShadow: false,
+          interactive: true,
+          lightEffect: { color: undefined }
+        })),
+        fallbackShadow: false,
+        cornerRadius: 16
+      }) {
+        Button({ type: ButtonType.Capsule, stateEffect: false }) {
+          Text(label)
+            .fontSize(12.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.activeGroupName === groupName
+              ? this.themePrimary
+              : $r('app.color.text_secondary'))
+            .maxLines(1)
+            .animation({ duration: 220, curve: Curve.EaseOut })
+        }
+        .height(32)
+        .padding({ left: 12, right: 12 })
+        .backgroundColor(this.getActiveChipBackground(this.activeGroupName === groupName))
+        .borderRadius(16)
+        .border({
+          width: 0.8,
+          color: this.getActiveChipBorderColor(this.activeGroupName === groupName)
+        })
+        .animation({ duration: 220, curve: Curve.EaseOut })
+        .onClick(() => {
+          if (groupName === '') {
+            this.activeGroupName = ''
+          } else {
+            this.activeGroupName = this.activeGroupName === groupName ? '' : groupName
+          }
+        })
+      }
+    }
+    .height(32)
+    .clip(false)
+  }
+
+  @Builder
   GroupJumpTags() {
     if (this.groups.length > 1) {
       Row() {
         Scroll() {
           Row({ space: 8 }) {
+            this.GroupJumpChip('', pickLocalizedText('全部', 'All'))
+
             ForEach(this.groups, (group: PickerModelGroup) => {
-              Stack({ alignContent: Alignment.TopStart }) {
-                ImmersiveButtonSurface({
-                  materialFactory: () => (createAppImmersiveMaterial({
-                    materialColor: Color.Transparent,
-                    applyShadow: false,
-                    interactive: true,
-                    lightEffect: { color: undefined }
-                  })),
-                  fallbackShadow: false,
-                  cornerRadius: 16
-                }) {
-                  Button({ type: ButtonType.Capsule, stateEffect: false }) {
-                    Text(group.name)
-                      .fontSize(12.5)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(this.activeGroupName === group.name
-                        ? Color.White
-                        : $r('app.color.text_secondary'))
-                      .maxLines(1)
-                  }
-                  .height(32)
-                  .padding({ left: 12, right: 12 })
-                  .backgroundColor(this.activeGroupName === group.name
-                    ? withColorAlpha(this.themePrimary, 'E6')
-                    : Color.Transparent)
-                  .borderRadius(16)
-                  .onClick(() => {
-                    this.activeGroupName = this.activeGroupName === group.name ? '' : group.name
-                  })
-                }
-              }
-              .height(32)
-              .clip(false)
+              this.GroupJumpChip(group.name, group.name)
             }, (group: PickerModelGroup) => `jump::${group.name}`)
           }
           .padding({ left: 16, right: 16, top: 4, bottom: 4 })
@@ -479,10 +535,14 @@ export struct ModelPickerSheet {
       }
       .sticky(StickyStyle.None)
       .width('100%')
-      .layoutWeight(1)
+      .height('100%')
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
       .cachedCount(this.getListCachedCount())
+      .nestedScroll({
+        scrollForward: NestedScrollMode.SELF_ONLY,
+        scrollBackward: NestedScrollMode.SELF_ONLY
+      })
     }
   }
 

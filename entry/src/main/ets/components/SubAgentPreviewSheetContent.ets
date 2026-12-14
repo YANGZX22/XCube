@@ -14,7 +14,7 @@ import {
   SUB_AGENT_TOOL_EVENT_ERROR,
   SUB_AGENT_TOOL_EVENT_RUNNING
 } from '../services/SubAgentService'
-import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { HDS_SHEET_CONTENT_TOP_PADDING, HdsSheetContainer } from './HdsSheetContainer'
 import { getAppUiState } from '../state/AppUiState'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
@@ -120,14 +120,14 @@ export struct SubAgentPreviewSheetContent {
   }
 
   build() {
-    Column() {
-      ImmersiveSheetHeader({
-        title: pickLocalizedText('子智能体实时预览', 'Sub-agent Live Preview'),
-        onLeadingClick: (): void => {
-          this.onClose()
-        }
-      })
-
+    HdsSheetContainer({
+      title: pickLocalizedText('子智能体实时预览', 'Sub-agent Live Preview'),
+      fillHeight: true,
+      overlayTitleBar: true,
+      onBack: (): void => {
+        this.onClose()
+      }
+    }) {
       if (this.previewState.agents.length === 0) {
         Column({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.gearshape'))
@@ -150,7 +150,8 @@ export struct SubAgentPreviewSheetContent {
             .padding({ left: 32, right: 32 })
         }
         .width('100%')
-        .layoutWeight(1)
+        .height('100%')
+        .padding({ top: HDS_SHEET_CONTENT_TOP_PADDING })
         .justifyContent(FlexAlign.Center)
       } else {
         Scroll() {
@@ -160,16 +161,14 @@ export struct SubAgentPreviewSheetContent {
             }, (agent: SubAgentLiveState, index: number) => this.getAgentKey(agent, index))
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 4, bottom: 24 })
+          .padding({ left: 16, right: 16, top: HDS_SHEET_CONTENT_TOP_PADDING, bottom: 24 })
         }
         .width('100%')
-        .layoutWeight(1)
+        .height('100%')
         .scrollBar(BarState.Auto)
         .align(Alignment.Top)
       }
     }
-    .width('100%')
-    .height('100%')
   }
 
   @Builder

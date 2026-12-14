@@ -52,7 +52,6 @@ import {
 import { showSnackBar, SnackBarDisplayOptions, SnackBarTone } from '../utils/ToastUtil'
 import { getAppUiState } from '../state/AppUiState'
 import { formatLocalizedCount, pickLocalizedText } from '../utils/LocalizedTextUtils'
-import { getSettingsSheetContentMaxHeight } from '../utils/SettingsPageLayoutHelper'
 import {
   APP_MENU_BORDER_RADIUS,
   APP_MENU_ITEM_FONT,
@@ -64,7 +63,7 @@ import {
 } from '../utils/WrappedMaterialSupport'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { ChatFloatingImmersiveButton } from './ChatFloatingImmersiveButton'
-import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { HDS_SHEET_CONTENT_TOP_PADDING, HdsSheetContainer } from './HdsSheetContainer'
 import { SETTINGS_FORM_VALUE_FONT_SIZE, SettingsFormSelect } from './settings/SettingsFormSelect'
 import { SavedPlacesCard } from './SavedPlacesCard'
 import { EmailAccountSettingsCard } from './EmailAccountSettingsCard'
@@ -1603,22 +1602,23 @@ export struct ToolsCenterPanel {
 
   @Builder
   ModLensConfigSheetBuilder() {
-    Column() {
-      ImmersiveSheetHeader({
-        titleFont: getSettingsTypography().pageTitle,
-        titleColor: getAppUiState().themeTextPrimary,
-        title: pickLocalizedText('视觉理解', 'Vision'),
-        showTrailing: true,
-        trailingColor: this.themePrimary,
-        onLeadingClick: (): void => {
-          this.enableModLensAfterSave = false
-          this.showModLensConfigSheet = false
-        },
-        onTrailingClick: (): void => {
-          this.handleSaveModLensConfig()
-        }
-      })
-
+    HdsSheetContainer({
+      title: pickLocalizedText('视觉理解', 'Vision'),
+      titleFont: getSettingsTypography().pageTitle,
+      titleColor: getAppUiState().themeTextPrimary,
+      showTrailing: true,
+      trailingColor: this.themePrimary,
+      fillHeight: true,
+      overlayTitleBar: true,
+      backgroundColorValue: getAppUiState().themeBackground,
+      onBack: (): void => {
+        this.enableModLensAfterSave = false
+        this.showModLensConfigSheet = false
+      },
+      onTrailingClick: (): void => {
+        this.handleSaveModLensConfig()
+      }
+    }) {
       Scroll() {
         Column({ space: 16 }) {
           Text(pickLocalizedText(
@@ -1737,37 +1737,34 @@ export struct ToolsCenterPanel {
           }
         }
         .width('100%')
-        .padding({ left: 16, right: 16, bottom: 24 })
+        .padding({ left: 16, right: 16, top: HDS_SHEET_CONTENT_TOP_PADDING, bottom: 24 })
       }
       .width('100%')
-      .layoutWeight(1)
+      .height('100%')
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(getAppUiState().themeBackground)
   }
 
   @Builder
   SearchConfigSheetBuilder() {
-    Column() {
-      ImmersiveSheetHeader({
-        titleFont: getSettingsTypography().pageTitle,
-        titleColor: getAppUiState().themeTextPrimary,
-        title: $r('app.string.search_service_config'),
-        showTrailing: true,
-        trailingColor: this.themePrimary,
-        onLeadingClick: (): void => {
-          this.requestCloseSearchConfigSheet()
-        },
-        onTrailingClick: (): void => {
-          this.handleSaveAndCloseSearchSettings()
-        }
-      })
-
-      Scroll() {
-        Column() {
-          Text($r('app.string.search_service_config_desc'))
+    HdsSheetContainer({
+      title: $r('app.string.search_service_config'),
+      titleFont: getSettingsTypography().pageTitle,
+      titleColor: getAppUiState().themeTextPrimary,
+      showTrailing: true,
+      trailingColor: this.themePrimary,
+      fillHeight: false,
+      initialFitHeight: 420,
+      onBack: (): void => {
+        this.requestCloseSearchConfigSheet()
+      },
+      onTrailingClick: (): void => {
+        this.handleSaveAndCloseSearchSettings()
+      }
+    }) {
+      Column() {
+        Text($r('app.string.search_service_config_desc'))
             .font(getSettingsTypography().subtitle)
             .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
             .fontColor($r('app.color.text_caption'))
@@ -2007,38 +2004,32 @@ export struct ToolsCenterPanel {
             .margin({ top: 10 })
           }
         }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-        .padding({ left: 16, right: 16, bottom: 24 })
-      }
       .width('100%')
-      .constraintSize({ maxHeight: getSettingsSheetContentMaxHeight(getAppUiState().windowHeightVp) })
-      .flexShrink(1)
-      .scrollBar(BarState.Off)
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 16, right: 16, top: 4, bottom: 24 })
     }
-    .width('100%')
-    .backgroundColor(Color.Transparent)
   }
 
   @Builder
   McpServerSheetBuilder() {
-    Column() {
-      ImmersiveSheetHeader({
-        titleFont: getSettingsTypography().pageTitle,
-        titleColor: getAppUiState().themeTextPrimary,
-        title: this.getMcpFormTitle(),
-        showTrailing: true,
-        trailingButtonEnabled: !this.isSavingMcpServer,
-        trailingLoading: this.isSavingMcpServer,
-        trailingColor: this.themePrimary,
-        onLeadingClick: (): void => {
-          this.showMcpServerSheet = false
-        },
-        onTrailingClick: (): void => {
-          this.handleSaveMcpServer()
-        }
-      })
-
+    HdsSheetContainer({
+      title: this.getMcpFormTitle(),
+      titleFont: getSettingsTypography().pageTitle,
+      titleColor: getAppUiState().themeTextPrimary,
+      showTrailing: true,
+      trailingEnabled: !this.isSavingMcpServer,
+      trailingLoading: this.isSavingMcpServer,
+      trailingColor: this.themePrimary,
+      fillHeight: true,
+      overlayTitleBar: true,
+      backgroundColorValue: getAppUiState().themeBackground,
+      onBack: (): void => {
+        this.showMcpServerSheet = false
+      },
+      onTrailingClick: (): void => {
+        this.handleSaveMcpServer()
+      }
+    }) {
       Scroll() {
         Column({ space: 14 }) {
           ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
@@ -2512,36 +2503,34 @@ export struct ToolsCenterPanel {
           }
         }
         .width('100%')
-        .padding({ left: 16, right: 16, bottom: 24 })
+        .padding({ left: 16, right: 16, top: HDS_SHEET_CONTENT_TOP_PADDING, bottom: 24 })
       }
       .width('100%')
-      .layoutWeight(1)
+      .height('100%')
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(getAppUiState().themeBackground)
   }
 
   @Builder
   SkillConfigSheetBuilder() {
-    Column() {
-      ImmersiveSheetHeader({
-        titleFont: getSettingsTypography().pageTitle,
-        titleColor: getAppUiState().themeTextPrimary,
-        title: this.getSkillFormTitle(),
-        showTrailing: !this.skillReadOnly,
-        trailingButtonEnabled: !this.isSavingSkill && !this.isImportingSkillDocs,
-        trailingLoading: this.isSavingSkill,
-        trailingColor: this.themePrimary,
-        onLeadingClick: (): void => {
-          this.showSkillConfigSheet = false
-        },
-        onTrailingClick: (): void => {
-          this.handleSaveSkill()
-        }
-      })
-
+    HdsSheetContainer({
+      title: this.getSkillFormTitle(),
+      titleFont: getSettingsTypography().pageTitle,
+      titleColor: getAppUiState().themeTextPrimary,
+      showTrailing: !this.skillReadOnly,
+      trailingEnabled: !this.isSavingSkill && !this.isImportingSkillDocs,
+      trailingLoading: this.isSavingSkill,
+      trailingColor: this.themePrimary,
+      fillHeight: true,
+      overlayTitleBar: true,
+      onBack: (): void => {
+        this.showSkillConfigSheet = false
+      },
+      onTrailingClick: (): void => {
+        this.handleSaveSkill()
+      }
+    }) {
       Scroll() {
         Column({ space: 14 }) {
           if (!this.skillReadOnly) {
@@ -2590,15 +2579,13 @@ export struct ToolsCenterPanel {
           }
         }
         .width('100%')
-        .padding({ left: 16, right: 16, bottom: 24 })
+        .padding({ left: 16, right: 16, top: HDS_SHEET_CONTENT_TOP_PADDING, bottom: 24 })
       }
       .width('100%')
-      .layoutWeight(1)
+      .height('100%')
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(Color.Transparent)
   }
 
   @Builder

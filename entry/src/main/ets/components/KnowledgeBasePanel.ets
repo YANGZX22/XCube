@@ -34,7 +34,7 @@ import { VisualEffectsMode } from '../models/ThemeColors'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { showSnackBar, SnackBarDisplayOptions, SnackBarTone } from '../utils/ToastUtil'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
-import { ImmersiveSheetHeader } from './ImmersiveSheetHeader'
+import { HdsSheetContainer } from './HdsSheetContainer'
 import { EmailKnowledgeCategory } from './EmailKnowledgeCategory'
 import { ManuscriptPageTitle } from './index/ManuscriptPageTitle'
 import { MANUSCRIPT_TOP_ACTION_SIZE } from './index/ManuscriptTopArcButton'
@@ -1119,101 +1119,102 @@ export struct KnowledgeBasePanel {
 
   @Builder
   private PreviewSheetContent() {
-    Column() {
-      ImmersiveSheetHeader({
-        title: this.previewTitle !== '' ? this.previewTitle : pickLocalizedText('文件预览', 'File preview'),
-        onLeadingClick: (): void => {
-          this.closeDocumentPreview()
-        }
-      })
+    HdsSheetContainer({
+      title: this.previewTitle !== '' ? this.previewTitle : pickLocalizedText('文件预览', 'File preview'),
+      fillHeight: true,
+      backgroundColorValue: getAppUiState().themeBackground,
+      onBack: (): void => {
+        this.closeDocumentPreview()
+      }
+    }) {
+      Column() {
+        if (this.previewError !== '') {
+          Column({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+              .fontSize(28)
+              .fontColor([$r('app.color.status_error')])
 
-      if (this.previewError !== '') {
-        Column({ space: 8 }) {
-          SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
-            .fontSize(28)
-            .fontColor([$r('app.color.status_error')])
-
-          Text(this.previewError)
-            .fontSize(14)
-            .fontColor($r('app.color.text_secondary'))
-            .textAlign(TextAlign.Center)
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
-        .padding(24)
-      } else if (this.previewLoading) {
-        Column({ space: 10 }) {
-          LoadingProgress()
-            .width(28)
-            .height(28)
-            .color(this.themePrimary)
-
-          Text(pickLocalizedText('正在加载预览...', 'Loading preview...'))
-            .fontSize(14)
-            .fontColor($r('app.color.text_secondary'))
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
-      } else if (this.previewKind === 'image' && this.previewPath !== '') {
-        Stack() {
-          Image(this.getImagePreviewSource())
-            .width('100%')
-            .height('100%')
-            .objectFit(ImageFit.Contain)
-            .draggable(false)
-            .onError(() => {
-              this.previewError = pickLocalizedText('图片预览失败', 'Failed to preview image')
-            })
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .backgroundColor(Color.Black)
-      } else if (this.previewKind === 'pdf' && this.previewPath !== '') {
-        PdfView({
-          controller: this.pdfPreviewController,
-          pageLayout: pdfService.PageLayout.LAYOUT_SINGLE,
-          isContinuous: true,
-          showScroll: true,
-          pageFit: pdfService.PageFit.FIT_WIDTH
-        })
-          .width('100%')
-          .layoutWeight(1)
-      } else if (this.previewKind === 'text') {
-        Scroll() {
-          Column({ space: 12 }) {
-            Text(this.previewText)
-              .width('100%')
+            Text(this.previewError)
               .fontSize(14)
-              .fontColor($r('app.color.text_primary'))
-              .lineHeight(22)
-
-            if (this.previewTextTruncated) {
-              Text(pickLocalizedText(
-                '预览已达到 200 万字符上限，索引同样只使用此前内容。',
-                'Preview reached the 2,000,000-character limit; the index uses the same prefix.'
-              ))
-                .width('100%')
-                .fontSize(12)
-                .fontColor($r('app.color.text_tertiary'))
-                .padding({ top: 8, bottom: 16 })
-            }
+              .fontColor($r('app.color.text_secondary'))
+              .textAlign(TextAlign.Center)
           }
           .width('100%')
-          .padding({ left: 20, right: 20, top: 16, bottom: 28 })
-          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+          .padding(24)
+        } else if (this.previewLoading) {
+          Column({ space: 10 }) {
+            LoadingProgress()
+              .width(28)
+              .height(28)
+              .color(this.themePrimary)
+
+            Text(pickLocalizedText('正在加载预览...', 'Loading preview...'))
+              .fontSize(14)
+              .fontColor($r('app.color.text_secondary'))
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+        } else if (this.previewKind === 'image' && this.previewPath !== '') {
+          Stack() {
+            Image(this.getImagePreviewSource())
+              .width('100%')
+              .height('100%')
+              .objectFit(ImageFit.Contain)
+              .draggable(false)
+              .onError(() => {
+                this.previewError = pickLocalizedText('图片预览失败', 'Failed to preview image')
+              })
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .backgroundColor(Color.Black)
+        } else if (this.previewKind === 'pdf' && this.previewPath !== '') {
+          PdfView({
+            controller: this.pdfPreviewController,
+            pageLayout: pdfService.PageLayout.LAYOUT_SINGLE,
+            isContinuous: true,
+            showScroll: true,
+            pageFit: pdfService.PageFit.FIT_WIDTH
+          })
+            .width('100%')
+            .layoutWeight(1)
+        } else if (this.previewKind === 'text') {
+          Scroll() {
+            Column({ space: 12 }) {
+              Text(this.previewText)
+                .width('100%')
+                .fontSize(14)
+                .fontColor($r('app.color.text_primary'))
+                .lineHeight(22)
+
+              if (this.previewTextTruncated) {
+                Text(pickLocalizedText(
+                  '预览已达到 200 万字符上限，索引同样只使用此前内容。',
+                  'Preview reached the 2,000,000-character limit; the index uses the same prefix.'
+                ))
+                  .width('100%')
+                  .fontSize(12)
+                  .fontColor($r('app.color.text_tertiary'))
+                  .padding({ top: 8, bottom: 16 })
+              }
+            }
+            .width('100%')
+            .padding({ left: 20, right: 20, top: 16, bottom: 28 })
+            .alignItems(HorizontalAlign.Start)
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .scrollBar(BarState.Auto)
         }
-        .width('100%')
-        .layoutWeight(1)
-        .scrollBar(BarState.Auto)
       }
+      .width('100%')
+      .height('100%')
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(getAppUiState().themeBackground)
   }
 
   @Builder
