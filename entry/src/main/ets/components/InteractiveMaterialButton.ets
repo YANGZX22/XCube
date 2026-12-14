@@ -22,18 +22,23 @@ export struct InteractiveMaterialButton {
   @Param applyShadow: boolean | undefined = undefined
   @Param buttonShadow: ShadowOptions | undefined = undefined
   @Param responsePadding: number = 0
+  @Param materialPresetOverride: MaterialEffectPreset | undefined = undefined
   @Param accessibilityLabel: ResourceStr = ''
   @Event onActivate: () => void = (): void => {}
   @BuilderParam content: () => void
 
   @Computed
   private get buttonMaterial(): uiMaterial.Material | undefined {
+    const effectivePreset = this.materialPresetOverride !== undefined
+      ? this.materialPresetOverride
+      : getCardMaterialPreset()
     return createAppImmersiveMaterial({
       materialColor: this.materialColor,
       colorInvert: this.colorInvert,
-      applyShadow: this.applyShadow ?? (this.buttonShadow === undefined && getCardMaterialPreset() === MaterialEffectPreset.STRONG),
+      applyShadow: this.applyShadow ?? (this.buttonShadow === undefined && effectivePreset === MaterialEffectPreset.STRONG),
       interactive: this.interactive,
-      lightEffect: {}
+      lightEffect: {},
+      presetOverride: this.materialPresetOverride
     })
   }
 
@@ -42,7 +47,8 @@ export struct InteractiveMaterialButton {
     const colorKey = typeof this.materialColor === 'string' || typeof this.materialColor === 'number'
       ? `${this.materialColor}`
       : 'res'
-    return `${this.isEnabled}_${this.activeState}_${this.colorInvert}_${colorKey}`
+    const presetKey = this.materialPresetOverride !== undefined ? `${this.materialPresetOverride}` : 'auto'
+    return `${this.isEnabled}_${this.activeState}_${this.colorInvert}_${colorKey}_${presetKey}`
   }
 
   private getAccessibilityLabel(): string {

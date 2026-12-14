@@ -96,6 +96,7 @@ export struct ImmersiveSegmentButton {
       enableStateAnimation: true
     })
       .width('100%')
+      .constraintSize({ maxWidth: '100%' })
       .clip(false)
   }
 

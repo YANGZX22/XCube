@@ -137,6 +137,8 @@ export class TimelineBlock {
   // 合并栏只读预汇总状态，不在每次流式刷新时遍历全部历史条目。
   hasPendingQuestion: boolean = false
   hasExecutingTools: boolean = false
+  activeToolStatus: string = ''
+  executingToolCallIds: string[] = []
   lastReasoningSegmentId: string = ''
   hasLegacyReasoning: boolean = false
   hasSearch: boolean = false

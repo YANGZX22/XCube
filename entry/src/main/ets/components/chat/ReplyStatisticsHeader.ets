@@ -66,9 +66,9 @@ struct ReplyTiming {
   private get elapsedText(): string {
     if (this.elapsedMs < 0) return pickLocalizedText('用时未记录', 'Time not recorded')
     const seconds = Math.floor(this.elapsedMs / 1000)
-    if (seconds < 60) return pickLocalizedText(`已用时 ${seconds} 秒`, `Elapsed ${seconds}s`)
+    if (seconds < 60) return pickLocalizedText(`已用时 ${seconds} 秒`, `Worked for ${seconds}s`)
     const minutes = Math.floor(seconds / 60)
-    return pickLocalizedText(`已用时 ${minutes} 分 ${seconds % 60} 秒`, `Elapsed ${minutes}m ${seconds % 60}s`)
+    return pickLocalizedText(`已用时 ${minutes} 分 ${seconds % 60} 秒`, `Worked for ${minutes}m ${seconds % 60}s`)
   }
 
   @Computed

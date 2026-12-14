@@ -14,6 +14,8 @@ import {
 } from '../utils/TimelineBarTransitionUtils'
 import { WorkspaceFileChange } from '../utils/WorkspaceDiffUtils'
 import { formatWorkspaceFileSize } from '../utils/WorkspaceExplorerTree'
+import { AgentStatusIcon } from './AgentStatusIcon'
+import { AgentStatusKey } from '../config/AgentStatusConfig'
 
 export class MessageWorkspaceChangesPayload {
   id: string = ''
@@ -294,10 +296,11 @@ export struct WorkspaceFileDiffCard {
       // 36vp 紧凑可折叠标题栏（与 ToolCallCard / SearchReferenceCard 对齐）
       Row() {
         Flex({ direction: FlexDirection.Row, alignItems: ItemAlign.Center }) {
-          SymbolGlyph($r('sys.symbol.doc_text'))
-            .fontSize(14)
-            .fontColor([this.isManuscriptMode ? this.themePrimary : $r('app.color.text_secondary')])
-            .flexShrink(0)
+          AgentStatusIcon({
+            status: AgentStatusKey.EDITING,
+            animated: false,
+            iconSize: 16
+          })
 
           Text(pickLocalizedText('工作区文件变更', 'Workspace Changes'))
             .fontSize(13)
@@ -558,9 +561,11 @@ export struct WorkspaceFileDiffCard {
   }
 }
 
+const EDITING_INTRO_ANIMATION_DURATION_MS: number = 2400
+
 /**
  * 对话回合结束时的文件变更汇总卡片：
- * - 头部：N 个文件变更 +总新增行 -总删除行 ⌄   [ 📄 审阅 ]
+ * - 头部：[Editing 图标] N 个文件变更 +总新增行 -总删除行 ⌄   [ 📄 审阅 ]
  * - 列表：文件图标 + 文件名 + 所在工作区路径 + 该文件 +新增/-删除行（点击行可展开内联 Diff 或在工作区打开）
  */
 @ComponentV2
@@ -571,6 +576,32 @@ export struct WorkspaceTurnSummaryCard {
 
   @Local isListExpanded: boolean = true
   @Local expandedDiffPaths: string[] = []
+  @Local private isEditingIntroAnimating: boolean = false
+  private editingIntroTimer: number = -1
+
+  aboutToAppear(): void {
+    this.startEditingIntroAnimation()
+  }
+
+  aboutToDisappear(): void {
+    this.clearEditingIntroTimer()
+  }
+
+  private clearEditingIntroTimer(): void {
+    if (this.editingIntroTimer !== -1) {
+      clearTimeout(this.editingIntroTimer)
+      this.editingIntroTimer = -1
+    }
+  }
+
+  private startEditingIntroAnimation(): void {
+    this.clearEditingIntroTimer()
+    this.isEditingIntroAnimating = true
+    this.editingIntroTimer = setTimeout((): void => {
+      this.editingIntroTimer = -1
+      this.isEditingIntroAnimating = false
+    }, EDITING_INTRO_ANIMATION_DURATION_MS)
+  }
 
   private get isDarkMode(): boolean {
     return getAppUiState().isDarkMode
@@ -626,6 +657,12 @@ export struct WorkspaceTurnSummaryCard {
       // 顶部汇总头：N 个文件变更 +A -D ⌄  |  沉浸光感 [ 📄 审阅 ] 按钮
       Row({ space: 8 }) {
         Row({ space: 6 }) {
+          AgentStatusIcon({
+            status: AgentStatusKey.EDITING,
+            animated: this.isEditingIntroAnimating,
+            iconSize: 16
+          })
+
           Text(pickLocalizedText(
             `${this.payload.changes.length} 个文件变更`,
             `${this.payload.changes.length} ${this.payload.changes.length === 1 ? 'file' : 'files'} changed`

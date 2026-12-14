@@ -53,6 +53,7 @@ struct ChatInputSettingsPage {
   }
 
   @Local chatInputEnterKeySend: boolean = false
+  @Local chatHideThinking: boolean = false
   @Local chatOrderedResponseHistory: boolean = false
   @Local chatPasteLongTextAsAttachment: boolean = true
   @Local chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
@@ -72,6 +73,7 @@ struct ChatInputSettingsPage {
 
   private reloadSettings(): void {
     this.chatInputEnterKeySend = this.settingsManager.getChatInputEnterKeySend()
+    this.chatHideThinking = this.settingsManager.getChatHideThinking()
     this.chatOrderedResponseHistory = this.settingsManager.getChatOrderedResponseHistory()
     this.chatPasteLongTextAsAttachment = this.settingsManager.getChatPasteLongTextAsAttachment()
     this.chatInFlightSendAction = this.settingsManager.getChatInFlightSendAction()
@@ -120,6 +122,18 @@ struct ChatInputSettingsPage {
         console.error('ChatInputSettingsPage', `Failed to set enter key behavior: ${JSON.stringify(error)}`)
         this.chatInputEnterKeySend = previousValue
         setAppUiStateValue(AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND, previousValue)
+      }
+    }
+    callbacks.onToggleChatHideThinking = async (value: boolean): Promise<void> => {
+      const previousValue = this.chatHideThinking
+      this.chatHideThinking = value
+      setAppUiStateValue(AppStorageKeys.CHAT_HIDE_THINKING, value)
+      try {
+        await this.settingsManager.setChatHideThinking(value)
+      } catch (error) {
+        console.error('ChatInputSettingsPage', `Failed to set hide thinking: ${JSON.stringify(error)}`)
+        this.chatHideThinking = previousValue
+        setAppUiStateValue(AppStorageKeys.CHAT_HIDE_THINKING, previousValue)
       }
     }
     callbacks.onToggleChatOrderedResponseHistory = async (value: boolean): Promise<void> => {
@@ -199,6 +213,7 @@ struct ChatInputSettingsPage {
           IndexSettingsSheetContent({
             settingsSheetType: SettingsSheetType.CHAT_INPUT,
             chatInputEnterKeySend: this.chatInputEnterKeySend,
+            chatHideThinking: this.chatHideThinking,
             chatOrderedResponseHistory: this.chatOrderedResponseHistory,
             chatPasteLongTextAsAttachment: this.chatPasteLongTextAsAttachment,
             chatInFlightSendAction: this.chatInFlightSendAction,

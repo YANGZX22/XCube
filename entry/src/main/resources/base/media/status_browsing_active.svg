@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
+  <circle fill="none" cx="10.5" cy="13.5" r="7.5" stroke="#3B4453" stroke-width="1.8" />
+  <path fill="none" d="M3 13.5H18" stroke="#3B4453" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+  <g transform="translate(10.5 13.5)">
+    <g>
+      <animateTransform attributeName="transform" dur="2.6s" values="1 1;.68 1;.22 1;.68 1;1 1" keyTimes="0;0.25;0.5;0.75;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1" type="scale" />
+      <g transform="translate(-10.5 -13.5)">
+        <path fill="none" d="M10.5 6C14.642 6 18 9.358 18 13.5C18 17.642 14.642 21 10.5 21C6.358 21 3 17.642 3 13.5C3 9.358 6.358 6 10.5 6Z" stroke="#3B4453" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+      </g>
+    </g>
+  </g>
+  <g transform="translate(10.5 13.5)">
+    <g>
+      <animateTransform attributeName="transform" dur="2.6s" values=".22 1;.68 1;1 1;.68 1;.22 1" keyTimes="0;0.25;0.5;0.75;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1" type="scale" />
+      <g transform="translate(-10.5 -13.5)">
+        <path fill="none" d="M10.5 6C14.642 6 18 9.358 18 13.5C18 17.642 14.642 21 10.5 21C6.358 21 3 17.642 3 13.5C3 9.358 6.358 6 10.5 6Z" stroke="#3B4453" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+      </g>
+    </g>
+  </g>
+  <g transform="translate(19.5 4.5)">
+    <g>
+      <animateTransform attributeName="transform" dur="2.4s" values=".85 .85;1.12 1.12;.85 .85" keyTimes="0;0.5;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1" type="scale" />
+      <g>
+        <animateTransform attributeName="transform" dur="2.4s" values="0;45;90" keyTimes="0;0.5;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1" type="rotate" />
+        <g transform="translate(-19.5 -4.5)">
+          <path d="M19.5 1.2Q19.995 4.005 22.8 4.5Q19.995 4.995 19.5 7.8Q19.005 4.995 16.2 4.5Q19.005 4.005 19.5 1.2Z" fill="#3D7BFF" stroke="#3D7BFF" stroke-width=".8" stroke-linejoin="round" />
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

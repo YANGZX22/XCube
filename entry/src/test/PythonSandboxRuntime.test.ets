@@ -8,10 +8,8 @@ import {
   PYTHON_MAX_OUTPUT_IMAGE_BYTES,
   PYTHON_MAX_OUTPUT_IMAGE_TOTAL_BYTES,
   PYTHON_MAX_REQUESTED_PACKAGES,
-  PYTHON_MAX_WORKSPACE_FILE_BYTES,
   PYTHON_MAX_WORKSPACE_FILES,
   PYTHON_MAX_WORKSPACE_RUN_FILES,
-  PYTHON_MAX_WORKSPACE_TOTAL_BYTES,
   PYTHON_PACKAGE_LOAD_TIMEOUT_MS,
   PYTHON_RUNTIME_READY_TIMEOUT_MS,
   normalizePythonPackageSpecs
@@ -259,9 +257,9 @@ export default function pythonSandboxRuntimeTest() {
 
     it('mounts_a_bounded_session_workspace_for_python_and_binary_data_files', 0, () => {
       expect(PYTHON_MAX_WORKSPACE_FILES).assertEqual(64)
-      expect(PYTHON_MAX_WORKSPACE_FILE_BYTES).assertEqual(16 * 1024 * 1024)
-      expect(PYTHON_MAX_WORKSPACE_TOTAL_BYTES).assertEqual(32 * 1024 * 1024)
       expect(PYTHON_MAX_WORKSPACE_RUN_FILES).assertEqual(16)
+      expect(PYODIDE_HOST_HTML.includes('MAX_WORKSPACE_FILE_BYTES')).assertFalse()
+      expect(PYODIDE_HOST_HTML.includes('MAX_WORKSPACE_TOTAL_BYTES')).assertFalse()
       expect(normalizePythonWorkspacePath('src/main.py')).assertEqual('src/main.py')
       expect(normalizePythonWorkspacePath('data/input.txt')).assertEqual('data/input.txt')
       expect(normalizePythonWorkspacePath('./notes\\readme.md')).assertEqual('notes/readme.md')

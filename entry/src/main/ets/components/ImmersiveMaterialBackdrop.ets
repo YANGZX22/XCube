@@ -27,8 +27,8 @@ export struct ImmersiveMaterialBackdrop {
   private MaterialBar() {
     Row() {
       Row() {}
-        .width(this.surfaceWidth ?? SURFACE_LENGTH)
-        .height(this.surfaceHeight ?? SURFACE_LENGTH)
+        .width(SURFACE_LENGTH)
+        .height(SURFACE_LENGTH)
         .borderRadius(this.cornerRadius)
         .systemMaterial(this.materialFactory !== undefined ? this.materialFactory() : createAppImmersiveMaterial({
           materialColor: this.materialColor,

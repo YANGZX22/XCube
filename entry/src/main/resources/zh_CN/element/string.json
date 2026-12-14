@@ -1313,6 +1313,10 @@
       "value": "正在思考"
     },
     {
+      "name": "reasoning_finished",
+      "value": "已完成思考"
+    },
+    {
       "name": "favorite_models_empty_title",
       "value": "暂无收藏模型"
     },
@@ -2115,6 +2119,14 @@
     {
       "name": "chat_input_independent_send_button_desc",
       "value": "开启后，键盘上的换行按钮会被替换成发送"
+    },
+    {
+      "name": "chat_hide_thinking_title",
+      "value": "隐藏思考过程"
+    },
+    {
+      "name": "chat_hide_thinking_desc",
+      "value": "开启后思考过程不可见，仅显示已完成思考"
     },
     {
       "name": "chat_ordered_response_history_title",

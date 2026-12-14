@@ -9,6 +9,8 @@ import {
   buildTimelineBarExpandTransition,
   getTimelineBarExpandAnimation
 } from '../utils/TimelineBarTransitionUtils'
+import { AgentStatusIcon } from './AgentStatusIcon'
+import { AgentStatusKey } from '../config/AgentStatusConfig'
 
 @ComponentV2
 export struct SearchReferenceCard {
@@ -69,10 +71,12 @@ export struct SearchReferenceCard {
     Column() {
       // ========== 联网查询标题栏 ==========
       Row() {
-        // 联网搜索图标
-        SymbolGlyph($r('sys.symbol.worldclock_fill_2'))
-          .fontSize(14)
-          .fontColor([this.isManuscriptMode ? this.themePrimary : $r('app.color.text_secondary')])
+        // 联网搜索状态图标
+        AgentStatusIcon({
+          status: AgentStatusKey.SEARCHING,
+          animated: false,
+          iconSize: 16
+        })
 
         // 标题文本
         Text($r('app.string.web_search'))

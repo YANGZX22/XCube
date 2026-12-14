@@ -33,6 +33,7 @@ export struct IndexSettingsSheetContent {
   @Param notifyOnComplete: boolean = true
   @Param notifyOnFailed: boolean = true
   @Param chatInputEnterKeySend: boolean = false
+  @Param chatHideThinking: boolean = false
   @Param chatOrderedResponseHistory: boolean = false
   @Param chatPasteLongTextAsAttachment: boolean = true
   @Param chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
@@ -275,6 +276,13 @@ export struct IndexSettingsSheetContent {
       this.NotificationToggleItem($r('app.string.chat_input_independent_send_button_title'),
         $r('app.string.chat_input_independent_send_button_desc'), this.chatInputEnterKeySend, (value: boolean) => {
           this.callbacks.onToggleChatInputEnterKeySend(value)
+        })
+
+      Divider().color(this.themeDivider)
+
+      this.NotificationToggleItem($r('app.string.chat_hide_thinking_title'),
+        $r('app.string.chat_hide_thinking_desc'), this.chatHideThinking, (value: boolean) => {
+          this.callbacks.onToggleChatHideThinking(value)
         })
 
       Divider().color(this.themeDivider)

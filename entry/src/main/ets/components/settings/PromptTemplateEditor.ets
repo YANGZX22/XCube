@@ -26,7 +26,9 @@ export struct PromptTemplateEditor {
   @Param placeholder: ResourceStr = ''
   @Param editable: boolean = true
   @Param cornerRadius: number = 16
+  @Param compactVariables: boolean = false
   @Event onTextChange: (text: string) => void = () => {}
+  @Event onFocusChange: (focused: boolean) => void = () => {}
 
   private controller: TextAreaController = new TextAreaController()
   private focused: boolean = false
@@ -66,68 +68,112 @@ export struct PromptTemplateEditor {
 
   build() {
     Column() {
-      Text($r('app.string.prompt_insert_variable'))
-        .font(getSettingsTypography().fieldLabel)
-        .fontColor($r('app.color.text_secondary'))
-        .textAlign(TextAlign.Start)
-
-      Scroll() {
-        Flex({
-          wrap: FlexWrap.Wrap,
-          justifyContent: FlexAlign.Start,
-          alignContent: FlexAlign.Start,
-          space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) }
-        }) {
-          ForEach(this.variables, (variable: PromptVariable) => {
-            PromptEditorButton({
-              label: variable.label,
-              token: variable.token,
-              isEnabled: this.editable,
-              onActivate: () => this.insertVariable(variable.token)
-            })
-          }, (variable: PromptVariable): string => variable.token)
-        }
-        .width('100%')
-        .clip(false)
-      }
-      // 滚动边界包含阴影留白，按钮仍与编辑框的左边缘对齐。
-      .width(`calc(100% + ${IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2}vp)`)
-      .padding(IMMERSIVE_MATERIAL_SHADOW_OUTSET)
-      .margin({ left: -IMMERSIVE_MATERIAL_SHADOW_OUTSET, right: -IMMERSIVE_MATERIAL_SHADOW_OUTSET })
-      .clipContent(ContentClipMode.BOUNDARY)
-      .clip(false)
-      .align(Alignment.TopStart)
-      .constraintSize({ maxHeight: `calc(45% + ${IMMERSIVE_MATERIAL_SHADOW_OUTSET}vp)` })
-      .scrollBar(BarState.Auto)
-
-      ImmersiveFieldSurface({ cornerRadius: this.cornerRadius, fillHeight: true, layoutWeightValue: 1 }) {
-        TextArea({ text: this.text, controller: this.controller, placeholder: this.placeholder })
-          .id(this.editorId)
-          .width('100%')
-          .height('100%')
-          .backgroundColor(Color.Transparent)
+      if (!this.compactVariables) {
+        Text($r('app.string.prompt_insert_variable'))
+          .font(getSettingsTypography().fieldLabel)
+          .fontColor($r('app.color.text_secondary'))
           .textAlign(TextAlign.Start)
-          .fontSize(14)
-          .fontColor($r('app.color.text_primary'))
-          .placeholderColor($r('app.color.text_tertiary'))
-          .padding(16)
-          .borderRadius(this.cornerRadius)
-          .enabled(this.editable)
-          .onChange((value: string) => this.onTextChange(value))
-          .onFocus(() => { this.focused = true })
-          .onBlur(() => {
-            this.focused = false
-            this.textAtBlur = this.text
-          })
-          .onTextSelectionChange((start: number, end: number) => {
-            if (this.focused) {
-              this.selection = { start: start, end: end }
-            }
-          })
+
+        Scroll() {
+          Flex({
+            wrap: FlexWrap.Wrap,
+            justifyContent: FlexAlign.Start,
+            alignContent: FlexAlign.Start,
+            space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) }
+          }) {
+            ForEach(this.variables, (variable: PromptVariable) => {
+              PromptEditorButton({
+                label: variable.label,
+                token: variable.token,
+                isEnabled: this.editable,
+                onActivate: () => this.insertVariable(variable.token)
+              })
+            }, (variable: PromptVariable): string => variable.token)
+          }
+          .width('100%')
+          .clip(false)
+        }
+        // 滚动边界包含阴影留白，按钮仍与编辑框的左边缘对齐。
+        .width(`calc(100% + ${IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2}vp)`)
+        .padding(IMMERSIVE_MATERIAL_SHADOW_OUTSET)
+        .margin({
+          left: -IMMERSIVE_MATERIAL_SHADOW_OUTSET,
+          right: -IMMERSIVE_MATERIAL_SHADOW_OUTSET,
+          top: -(IMMERSIVE_MATERIAL_SHADOW_OUTSET - 6),
+          bottom: -(IMMERSIVE_MATERIAL_SHADOW_OUTSET - 8)
+        })
+        .clipContent(ContentClipMode.BOUNDARY)
+        .clip(false)
+        .align(Alignment.TopStart)
+        .constraintSize({ maxHeight: `calc(45% + ${IMMERSIVE_MATERIAL_SHADOW_OUTSET}vp)` })
+        .scrollBar(BarState.Auto)
+      } else {
+        Scroll() {
+          Row({ space: 8 }) {
+            ForEach(this.variables, (variable: PromptVariable) => {
+              PromptEditorButton({
+                label: variable.label,
+                token: variable.token,
+                isEnabled: this.editable,
+                onActivate: () => this.insertVariable(variable.token)
+              })
+            }, (variable: PromptVariable): string => variable.token)
+          }
+          .clip(false)
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .width(`calc(100% + ${IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2}vp)`)
+        .padding(IMMERSIVE_MATERIAL_SHADOW_OUTSET)
+        .margin({
+          left: -IMMERSIVE_MATERIAL_SHADOW_OUTSET,
+          right: -IMMERSIVE_MATERIAL_SHADOW_OUTSET,
+          top: -IMMERSIVE_MATERIAL_SHADOW_OUTSET,
+          bottom: -(IMMERSIVE_MATERIAL_SHADOW_OUTSET - 8)
+        })
+        .clipContent(ContentClipMode.BOUNDARY)
+        .clip(false)
+        .align(Alignment.TopStart)
       }
+
+      Column() {
+        ImmersiveFieldSurface({ cornerRadius: this.cornerRadius, fillHeight: true }) {
+          TextArea({ text: this.text, controller: this.controller, placeholder: this.placeholder })
+            .id(this.editorId)
+            .width('100%')
+            .height('100%')
+            .backgroundColor(Color.Transparent)
+            .textAlign(TextAlign.Start)
+            .align(Alignment.TopStart)
+            .fontSize(14)
+            .fontColor($r('app.color.text_primary'))
+            .placeholderColor($r('app.color.text_tertiary'))
+            .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+            .borderRadius(this.cornerRadius)
+            .enabled(this.editable)
+            .onChange((value: string) => this.onTextChange(value))
+            .onFocus(() => {
+              this.focused = true
+              this.onFocusChange(true)
+            })
+            .onBlur(() => {
+              this.focused = false
+              this.textAtBlur = this.text
+              this.onFocusChange(false)
+            })
+            .onTextSelectionChange((start: number, end: number) => {
+              if (this.focused) {
+                this.selection = { start: start, end: end }
+              }
+            })
+        }
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .clip(false)
     }
     .width('100%')
-    .layoutWeight(1)
+    .height('100%')
     .alignItems(HorizontalAlign.Start)
     .clip(false)
     .opacity(this.editable ? 1 : 0.5)

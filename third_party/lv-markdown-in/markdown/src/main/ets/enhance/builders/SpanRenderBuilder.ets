@@ -115,6 +115,9 @@ export function SpanRenderBuilder(markdownUnion: string, pluginUnion: string, da
 @Builder
 export function BaseSpanRenderBuilder(markdownUnion: string, data: ESObject, base?: TreeNode) {
   if (TextImpl.handleText(markdownUnion, data)) {
+    if (TextImpl.hasBackgroundPadding(markdownUnion, data)) {
+      Span('\u200B')
+    }
     Span(TextImpl.handleText(markdownUnion, data))
       .fontWeight(TextImpl.handleFontWeight(markdownUnion, data, base))
       .fontStyle(TextImpl.handleFontStyle(markdownUnion, data, base))
@@ -130,5 +133,8 @@ export function BaseSpanRenderBuilder(markdownUnion: string, data: ESObject, bas
       .onClick(() => {
         TextImpl.handleClick(markdownUnion, data)
       })
+    if (TextImpl.hasBackgroundPadding(markdownUnion, data)) {
+      Span('\u200B')
+    }
   }
 }

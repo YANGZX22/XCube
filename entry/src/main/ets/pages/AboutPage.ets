@@ -1,4 +1,5 @@
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { MaterialEffectPreset } from '../config/MaterialEffectPreset'
 import { SettingsSectionHeading } from '../components/settings/SettingsSectionHeading'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from '../components/settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/ImmersiveListSurface'
@@ -222,6 +223,7 @@ struct AboutPage {
         surfaceHeight: LOGO_CANVAS_SIZE,
         cornerRadius: 22,
         materialColor: '#17132E',
+        materialPresetOverride: MaterialEffectPreset.BALANCED,
         interactive: true,
         applyShadow: false,
         buttonShadow: {

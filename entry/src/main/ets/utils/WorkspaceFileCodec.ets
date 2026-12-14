@@ -1,28 +1,18 @@
 import { util } from '@kit.ArkTS'
-import { PYTHON_MAX_WORKSPACE_FILE_BYTES } from '../services/PythonSandboxRuntimePolicy'
 
 // UTF-8 remains the default for old snapshots. Base64 is only an internal bridge
 // representation; files on disk and in Python always contain their original bytes.
 export function decodeWorkspaceContent(content: string, encoding: string = 'utf8'): Uint8Array {
   if (encoding === 'utf8') {
-    const bytes = new util.TextEncoder().encodeInto(content)
-    if (bytes.byteLength > PYTHON_MAX_WORKSPACE_FILE_BYTES) {
-      throw new Error('工作区单文件超过大小限制')
-    }
-    return bytes
+    return new util.TextEncoder().encodeInto(content)
   }
   const padding = content.endsWith('==') ? 2 : content.endsWith('=') ? 1 : 0
   const firstPadding = content.indexOf('=')
-  if (encoding !== 'base64' || content.length > 4 * Math.ceil(PYTHON_MAX_WORKSPACE_FILE_BYTES / 3) ||
-    content.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(content) ||
+  if (encoding !== 'base64' || content.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(content) ||
     (firstPadding >= 0 && firstPadding !== content.length - padding)) {
     throw new Error('工作区文件编码无效')
   }
-  const bytes = content === '' ? new Uint8Array(0) : new util.Base64Helper().decodeSync(content)
-  if (bytes.byteLength > PYTHON_MAX_WORKSPACE_FILE_BYTES) {
-    throw new Error('工作区单文件超过大小限制')
-  }
-  return bytes
+  return content === '' ? new Uint8Array(0) : new util.Base64Helper().decodeSync(content)
 }
 
 export function encodeWorkspaceBytes(bytes: Uint8Array): string {

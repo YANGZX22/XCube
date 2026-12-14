@@ -29,6 +29,7 @@ import {
   KnowledgeTextPreview
 } from '../services/KnowledgeDocumentService'
 import { ServiceRegistry } from '../services/ServiceRegistry'
+import { getPreferencesService } from '../services/PreferencesService'
 import { getAppUiState } from '../state/AppUiState'
 import { VisualEffectsMode } from '../models/ThemeColors'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
@@ -45,7 +46,6 @@ const FILE_LIST_TOP_GAP: number = 8
 const FILTER_CHIP_HEIGHT: number = 32
 const FILTER_FONT_SIZE: number = 13
 const FILTER_END_FADE: number = 16
-const COLLAPSED_HEADER_HEIGHT: number = 34
 const IMPORT_PROGRESS_ROW_HEIGHT: number = 20
 
 @ComponentV2
@@ -77,7 +77,7 @@ export struct KnowledgeBasePanel {
   @Local selectedType: KnowledgeFileType = KnowledgeFileType.All
   @Local sortOrder: KnowledgeFileSort = KnowledgeFileSort.Recent
   @Local fileQuery: string = ''
-  @Local private headerCollapsed: boolean = false
+  @Local private headerCollapsed: boolean = getPreferencesService().getKnowledgeHeaderCollapsedSync()
   @Local private paneWindowY: number = -1
   @Local private filterViewportWidth: number = 0
 
@@ -90,6 +90,7 @@ export struct KnowledgeBasePanel {
   private service: KnowledgeDocumentService = ServiceRegistry.knowledgeDocuments()
   private handledUploadRequestTick: number = 0
   private handledRefreshRequestTick: number = 0
+  private hasToggledHeaderCollapsed: boolean = false
   private listRevision: number = 0
   private pdfPreviewController: pdfViewManager.PdfController = new pdfViewManager.PdfController()
 
@@ -122,7 +123,7 @@ export struct KnowledgeBasePanel {
   }
 
   private get baseHeaderHeight(): number {
-    return this.headerCollapsed ? COLLAPSED_HEADER_HEIGHT : this.expandedHeaderHeight
+    return this.headerCollapsed ? this.toolbarHeight : this.expandedHeaderHeight
   }
 
   private get headerHeight(): number {
@@ -234,7 +235,18 @@ export struct KnowledgeBasePanel {
   }
 
   aboutToAppear(): void {
+    this.loadHeaderCollapsedPreference()
     this.loadKnowledgeBase()
+  }
+
+  private loadHeaderCollapsedPreference(): void {
+    getPreferencesService().getKnowledgeHeaderCollapsed().then((saved: boolean): void => {
+      if (!this.hasToggledHeaderCollapsed && this.headerCollapsed !== saved) {
+        this.headerCollapsed = saved
+      }
+    }).catch((error: Object): void => {
+      console.warn('KnowledgeBasePanel', `Failed to load header collapsed state: ${JSON.stringify(error)}`)
+    })
   }
 
   aboutToDisappear(): void {
@@ -771,54 +783,13 @@ export struct KnowledgeBasePanel {
     this.listScroller.scrollTo({ xOffset: 0, yOffset: 0 })
   }
 
-  private resolveResourceLabel(label: ResourceStr): string {
-    if (typeof label === 'string') {
-      return label
-    }
-    try {
-      const resources = this.getUIContext().getHostContext()?.resourceManager
-      return resources?.getStringSync(label.id) ?? ''
-    } catch (_error) {
-      return ''
-    }
-  }
-
   private get hasActiveHeaderFilter(): boolean {
     return this.fileQuery.trim() !== '' || this.selectedType !== KnowledgeFileType.All
   }
 
-  private getCollapsedHeaderSummary(): string {
-    const query = this.fileQuery.trim()
-    const parts: string[] = []
-    if (this.selectedType !== KnowledgeFileType.All) {
-      const typeText = this.resolveResourceLabel(this.getTypeLabel(this.selectedType))
-      if (typeText !== '') {
-        parts.push(typeText)
-      }
-    }
-    if (query !== '') {
-      parts.push(`"${query}"`)
-    }
-    const count = this.visibleFiles.length
-    const countLabel = pickLocalizedText(
-      `${count} 个文件`,
-      `${count} ${count === 1 ? 'file' : 'files'}`
-    )
-    if (parts.length > 0) {
-      parts.push(countLabel)
-      return parts.join(' · ')
-    }
-    if (this.files.length > 0) {
-      return pickLocalizedText(
-        `搜索与分类 · ${this.files.length} 个文件`,
-        `Search & filters · ${this.files.length} ${this.files.length === 1 ? 'file' : 'files'}`
-      )
-    }
-    return pickLocalizedText('搜索与分类', 'Search & filters')
-  }
-
   private toggleHeaderCollapsed(): void {
     const nextCollapsed = !this.headerCollapsed
+    this.hasToggledHeaderCollapsed = true
     vibrator.startVibration({ type: 'preset', effectId: 'haptic.slide' }, { usage: 'touch' }).catch(() => {})
     if (nextCollapsed) {
       try {
@@ -829,122 +800,91 @@ export struct KnowledgeBasePanel {
     this.getUIContext().animateTo({ curve: curves.springMotion(0.32, 0.88) }, (): void => {
       this.headerCollapsed = nextCollapsed
     })
+    getPreferencesService().setKnowledgeHeaderCollapsed(nextCollapsed).catch((error: Object): void => {
+      console.warn('KnowledgeBasePanel', `Failed to persist header collapsed state: ${JSON.stringify(error)}`)
+    })
   }
 
   @Builder
-  private ExpandedFileBrowserHeader() {
-    Column({ space: FILE_TOOLBAR_ROW_GAP }) {
-      Row({ space: FILE_TOOLBAR_ROW_GAP }) {
-        Search({ value: this.fileQuery, placeholder: $r('app.string.knowledge_search_files') })
-          .layoutWeight(1)
-          .height('100%')
-          .textFont({ size: 14 })
-          .placeholderFont({ size: 14 })
-          .fontColor(getAppUiState().themeTextPrimary)
-          .backgroundColor(Color.Transparent)
-          .borderRadius(this.toolbarHeight / 2)
-          .attributeModifier(this.searchMaterial)
-          .onChange((value: string): void => {
-            if (this.fileQuery === value) return
-            this.resetListPosition()
-            this.fileQuery = value
-          })
-
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.chevron_up'))
-            .fontSize(15)
-            .fontColor([$r('sys.color.icon_secondary')])
-        }
-        .width(this.toolbarHeight)
-        .height(this.toolbarHeight)
-        .padding(0)
-        .backgroundColor(Color.Transparent)
-        .borderRadius(this.toolbarHeight / 2)
-        .attributeModifier(this.searchMaterial)
-        .accessibilityText(pickLocalizedText('收起搜索与分类', 'Collapse search and filters'))
-        .onClick((): void => {
-          this.toggleHeaderCollapsed()
-        })
-      }
-      .width('100%')
-      .height(this.toolbarHeight)
-      .alignItems(VerticalAlign.Center)
-      .clip(false)
-
-      Row({ space: FILE_TOOLBAR_ITEM_GAP }) {
-        this.CategoryFilters()
-        this.SortSelect()
-      }
-      .width('100%')
-      .height(FILTER_CHIP_HEIGHT)
-      .alignItems(VerticalAlign.Center)
-      .clip(false)
+  private HeaderToggleButton() {
+    Button({ type: ButtonType.Circle }) {
+      SymbolGlyph(this.headerCollapsed ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.chevron_up'))
+        .fontSize(this.headerCollapsed ? 16 : 15)
+        .fontColor([this.headerCollapsed && this.hasActiveHeaderFilter
+          ? this.themePrimary
+          : $r('sys.color.icon_secondary')])
     }
-    .width('100%')
-    .clip(false)
-    .transition(
-      TransitionEffect.OPACITY.combine(
-        TransitionEffect.translate({ y: -12 })
-      ).animation({ curve: curves.springMotion(0.32, 0.88) })
-    )
-  }
-
-  @Builder
-  private CollapsedFileBrowserHeader() {
-    Button({ type: ButtonType.Capsule }) {
-      Row({ space: 6 }) {
-        SymbolGlyph($r('sys.symbol.magnifyingglass'))
-          .fontSize(14)
-          .fontColor([this.hasActiveHeaderFilter ? this.themePrimary : $r('sys.color.icon_secondary')])
-
-        Text(this.getCollapsedHeaderSummary())
-          .fontSize(13)
-          .fontWeight(this.hasActiveHeaderFilter ? FontWeight.Medium : FontWeight.Regular)
-          .fontColor(this.hasActiveHeaderFilter ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .textAlign(TextAlign.Start)
-          .layoutWeight(1)
-
-        SymbolGlyph($r('sys.symbol.chevron_down'))
-          .fontSize(13)
-          .fontColor([$r('sys.color.icon_secondary')])
-      }
-      .width('100%')
-      .height('100%')
-      .padding({ left: 12, right: 12 })
-      .alignItems(VerticalAlign.Center)
-    }
-    .width('100%')
-    .height(COLLAPSED_HEADER_HEIGHT)
+    .width(this.toolbarHeight)
+    .height(this.toolbarHeight)
     .padding(0)
     .backgroundColor(Color.Transparent)
-    .borderRadius(COLLAPSED_HEADER_HEIGHT / 2)
+    .borderRadius(this.toolbarHeight / 2)
     .attributeModifier(this.searchMaterial)
-    .accessibilityText(pickLocalizedText('展开搜索与分类', 'Expand search and filters'))
+    .hitTestBehavior(HitTestMode.Default)
+    .accessibilityText(this.headerCollapsed
+      ? pickLocalizedText('展开搜索与分类', 'Expand search and filters')
+      : pickLocalizedText('收起搜索与分类', 'Collapse search and filters'))
     .onClick((): void => {
       this.toggleHeaderCollapsed()
     })
-    .transition(
-      TransitionEffect.OPACITY.combine(
-        TransitionEffect.translate({ y: -8 })
-      ).animation({ curve: curves.springMotion(0.32, 0.88) })
-    )
   }
 
   @Builder
   private FileBrowserHeader() {
     Column({ space: FILE_TOOLBAR_ROW_GAP }) {
-      Stack({ alignContent: Alignment.TopStart }) {
-        if (this.headerCollapsed) {
-          this.CollapsedFileBrowserHeader()
-        } else {
-          this.ExpandedFileBrowserHeader()
+      Column({ space: FILE_TOOLBAR_ROW_GAP }) {
+        Row({ space: FILE_TOOLBAR_ROW_GAP }) {
+          if (!this.headerCollapsed) {
+            Search({ value: this.fileQuery, placeholder: $r('app.string.knowledge_search_files') })
+              .layoutWeight(1)
+              .height('100%')
+              .textFont({ size: 14 })
+              .placeholderFont({ size: 14 })
+              .fontColor(getAppUiState().themeTextPrimary)
+              .backgroundColor(Color.Transparent)
+              .borderRadius(this.toolbarHeight / 2)
+              .attributeModifier(this.searchMaterial)
+              .onChange((value: string): void => {
+                if (this.fileQuery === value) return
+                this.resetListPosition()
+                this.fileQuery = value
+              })
+              .transition(
+                TransitionEffect.OPACITY.combine(
+                  TransitionEffect.scale({ x: 0.85, y: 0.92, centerX: '100%', centerY: '50%' })
+                ).animation({ curve: curves.springMotion(0.32, 0.88) })
+              )
+          }
+
+          this.HeaderToggleButton()
+        }
+        .width('100%')
+        .height(this.toolbarHeight)
+        .justifyContent(FlexAlign.End)
+        .alignItems(VerticalAlign.Center)
+        .clip(false)
+        .hitTestBehavior(this.headerCollapsed ? HitTestMode.None : HitTestMode.Default)
+
+        if (!this.headerCollapsed) {
+          Row({ space: FILE_TOOLBAR_ITEM_GAP }) {
+            this.CategoryFilters()
+            this.SortSelect()
+          }
+          .width('100%')
+          .height(FILTER_CHIP_HEIGHT)
+          .alignItems(VerticalAlign.Center)
+          .clip(false)
+          .transition(
+            TransitionEffect.OPACITY.combine(
+              TransitionEffect.translate({ y: -12 })
+            ).animation({ curve: curves.springMotion(0.32, 0.88) })
+          )
         }
       }
       .width('100%')
       .height(this.baseHeaderHeight)
       .clip(false)
+      .hitTestBehavior(this.headerCollapsed ? HitTestMode.None : HitTestMode.Default)
 
       if (this.importProgress !== '') {
         Row({ space: 8 }) {
@@ -964,6 +904,7 @@ export struct KnowledgeBasePanel {
     .width('100%')
     .padding({ left: this.listHorizontalPadding, right: this.listHorizontalPadding })
     .clip(false)
+    .hitTestBehavior(this.headerCollapsed && this.importProgress === '' ? HitTestMode.None : HitTestMode.Default)
   }
 
   @Builder
@@ -1262,6 +1203,7 @@ export struct KnowledgeBasePanel {
       .width('100%')
       .margin({ top: this.toolbarTop })
       .clip(false)
+      .hitTestBehavior(this.headerCollapsed && this.importProgress === '' ? HitTestMode.None : HitTestMode.Default)
     }
     .width('100%')
     .height('100%')

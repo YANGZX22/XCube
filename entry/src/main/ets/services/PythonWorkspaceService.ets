@@ -8,18 +8,15 @@ import { PythonWorkspaceSessionCoordinator } from './PythonWorkspaceSessionCoord
 import { decodeWorkspaceContent, decodeWorkspaceText, encodeWorkspaceBytes, getWorkspaceMimeType } from '../utils/WorkspaceFileCodec'
 import { WorkspaceFileSnapshotItem } from '../utils/WorkspaceDiffUtils'
 import {
-  PYTHON_MAX_WORKSPACE_FILES,
-  PYTHON_MAX_WORKSPACE_FILE_BYTES,
-  PYTHON_MAX_WORKSPACE_TOTAL_BYTES
+  PYTHON_MAX_WORKSPACE_FILES
 } from './PythonSandboxRuntimePolicy'
 
 const PYTHON_WORKSPACES_DIRECTORY: string = 'python_workspaces'
 const PYTHON_WORKSPACE_DIRECTORY_PREFIX: string = 'session_'
 const FULL_ACCESS_PREFIX: string = 'grant_'
 const TERMINAL_STATE_PREFIX: string = 'terminal_'
+const WORKSPACE_HTTP_DOWNLOAD_MAX_LIMIT: number = 100 * 1024 * 1024
 export const PYTHON_WORKSPACE_MAX_FILES: number = PYTHON_MAX_WORKSPACE_FILES
-export const PYTHON_WORKSPACE_MAX_FILE_BYTES: number = PYTHON_MAX_WORKSPACE_FILE_BYTES
-export const PYTHON_WORKSPACE_MAX_TOTAL_BYTES: number = PYTHON_MAX_WORKSPACE_TOTAL_BYTES
 export const PYTHON_WORKSPACE_MAX_READ_LINES: number = 400
 export const PYTHON_WORKSPACE_MAX_READ_CHARACTERS: number = 64 * 1024
 export const PYTHON_WORKSPACE_CACHE_GRACE_PERIOD_MS: number = 5 * 60 * 1000
@@ -299,7 +296,7 @@ export class PythonWorkspaceService {
       const response = await request.request(target.href, {
         method: http.RequestMethod.GET,
         expectDataType: http.HttpDataType.ARRAY_BUFFER,
-        maxLimit: PYTHON_WORKSPACE_MAX_FILE_BYTES,
+        maxLimit: WORKSPACE_HTTP_DOWNLOAD_MAX_LIMIT,
         usingCache: false,
         connectTimeout: 15000,
         readTimeout: 60000
@@ -339,7 +336,7 @@ export class PythonWorkspaceService {
       const response = await request.request(target.href, {
         method: http.RequestMethod.GET,
         expectDataType: http.HttpDataType.ARRAY_BUFFER,
-        maxLimit: PYTHON_WORKSPACE_MAX_FILE_BYTES,
+        maxLimit: WORKSPACE_HTTP_DOWNLOAD_MAX_LIMIT,
         usingCache: false,
         connectTimeout: 15000,
         readTimeout: 60000
@@ -378,14 +375,11 @@ export class PythonWorkspaceService {
     this.ensureReady()
     this.assertSessionWritable(sessionId)
     const path = normalizePythonWorkspacePath(rawPath)
-    this.validateFileSize(contentBytes.byteLength)
     const existing = this.listFiles(sessionId)
-    let existingSize = 0
     let existingModifiedAt = 0
     let fileAlreadyExists = false
     for (let i = 0; i < existing.length; i++) {
       if (existing[i].path === path) {
-        existingSize = existing[i].size
         existingModifiedAt = existing[i].modifiedAt
         fileAlreadyExists = true
         break
@@ -394,13 +388,6 @@ export class PythonWorkspaceService {
     validatePythonWorkspaceExpectedModifiedAt(path, fileAlreadyExists, existingModifiedAt, expectedModifiedAt)
     if (existing.length >= PYTHON_WORKSPACE_MAX_FILES && !fileAlreadyExists) {
       throw new Error(`Python 工作区最多允许 ${PYTHON_WORKSPACE_MAX_FILES} 个文件`)
-    }
-    let currentTotal = 0
-    for (let i = 0; i < existing.length; i++) {
-      currentTotal += existing[i].size
-    }
-    if (currentTotal - existingSize + contentBytes.byteLength > PYTHON_WORKSPACE_MAX_TOTAL_BYTES) {
-      throw new Error(`Python 工作区总大小不能超过 ${PYTHON_WORKSPACE_MAX_TOTAL_BYTES} 字节`)
     }
 
     const sessionDirectory = this.ensureSessionDirectory(sessionId)
@@ -838,7 +825,6 @@ export class PythonWorkspaceService {
       throw new Error(`Python 工作区最多允许 ${PYTHON_WORKSPACE_MAX_FILES} 个文件`)
     }
     const paths: string[] = []
-    let totalBytes = 0
     for (let i = 0; i < files.length; i++) {
       const path = normalizePythonWorkspacePath(files[i].path)
       if (paths.includes(path)) {
@@ -854,11 +840,6 @@ export class PythonWorkspaceService {
       if (files[i].encoding === 'base64' && files[i].size !== size) {
         throw new Error('工作区快照文件大小不匹配')
       }
-      this.validateFileSize(size)
-      totalBytes += size
-    }
-    if (totalBytes > PYTHON_WORKSPACE_MAX_TOTAL_BYTES) {
-      throw new Error(`Python 工作区总大小不能超过 ${PYTHON_WORKSPACE_MAX_TOTAL_BYTES} 字节`)
     }
   }
 
@@ -918,7 +899,6 @@ export class PythonWorkspaceService {
     if (!stat.isFile()) {
       throw new Error('工作区路径不是普通文件')
     }
-    this.validateFileSize(stat.size)
     return filePath
   }
 
@@ -927,7 +907,6 @@ export class PythonWorkspaceService {
     const file = fileIo.openSync(filePath, fileIo.OpenMode.READ_ONLY)
     try {
       const size = fileIo.statSync(file.fd).size
-      this.validateFileSize(size)
       const bytes = new Uint8Array(size)
       let offset = 0
       while (offset < size) {
@@ -997,12 +976,6 @@ export class PythonWorkspaceService {
       if (keys[i].startsWith(prefix)) {
         this.fileVersions.delete(keys[i])
       }
-    }
-  }
-
-  private validateFileSize(size: number): void {
-    if (size > PYTHON_WORKSPACE_MAX_FILE_BYTES) {
-      throw new Error(`单个工作区文件不能超过 ${PYTHON_WORKSPACE_MAX_FILE_BYTES} 字节`)
     }
   }
 

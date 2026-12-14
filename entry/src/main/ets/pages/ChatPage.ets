@@ -7157,6 +7157,7 @@ export struct ChatPage {
     this.pendingToolExecutionApprovalDecision = null
     this.pendingToolExecutionApprovalToolCall = null
     this.pendingToolExecutionApprovalToolId = ''
+    getAppUiState().pendingToolApprovalCallId = ''
     this.resetToolExecutionApprovalState()
     if (resolver !== null) {
       resolver(decision === null
@@ -7174,6 +7175,7 @@ export struct ChatPage {
     this.pendingToolExecutionApprovalDecision = null
     this.pendingToolExecutionApprovalToolCall = null
     this.pendingToolExecutionApprovalToolId = ''
+    getAppUiState().pendingToolApprovalCallId = ''
     this.showToolExecutionApprovalSheet = false
     this.resetToolExecutionApprovalState()
     resolver(ToolApprovalResult.unavailable(message))
@@ -7231,6 +7233,7 @@ export struct ChatPage {
       this.pendingToolExecutionApprovalToolCall = toolCall
       this.pendingToolExecutionApprovalToolId = toolId
       this.pendingToolExecutionApprovalResolver = resolve
+      getAppUiState().pendingToolApprovalCallId = toolCall.id
       this.showToolExecutionApprovalSheet = true
     })
   }

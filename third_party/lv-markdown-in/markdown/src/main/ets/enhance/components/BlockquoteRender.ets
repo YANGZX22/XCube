@@ -157,7 +157,8 @@ export struct BlockquoteRender {
   @Builder
   private RenderCalloutTitleSpan(item: TreeNode, accentColor: string) {
     if (item.type == 'inlineCode') {
-      Span(` ${(item as InlineCodeNode).text || ''} `)
+      Span('\u200B')
+      Span(TextImpl.formatPaddedInlineText((item as InlineCodeNode).text || ''))
         .fontColor(accentColor)
         .fontWeight(FontWeight.Medium)
         .fontSize(TextImpl.handleFontSize(this.markdownUnion))
@@ -166,6 +167,7 @@ export struct BlockquoteRender {
           color: MDBaseController.getMarkdownController(this.markdownUnion).getInlineCodeBackgroundColor(),
           radius: MDBaseController.getMarkdownController(this.markdownUnion).getInlineCodeBackgroundRadius()
         })
+      Span('\u200B')
     } else if (item.type == 'italic' || item.type == 'bolditalic') {
       Span(flattenCalloutInlineText(item))
         .fontStyle(FontStyle.Italic)

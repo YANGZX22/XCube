@@ -10,6 +10,9 @@ import {
 } from '../utils/TimelineBarTransitionUtils'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { AskUserQuestion, AskUserQuestionParseResult, askUserQuestionRenderKey, parseAskUserQuestions } from '../utils/AskUserQuestionUtils'
+import { AgentStatusIcon } from './AgentStatusIcon'
+import { AgentStatusTrailingMotion } from './AgentStatusMotionEffects'
+import { AgentStatusKey, resolveAgentStatusAccentHex } from '../config/AgentStatusConfig'
 
 interface AskUserAnswerItem {
   question: string
@@ -49,6 +52,51 @@ export struct AskUserCard {
   @Local multiAnswers: Map<string, Set<string>> = new Map()
   @Local customAnswers: Map<string, string> = new Map()
   @Local isExpanded: boolean = false
+  @Local private hasObservedPending: boolean = false
+  @Local private waitingBreatheOpacity: number = 1.0
+  private breatheStarted: boolean = false
+
+  aboutToAppear(): void {
+    this.hasObservedPending = !this.isAnswered
+    this.syncWaitingBreathe()
+  }
+
+  aboutToDisappear(): void {
+    this.breatheStarted = false
+    this.waitingBreatheOpacity = 1.0
+  }
+
+  @Monitor('isAnswered')
+  onAnsweredStateChange(): void {
+    if (!this.isAnswered) {
+      this.hasObservedPending = true
+    }
+    this.syncWaitingBreathe()
+  }
+
+  private syncWaitingBreathe(): void {
+    if (!this.isAnswered && !getAppUiState().appInBackground) {
+      if (this.breatheStarted) {
+        return
+      }
+      this.breatheStarted = true
+      this.waitingBreatheOpacity = 1.0
+      try {
+        this.getUIContext().animateTo({
+          duration: 1400,
+          curve: Curve.EaseInOut,
+          iterations: -1,
+          playMode: PlayMode.Alternate
+        }, (): void => {
+          this.waitingBreatheOpacity = 0.55
+        })
+      } catch (_error) {
+      }
+      return
+    }
+    this.breatheStarted = false
+    this.waitingBreatheOpacity = 1.0
+  }
 
   private get themePrimary(): string {
     return getAppUiState().themePrimary
@@ -318,31 +366,45 @@ export struct AskUserCard {
   build() {
     Column({ space: this.compactMode ? 0 : 10 }) {
       Row() {
-        SymbolGlyph($r('sys.symbol.message'))
-          .fontSize(14)
-          .fontColor([this.compactMode && !this.isManuscriptMode
-            ? $r('app.color.text_secondary') : this.themePrimary])
-        Text(this.compactMode
-          ? (this.isAnswered
-            ? pickLocalizedText('向用户提问结果', 'User Answer Result')
-            : pickLocalizedText('等待用户回答', 'Waiting for User'))
-          : (this.parseQuestions().length > 1
-            ? pickLocalizedText('我有几个问题想确认一下', 'I have a few questions to clarify')
-            : pickLocalizedText('我有个问题想确认一下', 'I have a question to clarify')))
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.compactMode
-            ? (this.isManuscriptMode ? this.themePrimary : $r('app.color.text_secondary'))
-            : $r('app.color.text_primary'))
-          .margin({ left: 6 })
+        AgentStatusIcon({
+          status: this.isAnswered ? AgentStatusKey.DONE : AgentStatusKey.AWAITING,
+          animated: !this.isAnswered,
+          playOutcomeAnimation: this.hasObservedPending && this.isAnswered,
+          iconSize: this.compactMode ? 16 : 18
+        })
+        Row() {
+          Text(this.compactMode
+            ? (this.isAnswered
+              ? pickLocalizedText('向用户提问结果', 'User Answer Result')
+              : pickLocalizedText('等待用户回答', 'Waiting for User'))
+            : (this.parseQuestions().length > 1
+              ? pickLocalizedText('我有几个问题想确认一下', 'I have a few questions to clarify')
+              : pickLocalizedText('我有个问题想确认一下', 'I have a question to clarify')))
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.compactMode
+              ? (!this.isAnswered && !this.isManuscriptMode
+                ? resolveAgentStatusAccentHex(AgentStatusKey.AWAITING, this.isDarkMode)
+                : (this.isManuscriptMode ? this.themePrimary : $r('app.color.text_secondary')))
+              : $r('app.color.text_primary'))
+
+          if (this.compactMode && !this.isAnswered) {
+            AgentStatusTrailingMotion({
+              statusKey: AgentStatusKey.AWAITING,
+              active: true,
+              tint: this.isManuscriptMode
+                ? this.themePrimary
+                : resolveAgentStatusAccentHex(AgentStatusKey.AWAITING, this.isDarkMode),
+              fontSize: 13
+            })
+          }
+        }
+        .alignItems(VerticalAlign.Center)
+        .margin({ left: 6 })
+        .opacity(this.compactMode && !this.isAnswered ? this.waitingBreatheOpacity : 1.0)
 
         if (this.isAnswered) {
-          if (this.compactMode) {
-            SymbolGlyph($r('sys.symbol.checkmark_circle'))
-              .fontSize(14)
-              .fontColor([$r('app.color.status_success')])
-              .margin({ left: 8 })
-          } else {
+          if (!this.compactMode) {
             Blank()
             Text(pickLocalizedText('已回答', 'Answered'))
               .fontSize(10)
@@ -359,6 +421,7 @@ export struct AskUserCard {
             .backgroundColor(this.themePrimary)
             .padding({ left: 8, right: 8, top: 3, bottom: 3 })
             .borderRadius(8)
+            .margin({ left: 8 })
             .onClick(() => {
               this.onRequestAnswer(this.getLatestPendingToolCallId())
             })

@@ -359,6 +359,7 @@ struct Index {
   }
   @Local chatFontSize: number = 15
   @Local chatInputEnterKeySend: boolean = false
+  @Local chatHideThinking: boolean = false
   @Local chatOrderedResponseHistory: boolean = false
   @Local chatPasteLongTextAsAttachment: boolean = true
   @Local chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
@@ -1058,6 +1059,10 @@ struct Index {
         this.chatInputEnterKeySend = enterKeySend
         this.syncSettingsSummaryToStorage()
       },
+      onChatHideThinkingChanged: (hideThinking: boolean): void => {
+        this.chatHideThinking = hideThinking
+        this.syncSettingsSummaryToStorage()
+      },
       onChatDisplaySettingsChanged: (orderedResponseHistory: boolean): void => {
         this.chatOrderedResponseHistory = orderedResponseHistory
         this.syncSettingsSummaryToStorage()
@@ -1098,6 +1103,7 @@ struct Index {
     this.notifyOnFailed = this.settingsManager.getNotifyOnFailedEnabled()
     this.chatFontSize = this.settingsManager.getChatFontSize()
     this.chatInputEnterKeySend = this.settingsManager.getChatInputEnterKeySend()
+    this.chatHideThinking = this.settingsManager.getChatHideThinking()
     this.chatOrderedResponseHistory = this.settingsManager.getChatOrderedResponseHistory()
     this.chatPasteLongTextAsAttachment = this.settingsManager.getChatPasteLongTextAsAttachment()
     this.chatInFlightSendAction = this.settingsManager.getChatInFlightSendAction()
@@ -1249,6 +1255,7 @@ struct Index {
     this.notifyOnFailed = this.settingsManager.getNotifyOnFailedEnabled()
     this.chatFontSize = this.settingsManager.getChatFontSize()
     this.chatInputEnterKeySend = this.settingsManager.getChatInputEnterKeySend()
+    this.chatHideThinking = this.settingsManager.getChatHideThinking()
     this.chatOrderedResponseHistory = this.settingsManager.getChatOrderedResponseHistory()
     this.chatPasteLongTextAsAttachment = this.settingsManager.getChatPasteLongTextAsAttachment()
     this.chatInFlightSendAction = this.settingsManager.getChatInFlightSendAction()
@@ -1271,6 +1278,7 @@ struct Index {
     AppStorage.setOrCreate(AppStorageKeys.SETTING_HAND_ADAPTIVE_UNSUPPORTED, this.handAdaptiveUnsupported)
     setAppUiStateValue(AppStorageKeys.CHAT_FONT_SIZE, this.chatFontSize)
     setAppUiStateValue(AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND, this.chatInputEnterKeySend)
+    setAppUiStateValue(AppStorageKeys.CHAT_HIDE_THINKING, this.chatHideThinking)
     setAppUiStateValue(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, this.chatOrderedResponseHistory)
     setAppUiStateValue(AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT, this.chatPasteLongTextAsAttachment)
     setAppUiStateValue(AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION, this.chatInFlightSendAction)
@@ -6660,6 +6668,7 @@ struct Index {
             notifyOnComplete: this.notifyOnComplete,
             notifyOnFailed: this.notifyOnFailed,
             chatInputEnterKeySend: this.chatInputEnterKeySend,
+            chatHideThinking: this.chatHideThinking,
             chatOrderedResponseHistory: this.chatOrderedResponseHistory,
             chatPasteLongTextAsAttachment: this.chatPasteLongTextAsAttachment,
             chatInFlightSendAction: this.chatInFlightSendAction,
@@ -6785,6 +6794,11 @@ struct Index {
       this.chatInputEnterKeySend = value
       this.syncSettingsSummaryToStorage()
       await this.settingsManager.setChatInputEnterKeySend(value)
+    }
+    callbacks.onToggleChatHideThinking = async (value: boolean): Promise<void> => {
+      this.chatHideThinking = value
+      this.syncSettingsSummaryToStorage()
+      await this.settingsManager.setChatHideThinking(value)
     }
     callbacks.onToggleChatOrderedResponseHistory = async (value: boolean): Promise<void> => {
       this.chatOrderedResponseHistory = value

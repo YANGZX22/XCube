@@ -70,6 +70,7 @@ export class PreferenceKeys {
   static readonly KNOWLEDGE_CONVERSATION_ENABLED: string = 'knowledge_conversation_enabled'
   static readonly KNOWLEDGE_EMBEDDING_SELECTION_JSON: string = 'knowledge_embedding_selection_json'
   static readonly KNOWLEDGE_RERANK_SELECTION_JSON: string = 'knowledge_rerank_selection_json'
+  static readonly KNOWLEDGE_HEADER_COLLAPSED: string = 'knowledge_header_collapsed'
   static readonly SKILL_TOOL_ENABLED: string = 'skill_tool_enabled'
   static readonly SKILL_CONFIGS_JSON: string = 'skill_configs_json'
   static readonly AI_THEME_PALETTE: string = 'ai_theme_palette'
@@ -106,6 +107,7 @@ export class PreferenceKeys {
 
   // 聊天输入设置
   static readonly CHAT_INPUT_ENTER_KEY_SEND: string = 'chat_input_enter_key_send'
+  static readonly CHAT_HIDE_THINKING: string = 'chat_hide_thinking'
   static readonly CHAT_ORDERED_RESPONSE_HISTORY: string = 'chat_ordered_response_history'
   static readonly CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT: string = 'chat_paste_long_text_as_attachment'
   static readonly CHAT_INFLIGHT_SEND_ACTION: string = 'chat_inflight_send_action'
@@ -254,6 +256,7 @@ export class PreferencesService {
   private dataPreferences: preferences.Preferences | null = null
   private readonly PREFERENCES_NAME: string = 'chatbox_preferences'
   private isInitialized: boolean = false
+  private knowledgeHeaderCollapsedCache: boolean = false
 
   private constructor() {
   }
@@ -274,6 +277,12 @@ export class PreferencesService {
       this.dataPreferences = await preferences.getPreferences(context, this.PREFERENCES_NAME)
       await this.removeRetiredPreferences(this.dataPreferences)
       await this.migrateLegacyReasoningLevel(this.dataPreferences)
+      try {
+        const collapsed = await this.dataPreferences.get(PreferenceKeys.KNOWLEDGE_HEADER_COLLAPSED, false)
+        this.knowledgeHeaderCollapsedCache = Boolean(collapsed)
+      } catch (_error) {
+        this.knowledgeHeaderCollapsedCache = false
+      }
       // 标记为已初始化
       this.isInitialized = true
     } catch (error) {
@@ -710,6 +719,14 @@ export class PreferencesService {
     await this.setBoolean(PreferenceKeys.CHAT_ORDERED_RESPONSE_HISTORY, enabled)
   }
 
+  async getChatHideThinking(): Promise<boolean> {
+    return await this.getBoolean(PreferenceKeys.CHAT_HIDE_THINKING, false)
+  }
+
+  async setChatHideThinking(enabled: boolean): Promise<void> {
+    await this.setBoolean(PreferenceKeys.CHAT_HIDE_THINKING, enabled)
+  }
+
   async getChatPasteLongTextAsAttachment(): Promise<boolean> {
     return await this.getBoolean(PreferenceKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT, true)
   }
@@ -839,6 +856,21 @@ export class PreferencesService {
 
   async setWhatsNewShownVersion(version: string): Promise<void> {
     await this.setString(PreferenceKeys.WHATS_NEW_SHOWN_VERSION, version)
+  }
+
+  getKnowledgeHeaderCollapsedSync(): boolean {
+    return this.knowledgeHeaderCollapsedCache
+  }
+
+  async getKnowledgeHeaderCollapsed(): Promise<boolean> {
+    const collapsed = await this.getBoolean(PreferenceKeys.KNOWLEDGE_HEADER_COLLAPSED, false)
+    this.knowledgeHeaderCollapsedCache = collapsed
+    return collapsed
+  }
+
+  async setKnowledgeHeaderCollapsed(collapsed: boolean): Promise<void> {
+    this.knowledgeHeaderCollapsedCache = collapsed
+    await this.setBoolean(PreferenceKeys.KNOWLEDGE_HEADER_COLLAPSED, collapsed)
   }
 }
 

@@ -33,8 +33,15 @@ import {
   WorkspaceTurnSummaryCard
 } from './WorkspaceFileDiffCard'
 import { shouldDisplayMapResult } from '../services/MapKitService'
-import { statusPulseDots, TypingDots } from './TypingDots'
 import { ThinkingStatusIndicator } from './ThinkingStatusIndicator'
+import { AgentStatusIcon } from './AgentStatusIcon'
+import {
+  AgentStatusKey,
+  isAgentStatusWaiting,
+  resolveAgentStatusAccentHex,
+  resolveAgentStatusLabel,
+  resolveExecutingStatusForToolId
+} from '../config/AgentStatusConfig'
 import { ChatMarkdownRenderer } from './ChatMarkdownRenderer'
 import { ReplyStatisticsHeader } from './chat/ReplyStatisticsHeader'
 import { hilog } from '@kit.PerformanceAnalysisKit'
@@ -220,6 +227,9 @@ export struct MessageBubble {
   private get isManuscriptMode(): boolean {
     return getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT
   }
+  private get hideThinking(): boolean {
+    return getAppUiState().chatHideThinking
+  }
   private get manuscriptAccent(): string {
     return this.isDarkMode ? '#C99A52' : '#B68235'
   }
@@ -257,6 +267,7 @@ export struct MessageBubble {
   // ========== 流式渲染优化 ==========
   // lv-markdown-in 自带流式渲染，无需手动节流
   private boundMessageId: string = ''
+  @Local private hasObservedGenerating: boolean = false
   private get speakingMessageId(): string {
     return getAppUiState().speakingMessageId
   }
@@ -397,6 +408,13 @@ export struct MessageBubble {
     this.syncDerivedRenderCaches()
   }
 
+  @Monitor('message.isGenerating')
+  onMessageGeneratingChange(): void {
+    if (this.message.isGenerating) {
+      this.hasObservedGenerating = true
+    }
+  }
+
   @Monitor('contentRenderSignature')
   onContentRenderSignatureChange(): void {
     this.syncMessageScopedState()
@@ -425,6 +443,9 @@ export struct MessageBubble {
 
   private syncMessageScopedState(): void {
     if (this.message.id === this.boundMessageId) {
+      if (this.message.isGenerating && !this.hasObservedGenerating) {
+        this.hasObservedGenerating = true
+      }
       return
     }
     this.boundMessageId = this.message.id
@@ -433,6 +454,7 @@ export struct MessageBubble {
 
   private resetMessageScopedState(): void {
     this.resetCopyFeedback()
+    this.hasObservedGenerating = this.message.isGenerating
     this.isReasoningExpanded = false
     this.expandedTimelineReasoningIds = []
     this.collapsedTimelineReasoningIds = []
@@ -628,6 +650,9 @@ export struct MessageBubble {
 
   // 计算是否应该显示推理内容（生成中自动展开）
   private get shouldShowReasoning(): boolean {
+    if (this.hideThinking) {
+      return false
+    }
     return this.isReasoningExpanded || (this.message.isGenerating && this.message.reasoningContent.length > 0)
   }
 
@@ -2318,6 +2343,9 @@ export struct MessageBubble {
   }
 
   private isTimelineReasoningExpanded(segment: AssistantResponseSegment): boolean {
+    if (this.hideThinking) {
+      return false
+    }
     // 用户的显式选择优先于"生成中默认展开"，否则思考过程中永远折不起来
     if (this.collapsedTimelineReasoningIds.includes(segment.id)) {
       return false
@@ -2340,6 +2368,9 @@ export struct MessageBubble {
 
   // 以当前实际展示状态为准取反，保证一次点击就有可见变化
   private toggleTimelineReasoning(segment: AssistantResponseSegment): void {
+    if (this.hideThinking) {
+      return
+    }
     const shouldExpand = !this.isTimelineReasoningExpanded(segment)
     this.getUIContext().animateTo(getTimelineBarExpandAnimation(), () => {
       this.expandedTimelineReasoningIds =
@@ -2428,6 +2459,21 @@ export struct MessageBubble {
             !this.areAllAskUserCallsAnswered(bar.askUserCalls)
         } else if (bar.kind === TimelineBarKind.TOOL) {
           blocks[i].hasExecutingTools = blocks[i].hasExecutingTools || bar.toolGroup.anyExecuting
+          for (let k = 0; k < bar.toolGroup.entries.length; k++) {
+            const entry = bar.toolGroup.entries[k]
+            if (entry.toolResult === null) {
+              blocks[i].executingToolCallIds.push(entry.toolCall.id)
+              const toolLookupId = entry.toolCall.functionName.trim() !== ''
+                ? entry.toolCall.functionName
+                : entry.toolCall.toolId
+              const mapped = resolveExecutingStatusForToolId(toolLookupId)
+              if (blocks[i].activeToolStatus === '') {
+                blocks[i].activeToolStatus = mapped
+              } else if (blocks[i].activeToolStatus !== mapped) {
+                blocks[i].activeToolStatus = AgentStatusKey.RUNNING
+              }
+            }
+          }
         } else if (bar.kind === TimelineBarKind.REASONING) {
           blocks[i].lastReasoningSegmentId = bar.segment.id
         } else if (bar.kind === TimelineBarKind.LEGACY_REASONING) {
@@ -2482,34 +2528,80 @@ export struct MessageBubble {
     })
   }
 
+  private resolveTimelineBarGroupStatus(block: TimelineBlock): AgentStatusKey {
+    const current = this.getCurrentTimelineBlock(block)
+    if (current === undefined) {
+      return AgentStatusKey.ACTIVITY
+    }
+    const pendingApprovalId = getAppUiState().pendingToolApprovalCallId
+    if (pendingApprovalId !== '' && current.executingToolCallIds.includes(pendingApprovalId)) {
+      return AgentStatusKey.APPROVAL
+    }
+    if (current.hasPendingQuestion) {
+      return AgentStatusKey.AWAITING
+    }
+    if (current.hasExecutingTools) {
+      if (!this.message.isGenerating) {
+        return AgentStatusKey.STOPPED
+      }
+      return current.activeToolStatus !== ''
+        ? (current.activeToolStatus as AgentStatusKey)
+        : AgentStatusKey.RUNNING
+    }
+    if (this.message.isGenerating && (current.hasLegacyReasoning ||
+      (current.lastReasoningSegmentId !== '' && current.lastReasoningSegmentId === this.activeTimelineSegmentId))) {
+      return AgentStatusKey.THINKING
+    }
+    if (current.hasSearch && this.message.isSearching) {
+      return AgentStatusKey.SEARCHING
+    }
+    return AgentStatusKey.ACTIVITY
+  }
+
+  private getTimelineBarGroupDetailText(block: TimelineBlock): string {
+    const current = this.getCurrentTimelineBlock(block)
+    if (current === undefined) {
+      return ''
+    }
+    return pickLocalizedText(`· ${current.bars.length} 项`, `· ${current.bars.length} items`)
+  }
+
   private getTimelineBarGroupTitle(block: TimelineBlock): string {
     const current = this.getCurrentTimelineBlock(block)
     if (current === undefined) {
       return ''
     }
-    let status = pickLocalizedText('执行过程', 'Activity')
-    // 等待用户操作时优先提示，避免折叠后看不出回复为何暂停。
-    if (current.hasPendingQuestion) {
-      status = pickLocalizedText('等待回答', 'Awaiting answer')
-    } else if (current.hasExecutingTools) {
-      status = pickLocalizedText('执行中', 'Running')
-    } else if (this.message.isGenerating && (current.hasLegacyReasoning ||
-      (current.lastReasoningSegmentId !== '' && current.lastReasoningSegmentId === this.activeTimelineSegmentId))) {
-      status = pickLocalizedText('思考中', 'Thinking')
-    } else if (current.hasSearch && this.message.isSearching) {
-      status = pickLocalizedText('搜索中', 'Searching')
-    }
-    return status + pickLocalizedText(` · ${current.bars.length} 项`, ` · ${current.bars.length} items`)
+    const status = this.resolveTimelineBarGroupStatus(block)
+    return resolveAgentStatusLabel(status) +
+      pickLocalizedText(` · ${current.bars.length} 项`, ` · ${current.bars.length} items`)
   }
 
   private isTimelineBarGroupActive(block: TimelineBlock): boolean {
-    const current = this.getCurrentTimelineBlock(block)
-    if (current === undefined || current.hasPendingQuestion) {
+    const status = this.resolveTimelineBarGroupStatus(block)
+    if (isAgentStatusWaiting(status) ||
+      status === AgentStatusKey.ACTIVITY ||
+      status === AgentStatusKey.DONE ||
+      status === AgentStatusKey.ISSUES ||
+      status === AgentStatusKey.FAILED ||
+      status === AgentStatusKey.DECLINED ||
+      status === AgentStatusKey.STOPPED) {
       return false
     }
-    return current.hasExecutingTools || (current.hasSearch && this.message.isSearching) ||
-      (this.message.isGenerating && (current.hasLegacyReasoning ||
-        (current.lastReasoningSegmentId !== '' && current.lastReasoningSegmentId === this.activeTimelineSegmentId)))
+    return true
+  }
+
+  private shouldAnimateTimelineBarGroupIcon(block: TimelineBlock): boolean {
+    const status = this.resolveTimelineBarGroupStatus(block)
+    return this.isTimelineBarGroupActive(block) || isAgentStatusWaiting(status)
+  }
+
+  private getTimelineBarGroupAccentColor(block: TimelineBlock): ResourceColor {
+    if (this.isManuscriptMode) {
+      return this.themePrimary
+    }
+    const status = this.resolveTimelineBarGroupStatus(block)
+    const familyHex = resolveAgentStatusAccentHex(status, this.isDarkMode)
+    return familyHex !== '' ? familyHex : this.themePrimary
   }
 
   // 同一工具在不同段里可能凑出完全相同的分组 key，按段落作用域加前缀避免块内撞键
@@ -2708,23 +2800,29 @@ export struct MessageBubble {
       Row() {
         ThinkingStatusIndicator({
           isActive: this.message.isStreamingReasoning() && this.isActiveTimelineSegment(segment),
-          showReasoningMotion: true
+          showReasoningMotion: true,
+          statusKey: AgentStatusKey.THINKING,
+          label: this.hideThinking && !(this.message.isStreamingReasoning() && this.isActiveTimelineSegment(segment))
+            ? $r('app.string.reasoning_finished')
+            : undefined
         })
 
         Blank().layoutWeight(1)
 
-        Row() {
-          Text(this.isTimelineReasoningExpanded(segment) ?
-            $r('app.string.common_collapse') : $r('app.string.common_details'))
-            .fontSize(11)
-            .fontColor(this.isManuscriptMode ? this.themePrimary : $r('app.color.text_tertiary'))
+        if (!this.hideThinking) {
+          Row() {
+            Text(this.isTimelineReasoningExpanded(segment) ?
+              $r('app.string.common_collapse') : $r('app.string.common_details'))
+              .fontSize(11)
+              .fontColor(this.isManuscriptMode ? this.themePrimary : $r('app.color.text_tertiary'))
 
-          SymbolGlyph($r('sys.symbol.chevron_down'))
-            .fontSize(12)
-            .fontColor([this.isManuscriptMode ? this.themePrimary : $r('app.color.text_tertiary')])
-            .rotate({ angle: this.isTimelineReasoningExpanded(segment) ? 180 : 0 })
-            .animation(getTimelineBarExpandAnimation())
-            .margin({ left: 2 })
+            SymbolGlyph($r('sys.symbol.chevron_down'))
+              .fontSize(12)
+              .fontColor([this.isManuscriptMode ? this.themePrimary : $r('app.color.text_tertiary')])
+              .rotate({ angle: this.isTimelineReasoningExpanded(segment) ? 180 : 0 })
+              .animation(getTimelineBarExpandAnimation())
+              .margin({ left: 2 })
+          }
         }
       }
       .width('100%')
@@ -2735,7 +2833,7 @@ export struct MessageBubble {
         this.toggleTimelineReasoning(segment)
       })
 
-      if (this.isTimelineReasoningExpanded(segment) && segment.content.trim().length > 0) {
+      if (!this.hideThinking && this.isTimelineReasoningExpanded(segment) && segment.content.trim().length > 0) {
         Column() {
           this.TimelineSegmentMarkdown(segment, true)
         }
@@ -2755,8 +2853,11 @@ export struct MessageBubble {
     Row() {
       ThinkingStatusIndicator({
         isActive: this.isTimelineBarGroupActive(block),
-        label: this.getTimelineBarGroupTitle(block),
-        showWritingIcon: true,
+        animateIcon: this.shouldAnimateTimelineBarGroupIcon(block),
+        playOutcomeAnimation: this.hasObservedGenerating && !this.message.isGenerating,
+        statusKey: this.resolveTimelineBarGroupStatus(block),
+        label: resolveAgentStatusLabel(this.resolveTimelineBarGroupStatus(block)),
+        detailText: this.getTimelineBarGroupDetailText(block),
         inactiveColor: $r('app.color.text_secondary'),
         fullWidth: true
       })
@@ -2767,11 +2868,13 @@ export struct MessageBubble {
         Text(this.isTimelineBarGroupExpanded(block) ?
           $r('app.string.common_collapse') : $r('app.string.common_details'))
           .fontSize(11)
-          .fontColor(this.isTimelineBarGroupActive(block) ? this.themePrimary : $r('app.color.text_tertiary'))
+          .fontColor(this.isTimelineBarGroupActive(block)
+            ? this.getTimelineBarGroupAccentColor(block) : $r('app.color.text_tertiary'))
 
         SymbolGlyph($r('sys.symbol.chevron_down'))
           .fontSize(12)
-          .fontColor([this.isTimelineBarGroupActive(block) ? this.themePrimary : $r('app.color.text_tertiary')])
+          .fontColor([this.isTimelineBarGroupActive(block)
+            ? this.getTimelineBarGroupAccentColor(block) : $r('app.color.text_tertiary')])
           .rotate({ angle: this.isTimelineBarGroupExpanded(block) ? 180 : 0 })
           .animation(getTimelineBarExpandAnimation())
           .margin({ left: 2 })
@@ -3221,24 +3324,28 @@ export struct MessageBubble {
   @Builder
   ContextCompactionStatusBar(state: string) {
     Row({ space: this.isManuscriptMode ? 6 : 8 }) {
-      SymbolGlyph(state === ContextCompactionUiState.COMPACTING ?
-        $r('sys.symbol.doc_zipper') : $r('sys.symbol.checkmark_circle_fill'))
-        .fontSize(14)
-        .fontColor([this.isManuscriptMode ? this.manuscriptAccentDeep : this.themePrimary])
+      if (state === ContextCompactionUiState.COMPACTING) {
+        ThinkingStatusIndicator({
+          isActive: true,
+          statusKey: AgentStatusKey.COMPACTING,
+          label: pickLocalizedText('正在压缩上下文', 'Compacting context')
+        })
+      } else {
+        AgentStatusIcon({
+          status: AgentStatusKey.DONE,
+          animated: false,
+          playOutcomeAnimation: this.hasObservedGenerating,
+          iconSize: 16
+        })
 
-      Text(state === ContextCompactionUiState.COMPACTING ?
-        pickLocalizedText('正在压缩上下文', 'Compacting context') :
-        pickLocalizedText('已经压缩上下文', 'Context compacted'))
-        .fontSize(13)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.isManuscriptMode ? this.manuscriptAccentDeep : $r('app.color.text_secondary'))
-        .maxLines(1)
+        Text(pickLocalizedText('已经压缩上下文', 'Context compacted'))
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.isManuscriptMode ? this.manuscriptAccentDeep : $r('app.color.text_secondary'))
+          .maxLines(1)
+      }
 
       Blank()
-
-      if (state === ContextCompactionUiState.COMPACTING) {
-        TypingDots({ dotSize: 4, spacing: 2 })
-      }
     }
     .width('100%')
     .height(34)
@@ -3257,21 +3364,14 @@ export struct MessageBubble {
   @Builder
   SearchingIndicatorInline() {
     Row() {
-      Row({ space: 6 }) {
-        SymbolGlyph($r('sys.symbol.magnifyingglass'))
-          .fontSize(13)
-          .fontColor([this.themePrimary])
-
-        Text(this.getSearchingIndicatorText())
-          .fontSize(13)
-          .fontColor($r('app.color.text_secondary'))
-          .constraintSize({ maxWidth: 150 })
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-        statusPulseDots()
+      Row() {
+        ThinkingStatusIndicator({
+          isActive: true,
+          statusKey: AgentStatusKey.SEARCHING,
+          label: this.getSearchingIndicatorText()
+        })
       }
-      .constraintSize({ maxWidth: 220 })
+      .constraintSize({ maxWidth: 230 })
       .padding({ left: this.isManuscriptMode ? 0 : 10, right: this.isManuscriptMode ? 0 : 10, top: 5, bottom: 5 })
       .backgroundColor(this.isManuscriptMode ? Color.Transparent : this.themeAiBubble)
       .borderRadius(this.isManuscriptMode ? 0 : 14)
@@ -3292,6 +3392,9 @@ export struct MessageBubble {
   }
 
   private toggleReasoningExpansion(): void {
+    if (this.hideThinking) {
+      return
+    }
     this.getUIContext().animateTo(getTimelineBarExpandAnimation(), () => {
       this.isReasoningExpanded = !this.isReasoningExpanded
     })
@@ -3303,22 +3406,31 @@ export struct MessageBubble {
   ReasoningSection() {
     Column() {
       Row() {
-        ThinkingStatusIndicator({ isActive: this.message.isStreamingReasoning(), showReasoningMotion: true })
+        ThinkingStatusIndicator({
+          isActive: this.message.isStreamingReasoning(),
+          showReasoningMotion: true,
+          statusKey: AgentStatusKey.THINKING,
+          label: this.hideThinking && !this.message.isStreamingReasoning()
+            ? $r('app.string.reasoning_finished')
+            : undefined
+        })
 
         Blank()
           .layoutWeight(1)
 
-        Row() {
-          Text(this.isReasoningExpanded ? $r('app.string.common_collapse') : $r('app.string.common_details'))
-            .fontSize(11)
-            .fontColor(this.isManuscriptMode ? this.themePrimary : $r('app.color.text_tertiary'))
+        if (!this.hideThinking) {
+          Row() {
+            Text(this.isReasoningExpanded ? $r('app.string.common_collapse') : $r('app.string.common_details'))
+              .fontSize(11)
+              .fontColor(this.isManuscriptMode ? this.themePrimary : $r('app.color.text_tertiary'))
 
-          SymbolGlyph($r('sys.symbol.chevron_down'))
-            .fontSize(12)
-            .fontColor([this.isManuscriptMode ? this.themePrimary : $r('app.color.text_tertiary')])
-            .rotate({ angle: this.isReasoningExpanded ? 180 : 0 })
-            .animation(getTimelineBarExpandAnimation())
-            .margin({ left: 2 })
+            SymbolGlyph($r('sys.symbol.chevron_down'))
+              .fontSize(12)
+              .fontColor([this.isManuscriptMode ? this.themePrimary : $r('app.color.text_tertiary')])
+              .rotate({ angle: this.isReasoningExpanded ? 180 : 0 })
+              .animation(getTimelineBarExpandAnimation())
+              .margin({ left: 2 })
+          }
         }
       }
       .width('100%')
@@ -3329,7 +3441,7 @@ export struct MessageBubble {
         this.toggleReasoningExpansion()
       })
 
-      if (this.isReasoningExpanded && this.message.reasoningContent.length > 0) {
+      if (!this.hideThinking && this.isReasoningExpanded && this.message.reasoningContent.length > 0) {
         Column() {
           this.ReasoningMarkdown()
         }

@@ -103,15 +103,33 @@ export namespace TextImpl {
     return { type: TextDecorationType.None }
   }
 
-  export function handleText(markdownUnion: string, data: TreeNode | TextNode | FootnoteRefNode | LinkNode) {
-    // 行内代码增加左右空格，美观
-    if (data?.type == "inlineCode") {
-      return ` ${data?.text} `
+  export function formatPaddedInlineText(rawText: string): string {
+    // 使用不换行空格 \u00A0 作为左右留白，避免换行时仅把前导空格留在上一行导致背景色块残留。
+    const safeText = rawText.replace(/^ +| +$/g, (spaces: string): string => '\u00A0'.repeat(spaces.length))
+    return `\u00A0${safeText}\u00A0`
+  }
+
+  export function hasBackgroundPadding(markdownUnion: string, data: ESObject): boolean {
+    const node = data as TreeNode | undefined
+    if (node?.type == "inlineCode") {
+      return true
     }
-    // 超链接增加左右空格，美观
+    if (node?.type == "link" &&
+      MDBaseController.getMarkdownController(markdownUnion).getHyperlinkBackgroundColor() != Color.Transparent) {
+      return true
+    }
+    return false
+  }
+
+  export function handleText(markdownUnion: string, data: TreeNode | TextNode | FootnoteRefNode | LinkNode) {
+    // 行内代码增加左右不换行空格，美观且避免换行残留背景色
+    if (data?.type == "inlineCode") {
+      return formatPaddedInlineText(data?.text || "")
+    }
+    // 超链接增加左右不换行空格，美观且避免换行残留背景色
     if (data?.type == "link" &&
       MDBaseController.getMarkdownController(markdownUnion).getHyperlinkBackgroundColor() != Color.Transparent) {
-      return ` ${data?.text} `
+      return formatPaddedInlineText(data?.text || "")
     }
     // 脚注
     if (data?.type == "footnoteRef") {

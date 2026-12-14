@@ -78,6 +78,7 @@ export interface AppMaterialOptions {
   applyShadow?: boolean
   lightEffect?: uiMaterial.LightEffectOptions | null
   keepLightInWeakMode?: boolean
+  presetOverride?: MaterialEffectPreset
 }
 
 export function getCardMaterialStyle(preset: MaterialEffectPreset): uiMaterial.ImmersiveStyle {
@@ -91,7 +92,9 @@ export function createAppImmersiveMaterial(options: AppMaterialOptions = {}): ui
   if (!isWrappedMaterialApiAvailable()) return undefined
   const state = getAppUiState()
   if (state.forceWrappedMaterialBlur || getArkUiHardwareLevel() === undefined) return uiMaterial.Material.empty
-  const preset = getCardMaterialPreset(state.cardMaterialPreset)
+  const preset = options.presetOverride !== undefined
+    ? getCardMaterialPreset(options.presetOverride)
+    : getCardMaterialPreset(state.cardMaterialPreset)
   const weak = preset === MaterialEffectPreset.WEAK
   let color = weak && !supportsArkUiMaterialStyles() ? undefined : options.materialColor
   if (preset !== MaterialEffectPreset.BALANCED && !options.colorInvert &&

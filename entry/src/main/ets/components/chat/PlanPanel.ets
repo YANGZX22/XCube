@@ -9,17 +9,54 @@ import { withColorAlpha } from '../../utils/ColorAlphaUtils'
 import { pickLocalizedText } from '../../utils/LocalizedTextUtils'
 import { MANUSCRIPT_BODY_FONT, MANUSCRIPT_HEADING_FONT } from '../../utils/ManuscriptVisualUtils'
 import { InteractiveMaterialButton } from '../InteractiveMaterialButton'
+import { AgentStatusIcon } from '../AgentStatusIcon'
+import { AgentStatusKey } from '../../config/AgentStatusConfig'
 
 const ACTIVE_DOT_SIZE_VP: number = 4
 const ACTIVE_DOT_GAP_VP: number = 2.5
-const STEP_ICON_SLOT_VP: number = 16
+const STEP_ICON_SLOT_VP: number = 18
+
+@ComponentV2
+struct PlanActiveHalo {
+  @Param haloColor: ResourceColor = ''
+  @Local private haloScale: number = 0.78
+  @Local private haloOpacity: number = 0.14
+  private started: boolean = false
+
+  private start(): void {
+    if (this.started) {
+      return
+    }
+    this.started = true
+    this.getUIContext().animateTo({
+      duration: 900,
+      curve: Curve.EaseInOut,
+      iterations: -1,
+      playMode: PlayMode.Alternate,
+      expectedFrameRateRange: { min: 60, max: 120, expected: 120 }
+    }, (): void => {
+      this.haloScale = 1.15
+      this.haloOpacity = 0.28
+    })
+  }
+
+  build() {
+    Circle({ width: STEP_ICON_SLOT_VP, height: STEP_ICON_SLOT_VP })
+      .fill(this.haloColor !== '' ? this.haloColor : getAppUiState().themePrimary)
+      .opacity(this.haloOpacity)
+      .scale({ x: this.haloScale, y: this.haloScale })
+      .onSizeChange((): void => {
+        this.start()
+      })
+  }
+}
 
 @ComponentV2
 struct PlanActiveDot {
   @Require @Param delayMs: number
   @Param dotColor: ResourceColor = ''
-  @Local private dotOpacity: number = 0.28
-  @Local private dotScale: number = 0.88
+  @Local private dotOpacity: number = 0.22
+  @Local private dotScale: number = 0.74
   private started: boolean = false
 
   private start(): void {
@@ -29,33 +66,33 @@ struct PlanActiveDot {
     this.started = true
     this.getUIContext().keyframeAnimateTo({ delay: this.delayMs, iterations: -1 }, [
       {
-        duration: 180,
-        curve: curves.cubicBezierCurve(0.2, 0.85, 0.4, 1),
+        duration: 210,
+        curve: curves.cubicBezierCurve(0.22, 0.9, 0.36, 1),
+        event: (): void => {
+          this.dotOpacity = 1.0
+          this.dotScale = 1.18
+        }
+      },
+      {
+        duration: 130,
         event: (): void => {
           this.dotOpacity = 1.0
           this.dotScale = 1.12
+        }
+      },
+      {
+        duration: 300,
+        curve: Curve.EaseInOut,
+        event: (): void => {
+          this.dotOpacity = 0.22
+          this.dotScale = 0.74
         }
       },
       {
         duration: 160,
         event: (): void => {
-          this.dotOpacity = 1.0
-          this.dotScale = 1.12
-        }
-      },
-      {
-        duration: 280,
-        curve: Curve.EaseOut,
-        event: (): void => {
-          this.dotOpacity = 0.28
-          this.dotScale = 0.88
-        }
-      },
-      {
-        duration: 180,
-        event: (): void => {
-          this.dotOpacity = 0.28
-          this.dotScale = 0.88
+          this.dotOpacity = 0.22
+          this.dotScale = 0.74
         }
       }
     ])
@@ -97,31 +134,36 @@ struct PlanActiveDotsIndicator {
   }
 
   build() {
-    Column({ space: ACTIVE_DOT_GAP_VP }) {
+    Stack({ alignContent: Alignment.Center }) {
       if (this.animateDots) {
-        Row({ space: ACTIVE_DOT_GAP_VP }) {
-          PlanActiveDot({ delayMs: 0, dotColor: this.resolvedColor })
-          PlanActiveDot({ delayMs: 200, dotColor: this.resolvedColor })
-        }
-        Row({ space: ACTIVE_DOT_GAP_VP }) {
-          PlanActiveDot({ delayMs: 600, dotColor: this.resolvedColor })
-          PlanActiveDot({ delayMs: 400, dotColor: this.resolvedColor })
-        }
-      } else {
-        Row({ space: ACTIVE_DOT_GAP_VP }) {
-          this.StaticDot(0.36)
-          this.StaticDot(0.95)
-        }
-        Row({ space: ACTIVE_DOT_GAP_VP }) {
-          this.StaticDot(0.36)
-          this.StaticDot(0.95)
+        PlanActiveHalo({ haloColor: this.resolvedColor })
+      }
+      Column({ space: ACTIVE_DOT_GAP_VP }) {
+        if (this.animateDots) {
+          Row({ space: ACTIVE_DOT_GAP_VP }) {
+            PlanActiveDot({ delayMs: 0, dotColor: this.resolvedColor })
+            PlanActiveDot({ delayMs: 180, dotColor: this.resolvedColor })
+          }
+          Row({ space: ACTIVE_DOT_GAP_VP }) {
+            PlanActiveDot({ delayMs: 540, dotColor: this.resolvedColor })
+            PlanActiveDot({ delayMs: 360, dotColor: this.resolvedColor })
+          }
+        } else {
+          Row({ space: ACTIVE_DOT_GAP_VP }) {
+            this.StaticDot(0.36)
+            this.StaticDot(0.95)
+          }
+          Row({ space: ACTIVE_DOT_GAP_VP }) {
+            this.StaticDot(0.36)
+            this.StaticDot(0.95)
+          }
         }
       }
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
     }
     .width(STEP_ICON_SLOT_VP)
     .height(STEP_ICON_SLOT_VP)
-    .justifyContent(FlexAlign.Center)
-    .alignItems(HorizontalAlign.Center)
     .hitTestBehavior(HitTestMode.BLOCK_DESCENDANTS)
     .accessibilityLevel('no-hide-descendants')
   }
@@ -177,6 +219,13 @@ export struct PlanPanel {
 
   private getActiveCount(): number {
     return countPlanStepsByStatus(this.steps, PLAN_STEP_ACTIVE)
+  }
+
+  private getPlanHeaderStatusKey(): AgentStatusKey {
+    if (this.steps.length > 0 && this.getActiveCount() === 0 && this.getDoneCount() === this.steps.length) {
+      return AgentStatusKey.DONE
+    }
+    return AgentStatusKey.PLANNING
   }
 
   private getProgressPrefixText(): string {
@@ -321,6 +370,12 @@ export struct PlanPanel {
   build() {
     Column({ space: 6 }) {
       Row({ space: 8 }) {
+        AgentStatusIcon({
+          status: this.getPlanHeaderStatusKey(),
+          animated: this.getActiveCount() > 0,
+          iconSize: 18
+        })
+
         Column({ space: 2 }) {
           Text(this.planTitle.trim() !== '' ? this.planTitle : pickLocalizedText('计划', 'Plan'))
             .fontFamily(this.isManuscriptMode ? MANUSCRIPT_HEADING_FONT : 'HarmonyOS Sans')

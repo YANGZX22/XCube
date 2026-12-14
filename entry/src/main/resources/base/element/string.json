@@ -1349,6 +1349,10 @@
       "value": "Thinking"
     },
     {
+      "name": "reasoning_finished",
+      "value": "Finished thinking"
+    },
+    {
       "name": "favorite_models_empty_title",
       "value": "No favorite models"
     },
@@ -2151,6 +2155,14 @@
     {
       "name": "chat_input_independent_send_button_desc",
       "value": "When enabled, the New Line key on the keyboard is replaced with Send"
+    },
+    {
+      "name": "chat_hide_thinking_title",
+      "value": "Hide thinking"
+    },
+    {
+      "name": "chat_hide_thinking_desc",
+      "value": "Hide reasoning details and only show Finished thinking"
     },
     {
       "name": "chat_ordered_response_history_title",

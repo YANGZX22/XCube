@@ -3617,7 +3617,7 @@ function createPythonSandboxToolDefinition(): ToolDefinition {
 
   const func = new ToolFunction(
     PYTHON_SANDBOX_TOOL_ID,
-    `当前会话持久化工作区（/workspace）的虚拟终端工具，底层集成内置 POSIX 文件命令与隔离 Web Worker 中的 Pyodide/CPython 3。没有第二套文件修改或双轨运行入口：查看目录、读写修改文件、安装依赖与运行 Python 脚本全部通过 command 终端命令统一完成（工作区最多 64 个文件、单文件 16 MiB、总计 32 MiB，自动返回本次命令造成的文件增删改 Diff 摘要）。自动扫描导入的 pandas、numpy、scipy、matplotlib、Pillow 等官方包；纯 Python 第三方包通过 pip install 或 packages 安装。${PYTHON_PLOTTING_USAGE_GUIDANCE}${PYTHON_WORKSPACE_USAGE_GUIDANCE}生成图片、PDF 或其他交付文件必须写入 $PYTHON_OUTPUT_DIR（Python 内为 PYTHON_OUTPUT_DIR）。沙箱内置 CMU Serif 与思源宋体的 Regular、Bold、Italic、Bold Italic 字形。${PYTHON_FONT_USAGE_GUIDANCE}${PYTHON_PDF_USAGE_GUIDANCE}展示图片时将 images 中的 markdown 原样放在最终回复；交付文件同样使用 files 中的 markdown。${PYTHON_WORKSPACE_NETWORK_GUIDANCE}`,
+    `当前会话持久化工作区（/workspace）的虚拟终端工具，底层集成内置 POSIX 文件命令与隔离 Web Worker 中的 Pyodide/CPython 3。没有第二套文件修改或双轨运行入口：查看目录、读写修改文件、安装依赖与运行 Python 脚本全部通过 command 终端命令统一完成（工作区最多 64 个文件，自动返回本次命令造成的文件增删改 Diff 摘要）。自动扫描导入的 pandas、numpy、scipy、matplotlib、Pillow 等官方包；纯 Python 第三方包通过 pip install 或 packages 安装。${PYTHON_PLOTTING_USAGE_GUIDANCE}${PYTHON_WORKSPACE_USAGE_GUIDANCE}生成图片、PDF 或其他交付文件必须写入 $PYTHON_OUTPUT_DIR（Python 内为 PYTHON_OUTPUT_DIR）。沙箱内置 CMU Serif 与思源宋体的 Regular、Bold、Italic、Bold Italic 字形。${PYTHON_FONT_USAGE_GUIDANCE}${PYTHON_PDF_USAGE_GUIDANCE}展示图片时将 images 中的 markdown 原样放在最终回复；交付文件同样使用 files 中的 markdown。${PYTHON_WORKSPACE_NETWORK_GUIDANCE}`,
     parameters
   )
 

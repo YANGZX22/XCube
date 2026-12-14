@@ -6,9 +6,7 @@ import {
   PYTHON_MAX_OUTPUT_IMAGE_BYTES,
   PYTHON_MAX_OUTPUT_IMAGE_TOTAL_BYTES,
   PYTHON_MAX_WORKSPACE_FILES,
-  PYTHON_MAX_WORKSPACE_FILE_BYTES,
-  PYTHON_MAX_WORKSPACE_RUN_FILES,
-  PYTHON_MAX_WORKSPACE_TOTAL_BYTES
+  PYTHON_MAX_WORKSPACE_RUN_FILES
 } from './PythonSandboxRuntimePolicy'
 
 export const PYODIDE_VERSION: string = '314.0.6'
@@ -111,8 +109,6 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
   const MAX_OUTPUT_FILE_BYTES = ${PYTHON_MAX_OUTPUT_FILE_BYTES};
   const MAX_OUTPUT_FILE_TOTAL_BYTES = ${PYTHON_MAX_OUTPUT_FILE_TOTAL_BYTES};
   const MAX_WORKSPACE_FILES = ${PYTHON_MAX_WORKSPACE_FILES};
-  const MAX_WORKSPACE_FILE_BYTES = ${PYTHON_MAX_WORKSPACE_FILE_BYTES};
-  const MAX_WORKSPACE_TOTAL_BYTES = ${PYTHON_MAX_WORKSPACE_TOTAL_BYTES};
   const MAX_WORKSPACE_RUN_FILES = ${PYTHON_MAX_WORKSPACE_RUN_FILES};
   const MAX_OUTPUT_DIRECTORY_ENTRIES = 64;
   const MAX_OUTPUT_DIRECTORY_DEPTH = 4;
@@ -178,8 +174,7 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
     if (encoding === 'utf8') return new TextEncoder().encode(content);
     const padding = content.endsWith('==') ? 2 : content.endsWith('=') ? 1 : 0;
     const firstPadding = content.indexOf('=');
-    if (encoding !== 'base64' || content.length > 4 * Math.ceil(MAX_WORKSPACE_FILE_BYTES / 3) ||
-        content.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(content) ||
+    if (encoding !== 'base64' || content.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(content) ||
         (firstPadding >= 0 && firstPadding !== content.length - padding)) {
       throw new Error('工作区文件编码无效');
     }
@@ -204,15 +199,11 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
     }
     const files = [];
     const paths = new Set();
-    let totalBytes = 0;
     for (const source of parsed.files) {
       const path = normalizeWorkspacePath(source && source.path);
       if (path === '' || paths.has(path)) throw new Error('Python 工作区包含无效或重复路径');
       const bytes = workspaceFileBytes(source);
       const size = bytes.byteLength;
-      if (size > MAX_WORKSPACE_FILE_BYTES) throw new Error('Python 工作区单文件超过大小限制');
-      totalBytes += size;
-      if (totalBytes > MAX_WORKSPACE_TOTAL_BYTES) throw new Error('Python 工作区超过总大小限制');
       paths.add(path);
       files.push({ path: path, bytes: bytes, size: size });
     }
@@ -520,7 +511,6 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
 
   function collectWorkspaceFiles(warnings) {
     const files = [];
-    let totalBytes = 0;
     let visitedEntries = 0;
     let complete = true;
 
@@ -564,15 +554,9 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
               complete = false;
               continue;
             }
-            if (stat.size > MAX_WORKSPACE_FILE_BYTES || totalBytes + stat.size > MAX_WORKSPACE_TOTAL_BYTES) {
-              warnings.push('Python 工作区文件超过大小限制，已保留运行前版本: ' + childRelativePath);
-              complete = false;
-              continue;
-            }
             const bytes = pyodide.FS.readFile(childPath, { encoding: 'binary' });
             files.push({ path: childRelativePath, content: bytesToBase64(bytes),
               size: bytes.byteLength, encoding: 'base64' });
-            totalBytes += bytes.byteLength;
           } else {
             warnings.push('Python 工作区包含不支持的文件类型: ' + childRelativePath);
             complete = false;

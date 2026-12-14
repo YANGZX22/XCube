@@ -1,5 +1,5 @@
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
-import { ImmersiveMaterialAnchor } from './ImmersiveMaterialBackdrop'
+import { ImmersiveMaterialAnchor, ImmersiveMaterialBackdrop } from './ImmersiveMaterialBackdrop'
 
 // 表单输入只使用静态材质背板；原生输入留在前景，保持焦点、键盘与密码显隐行为。
 @ComponentV2
@@ -15,7 +15,18 @@ export struct ImmersiveFieldSurface {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (this.surfaceWidth > 0 && this.surfaceHeight > 0) {
+      if (this.fillHeight) {
+        ImmersiveMaterialBackdrop({
+          cornerRadius: this.cornerRadius,
+          applyShadow: true,
+          materialFactory: () => createAppImmersiveMaterial({
+            materialColor: Color.Transparent,
+            applyShadow: false,
+            interactive: false,
+            lightEffect: null
+          })
+        })
+      } else if (this.surfaceWidth > 0 && this.surfaceHeight > 0) {
         ImmersiveMaterialAnchor({
           surfaceWidth: this.surfaceWidth,
           surfaceHeight: this.surfaceHeight,

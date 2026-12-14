@@ -11,6 +11,7 @@ export class IndexSettingsSheetActionCallbacks {
   onToggleNotifyOnComplete: (value: boolean) => Promise<void> = async (_value: boolean): Promise<void> => {}
   onToggleNotifyOnFailed: (value: boolean) => Promise<void> = async (_value: boolean): Promise<void> => {}
   onToggleChatInputEnterKeySend: (value: boolean) => Promise<void> = async (_value: boolean): Promise<void> => {}
+  onToggleChatHideThinking: (value: boolean) => Promise<void> = async (_value: boolean): Promise<void> => {}
   onToggleChatOrderedResponseHistory: (value: boolean) => Promise<void> = async (_value: boolean): Promise<void> => {}
   onToggleChatPasteLongTextAsAttachment: (value: boolean) => Promise<void> = async (_value: boolean): Promise<void> => {}
   onSelectChatInFlightSendAction: (action: ChatInFlightSendAction) => Promise<void> =

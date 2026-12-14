@@ -24,9 +24,7 @@ import { AppStorageKeys } from '../config/AppStorageKeys'
 import {
   PythonWorkspaceFileInfo,
   PYTHON_WORKSPACE_FILE_CONFLICT,
-  PYTHON_WORKSPACE_MAX_FILE_BYTES,
   PYTHON_WORKSPACE_MAX_FILES,
-  PYTHON_WORKSPACE_MAX_TOTAL_BYTES,
   PythonWorkspaceReadResult,
   PythonWorkspaceService,
   normalizePythonWorkspacePath
@@ -997,20 +995,15 @@ struct PythonWorkspacePageContent {
       return
     }
     const uploads: WorkspaceUploadData[] = []
-    let uploadBytes = 0
     for (let i = 0; i < uris.length; i++) {
-      const upload = this.readWorkspaceUpload(uris[i], directory, PYTHON_WORKSPACE_MAX_TOTAL_BYTES - uploadBytes)
-      uploadBytes += upload.bytes.byteLength
-      uploads.push(upload)
+      uploads.push(this.readWorkspaceUpload(uris[i], directory))
     }
     await this.workspaceService.runSessionExclusive(sessionId, async (): Promise<void> => {
       this.workspaceService.assertSessionWritable(sessionId)
       const existing = this.workspaceService.listFiles(sessionId)
-      const existingBytes = existing.reduce((total: number, file: PythonWorkspaceFileInfo): number => total + file.size, 0)
-      if (existing.length + uploads.length > PYTHON_WORKSPACE_MAX_FILES ||
-        existingBytes + uploadBytes > PYTHON_WORKSPACE_MAX_TOTAL_BYTES) {
-        throw new Error(pickLocalizedText('工作区最多 64 个文件，总大小不能超过 32 MiB',
-          'The workspace supports up to 64 files and 32 MiB total'))
+      if (existing.length + uploads.length > PYTHON_WORKSPACE_MAX_FILES) {
+        throw new Error(pickLocalizedText(`工作区最多 ${PYTHON_WORKSPACE_MAX_FILES} 个文件`,
+          `The workspace supports up to ${PYTHON_WORKSPACE_MAX_FILES} files`))
       }
       const pendingPaths: string[] = []
       for (let i = 0; i < uploads.length; i++) {
@@ -1034,16 +1027,12 @@ struct PythonWorkspacePageContent {
       `已上传 ${uploads.length} 个文件`, `Uploaded ${uploads.length} file(s)`))
   }
 
-  private readWorkspaceUpload(uri: string, directory: string, remainingBytes: number): WorkspaceUploadData {
+  private readWorkspaceUpload(uri: string, directory: string): WorkspaceUploadData {
     const fileName = this.getFileNameFromUri(uri)
     const path = this.buildChildPath(directory, fileName)
     const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY)
     try {
       const stat = fileIo.statSync(file.fd)
-      if (stat.size > PYTHON_WORKSPACE_MAX_FILE_BYTES || stat.size > remainingBytes) {
-        throw new Error(pickLocalizedText(`${fileName} 超过容量限制：单文件 16 MiB，工作区总计 32 MiB`,
-          `${fileName} exceeds the limit: 16 MiB per file, 32 MiB total`))
-      }
       const bytes = new Uint8Array(stat.size)
       let offset = 0
       while (offset < stat.size) {
@@ -1576,10 +1565,11 @@ struct PythonWorkspacePageContent {
             this.handleModeSegmentSelect(index)
           }
         })
+          .width('100%')
       }, (tick: number): string => `${tick}`)
     }
     .width('100%')
-    .padding({ left: 14, right: 14, top: 8, bottom: 10 })
+    .padding({ left: 12, right: 12, top: 8, bottom: 10 })
   }
 
   @Builder
@@ -1633,7 +1623,7 @@ struct PythonWorkspacePageContent {
           })
       }
     }
-    .width('100%')
+    .width('calc(100% - 24vp)')
     .height(34)
     .padding({ left: 10, right: 10 })
     .borderRadius(9)
@@ -1738,11 +1728,13 @@ struct PythonWorkspacePageContent {
         .fontColor($r('app.color.text_primary'))
         .textAlign(TextAlign.Center)
 
-      Text(description)
-        .fontSize(12)
-        .lineHeight(18)
-        .fontColor($r('app.color.text_secondary'))
-        .textAlign(TextAlign.Center)
+      if (description !== '') {
+        Text(description)
+          .fontSize(12)
+          .lineHeight(18)
+          .fontColor($r('app.color.text_secondary'))
+          .textAlign(TextAlign.Center)
+      }
     }
     .width('100%')
     .layoutWeight(1)
@@ -1791,8 +1783,8 @@ struct PythonWorkspacePageContent {
         this.EmptyState(
           $r('sys.symbol.folder'),
           pickLocalizedText('工作区暂无文件', 'Workspace is empty'),
-          pickLocalizedText('可存放 PDF、图片及任意格式文件，供模型调用工具读取。长按空白处上传或新建。单文件 16 MiB，总计 32 MiB。',
-            'Store PDFs, images or any file for model tools. Long-press to upload or create. 16 MiB per file, 32 MiB total.')
+          pickLocalizedText('可存放 PDF、图片及任意格式文件，供模型调用工具读取。长按空白处上传或新建。',
+            'Store PDFs, images or any file for model tools. Long-press to upload or create.')
         )
       } else if (this.getExplorerRows().length === 0) {
         this.EmptyState(
@@ -2564,10 +2556,7 @@ struct PythonWorkspacePageContent {
           this.EmptyState(
             $r('sys.symbol.code_square'),
             pickLocalizedText('工作区虚拟终端已就绪', 'Virtual Terminal Ready'),
-            pickLocalizedText(
-              '受移动设备沙箱限制，本终端模拟常用 POSIX 文件命令（ls/tree/cat/view/pdftotext/grep/find/sed/mkdir/cp/mv/rm/curl）并运行 Pyodide Python 3，支持直接查看图片、PDF 与文档，与对话中的 AI 共享 /workspace 目录及全部执行历史。',
-              'Sandboxed virtual terminal with built-in POSIX commands, image/PDF/document viewer, and Pyodide Python 3, sharing /workspace and execution history with the AI.'
-            )
+            ''
           )
 
           Row({ space: 8 }) {

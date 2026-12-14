@@ -1,46 +1,75 @@
 /**
- * 思考条与合并栏共用的状态指示：图标 + 标题。
+ * 思考条与合并栏共用的状态指示：26 态动态图标 + 家族文字/点/进度条/光标动效 + 详情后缀。
  *
- * 推理时一束高光沿横向扫过图标与文字。图标和文字被当成
- * 一个整体：渐变画在同一层离屏画布上，用 SRC_IN 混合裁到内容形状里，
- * 所以高光穿过图标与文字之间时是连续的，不会在接缝处断开。
- *
- * 独立思考条启用三点脉冲和缓动扫光；合并栏沿用原有的线性扫光和书写图标。
- *
- * 渐变本身不变，只靠 translate 滚动：位移走系统动画线程，
- * 不必逐帧重建 shader，也不占 JS 计时器。
+ * 按 `agent-status.css` 七大家族精确还原标签动效：
+ * - Reasoning (`THINK`)：文字流光扫过 + 波浪跳跃三点（`compacting` 附带字距压缩）
+ * - Looking things up (`FIND`)：蓝色检索命中高亮带扫过文字背景 + 依次点亮三点
+ * - Running tools (`ACT`)：青色硬步进计数三点 + 底部往返穿梭进度条
+ * - Making things (`MAKE`)：逐点打出 + 闪烁粉红光标
+ * - Waiting on you (`WAIT`)：整行平缓呼吸（`approval` 不带省略号）
+ * - General (`PULSE`)：三色（紫/青/粉）波浪跳跃三点
+ * - Outcomes (`END`)：静默无点，图标一次性入场后定格
  */
 
 import { curves } from '@kit.ArkUI'
+import { accessibility } from '@kit.AccessibilityKit'
+import {
+  AgentStatusFamily,
+  AgentStatusKey,
+  isAgentStatusOutcome,
+  isAgentStatusWaiting,
+  resolveAgentStatusAccentHex,
+  resolveAgentStatusFamily
+} from '../config/AgentStatusConfig'
 import { getAppUiState } from '../state/AppUiState'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { VisualEffectsMode } from '../models/ThemeColors'
+import { AgentStatusIcon } from './AgentStatusIcon'
+import {
+  AgentStatusSearchHighlight,
+  AgentStatusTrailingMotion
+} from './AgentStatusMotionEffects'
 import { ExecutionWritingIcon } from './ExecutionWritingIcon'
 import { statusPulseDots } from './TypingDots'
 
-// 高光带每 SWEEP_PERIOD 重复一次，至少铺三个周期并覆盖完整标题宽度，
-// 位移正好走一个周期后回到起点，循环处看不出接缝。
 const SWEEP_PERIOD: number = 96
-const SWEEP_DURATION: number = 1400
-// 高光自左向右扫过：图层先左移一个周期，再位移回 0。
-// 反过来（0 → -SWEEP_PERIOD）会变成自右向左。
 const SWEEP_START_OFFSET: number = -SWEEP_PERIOD
 const SWEEP_END_OFFSET: number = 0
-// 合并栏与思考栏的图标共用占位，保持标题起点和垂直中心一致。
-const STATUS_ICON_SIZE: number = 14
+const STATUS_ICON_SIZE: number = 15
+const AGENT_STATUS_ICON_SIZE: number = 16
 
 @ComponentV2
 export struct ThinkingStatusIndicator {
   @Param isActive: boolean = false
   @Param showReasoningMotion: boolean = false
   @Param label: ResourceStr | undefined = undefined
+  @Param detailText: string = ''
   @Param showWritingIcon: boolean = false
   @Param inactiveColor: ResourceColor | undefined = undefined
   @Param fullWidth: boolean = false
+  @Param statusKey: AgentStatusKey | undefined = undefined
+  @Param animateIcon: boolean = false
+  @Param playOutcomeAnimation: boolean = false
+
+  @Local private reduceMotion: boolean = false
   @Local private sweepOffset: number = SWEEP_START_OFFSET
   @Local private contentWidth: number = 0
+  @Local private highlightWordWidth: number = 0
+  @Local private breatheOpacity: number = 1.0
+  @Local private compactLetterSpacing: number = 0
+  @Local private swapOffsetY: number = 0
+  @Local private swapOpacity: number = 1.0
+  @Local private iconPopScale: number = 1.0
+
   private animationStarted: boolean = false
   private startTimer: number = -1
+  private breatheStarted: boolean = false
+  private squeezeStarted: boolean = false
+  private lastTrackedStatusKey: string = ''
+
+  private readonly onReducedMotionChange = (enabled: boolean): void => {
+    this.reduceMotion = enabled
+  }
 
   private get themePrimary(): string {
     return getAppUiState().themePrimary
@@ -54,33 +83,93 @@ export struct ThinkingStatusIndicator {
     return getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT
   }
 
+  private get family(): AgentStatusFamily {
+    return this.statusKey !== undefined
+      ? resolveAgentStatusFamily(this.statusKey)
+      : AgentStatusFamily.THINK
+  }
+
+  private get activeColorHex(): string {
+    if (!this.isManuscriptMode && this.statusKey !== undefined) {
+      const familyHex = resolveAgentStatusAccentHex(this.statusKey, this.isDarkMode)
+      if (familyHex !== '') {
+        return familyHex
+      }
+    }
+    return this.themePrimary
+  }
+
+  private get motionAllowed(): boolean {
+    return !this.reduceMotion && !getAppUiState().appInBackground
+  }
+
   @Computed
   private get animationEnabled(): boolean {
-    return this.isActive && (this.showReasoningMotion ? !getAppUiState().appInBackground : !this.isManuscriptMode)
+    if (!this.isActive || !this.motionAllowed) {
+      return false
+    }
+    if (this.statusKey !== undefined) {
+      return this.family === AgentStatusFamily.THINK || this.family === AgentStatusFamily.PULSE
+    }
+    return this.showReasoningMotion ? true : !this.isManuscriptMode
+  }
+
+  @Computed
+  private get waitingBreatheEnabled(): boolean {
+    return this.statusKey !== undefined &&
+      this.family === AgentStatusFamily.WAIT &&
+      (this.isActive || this.animateIcon) &&
+      this.motionAllowed
+  }
+
+  @Computed
+  private get compactSqueezeEnabled(): boolean {
+    return this.statusKey === AgentStatusKey.COMPACTING &&
+      this.isActive &&
+      this.motionAllowed
+  }
+
+  private get isTrailingMotionActive(): boolean {
+    if (this.statusKey === undefined) {
+      return false
+    }
+    if (this.family === AgentStatusFamily.END || this.statusKey === AgentStatusKey.APPROVAL) {
+      return false
+    }
+    return this.isActive || (this.family === AgentStatusFamily.WAIT && this.animateIcon)
   }
 
   private getAccentColor(): ResourceColor {
     if (this.isActive) {
-      return this.themePrimary
+      return this.activeColorHex
+    }
+    if (!this.isManuscriptMode && this.statusKey !== undefined) {
+      if (isAgentStatusWaiting(this.statusKey) ||
+        this.statusKey === AgentStatusKey.ISSUES ||
+        this.statusKey === AgentStatusKey.FAILED) {
+        const semanticHex = resolveAgentStatusAccentHex(this.statusKey, this.isDarkMode)
+        if (semanticHex !== '') {
+          return semanticHex
+        }
+      }
     }
     return this.inactiveColor ?? (this.isManuscriptMode ? this.themePrimary : $r('app.color.text_secondary'))
   }
 
   private getSweepWidth(): number {
-    // 左移一个周期时仍需完整覆盖长标题，避免尾部被 SRC_IN 遮罩裁掉。
     return SWEEP_PERIOD * Math.max(3, Math.ceil(this.contentWidth / SWEEP_PERIOD) + 1)
   }
 
-  // 暗处用主题色压暗打底、纯白冲顶，亮处用主题色本色冲顶，两种底色下都够醒目
   private getSweepBaseColor(): string {
+    const baseHex = this.activeColorHex
     if (this.showReasoningMotion) {
-      return withColorAlpha(this.themePrimary, '99')
+      return withColorAlpha(baseHex, '99')
     }
-    return withColorAlpha(this.themePrimary, this.isDarkMode ? '5C' : '52')
+    return withColorAlpha(baseHex, this.isDarkMode ? '75' : '6E')
   }
 
   private getSweepHighlightColor(): string {
-    if (!this.isDarkMode) return this.themePrimary
+    if (!this.isDarkMode) return this.activeColorHex
     return this.showReasoningMotion ? getAppUiState().themeTextPrimary : '#FFFFFF'
   }
 
@@ -97,16 +186,75 @@ export struct ThinkingStatusIndicator {
   }
 
   aboutToAppear(): void {
+    this.reduceMotion = accessibility.isAnimationReduceEnabledSync()
+    accessibility.onAnimationReduceStateChange(this.onReducedMotionChange)
+    this.lastTrackedStatusKey = this.statusKey ?? ''
     this.syncAnimation()
+    this.syncWaitingBreathe()
+    this.syncCompactSqueeze()
   }
 
   aboutToDisappear(): void {
+    accessibility.offAnimationReduceStateChange(this.onReducedMotionChange)
     this.stopAnimation()
+    this.stopWaitingBreathe()
+    this.stopCompactSqueeze()
   }
 
   @Monitor('animationEnabled')
   onActiveStateChange(): void {
     this.syncAnimation()
+  }
+
+  @Monitor('waitingBreatheEnabled')
+  onWaitingBreatheChange(): void {
+    this.syncWaitingBreathe()
+  }
+
+  @Monitor('compactSqueezeEnabled')
+  onCompactSqueezeChange(): void {
+    this.syncCompactSqueeze()
+  }
+
+  @Monitor('statusKey')
+  onStatusKeyChange(): void {
+    const nextKey = this.statusKey ?? ''
+    if (nextKey === this.lastTrackedStatusKey) {
+      return
+    }
+    const hadPrevious = this.lastTrackedStatusKey !== ''
+    this.lastTrackedStatusKey = nextKey
+    if (!hadPrevious || !this.motionAllowed || this.statusKey === undefined) {
+      return
+    }
+    // 状态切换微动效：文字轻盈上浮，非结果态图标轻微弹入（as-rise + as-pop）
+    this.swapOffsetY = 5
+    this.swapOpacity = 0.25
+    const shouldPopIcon = !isAgentStatusOutcome(this.statusKey)
+    if (shouldPopIcon) {
+      this.iconPopScale = 0.72
+    }
+    try {
+      this.getUIContext().animateTo({
+        duration: 280,
+        curve: curves.cubicBezierCurve(0.2, 0.8, 0.2, 1)
+      }, (): void => {
+        this.swapOffsetY = 0
+        this.swapOpacity = 1.0
+      })
+      if (shouldPopIcon) {
+        this.getUIContext().animateTo({
+          duration: 360,
+          curve: curves.cubicBezierCurve(0.3, 1.35, 0.5, 1)
+        }, (): void => {
+          this.iconPopScale = 1.0
+        })
+      }
+    } catch (_error) {
+      this.swapOffsetY = 0
+      this.swapOpacity = 1.0
+      this.iconPopScale = 1.0
+    }
   }
 
   private syncAnimation(): void {
@@ -117,7 +265,89 @@ export struct ThinkingStatusIndicator {
     this.stopAnimation()
   }
 
-  // 延到下一帧启动，等高光层完成首次布局，否则位移动画会丢
+  private syncWaitingBreathe(): void {
+    if (this.waitingBreatheEnabled) {
+      if (this.breatheStarted) {
+        return
+      }
+      this.breatheStarted = true
+      this.breatheOpacity = 1.0
+      try {
+        this.getUIContext().animateTo({
+          duration: 1400,
+          curve: Curve.EaseInOut,
+          iterations: -1,
+          playMode: PlayMode.Alternate
+        }, (): void => {
+          this.breatheOpacity = 0.55
+        })
+      } catch (_error) {
+      }
+      return
+    }
+    this.stopWaitingBreathe()
+  }
+
+  private stopWaitingBreathe(): void {
+    this.breatheStarted = false
+    this.breatheOpacity = 1.0
+  }
+
+  private syncCompactSqueeze(): void {
+    if (this.compactSqueezeEnabled) {
+      if (this.squeezeStarted) {
+        return
+      }
+      this.squeezeStarted = true
+      this.compactLetterSpacing = 0
+      try {
+        this.getUIContext().keyframeAnimateTo({ iterations: -1 }, [
+          {
+            duration: 840,
+            curve: curves.cubicBezierCurve(0.5, 0, 0.3, 1),
+            event: (): void => {
+              this.compactLetterSpacing = -0.65
+            }
+          },
+          {
+            duration: 240,
+            event: (): void => {
+              this.compactLetterSpacing = -0.65
+            }
+          },
+          {
+            duration: 180,
+            curve: Curve.EaseOut,
+            event: (): void => {
+              this.compactLetterSpacing = 0.2
+            }
+          },
+          {
+            duration: 280,
+            curve: Curve.EaseInOut,
+            event: (): void => {
+              this.compactLetterSpacing = 0
+            }
+          },
+          {
+            duration: 860,
+            event: (): void => {
+              this.compactLetterSpacing = 0
+            }
+          }
+        ])
+      } catch (_error) {
+      }
+      return
+    }
+    this.stopCompactSqueeze()
+  }
+
+  private stopCompactSqueeze(): void {
+    this.squeezeStarted = false
+    this.compactLetterSpacing = 0
+  }
+
   private startAnimation(): void {
     if (this.animationStarted) {
       return
@@ -140,21 +370,20 @@ export struct ThinkingStatusIndicator {
           ])
           return
         }
-        context.animateTo({
-          duration: SWEEP_DURATION,
-          curve: Curve.Linear,
-          iterations: -1,
-          playMode: PlayMode.Normal,
-          expectedFrameRateRange: { min: 30, max: 120, expected: 60 }
-        }, (): void => {
-          this.sweepOffset = SWEEP_END_OFFSET
-        })
+        context.keyframeAnimateTo({ iterations: -1 }, [
+          { duration: 240, event: (): void => { this.sweepOffset = SWEEP_START_OFFSET } },
+          {
+            duration: 1520,
+            curve: curves.cubicBezierCurve(0.45, 0.05, 0.25, 0.95),
+            event: (): void => { this.sweepOffset = SWEEP_END_OFFSET }
+          },
+          { duration: 220, event: (): void => { this.sweepOffset = SWEEP_END_OFFSET } }
+        ])
       } catch (_error) {
       }
     }, 0)
   }
 
-  // 直接赋值即可中断正在播放的无限动画
   private stopAnimation(): void {
     this.animationStarted = false
     if (this.startTimer !== -1) {
@@ -165,7 +394,105 @@ export struct ThinkingStatusIndicator {
   }
 
   @Builder
-  private ThinkingContent() {
+  private LabelWord() {
+    Text(this.label ?? (this.isActive ? $r('app.string.reasoning_thinking') : $r('app.string.reasoning_process')))
+      .fontSize(13)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(this.getAccentColor())
+      .letterSpacing(this.compactLetterSpacing)
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .flexShrink(1)
+  }
+
+  @Builder
+  private ShimmeredLabelWord() {
+    Row() {
+      this.LabelWord()
+
+      Row()
+        .width(this.getSweepWidth())
+        .height('100%')
+        .position({ x: 0, y: 0 })
+        .translate({ x: this.sweepOffset })
+        .linearGradient({ angle: 90, colors: this.getSweepColors() })
+        .blendMode(BlendMode.SRC_IN)
+    }
+    .blendMode(BlendMode.SRC_OVER, BlendApplyType.OFFSCREEN)
+    .onSizeChange((_oldSize: SizeOptions, size: SizeOptions): void => {
+      const width = Number(size.width)
+      if (Number.isFinite(width) && width > 0 && Math.abs(width - this.contentWidth) > 0.1) {
+        this.contentWidth = width
+      }
+    })
+  }
+
+  @Builder
+  private SearchHighlightedWord() {
+    Row() {
+      if (this.highlightWordWidth > 0) {
+        AgentStatusSearchHighlight({
+          tintHex: this.activeColorHex,
+          reduceMotion: this.reduceMotion
+        })
+          .width(this.highlightWordWidth)
+          .height('100%')
+          .position({ x: 0, y: 0 })
+      }
+      this.LabelWord()
+    }
+    .padding({ left: 2, right: 2, top: 1, bottom: 1 })
+    .borderRadius(4)
+    .clip(true)
+    .onSizeChange((_oldSize: SizeOptions, size: SizeOptions): void => {
+      const w = Number(size.width)
+      if (Number.isFinite(w) && w > 0 && Math.abs(w - this.highlightWordWidth) > 0.5) {
+        this.highlightWordWidth = w
+      }
+    })
+  }
+
+  @Builder
+  private StatusTextLine() {
+    Row() {
+      if (this.animationEnabled) {
+        this.ShimmeredLabelWord()
+      } else if (this.isActive && this.family === AgentStatusFamily.FIND && !this.isManuscriptMode) {
+        this.SearchHighlightedWord()
+      } else {
+        this.LabelWord()
+      }
+
+      if (this.statusKey !== undefined && this.isTrailingMotionActive) {
+        AgentStatusTrailingMotion({
+          statusKey: this.statusKey,
+          active: true,
+          tint: this.getAccentColor(),
+          fontSize: 13,
+          reduceMotion: this.reduceMotion
+        })
+      }
+
+      if (this.detailText !== '') {
+        Text(this.detailText)
+          .fontSize(12)
+          .fontWeight(FontWeight.Regular)
+          .fontColor($r('app.color.text_tertiary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .flexShrink(1)
+          .margin({ left: 5 })
+      }
+    }
+    .alignItems(VerticalAlign.Center)
+    .layoutWeight(this.fullWidth ? 1 : 0)
+    .flexShrink(this.fullWidth ? 0 : 1)
+    .opacity(this.waitingBreatheEnabled ? this.breatheOpacity : this.swapOpacity)
+    .translate({ y: this.swapOffsetY })
+  }
+
+  @Builder
+  private LegacyThinkingContent() {
     Row() {
       if (this.showWritingIcon) {
         ExecutionWritingIcon({ isActive: this.isActive, tint: this.getAccentColor() })
@@ -196,11 +523,26 @@ export struct ThinkingStatusIndicator {
   }
 
   build() {
-    if (this.animationEnabled) {
-      // 遮罩容器用 Row：position 的子组件在 Row/Column/Flex 下确定不占空间，
-      // 高光层再宽也不会把标题栏撑开（Stack 无此保证）
+    if (this.statusKey !== undefined) {
+      Row({ space: 6 }) {
+        Row() {
+          AgentStatusIcon({
+            status: this.statusKey,
+            animated: this.isActive || this.animateIcon,
+            iconSize: AGENT_STATUS_ICON_SIZE,
+            playOutcomeAnimation: this.playOutcomeAnimation
+          })
+        }
+        .scale({ x: this.iconPopScale, y: this.iconPopScale })
+        .flexShrink(0)
+
+        this.StatusTextLine()
+      }
+      .width(this.fullWidth ? '100%' : undefined)
+      .alignItems(VerticalAlign.Center)
+    } else if (this.animationEnabled) {
       Row() {
-        this.ThinkingContent()
+        this.LegacyThinkingContent()
 
         Row()
           .width(this.getSweepWidth())
@@ -219,7 +561,7 @@ export struct ThinkingStatusIndicator {
         }
       })
     } else {
-      this.ThinkingContent()
+      this.LegacyThinkingContent()
     }
   }
 }

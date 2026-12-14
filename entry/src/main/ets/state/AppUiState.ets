@@ -29,6 +29,7 @@ export class AppUiState {
   @Trace canvasDocumentRefreshAt: number = 0
   @Trace planRefreshAt: number = 0
   @Trace pythonWorkspaceRefreshAt: number = 0
+  @Trace pendingToolApprovalCallId: string = ''
   @Trace appInBackground: boolean = false
   @Trace activeChatSessionId: string = ''
   @Trace isDarkMode: boolean = false
@@ -74,6 +75,7 @@ export class AppUiState {
   @Trace workspaceCodeWrapLines: boolean = false
   @Trace workspaceCodeShowLineNumbers: boolean = false
   @Trace chatInputEnterKeySend: boolean = false
+  @Trace chatHideThinking: boolean = false
   @Trace chatOrderedResponseHistory: boolean = false
   @Trace chatPasteLongTextAsAttachment: boolean = true
   @Trace chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
@@ -262,6 +264,9 @@ function applyAppUiStateValue<T extends string | number | boolean>(state: AppUiS
     case AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND:
       state.chatInputEnterKeySend = value as boolean
       return
+    case AppStorageKeys.CHAT_HIDE_THINKING:
+      state.chatHideThinking = value as boolean
+      return
     case AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY:
       state.chatOrderedResponseHistory = value as boolean
       return
@@ -402,6 +407,8 @@ function createAppUiStateFromStorage(): AppUiState {
     readStorageValue<boolean>(AppStorageKeys.WORKSPACE_CODE_SHOW_LINE_NUMBERS, false))
   applyAppUiStateValue(state, AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND,
     readStorageValue<boolean>(AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND, false))
+  applyAppUiStateValue(state, AppStorageKeys.CHAT_HIDE_THINKING,
+    readStorageValue<boolean>(AppStorageKeys.CHAT_HIDE_THINKING, false))
   applyAppUiStateValue(state, AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY,
     readStorageValue<boolean>(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, false))
   applyAppUiStateValue(state, AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT,
@@ -490,6 +497,7 @@ export function syncAppUiStateFromStorage(): void {
   state.workspaceCodeWrapLines = freshState.workspaceCodeWrapLines
   state.workspaceCodeShowLineNumbers = freshState.workspaceCodeShowLineNumbers
   state.chatInputEnterKeySend = freshState.chatInputEnterKeySend
+  state.chatHideThinking = freshState.chatHideThinking
   state.chatOrderedResponseHistory = freshState.chatOrderedResponseHistory
   state.chatPasteLongTextAsAttachment = freshState.chatPasteLongTextAsAttachment
   state.chatInFlightSendAction = freshState.chatInFlightSendAction
@@ -640,6 +648,8 @@ function resolveAppUiStatePath(path: string): string {
       return 'workspaceCodeShowLineNumbers'
     case AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND:
       return 'chatInputEnterKeySend'
+    case AppStorageKeys.CHAT_HIDE_THINKING:
+      return 'chatHideThinking'
     case AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY:
       return 'chatOrderedResponseHistory'
     case AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT:

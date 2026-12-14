@@ -3,7 +3,13 @@ import { BROWSER_INSPECTION_ACTIONS, BUILTIN_BROWSER_TOOL_ID, parseBrowserReques
 import { getAppUiState } from '../state/AppUiState'
 import { buildToolArgumentsPreview, buildToolResultPreview, ToolPayloadPreview } from '../utils/ToolPayloadSummaryUtils'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
-import { statusPulseDots } from './TypingDots'
+import { AgentStatusIcon } from './AgentStatusIcon'
+import { AgentStatusTrailingMotion } from './AgentStatusMotionEffects'
+import {
+  AgentStatusKey,
+  resolveAgentStatusAccentHex,
+  resolveExecutingStatusForToolId
+} from '../config/AgentStatusConfig'
 import { VisualEffectsMode } from '../models/ThemeColors'
 import { MANUSCRIPT_COMPACT_BAR_HEIGHT } from '../utils/ManuscriptVisualUtils'
 import {
@@ -19,13 +25,7 @@ import {
   buildTimelineBarExpandTransition,
   getTimelineBarExpandAnimation
 } from '../utils/TimelineBarTransitionUtils'
-import {
-  normalizeToolIconId,
-  resolveToolIconImageKind,
-  resolveToolSymbolResource,
-  TOOL_ICON_IMAGE_DOCX,
-  TOOL_ICON_IMAGE_XLSX
-} from '../utils/ToolIconUtils'
+import { normalizeToolIconId } from '../utils/ToolIconUtils'
 
 // 同一工具的单次调用（调用 + 对应结果），多次调用合并进同一张卡片
 export class ToolCallCardEntry {
@@ -178,10 +178,18 @@ export struct ToolCallCard {
   @Local isExpanded: boolean = false
   @Local rawArgumentIndices: number[] = []
   @Local rawResultIndices: number[] = []
-  // 跳动点动画状态
-  @Local dot1Scale: number = 0.6
-  @Local dot2Scale: number = 0.6
-  @Local dot3Scale: number = 0.6
+  @Local private hasObservedExecuting: boolean = false
+
+  aboutToAppear(): void {
+    this.hasObservedExecuting = this.isExecuting
+  }
+
+  @Monitor('isExecuting')
+  onExecutingStateChange(): void {
+    if (this.isExecuting) {
+      this.hasObservedExecuting = true
+    }
+  }
   // 主题颜色
   private get themePrimary(): string {
     return getAppUiState().themePrimary
@@ -198,7 +206,6 @@ export struct ToolCallCard {
   private get isManuscriptMode(): boolean {
     return getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT
   }
-  private dotAnimationTimer: number = -1
 
   private getTimelineRailColor(): string {
     return withColorAlpha(this.themePrimary, this.isDarkMode ? '88' : '55')
@@ -289,65 +296,17 @@ export struct ToolCallCard {
     return false
   }
 
-  @Computed
-  private get showScalingDots(): boolean {
-    if (!this.isExecuting) return false
-    const toolId = normalizeToolIconId(this.getToolIconId())
-    return toolId !== 'builtin_browser' && toolId !== 'web_search'
-  }
-
-  aboutToAppear(): void {
-    if (this.showScalingDots) {
-      this.startDotAnimation()
+  private isAwaitingApproval(): boolean {
+    const pendingId = getAppUiState().pendingToolApprovalCallId
+    if (pendingId === '') {
+      return false
     }
-  }
-
-  aboutToDisappear(): void {
-    this.stopDotAnimation()
-  }
-
-  @Monitor('showScalingDots')
-  onExecutingStateChange(): void {
-    if (this.showScalingDots) {
-      this.startDotAnimation()
-      return
+    for (let i = 0; i < this.entries.length; i++) {
+      if (this.entries[i].toolCall.id === pendingId) {
+        return true
+      }
     }
-    this.stopDotAnimation()
-  }
-
-  // 启动跳动点动画
-  private startDotAnimation(): void {
-    if (this.dotAnimationTimer !== -1) {
-      return
-    }
-    let step = 0
-    this.dotAnimationTimer = setInterval(() => {
-      const currentDot = step % 3
-      this.getUIContext().animateTo({
-        duration: 300,
-        curve: Curve.EaseInOut
-      }, () => {
-        this.dot1Scale = 0.6
-        this.dot2Scale = 0.6
-        this.dot3Scale = 0.6
-        if (currentDot === 0) {
-          this.dot1Scale = 1.0
-        } else if (currentDot === 1) {
-          this.dot2Scale = 1.0
-        } else {
-          this.dot3Scale = 1.0
-        }
-      })
-      step++
-    }, 300)
-  }
-
-  // 停止跳动点动画
-  private stopDotAnimation(): void {
-    if (this.dotAnimationTimer !== -1) {
-      clearInterval(this.dotAnimationTimer)
-      this.dotAnimationTimer = -1
-    }
+    return false
   }
 
   // 图标按工具身份解析：函数名优先，缺失时回落到工具 ID
@@ -360,133 +319,127 @@ export struct ToolCallCard {
     return primaryCall.toolId
   }
 
-  private getToolIconColor(): ResourceColor {
-    return this.isManuscriptMode || this.isExecuting ? this.themePrimary : $r('app.color.text_secondary')
+  // 栏前状态图标：审批中 / 执行中显示对应动态状态图标；失败/部分失败/已拒绝显示结果图标；成功态保留该工具的静态状态图标
+  private resolveLeadingStatusKey(): AgentStatusKey {
+    if (this.isAwaitingApproval()) {
+      return AgentStatusKey.APPROVAL
+    }
+    if (this.isExecuting) {
+      return resolveExecutingStatusForToolId(this.getToolIconId())
+    }
+    if (this.hasAnyResult()) {
+      if (this.hasUserRejectedResult()) {
+        return AgentStatusKey.DECLINED
+      }
+      if (this.hasMixedResultStatus()) {
+        return AgentStatusKey.ISSUES
+      }
+      if (this.haveAllResolvedResultsFailed()) {
+        return AgentStatusKey.FAILED
+      }
+    }
+    return resolveExecutingStatusForToolId(this.getToolIconId())
   }
 
-  @Builder
-  private ToolIcon() {
-    if (resolveToolIconImageKind(this.getToolIconId()) === TOOL_ICON_IMAGE_DOCX) {
-      Image($r('app.media.doc_docx'))
-        .width(14)
-        .height(14)
-        .fillColor(this.getToolIconColor())
-        .flexShrink(0)
-    } else if (resolveToolIconImageKind(this.getToolIconId()) === TOOL_ICON_IMAGE_XLSX) {
-      Image($r('app.media.doc_xlsx'))
-        .width(14)
-        .height(14)
-        .fillColor(this.getToolIconColor())
-        .flexShrink(0)
-    } else {
-      SymbolGlyph(resolveToolSymbolResource(this.getToolIconId()))
-        .fontSize(14)
-        .fontColor([this.getToolIconColor()])
-        .flexShrink(0)
+  private isLeadingStatusAnimated(): boolean {
+    return this.isAwaitingApproval() || this.isExecuting
+  }
+
+  private shouldPlayLeadingOutcomeAnimation(): boolean {
+    return this.hasObservedExecuting && !this.isExecuting && !this.isAwaitingApproval()
+  }
+
+  private getActiveStatusAccentHex(): string {
+    if (this.isManuscriptMode) {
+      return this.themePrimary
     }
+    const familyHex = resolveAgentStatusAccentHex(this.resolveLeadingStatusKey(), this.isDarkMode)
+    return familyHex !== '' ? familyHex : this.themePrimary
+  }
+
+  private getHeaderTextColor(): ResourceColor {
+    if (this.isAwaitingApproval() || this.isExecuting) {
+      return this.getActiveStatusAccentHex()
+    }
+    return this.isManuscriptMode ? this.themePrimary : $r('app.color.text_secondary')
   }
 
   build() {
     Column() {
       // 标题栏
       Row() {
-        // 左侧信息区只使用扣除右侧操作后的剩余宽度，避免长名称挤出操作按钮。
-        Flex({ direction: FlexDirection.Row, alignItems: ItemAlign.Center }) {
-          // 工具图标：与工具中心、工具选择面板取同一套图标
-          this.ToolIcon()
+          // 左侧信息区只使用扣除右侧操作后的剩余宽度，避免长名称挤出操作按钮。
+          Flex({ direction: FlexDirection.Row, alignItems: ItemAlign.Center }) {
+            // 栏前动态状态图标：直接替换原生工具图标，与思考条、合并栏、搜索条保持同一位置语义
+            AgentStatusIcon({
+              status: this.resolveLeadingStatusKey(),
+              animated: this.isLeadingStatusAnimated(),
+              playOutcomeAnimation: this.shouldPlayLeadingOutcomeAnimation(),
+              iconSize: 16
+            })
 
-          // 工具名称与工作区终端等宽命令内容
-          if (this.isPythonSandboxCard() && this.getPythonOperationLabel() !== '') {
-            Text(`${getLocalizedBuiltinToolName('python_sandbox')} · `)
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.isManuscriptMode || this.isExecuting
-                ? this.themePrimary : $r('app.color.text_secondary'))
-              .maxLines(1)
-              .flexShrink(0)
-              .margin({ left: 6 })
+            // 工具名称与工作区终端等宽命令内容
+            if (this.isPythonSandboxCard() && this.getPythonOperationLabel() !== '') {
+              Text(`${getLocalizedBuiltinToolName('python_sandbox')} · `)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.getHeaderTextColor())
+                .maxLines(1)
+                .flexShrink(0)
+                .margin({ left: 6 })
 
-            Text(this.getPythonOperationLabel())
-              .fontFamily(this.isPythonOperationMonospace(this.getPythonOperationLabel()) ? 'monospace' : '')
-              .fontSize(this.isPythonOperationMonospace(this.getPythonOperationLabel()) ? 12 : 13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.isManuscriptMode || this.isExecuting
-                ? this.themePrimary : $r('app.color.text_secondary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.MARQUEE })
-              .marqueeOptions({
-                start: true,
-                step: 3,
-                loop: -1,
-                fromStart: true,
-                delay: 1200,
-                fadeout: true
-              })
-              .flexShrink(1)
-          } else {
-            Text(this.getToolHeaderText())
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.isManuscriptMode || this.isExecuting
-                ? this.themePrimary : $r('app.color.text_secondary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.MARQUEE })
-              .marqueeOptions({
-                start: true,
-                step: 3,
-                loop: -1,
-                fromStart: true,
-                delay: 1200,
-                fadeout: true
-              })
-              .flexShrink(1)
-              .margin({ left: 6 })
-          }
-
-          if (this.shouldShowSourceLabel()) {
-            Text(getLocalizedToolSourceLabel(this.getPrimaryCall().sourceLabel))
-              .fontSize(10)
-              .fontColor($r('app.color.text_tertiary'))
-              .flexShrink(0)
-              .margin({ left: 6 })
-          }
-
-          // 执行状态
-          if (this.showScalingDots) {
-            Row({ space: 2 }) {
-              Column()
-                .width(4)
-                .height(4)
-                .borderRadius(2)
-                .backgroundColor(this.themePrimary)
-                .scale({ x: this.dot1Scale, y: this.dot1Scale })
-
-              Column()
-                .width(4)
-                .height(4)
-                .borderRadius(2)
-                .backgroundColor(this.themePrimary)
-                .scale({ x: this.dot2Scale, y: this.dot2Scale })
-
-              Column()
-                .width(4)
-                .height(4)
-                .borderRadius(2)
-                .backgroundColor(this.themePrimary)
-                .scale({ x: this.dot3Scale, y: this.dot3Scale })
+              Text(this.getPythonOperationLabel())
+                .fontFamily(this.isPythonOperationMonospace(this.getPythonOperationLabel()) ? 'monospace' : '')
+                .fontSize(this.isPythonOperationMonospace(this.getPythonOperationLabel()) ? 12 : 13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.getHeaderTextColor())
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.MARQUEE })
+                .marqueeOptions({
+                  start: true,
+                  step: 3,
+                  loop: -1,
+                  fromStart: true,
+                  delay: 1200,
+                  fadeout: true
+                })
+                .flexShrink(1)
+            } else {
+              Text(this.getToolHeaderText())
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.getHeaderTextColor())
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.MARQUEE })
+                .marqueeOptions({
+                  start: true,
+                  step: 3,
+                  loop: -1,
+                  fromStart: true,
+                  delay: 1200,
+                  fadeout: true
+                })
+                .flexShrink(1)
+                .margin({ left: 6 })
             }
-            .flexShrink(0)
-            .margin({ left: 8 })
-          } else if (this.isExecuting) {
-            statusPulseDots(5)
-          } else if (this.hasAnyResult() && !this.shouldHideStatusIcon()) {
-            // 已完成：根据结果显示成功/失败状态
-            SymbolGlyph(this.getResultStatusSymbol())
-              .fontSize(14)
-              .fontColor([this.getResultStatusColor()])
-              .flexShrink(0)
-              .margin({ left: 8 })
-          }
+
+            // 执行中按工具所属家族展示尾部动效（波浪跳跃点 / 依次点亮 / 步进计数 / 粉红闪烁光标）
+            if (this.isExecuting && !this.isAwaitingApproval()) {
+              AgentStatusTrailingMotion({
+                statusKey: this.resolveLeadingStatusKey(),
+                active: true,
+                tint: this.getActiveStatusAccentHex(),
+                fontSize: 13
+              })
+            }
+
+            if (this.shouldShowSourceLabel()) {
+              Text(getLocalizedToolSourceLabel(this.getPrimaryCall().sourceLabel))
+                .fontSize(10)
+                .fontColor($r('app.color.text_tertiary'))
+                .flexShrink(0)
+                .margin({ left: 6 })
+            }
 
           // 子智能体卡片：实时预览入口（bindSheet 由宿主 MessageBubble 承载）
           if (this.isSubAgentCard()) {
@@ -1020,10 +973,6 @@ export struct ToolCallCard {
     return resolvedCount > 0 && this.getFailedResultCount() === resolvedCount
   }
 
-  private shouldHideStatusIcon(): boolean {
-    return false
-  }
-
   private isSubAgentCard(): boolean {
     const raw = this.getPrimaryCall().functionName as string | null | undefined
     if (raw === undefined || raw === null) {
@@ -1031,26 +980,5 @@ export struct ToolCallCard {
     }
     const normalized = raw.toLowerCase().replace(/[\s\-]+/g, '_')
     return normalized === 'sub_agent' || normalized === 'sub_agent_message'
-  }
-
-  private getResultStatusSymbol(): Resource {
-    if (this.hasUserRejectedResult()) {
-      return $r('sys.symbol.hand_raised_filled_hexagon')
-    }
-    if (this.hasMixedResultStatus()) {
-      return $r('sys.symbol.exclamationmark_circle')
-    }
-    return this.haveAllResolvedResultsFailed()
-      ? $r('sys.symbol.xmark_circle')
-      : $r('sys.symbol.checkmark_circle')
-  }
-
-  private getResultStatusColor(): ResourceColor {
-    if (this.hasMixedResultStatus()) {
-      return $r('app.color.status_warning')
-    }
-    return this.haveAllResolvedResultsFailed()
-      ? $r('app.color.status_error')
-      : $r('app.color.status_success')
   }
 }

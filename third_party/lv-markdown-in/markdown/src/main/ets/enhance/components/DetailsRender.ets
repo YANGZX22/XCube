@@ -106,7 +106,8 @@ export struct DetailsRender {
   @Builder
   private RenderSummarySpan(item: TreeNode) {
     if (item.type == 'inlineCode') {
-      Span(` ${(item as InlineCodeNode).text || ''} `)
+      Span('\u200B')
+      Span(TextImpl.formatPaddedInlineText((item as InlineCodeNode).text || ''))
         .fontColor(MDBaseController.getMarkdownController(this.markdownUnion).getInlineCodeColor())
         .fontSize(TextImpl.handleFontSize(this.markdownUnion))
         .fontFamily(TextImpl.handleFontFamily(this.markdownUnion))
@@ -114,6 +115,7 @@ export struct DetailsRender {
           color: MDBaseController.getMarkdownController(this.markdownUnion).getInlineCodeBackgroundColor(),
           radius: MDBaseController.getMarkdownController(this.markdownUnion).getInlineCodeBackgroundRadius()
         })
+      Span('\u200B')
     } else if (item.type == 'bold' || item.type == 'bolditalic') {
       Span(flattenInlineNodeText(item))
         .fontWeight(FontWeight.Bold)

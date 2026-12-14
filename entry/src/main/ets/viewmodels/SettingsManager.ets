@@ -34,6 +34,7 @@ export interface SettingsChangeCallback {
   onNotificationSettingsChanged?: (enabled: boolean, notifyOnComplete: boolean, notifyOnFailed: boolean) => void
   onChatFontSizeChanged?: (size: number) => void
   onChatInputSettingsChanged?: (enterKeySend: boolean) => void
+  onChatHideThinkingChanged?: (hideThinking: boolean) => void
   onChatDisplaySettingsChanged?: (orderedResponseHistory: boolean) => void
   onChatPasteLongTextAsAttachmentChanged?: (enabled: boolean) => void
   onChatInFlightSendActionChanged?: (action: ChatInFlightSendAction) => void
@@ -55,6 +56,7 @@ export class SettingsManager {
   private chatSerifFontFamily: string = 'common'
   private markdownRenderer: MarkdownRenderer = DEFAULT_MARKDOWN_RENDERER
   private chatInputEnterKeySend: boolean = false
+  private chatHideThinking: boolean = false
   private chatOrderedResponseHistory: boolean = false
   private chatPasteLongTextAsAttachment: boolean = true
   private chatInFlightSendAction: ChatInFlightSendAction = DEFAULT_CHAT_INFLIGHT_SEND_ACTION
@@ -107,6 +109,7 @@ export class SettingsManager {
     this.chatSerifFontFamily = await preferencesService.getChatSerifFontFamily()
     this.markdownRenderer = await preferencesService.getMarkdownRenderer()
     this.chatInputEnterKeySend = await preferencesService.getChatInputEnterKeySend()
+    this.chatHideThinking = await preferencesService.getChatHideThinking()
     this.chatOrderedResponseHistory = await preferencesService.getChatOrderedResponseHistory()
     this.chatPasteLongTextAsAttachment = await preferencesService.getChatPasteLongTextAsAttachment()
     this.chatInFlightSendAction = await preferencesService.getChatInFlightSendAction()
@@ -131,6 +134,7 @@ export class SettingsManager {
     setAppUiStateValue(AppStorageKeys.WORKSPACE_CODE_WRAP_LINES, workspaceCodeWrapLines)
     setAppUiStateValue(AppStorageKeys.WORKSPACE_CODE_SHOW_LINE_NUMBERS, workspaceCodeShowLineNumbers)
     setAppUiStateValue(AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND, this.chatInputEnterKeySend)
+    setAppUiStateValue(AppStorageKeys.CHAT_HIDE_THINKING, this.chatHideThinking)
     setAppUiStateValue(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, this.chatOrderedResponseHistory)
     setAppUiStateValue(AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT, this.chatPasteLongTextAsAttachment)
     setAppUiStateValue(AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION, this.chatInFlightSendAction)
@@ -154,6 +158,7 @@ export class SettingsManager {
     this.chatSerifFontFamily = await preferencesService.getChatSerifFontFamily()
     this.markdownRenderer = await preferencesService.getMarkdownRenderer()
     this.chatInputEnterKeySend = await preferencesService.getChatInputEnterKeySend()
+    this.chatHideThinking = await preferencesService.getChatHideThinking()
     this.chatOrderedResponseHistory = await preferencesService.getChatOrderedResponseHistory()
     this.chatPasteLongTextAsAttachment = await preferencesService.getChatPasteLongTextAsAttachment()
     this.chatInFlightSendAction = await preferencesService.getChatInFlightSendAction()
@@ -178,6 +183,7 @@ export class SettingsManager {
     setAppUiStateValue(AppStorageKeys.WORKSPACE_CODE_WRAP_LINES, workspaceCodeWrapLines)
     setAppUiStateValue(AppStorageKeys.WORKSPACE_CODE_SHOW_LINE_NUMBERS, workspaceCodeShowLineNumbers)
     setAppUiStateValue(AppStorageKeys.CHAT_INPUT_ENTER_KEY_SEND, this.chatInputEnterKeySend)
+    setAppUiStateValue(AppStorageKeys.CHAT_HIDE_THINKING, this.chatHideThinking)
     setAppUiStateValue(AppStorageKeys.CHAT_ORDERED_RESPONSE_HISTORY, this.chatOrderedResponseHistory)
     setAppUiStateValue(AppStorageKeys.CHAT_PASTE_LONG_TEXT_AS_ATTACHMENT, this.chatPasteLongTextAsAttachment)
     setAppUiStateValue(AppStorageKeys.CHAT_INFLIGHT_SEND_ACTION, this.chatInFlightSendAction)
@@ -457,6 +463,27 @@ export class SettingsManager {
       const callback = this.callbacks[i]
       if (callback.onChatInputSettingsChanged !== undefined) {
         callback.onChatInputSettingsChanged(enabled)
+      }
+    }
+  }
+
+  getChatHideThinking(): boolean {
+    return this.chatHideThinking
+  }
+
+  async setChatHideThinking(enabled: boolean): Promise<void> {
+    if (this.chatHideThinking === enabled) {
+      return
+    }
+
+    this.chatHideThinking = enabled
+    await getPreferencesService().setChatHideThinking(enabled)
+    setAppUiStateValue(AppStorageKeys.CHAT_HIDE_THINKING, enabled)
+
+    for (let i = 0; i < this.callbacks.length; i++) {
+      const callback = this.callbacks[i]
+      if (callback.onChatHideThinkingChanged !== undefined) {
+        callback.onChatHideThinkingChanged(enabled)
       }
     }
   }

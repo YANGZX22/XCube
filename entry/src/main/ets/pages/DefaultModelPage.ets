@@ -398,6 +398,7 @@ struct DefaultModelPage {
           variables: TITLE_PROMPT_VARIABLES,
           onTextChange: (value: string): void => { this.currentPrompt = value }
         })
+          .layoutWeight(1)
 
         Row() {
           ImmersiveButtonSurface({ materialFactory: () => createStaticMaterial() }) {
