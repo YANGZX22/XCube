@@ -357,14 +357,16 @@ export struct ShareMessageCard {
 
             Text(attachment.name)
               .fontSize(12)
-              .fontColor(isUserMessage ? 'rgba(255,255,255,0.9)' : $r('app.color.text_secondary'))
+              .fontColor(isUserMessage ? this.getUserBubbleTextColor() : $r('app.color.text_secondary'))
               .margin({ left: 6 })
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
           }
           .padding(8)
-          .backgroundColor(isUserMessage ? 'rgba(255,255,255,0.15)' : getAppUiState().themePrimaryLight)
+          .backgroundColor(isUserMessage
+            ? (this.isDarkMode ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.06)')
+            : getAppUiState().themePrimaryLight)
           .borderRadius(8)
           .margin({ bottom: 4 })
         }

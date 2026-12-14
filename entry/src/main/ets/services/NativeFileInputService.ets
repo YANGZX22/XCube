@@ -1,4 +1,5 @@
 import { AttachmentType, MessageAttachment } from '../models/ChatModels'
+import { util } from '@kit.ArkTS'
 import { getAppUiState } from '../state/AppUiState'
 import { getAttachmentStorageService } from './AttachmentStorageService'
 import {
@@ -110,6 +111,12 @@ export function canOfferNativeFileInput(
   if (isNativeFileInputRejected(context.providerId, context.modelId, mime.startsWith('image/'))) {
     return false
   }
+  // OpenAI / Anthropic / Google 的聊天内联文件块均不接受原始 OOXML (.docx/.xlsx) Base64；
+  // 仅官方 Moonshot Files API 提取链路可在服务端解析 OOXML。保留 providerId 为空的纯单测行为。
+  if (context.providerId !== '' && mime.startsWith('application/vnd.openxmlformats-') &&
+    context.providerId !== 'kimi' && context.providerId !== 'moonshot') {
+    return false
+  }
   return canUseNativeFileInput(mime, context.supportsVision, context.supportsDocuments)
 }
 
@@ -188,21 +195,66 @@ export async function offerNativeFileInput(
 
 // 接口拒收原生文件后就地改提文本：沿用各读取工具自己的提取实现，结果与模型主动调用
 // 同一个工具拿到的文本一致，因此模型看到的历史里不会留下任何降级痕迹。
+function decodeTextAttachmentBytes(base64Data: string, maxChars: number): string {
+  if (base64Data.trim() === '') {
+    return ''
+  }
+  try {
+    const base64Helper = new util.Base64Helper()
+    const bytes = base64Helper.decodeSync(base64Data)
+    const decoder = util.TextDecoder.create('utf-8')
+    const decoded = decoder.decodeToString(bytes, { stream: false }).trim()
+    if (decoded === '') {
+      return ''
+    }
+    return decoded.length > maxChars ? decoded.substring(0, maxChars) : decoded
+  } catch (_error) {
+    return ''
+  }
+}
+
 export async function extractNativeAttachmentText(
   attachment: MessageAttachment,
   sessionId: string,
   maxChars: number = 12000
 ): Promise<string> {
   const mimeType = resolveNativeInputMimeType(attachment.name, attachment.mimeType)
-  if (attachment.filePath.trim() === '') {
+  if (mimeType.startsWith('text/') || mimeType === 'application/json' ||
+    mimeType === 'application/xml' || mimeType === 'application/x-yaml' ||
+    mimeType === 'image/svg+xml') {
+    const directText = decodeTextAttachmentBytes(attachment.base64Data, maxChars)
+    if (directText !== '') {
+      return directText
+    }
+  }
+
+  let effectiveFilePath = attachment.filePath.trim()
+  if (effectiveFilePath === '' && sessionId.trim() !== '' && attachment.id.trim() !== '') {
+    const lookup = getDocumentAttachmentRegistryService().getAttachment(sessionId, attachment.id)
+    if (lookup !== null && lookup.filePath.trim() !== '') {
+      effectiveFilePath = lookup.filePath.trim()
+    }
+  }
+
+  if (effectiveFilePath === '') {
     // 渲染出来的 PDF 页面图没有落盘，只能从本轮内存里的 Base64 直接识别。
     return mimeType.startsWith('image/')
       ? await getImageTextRecognitionService().recognizeBase64Image(attachment.base64Data, maxChars)
-      : ''
+      : decodeTextAttachmentBytes(attachment.base64Data, maxChars)
   }
-  const registered = new RegisteredDocumentAttachment(sessionId, attachment)
+
+  const resolvedAttachment = new MessageAttachment(
+    attachment.id,
+    attachment.type,
+    attachment.name,
+    effectiveFilePath,
+    mimeType,
+    attachment.size
+  )
+  resolvedAttachment.base64Data = attachment.base64Data
+  const registered = new RegisteredDocumentAttachment(sessionId, resolvedAttachment)
   try {
-    if (mimeType.startsWith('image/')) {
+    if (mimeType.startsWith('image/') && mimeType !== 'image/svg+xml') {
       const result = await getImageTextRecognitionService().recognizeAttachment(registered, maxChars)
       return result.ok ? result.text : ''
     }
@@ -214,10 +266,19 @@ export async function extractNativeAttachmentText(
       }
       return result.ok ? result.text : ''
     }
-    const extension = attachment.name.toLowerCase().endsWith('.xlsx') ? '.xlsx' : '.docx'
-    const result = await getOfficeDocumentTextExtractionService()
-      .extractAttachment(registered, extension, maxChars)
-    return result.ok ? result.text : ''
+    const lowerName = attachment.name.toLowerCase()
+    if (mimeType.startsWith('application/vnd.openxmlformats-') ||
+      lowerName.endsWith('.docx') || lowerName.endsWith('.xlsx')) {
+      const extension = lowerName.endsWith('.xlsx') ? '.xlsx' : '.docx'
+      const result = await getOfficeDocumentTextExtractionService()
+        .extractAttachment(registered, extension, maxChars)
+      return result.ok ? result.text : ''
+    }
+    if (attachment.base64Data !== '') {
+      return decodeTextAttachmentBytes(attachment.base64Data, maxChars)
+    }
+    const loadedBase64 = await getAttachmentStorageService().readAsBase64(effectiveFilePath)
+    return decodeTextAttachmentBytes(loadedBase64, maxChars)
   } catch (error) {
     console.warn('NativeFileInputService',
       `Failed to extract text for rejected native input: ${JSON.stringify(error)}`)

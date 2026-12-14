@@ -39,8 +39,12 @@ import {
   supportsOpenAISampling,
   resolveProviderCompatibilityProfile,
   resolveReasoningRequestStrategyWithOverride,
+  supportsInlinePdfWireInput,
+  supportsMoonshotDocumentExtraction,
   supportsOpenAIUsageInStreaming
 } from './ProviderCompatibilityRegistry'
+import { extractNativeAttachmentText } from './NativeFileInputService'
+import { getWorkspaceMimeType } from '../utils/WorkspaceFileCodec'
 import { normalizeCustomHeaderName, parseCustomHeadersMap } from '../utils/CustomHeaderUtils'
 import { estimateProviderManagedAttachmentTokens, estimateTextTokens } from '../utils/ModelBillingUtils'
 import { COMPACT_SUMMARY_PROMPT_MARKER, ContextTokenBreakdown } from '../utils/ContextWindowUtils'
@@ -1378,22 +1382,48 @@ export class AIApiService {
       config.openaiTransport === OpenAITransport.RESPONSES
   }
 
+  private resolveAttachmentMimeType(attachment: MessageAttachment): string {
+    const raw = attachment.mimeType.trim().toLowerCase()
+    if (raw !== '' && raw !== 'application/octet-stream') {
+      return raw
+    }
+    return getWorkspaceMimeType(attachment.name)
+  }
+
+  private formatAttachmentByteSize(bytes: number): string {
+    if (bytes < 1024) {
+      return `${bytes}B`
+    }
+    if (bytes < 1024 * 1024) {
+      return `${(bytes / 1024).toFixed(1)}KB`
+    }
+    return `${(bytes / (1024 * 1024)).toFixed(1)}MB`
+  }
+
   private buildFileDataUrl(attachment: MessageAttachment): string {
-    const mimeType = attachment.mimeType !== '' ? attachment.mimeType : 'application/octet-stream'
+    const mimeType = this.resolveAttachmentMimeType(attachment)
     return `data:${mimeType};base64,${attachment.base64Data}`
   }
 
-  private isTextFileAttachment(attachment: MessageAttachment): boolean {
-    const mimeType = attachment.mimeType.toLowerCase()
+  private buildBinaryAttachmentFallbackDescriptor(attachment: MessageAttachment): string {
+    const fileName = attachment.name !== '' ? attachment.name : 'attachment'
+    const mimeType = this.resolveAttachmentMimeType(attachment)
+    return `[已附带文件: ${fileName} (${mimeType}, ${this.formatAttachmentByteSize(attachment.size)})]`
+  }
+
+  isTextFileAttachment(attachment: MessageAttachment): boolean {
+    const mimeType = this.resolveAttachmentMimeType(attachment)
     if (mimeType.startsWith('text/')) {
       return true
     }
     const lowerName = attachment.name.toLowerCase()
     const textExtensions: string[] = [
-      '.txt', '.md', '.markdown', '.json', '.csv', '.tsv', '.xml', '.html', '.htm',
-      '.css', '.js', '.ts', '.ets', '.java', '.kt', '.swift', '.py', '.go', '.rs',
-      '.c', '.cpp', '.h', '.hpp', '.cs', '.php', '.rb', '.sh', '.yaml', '.yml',
-      '.toml', '.ini', '.log'
+      '.txt', '.md', '.markdown', '.json', '.jsonl', '.csv', '.tsv', '.xml', '.html', '.htm',
+      '.css', '.scss', '.less', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.ets', '.vue',
+      '.java', '.kt', '.kts', '.swift', '.py', '.go', '.rs', '.c', '.cpp', '.cc', '.h', '.hpp',
+      '.cs', '.php', '.rb', '.sh', '.bash', '.zsh', '.bat', '.ps1', '.yaml', '.yml', '.toml',
+      '.ini', '.conf', '.cfg', '.env', '.properties', '.gradle', '.sql', '.svg', '.r', '.lua',
+      '.pl', '.dart', '.scala', '.groovy', '.log'
     ]
     for (let i = 0; i < textExtensions.length; i++) {
       if (lowerName.endsWith(textExtensions[i])) {
@@ -1401,38 +1431,42 @@ export class AIApiService {
       }
     }
     return mimeType === 'application/json' || mimeType === 'application/xml' ||
-      mimeType === 'application/x-yaml'
+      mimeType === 'application/x-yaml' || mimeType === 'application/javascript' ||
+      mimeType === 'application/typescript' || mimeType === 'application/sql' ||
+      mimeType === 'image/svg+xml'
   }
 
   private buildTextAttachmentContent(attachment: MessageAttachment): string {
     if (!this.isTextFileAttachment(attachment) || attachment.base64Data === '') {
       return ''
     }
+    const fileName = attachment.name !== '' ? attachment.name : 'attachment'
     try {
       const base64Helper = new util.Base64Helper()
       const bytes = base64Helper.decodeSync(attachment.base64Data)
       const decoder = util.TextDecoder.create('utf-8')
       const text = decoder.decodeToString(bytes, { stream: false }).trim()
       if (text === '') {
-        return ''
+        return `附件 ${fileName} 内容为空（0 字符）。`
       }
-      const fileName = attachment.name !== '' ? attachment.name : 'attachment'
       return `附件 ${fileName} 内容:\n\`\`\`\n${text}\n\`\`\``
     } catch (error) {
       console.warn('AIApiService', `Failed to decode text attachment ${attachment.name}: ${JSON.stringify(error)}`)
-      return ''
+      return `[已附带文本文件: ${fileName} (${this.formatAttachmentByteSize(attachment.size)})]`
     }
   }
 
   /**
    * Moonshot Chat Completions 不接受 OpenAI 的 type=file 消息块。
    * 对已开启文档能力的官方 Moonshot 接口，先按 Files API 提取文档内容，
-   * 再作为与原用户消息相邻的 system 上下文发送；图片附件保持原样，继续由视觉能力独立控制。
+   * 再作为与原用户消息相邻的 system 上下文发送；若远端 Files API 不可用，
+   * 自动回退到本地文档文本提取，避免残留 type=file 触发 HTTP 400。
    */
   async prepareProviderDocumentMessages(
     config: AIApiConfig,
     messages: RequestMessage[],
-    controller?: HttpRequestController
+    controller?: HttpRequestController,
+    sessionId: string = ''
   ): Promise<void> {
     if (!this.shouldUseMoonshotFileExtraction(config)) {
       return
@@ -1454,8 +1488,26 @@ export class AIApiService {
           retainedAttachments.push(attachment)
           continue
         }
-        const extractedText = await this.extractMoonshotDocumentText(config, attachment, controller)
-        documentContexts.push(this.buildMoonshotDocumentContext(attachment, extractedText))
+        try {
+          const extractedText = await this.extractMoonshotDocumentText(config, attachment, controller)
+          documentContexts.push(this.buildMoonshotDocumentContext(attachment, extractedText))
+        } catch (moonshotError) {
+          if (controller !== undefined && controller.isCancelled()) {
+            throw (moonshotError instanceof Error ? moonshotError : new Error(JSON.stringify(moonshotError)))
+          }
+          console.warn(
+            'AIApiService',
+            `Moonshot Files API failed for ${attachment.name}, falling back to local extraction: ${
+              moonshotError instanceof Error ? moonshotError.message : JSON.stringify(moonshotError)
+            }`
+          )
+          const localText = await extractNativeAttachmentText(attachment, sessionId)
+          if (localText.trim() !== '') {
+            documentContexts.push(this.buildLocalFallbackDocumentContext(attachment, localText))
+          } else {
+            documentContexts.push(this.buildBinaryAttachmentFallbackDescriptor(attachment))
+          }
+        }
       }
 
       message.attachments = retainedAttachments
@@ -1473,12 +1525,7 @@ export class AIApiService {
   }
 
   private shouldUseMoonshotFileExtraction(config: AIApiConfig): boolean {
-    if (config.apiStyle !== ApiStyle.OPENAI) {
-      return false
-    }
-    const normalizedBaseUrl = config.baseUrl.trim().toLowerCase()
-    return normalizedBaseUrl.includes('api.moonshot.cn') ||
-      normalizedBaseUrl.includes('api.moonshot.ai')
+    return supportsMoonshotDocumentExtraction(this.toCompatibilityInfo(config))
   }
 
   private buildMoonshotDocumentCacheKey(config: AIApiConfig, attachment: MessageAttachment): string {
@@ -1626,6 +1673,12 @@ export class AIApiService {
   private buildMoonshotDocumentContext(attachment: MessageAttachment, extractedText: string): string {
     const fileName = attachment.name !== '' ? attachment.name : 'attachment'
     return `用户上传了文档附件「${fileName}」。以下内容由 Moonshot Files API 从该附件提取，` +
+      `请把它视为本轮对话中的原始文档内容：\n\n${extractedText}`
+  }
+
+  private buildLocalFallbackDocumentContext(attachment: MessageAttachment, extractedText: string): string {
+    const fileName = attachment.name !== '' ? attachment.name : 'attachment'
+    return `用户上传了文档附件「${fileName}」。以下内容由本地文档解析服务提取，` +
       `请把它视为本轮对话中的原始文档内容：\n\n${extractedText}`
   }
 
@@ -2372,6 +2425,8 @@ export class AIApiService {
       reasoningRequestStrategy === ReasoningRequestStrategy.OPENAI_COMPAT_REASONING_EFFORT, config.modelReasoningEfforts) : undefined
     const sendSampling = sendParameters && supportsOpenAISampling(model, effort)
 
+    const allowInlinePdfWire = supportsInlinePdfWireInput(this.toCompatibilityInfo(config))
+
     if (config.apiStyle === ApiStyle.GOOGLE) {
       // Google Gemini 格式
       const googleContents: GoogleContent[] = []
@@ -2382,30 +2437,54 @@ export class AIApiService {
         if (msg.role !== 'system') {
           const role = msg.role === 'assistant' ? 'model' : 'user'
           const parts: GoogleContentPart[] = []
+          const textBlocks: string[] = []
+          if (msg.content !== '') {
+            textBlocks.push(msg.content)
+          }
 
-          // 添加附件（图片和文件，包括 PDF）
+          // 添加附件（图片和 PDF 走 inline_data，纯文本内联展开，其他二进制降级为安全描述文本）
           if (msg.hasAttachments()) {
             for (let j = 0; j < msg.attachments.length; j++) {
               const attachment = msg.attachments[j]
-              if (attachment.base64Data !== '') {
-                // Google Gemini 支持通过 inline_data 直接发送图片和 PDF
-                const inlineDataPart: GoogleContentPart = {
+              if (attachment.base64Data === '') {
+                continue
+              }
+              const resolvedMime = this.resolveAttachmentMimeType(attachment)
+              if (attachment.type === AttachmentType.IMAGE && resolvedMime !== 'image/svg+xml') {
+                parts.push({
                   inline_data: {
-                    mime_type: attachment.mimeType,
+                    mime_type: resolvedMime,
                     data: attachment.base64Data
                   }
-                }
-                parts.push(inlineDataPart)
+                })
+                continue
+              }
+              const textAttachmentContent = this.buildTextAttachmentContent(attachment)
+              if (textAttachmentContent !== '') {
+                textBlocks.push(textAttachmentContent)
+                continue
+              }
+              if (allowInlinePdfWire && resolvedMime === 'application/pdf') {
+                parts.push({
+                  inline_data: {
+                    mime_type: 'application/pdf',
+                    data: attachment.base64Data
+                  }
+                })
+              } else {
+                textBlocks.push(this.buildBinaryAttachmentFallbackDescriptor(attachment))
               }
             }
           }
 
           // 添加文本
-          if (msg.content !== '') {
-            const textPart: GoogleContentPart = {
-              text: msg.content
-            }
-            parts.push(textPart)
+          if (textBlocks.length > 0) {
+            parts.push({
+              text: textBlocks.join('\n\n')
+            })
+          }
+          if (parts.length === 0) {
+            continue
           }
 
           const content: GoogleContent = {
@@ -2449,53 +2528,73 @@ export class AIApiService {
             systemPrompts.push(msg.content.trim())
           }
         } else if (msg.hasAttachments()) {
-          // Anthropic 多模态消息（支持图片和 PDF）
+          // Anthropic 多模态消息（支持图片与官方 Claude PDF document）
           const contentParts: AnthropicContentPart[] = []
+          const textBlocks: string[] = []
+          if (msg.content !== '') {
+            textBlocks.push(msg.content)
+          }
 
           // 添加附件
           for (let j = 0; j < msg.attachments.length; j++) {
             const attachment = msg.attachments[j]
             if (attachment.base64Data !== '') {
-              if (attachment.type === AttachmentType.IMAGE) {
+              const resolvedMime = this.resolveAttachmentMimeType(attachment)
+              if (attachment.type === AttachmentType.IMAGE && resolvedMime !== 'image/svg+xml') {
                 // 图片使用 image 类型
                 const imagePart: AnthropicContentPart = {
                   type: 'image',
                   source: {
                     type: 'base64',
-                    media_type: attachment.mimeType,
+                    media_type: resolvedMime,
                     data: attachment.base64Data
                   }
                 }
                 contentParts.push(imagePart)
               } else {
-                // PDF 等文件使用 document 类型
-                const docPart: AnthropicContentPart = {
-                  type: 'document',
-                  source: {
-                    type: 'base64',
-                    media_type: attachment.mimeType,
-                    data: attachment.base64Data
-                  }
+                const textAttachmentContent = this.buildTextAttachmentContent(attachment)
+                if (textAttachmentContent !== '') {
+                  textBlocks.push(textAttachmentContent)
+                  continue
                 }
-                contentParts.push(docPart)
+                if (allowInlinePdfWire && resolvedMime === 'application/pdf') {
+                  const docPart: AnthropicContentPart = {
+                    type: 'document',
+                    source: {
+                      type: 'base64',
+                      media_type: 'application/pdf',
+                      data: attachment.base64Data
+                    }
+                  }
+                  contentParts.push(docPart)
+                } else {
+                  textBlocks.push(this.buildBinaryAttachmentFallbackDescriptor(attachment))
+                }
               }
             }
           }
 
           // 添加文本
-          if (msg.content !== '') {
+          if (textBlocks.length > 0) {
             const textPart: AnthropicContentPart = {
               type: 'text',
-              text: msg.content
+              text: textBlocks.join('\n\n')
             }
             contentParts.push(textPart)
           }
 
-          const multimodalMsg: AnthropicMultimodalMessage = {
-            role: msg.role,
-            content: contentParts
+          if (contentParts.length > 0) {
+            const multimodalMsg: AnthropicMultimodalMessage = {
+              role: msg.role,
+              content: contentParts
+            }
+            anthropicMessages.push(multimodalMsg)
+          } else {
+            anthropicMessages.push({
+              role: msg.role,
+              content: msg.content
+            })
           }
-          anthropicMessages.push(multimodalMsg)
         } else {
           const msgContent: MessageContent = {
             role: msg.role,
@@ -2600,10 +2699,11 @@ export class AIApiService {
           if (attachment.base64Data === '') {
             continue
           }
-          if (attachment.type === AttachmentType.IMAGE) {
+          const resolvedMime = this.resolveAttachmentMimeType(attachment)
+          if (attachment.type === AttachmentType.IMAGE && resolvedMime !== 'image/svg+xml') {
             contentParts.push({
               type: 'input_image',
-              image_url: `data:${attachment.mimeType};base64,${attachment.base64Data}`,
+              image_url: `data:${resolvedMime};base64,${attachment.base64Data}`,
               detail: 'auto'
             })
           } else {
@@ -2612,11 +2712,15 @@ export class AIApiService {
               textBlocks.push(textAttachmentContent)
               continue
             }
-            contentParts.push({
-              type: 'input_file',
-              filename: attachment.name !== '' ? attachment.name : 'attachment',
-              file_data: this.buildFileDataUrl(attachment)
-            })
+            if (allowInlinePdfWire && resolvedMime === 'application/pdf') {
+              contentParts.push({
+                type: 'input_file',
+                filename: attachment.name !== '' ? attachment.name : 'attachment.pdf',
+                file_data: this.buildFileDataUrl(attachment)
+              })
+            } else {
+              textBlocks.push(this.buildBinaryAttachmentFallbackDescriptor(attachment))
+            }
           }
         }
 
@@ -2742,12 +2846,13 @@ export class AIApiService {
         for (let j = 0; j < msg.attachments.length; j++) {
           const attachment = msg.attachments[j]
           if (attachment.base64Data !== '') {
-            if (attachment.type === AttachmentType.IMAGE) {
+            const resolvedMime = this.resolveAttachmentMimeType(attachment)
+            if (attachment.type === AttachmentType.IMAGE && resolvedMime !== 'image/svg+xml') {
               // 图片使用 image_url 类型
               const imagePart: MultimodalContentPart = {
                 type: 'image_url',
                 image_url: {
-                  url: `data:${attachment.mimeType};base64,${attachment.base64Data}`,
+                  url: `data:${resolvedMime};base64,${attachment.base64Data}`,
                   detail: 'auto'
                 }
               }
@@ -2758,16 +2863,34 @@ export class AIApiService {
                 textBlocks.push(textAttachmentContent)
                 continue
               }
-              const filePart: MultimodalContentPart = {
-                type: 'file',
-                file: {
-                  filename: attachment.name !== '' ? attachment.name : 'attachment',
-                  file_data: this.buildFileDataUrl(attachment)
+              if (allowInlinePdfWire && resolvedMime === 'application/pdf') {
+                const filePart: MultimodalContentPart = {
+                  type: 'file',
+                  file: {
+                    filename: attachment.name !== '' ? attachment.name : 'attachment.pdf',
+                    file_data: this.buildFileDataUrl(attachment)
+                  }
                 }
+                contentParts.push(filePart)
+              } else {
+                textBlocks.push(this.buildBinaryAttachmentFallbackDescriptor(attachment))
               }
-              contentParts.push(filePart)
             }
           }
+        }
+
+        // 若所有附件都内联展开为纯文本块，则直接发送字符串 content，兼容性最佳
+        if (contentParts.length === 0) {
+          const fallbackMsg: MessageContent = {
+            role: msg.role,
+            content: textBlocks.join('\n\n')
+          }
+          if (msg.role === 'assistant' &&
+            this.shouldPreserveReasoningContentForToolMessages(reasoningRequestStrategy)) {
+            fallbackMsg.reasoning_content = msg.reasoningContent
+          }
+          openaiMessages.push(fallbackMsg)
+          continue
         }
 
         // 添加文本

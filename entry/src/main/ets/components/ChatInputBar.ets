@@ -32,7 +32,7 @@ import {
   getAppMenuOptions
 } from '../utils/WrappedMaterialSupport'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
-import { ThemeColorConfig, VisualEffectsMode } from '../models/ThemeColors'
+import { ColorTheme, ThemeColorConfig, VisualEffectsMode } from '../models/ThemeColors'
 import {
   ensureManuscriptFonts,
   MANUSCRIPT_BODY_FONT,
@@ -1098,7 +1098,9 @@ export struct ChatInputBar {
 
           Text(attachment.name)
             .fontSize(10)
-            .fontColor($r('app.color.text_tertiary'))
+            .fontColor(getAppUiState().colorTheme === ColorTheme.AI
+              ? getAppUiState().themeTextPrimary
+              : $r('app.color.text_primary'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .constraintSize({ maxWidth: 50 })

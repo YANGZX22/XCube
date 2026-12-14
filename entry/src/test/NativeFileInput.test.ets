@@ -1,4 +1,9 @@
 import { describe, expect, it } from '@ohos/hypium'
+import { ApiStyle, OpenAITransport } from '../main/ets/models/ChatModels'
+import {
+  supportsInlinePdfWireInput,
+  supportsMoonshotDocumentExtraction
+} from '../main/ets/services/ProviderCompatibilityRegistry'
 import { ToolExecutionContext } from '../main/ets/services/ToolRegistry'
 import {
   canOfferNativeFileInput,
@@ -96,6 +101,81 @@ export default function nativeFileInputTest() {
       expect(pushNativeFileInput(context, 'workspace:shot.png:12', 'shot.png', 'image/png', 1024,
         '', '/data/ws/shot.png')).assertFalse()
       expect(context.inputAttachments.length).assertEqual(0)
+    })
+
+    it('gates_inline_pdf_wire_blocks_and_moonshot_extraction_by_provider_protocol', 0, () => {
+      expect(supportsInlinePdfWireInput({
+        providerId: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        apiStyle: ApiStyle.OPENAI,
+        openaiTransport: OpenAITransport.CHAT_COMPLETIONS
+      })).assertTrue()
+      expect(supportsInlinePdfWireInput({
+        providerId: 'anthropic',
+        baseUrl: 'https://api.anthropic.com',
+        apiStyle: ApiStyle.ANTHROPIC
+      })).assertTrue()
+      expect(supportsInlinePdfWireInput({
+        providerId: 'gemini',
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+        apiStyle: ApiStyle.GOOGLE
+      })).assertTrue()
+
+      // Domestic OpenAI-compatible & coding-plan gateways reject raw inline type=file / document blocks
+      expect(supportsInlinePdfWireInput({
+        providerId: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        apiStyle: ApiStyle.OPENAI
+      })).assertFalse()
+      expect(supportsInlinePdfWireInput({
+        providerId: 'mimo',
+        baseUrl: 'https://api.xiaomimimo.com/v1',
+        apiStyle: ApiStyle.OPENAI
+      })).assertFalse()
+      expect(supportsInlinePdfWireInput({
+        providerId: 'mimo_token_plan',
+        baseUrl: 'https://token-plan-cn.xiaomimimo.com/v1',
+        apiStyle: ApiStyle.OPENAI
+      })).assertFalse()
+      expect(supportsInlinePdfWireInput({
+        providerId: 'zhipu',
+        baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+        apiStyle: ApiStyle.OPENAI
+      })).assertFalse()
+      expect(supportsInlinePdfWireInput({
+        providerId: 'kimi',
+        baseUrl: 'https://api.moonshot.cn/v1',
+        apiStyle: ApiStyle.OPENAI
+      })).assertFalse()
+      expect(supportsInlinePdfWireInput({
+        providerId: 'kimi_coding_plan',
+        baseUrl: 'https://api.kimi.com/coding',
+        apiStyle: ApiStyle.ANTHROPIC
+      })).assertFalse()
+
+      // Moonshot Files API extraction covers Moonshot/Kimi OpenAI endpoints but not Anthropic coding plan
+      expect(supportsMoonshotDocumentExtraction({
+        providerId: 'kimi',
+        baseUrl: 'https://api.moonshot.cn/v1',
+        apiStyle: ApiStyle.OPENAI
+      })).assertTrue()
+      expect(supportsMoonshotDocumentExtraction({
+        providerId: 'kimi',
+        baseUrl: 'https://api.kimi.com/v1',
+        apiStyle: ApiStyle.OPENAI
+      })).assertTrue()
+      expect(supportsMoonshotDocumentExtraction({
+        providerId: 'kimi_coding_plan',
+        baseUrl: 'https://api.kimi.com/coding',
+        apiStyle: ApiStyle.ANTHROPIC
+      })).assertFalse()
+
+      // Runtime tool calls must not offer raw OOXML (.docx/.xlsx) wire blocks to OpenAI/Claude, only Moonshot
+      const openAiDocCtx = new ToolExecutionContext('session-1', 'request-1', 'main', false, true, 'openai', 'gpt-6.3-astra')
+      const kimiDocCtx = new ToolExecutionContext('session-1', 'request-1', 'main', false, true, 'kimi', 'kimi-k3.1-pro')
+      expect(canOfferNativeFileInput(openAiDocCtx, 'report.pdf', 'application/pdf', 1024)).assertTrue()
+      expect(canOfferNativeFileInput(openAiDocCtx, 'report.docx', '', 1024)).assertFalse()
+      expect(canOfferNativeFileInput(kimiDocCtx, 'report.docx', '', 1024)).assertTrue()
     })
   })
 }

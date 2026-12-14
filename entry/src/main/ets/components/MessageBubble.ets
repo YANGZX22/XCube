@@ -229,6 +229,22 @@ export struct MessageBubble {
   private get messageToolbarIconColor(): ResourceColor {
     return this.isManuscriptMode ? this.manuscriptAccentDeep : $r('app.color.text_tertiary')
   }
+  private get userSurfacePrimaryTextColor(): ResourceColor {
+    return this.isManuscriptMode || getAppUiState().colorTheme === ColorTheme.AI
+      ? getAppUiState().themeTextPrimary
+      : $r('app.color.text_primary')
+  }
+  private get userSurfaceSecondaryTextColor(): ResourceColor {
+    return this.isManuscriptMode || getAppUiState().colorTheme === ColorTheme.AI
+      ? getAppUiState().themeTextSecondary
+      : $r('app.color.text_secondary')
+  }
+  private get userAttachmentChipBgColor(): ResourceColor {
+    if (this.isManuscriptMode) {
+      return withColorAlpha(this.manuscriptAccent, '14')
+    }
+    return this.isDarkMode ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.06)'
+  }
 
   // 聊天字体大小
   @Param chatFontSize: number = 15
@@ -1792,11 +1808,11 @@ export struct MessageBubble {
     Row({ space: 6 }) {
       SymbolGlyph($r('sys.symbol.gearshape'))
         .fontSize(13)
-        .fontColor(['rgba(255,255,255,0.86)'])
+        .fontColor([this.userSurfaceSecondaryTextColor])
 
       Text(this.message.documentToolHint)
         .fontSize(12)
-        .fontColor('rgba(255,255,255,0.92)')
+        .fontColor(this.userSurfaceSecondaryTextColor)
         .maxLines(2)
         .wordBreak(WordBreak.BREAK_WORD)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1804,7 +1820,7 @@ export struct MessageBubble {
     }
     .alignSelf(ItemAlign.Stretch)
     .padding({ left: 8, right: 9, top: 6, bottom: 6 })
-    .backgroundColor('rgba(255,255,255,0.16)')
+    .backgroundColor(this.userAttachmentChipBgColor)
     .borderRadius(8)
     .margin({ bottom: this.getDisplayContent().length > 0 ? 6 : 0 })
   }
@@ -1816,7 +1832,7 @@ export struct MessageBubble {
       if (this.getPreviewImageEntries().length === 1) {
         this.CompactSingleImage(
           this.getPreviewImageEntries()[0].attachment, -1,
-          this.hasPreviewTextContent() ? 6 : 0
+          (this.hasPreviewTextContent() || this.getFileAttachments(this.previewAttachments).length > 0) ? 6 : 0
         )
       } else if (this.getPreviewImageEntries().length > 1) {
         Column({ space: this.compactImageGap }) {
@@ -1834,9 +1850,37 @@ export struct MessageBubble {
             .width(this.compactImageContainerWidth)
           }, (rowIndex: number) => rowIndex.toString())
         }
-        .margin({ bottom: this.hasPreviewTextContent() ? 6 : 0 })
+        .margin({
+          bottom: (this.hasPreviewTextContent() || this.getFileAttachments(this.previewAttachments).length > 0) ? 6 : 0
+        })
       }
+
+      ForEach(this.getFileAttachments(this.previewAttachments), (attachment: MessageAttachment, index: number) => {
+        Row() {
+          FileIcon({ fileName: attachment.name, mimeType: attachment.mimeType, iconSize: 18 })
+
+          Text(attachment.name)
+            .fontFamily(this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : 'HarmonyOS Sans')
+            .fontSize(12)
+            .fontColor(this.userSurfacePrimaryTextColor)
+            .margin({ left: 6 })
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+        }
+        .alignSelf(ItemAlign.Stretch)
+        .padding(8)
+        .backgroundColor(this.userAttachmentChipBgColor)
+        .border({
+          width: this.isManuscriptMode ? 0.5 : 0,
+          color: this.isManuscriptMode ? withColorAlpha(this.manuscriptAccentDeep, '4D') : Color.Transparent
+        })
+        .borderRadius(8)
+        .margin({ bottom: this.hasPreviewTextContent() ? 6 : 0 })
+      }, (attachment: MessageAttachment, index: number) => attachment.id || attachment.filePath || index.toString())
     }
+    .alignSelf(ItemAlign.Stretch)
+    .alignItems(HorizontalAlign.End)
   }
 
   @Builder
@@ -1919,7 +1963,7 @@ export struct MessageBubble {
           Text(attachment.name)
             .fontFamily(this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : 'HarmonyOS Sans')
             .fontSize(12)
-            .fontColor(this.isManuscriptMode ? getAppUiState().themeTextPrimary : 'rgba(255,255,255,0.9)')
+            .fontColor(this.userSurfacePrimaryTextColor)
             .margin({ left: 6 })
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1927,8 +1971,7 @@ export struct MessageBubble {
         }
         .alignSelf(ItemAlign.Stretch)
         .padding(8)
-        .backgroundColor(this.isManuscriptMode ? withColorAlpha(this.manuscriptAccent, '14') :
-          'rgba(255,255,255,0.15)')
+        .backgroundColor(this.userAttachmentChipBgColor)
         .border({
           width: this.isManuscriptMode ? 0.5 : 0,
           color: this.isManuscriptMode ? withColorAlpha(this.manuscriptAccentDeep, '4D') : Color.Transparent
@@ -3111,7 +3154,7 @@ export struct MessageBubble {
           Text(attachment.name)
             .fontFamily(this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : 'HarmonyOS Sans')
             .fontSize(12)
-            .fontColor(getAppUiState().themeTextPrimary)
+            .fontColor(this.userSurfacePrimaryTextColor)
             .margin({ left: 6 })
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -3119,8 +3162,7 @@ export struct MessageBubble {
         }
         .alignSelf(ItemAlign.Stretch)
         .padding(8)
-        .backgroundColor(this.isManuscriptMode ? withColorAlpha(this.manuscriptAccent, '14') :
-          (this.isDarkMode ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.06)'))
+        .backgroundColor(this.userAttachmentChipBgColor)
         .border({
           width: this.isManuscriptMode ? 0.5 : 0,
           color: this.isManuscriptMode ? withColorAlpha(this.manuscriptAccentDeep, '4D') : Color.Transparent

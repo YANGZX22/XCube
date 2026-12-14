@@ -248,6 +248,56 @@ function isMiMoProvider(info: CompatibilityProviderInfo): boolean {
   return isMiMoCompatibleProvider(info)
 }
 
+const NON_INLINE_PDF_OPENAI_PROVIDER_IDS: string[] = [
+  'deepseek', 'qwen', 'kimi', 'moonshot', 'kimi_coding_plan', 'zhipu', 'glm_coding_plan',
+  'mimo', 'mimo_token_plan', 'siliconflow', 'doubao', 'minimax', 'groq', 'together',
+  'nvidia', 'grok', 'ollama'
+]
+
+const NON_INLINE_PDF_OPENAI_HOST_MARKERS: string[] = [
+  'api.deepseek.com', 'dashscope.aliyuncs.com', 'dashscope-intl.aliyuncs.com',
+  'api.moonshot.cn', 'api.moonshot.ai', 'api.kimi.com', 'api.kimi.ai', 'platform.moonshot',
+  'open.bigmodel.cn', 'api.z.ai', 'xiaomimimo.com', 'api.siliconflow.cn',
+  'volces.com', 'api.minimaxi.com', 'api.minimax.chat', 'api.minimax.io',
+  'api.groq.com', 'api.together.ai', 'integrate.api.nvidia.com', 'api.x.ai',
+  'localhost:11434', '127.0.0.1:11434'
+]
+
+export function supportsMoonshotDocumentExtraction(info: CompatibilityProviderInfo): boolean {
+  if (info.apiStyle !== ApiStyle.OPENAI || isKimiCodingCompatibleProvider(info)) {
+    return false
+  }
+  return isMoonshotProvider(info)
+}
+
+export function supportsInlinePdfWireInput(info: CompatibilityProviderInfo): boolean {
+  if (info.apiStyle === ApiStyle.GOOGLE) {
+    return true
+  }
+  if (info.apiStyle === ApiStyle.ANTHROPIC) {
+    return !isKimiCodingCompatibleProvider(info) &&
+      !isMiMoCompatibleProvider(info) &&
+      !isOfficialZhipuProvider(info) &&
+      !isMiniMaxCompatibleProvider(info)
+  }
+  const normalizedBaseUrl = normalizeCompatibilityBaseUrl(info.baseUrl)
+  if (NON_INLINE_PDF_OPENAI_PROVIDER_IDS.includes(info.providerId)) {
+    return false
+  }
+  for (let i = 0; i < NON_INLINE_PDF_OPENAI_HOST_MARKERS.length; i++) {
+    if (normalizedBaseUrl.includes(NON_INLINE_PDF_OPENAI_HOST_MARKERS[i])) {
+      return false
+    }
+  }
+  if (info.openaiTransport === OpenAITransport.RESPONSES) {
+    return true
+  }
+  return isOfficialOpenAIProvider(info) ||
+    isOpenRouterProvider(info) ||
+    info.providerId === 'aihubmix' ||
+    normalizedBaseUrl.includes('aihubmix.com')
+}
+
 export function isMiniMaxModelId(modelId: string): boolean {
   const modelLower = modelId.trim().toLowerCase()
   return modelLower.startsWith('abab') || modelLower.startsWith('minimax')

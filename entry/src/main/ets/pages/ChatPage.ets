@@ -101,11 +101,15 @@ import { VoiceInputSheet } from '../components/VoiceInputSheet'
 import { ChatMarkdownRenderer } from '../components/ChatMarkdownRenderer'
 import { buildChatNavigationTitleBar, ChatNavigationTitleContent } from '../components/ChatNavigationTitleContent'
 import {
+  CompatibilityProviderInfo,
   ReasoningControlMode,
   normalizeReasoningOption,
   resolveReasoningControlMode,
-  resolveReasoningLevelOptions
+  resolveReasoningLevelOptions,
+  supportsInlinePdfWireInput,
+  supportsMoonshotDocumentExtraction
 } from '../services/ProviderCompatibilityRegistry'
+import { isNativeFileInputRejected } from '../services/NativeFileInputService'
 import { ModelCapabilityMatcher } from '../services/ModelCapabilityMatcher'
 import {
   getListBottomPaddingForChat,
@@ -2512,6 +2516,48 @@ export struct ChatPage {
     return model !== null && model.capabilities.supportsVision
   }
 
+  private currentModelSupportsNativePdfDocuments(provider: ModelProvider | null = this.currentProvider): boolean {
+    if (!this.currentModelSupportsDocuments() || provider === null) {
+      return false
+    }
+    if (isNativeFileInputRejected(provider.id, this.currentModelId, false)) {
+      return false
+    }
+    const info: CompatibilityProviderInfo = {
+      providerId: provider.id,
+      baseUrl: provider.baseUrl,
+      apiStyle: provider.apiStyle,
+      openaiTransport: provider.openaiTransport
+    }
+    return supportsInlinePdfWireInput(info) || supportsMoonshotDocumentExtraction(info)
+  }
+
+  private currentModelSupportsNativeOfficeDocuments(provider: ModelProvider | null = this.currentProvider): boolean {
+    if (!this.currentModelSupportsDocuments() || provider === null) {
+      return false
+    }
+    if (isNativeFileInputRejected(provider.id, this.currentModelId, false)) {
+      return false
+    }
+    const info: CompatibilityProviderInfo = {
+      providerId: provider.id,
+      baseUrl: provider.baseUrl,
+      apiStyle: provider.apiStyle,
+      openaiTransport: provider.openaiTransport
+    }
+    return supportsMoonshotDocumentExtraction(info)
+  }
+
+  private currentModelSupportsEffectiveVision(provider: ModelProvider | null = this.currentProvider): boolean {
+    if (!this.currentModelSupportsVision()) {
+      return false
+    }
+    if (provider !== null && isNativeFileInputRejected(provider.id, this.currentModelId, true)) {
+      return false
+    }
+    return true
+  }
+
   private collectPdfAttachments(attachments: MessageAttachment[]): MessageAttachment[] {
     const pdfAttachments: MessageAttachment[] = []
     for (let i = 0; i < attachments.length; i++) {
@@ -2638,7 +2684,15 @@ export struct ChatPage {
     // 本地 OCR / 文档抽取在发送时执行。草稿预览只准备已知文本和附件读取工具。
     const prepared = attachments.length > 0 && supportsTools ?
       await this.prepareAttachmentRequestInput(draft, provider, attachments, selected, forced) :
-      new DocumentFallbackSendResult(this.appendNativeReaderHintForSend(draft, attachments, selected, forced), '')
+      new DocumentFallbackSendResult(
+        this.appendWorkspaceAttachmentImportHintForSend(
+          this.appendNativeReaderHintForSend(draft, attachments, selected, forced, provider),
+          attachments,
+          selected,
+          forced
+        ),
+        ''
+      )
     const usage = await this.chatViewModel.getContextUsage(
       providerId,
       modelId,
@@ -2711,7 +2765,8 @@ export struct ChatPage {
     selected: string[], forced: string[]): Promise<DocumentFallbackSendResult> {
     const document = await this.prepareDocumentFallbackForSend(content, provider, attachments, selected, forced)
     const image = await this.prepareImageFallbackForSend(document.requestContent, provider, attachments, selected, forced)
-    const text = this.appendNativeReaderHintForSend(image.requestContent, attachments, selected, forced)
+    const withNativeHint = this.appendNativeReaderHintForSend(image.requestContent, attachments, selected, forced, provider)
+    const text = this.appendWorkspaceAttachmentImportHintForSend(withNativeHint, attachments, selected, forced)
     const hints = [document.userHintText, image.userHintText].filter((hint: string): boolean => hint !== '')
     return new DocumentFallbackSendResult(text, hints.join('\n'))
   }
@@ -2723,13 +2778,33 @@ export struct ChatPage {
     selectedToolIds: string[],
     forcedToolIds: string[]
   ): Promise<DocumentFallbackSendResult> {
-    if (this.currentModelSupportsDocuments()) {
+    const supportsNativePdf = this.currentModelSupportsNativePdfDocuments(currentProvider)
+    const supportsNativeOffice = this.currentModelSupportsNativeOfficeDocuments(currentProvider)
+    const pdfAttachments = supportsNativePdf ? [] : this.collectPdfAttachments(attachments)
+    const docxAttachments = supportsNativeOffice ? [] : this.collectDocxAttachments(attachments)
+    const xlsxAttachments = supportsNativeOffice ? [] : this.collectXlsxAttachments(attachments)
+    if (pdfAttachments.length === 0 && docxAttachments.length === 0 && xlsxAttachments.length === 0) {
       return new DocumentFallbackSendResult(messageContent, '')
     }
-    const pdfAttachments = this.collectPdfAttachments(attachments)
-    const docxAttachments = this.collectDocxAttachments(attachments)
-    const xlsxAttachments = this.collectXlsxAttachments(attachments)
-    if (pdfAttachments.length === 0 && docxAttachments.length === 0 && xlsxAttachments.length === 0) {
+
+    // 用户已在模型设置中开启“文档”能力时：不在用户气泡展示“已提醒模型…”提示栏；
+    // 对不支持线级直传的接口/格式（如 DeepSeek/MiMo/智谱 的 PDF 或各接口的 DOCX/XLSX），
+    // 由发送链路自动在后台提取文档文本随请求发送，并在支持工具时静默挂载对应工具包以备翻页检索。
+    if (this.currentModelSupportsDocuments()) {
+      if (this.getSendFlow().isCurrentModelSupportsTools(currentProvider, this.currentModelId)) {
+        if (pdfAttachments.length > 0 &&
+          !selectedToolIds.includes(PDF_TOOLKIT_TOOL_ID) && !forcedToolIds.includes(PDF_TOOLKIT_TOOL_ID)) {
+          forcedToolIds.push(PDF_TOOLKIT_TOOL_ID)
+        }
+        if (docxAttachments.length > 0 &&
+          !selectedToolIds.includes(DOCX_TOOLKIT_TOOL_ID) && !forcedToolIds.includes(DOCX_TOOLKIT_TOOL_ID)) {
+          forcedToolIds.push(DOCX_TOOLKIT_TOOL_ID)
+        }
+        if (xlsxAttachments.length > 0 &&
+          !selectedToolIds.includes(XLSX_TOOLKIT_TOOL_ID) && !forcedToolIds.includes(XLSX_TOOLKIT_TOOL_ID)) {
+          forcedToolIds.push(XLSX_TOOLKIT_TOOL_ID)
+        }
+      }
       return new DocumentFallbackSendResult(messageContent, '')
     }
 
@@ -2896,12 +2971,23 @@ export struct ChatPage {
     return lines.join('\n')
   }
 
+  private resolveRegisteredAttachmentForFallback(attachment: MessageAttachment): RegisteredDocumentAttachment | null {
+    const registered = this.documentAttachmentRegistry.getAttachment(this.sessionId, attachment.id)
+    if (registered !== null) {
+      return registered
+    }
+    if (attachment.filePath.trim() === '') {
+      return null
+    }
+    return new RegisteredDocumentAttachment(this.sessionId !== '' ? this.sessionId : 'pending', attachment)
+  }
+
   private async buildInlineImageTextContext(imageAttachments: MessageAttachment[]): Promise<string> {
     const sections: string[] = [
       '当前模型未开启视觉理解，且当前接口不支持工具调用。以下是 APP 自动从用户上传图片中识别的文字：'
     ]
     for (let i = 0; i < imageAttachments.length; i++) {
-      const registered = this.documentAttachmentRegistry.getAttachment(this.sessionId, imageAttachments[i].id)
+      const registered = this.resolveRegisteredAttachmentForFallback(imageAttachments[i])
       if (registered === null) {
         continue
       }
@@ -2923,7 +3009,7 @@ export struct ChatPage {
       '当前模型未开启原生文档阅读，且当前接口不支持工具调用。以下是 APP 自动从用户上传 PDF 中提取的文本：'
     ]
     for (let i = 0; i < pdfAttachments.length; i++) {
-      const registered = this.documentAttachmentRegistry.getAttachment(this.sessionId, pdfAttachments[i].id)
+      const registered = this.resolveRegisteredAttachmentForFallback(pdfAttachments[i])
       if (registered === null) {
         continue
       }
@@ -2952,7 +3038,7 @@ export struct ChatPage {
       `当前模型未开启原生文档阅读，且当前接口不支持工具调用。以下是 APP 自动从用户上传 ${label} 中提取的文本：`
     ]
     for (let i = 0; i < officeAttachments.length; i++) {
-      const registered = this.documentAttachmentRegistry.getAttachment(this.sessionId, officeAttachments[i].id)
+      const registered = this.resolveRegisteredAttachmentForFallback(officeAttachments[i])
       if (registered === null) {
         continue
       }
@@ -2978,18 +3064,21 @@ export struct ChatPage {
     messageContent: string,
     attachments: MessageAttachment[],
     selectedToolIds: string[],
-    forcedToolIds: string[]
+    forcedToolIds: string[],
+    provider: ModelProvider | null = this.currentProvider
   ): string {
     const lines: string[] = []
-    if (this.currentModelSupportsDocuments()) {
+    if (this.currentModelSupportsNativePdfDocuments(provider)) {
       this.appendNativeReaderHintLines(lines, this.collectPdfAttachments(attachments),
         'PDF', PDF_TOOLKIT_TOOL_ID, selectedToolIds, forcedToolIds)
+    }
+    if (this.currentModelSupportsNativeOfficeDocuments(provider)) {
       this.appendNativeReaderHintLines(lines, this.collectDocxAttachments(attachments),
         'DOCX', DOCX_TOOLKIT_TOOL_ID, selectedToolIds, forcedToolIds)
       this.appendNativeReaderHintLines(lines, this.collectXlsxAttachments(attachments),
         'XLSX', XLSX_TOOLKIT_TOOL_ID, selectedToolIds, forcedToolIds)
     }
-    if (this.currentModelSupportsVision()) {
+    if (this.currentModelSupportsEffectiveVision(provider)) {
       const usesModLens = selectedToolIds.includes(MODLENS_READ_IMAGE_TOOL_ID) ||
         forcedToolIds.includes(MODLENS_READ_IMAGE_TOOL_ID)
       this.appendNativeReaderHintLines(lines, this.collectImageAttachments(attachments),
@@ -3002,6 +3091,31 @@ export struct ChatPage {
     lines.unshift('当前模型已开启原生图片/文档输入，以下文件已随本条消息直接发送。' +
       '若其中某个文件已不在上下文中（例如对话变长后被裁剪），可按 attachmentId 调用下列工具重新取回；' +
       '工具会在同一轮把原文件作为原生输入返回，不必等待下一轮，也不需要 OCR 或转文本。')
+    return this.appendDocumentContext(messageContent, lines.join('\n'))
+  }
+
+  private appendWorkspaceAttachmentImportHintForSend(
+    messageContent: string,
+    attachments: MessageAttachment[],
+    selectedToolIds: string[],
+    forcedToolIds: string[]
+  ): string {
+    if (attachments.length === 0 ||
+      (!selectedToolIds.includes(PYTHON_SANDBOX_TOOL_ID) && !forcedToolIds.includes(PYTHON_SANDBOX_TOOL_ID))) {
+      return messageContent
+    }
+    const lines: string[] = [
+      '本轮携带的输入附件已挂载至虚拟终端只读目录 `/attachments`（不会自动写入 `/workspace`）。' +
+        '若任务需要在工作区中处理、修改、运行或由脚本读取这些附件，可在 `python_sandbox` 终端中执行 `cp "/attachments/<文件名>" /workspace/`（或 `attachments import <attachmentId> [目标路径]`）按需加入工作区：'
+    ]
+    for (let i = 0; i < attachments.length; i++) {
+      const att = attachments[i]
+      const displayName = att.name !== '' ? att.name : att.id
+      const sizeLabel = att.size < 1024
+        ? `${att.size}B`
+        : (att.size < 1024 * 1024 ? `${(att.size / 1024).toFixed(1)}KB` : `${(att.size / (1024 * 1024)).toFixed(1)}MB`)
+      lines.push(`- /attachments/${displayName} (attachmentId: ${att.id}, ${sizeLabel})`)
+    }
     return this.appendDocumentContext(messageContent, lines.join('\n'))
   }
 
@@ -6633,7 +6747,7 @@ export struct ChatPage {
     let content = baseContent
     const activeTools = this.chatViewModel.getActiveSteeringToolNames(this.sessionId)
 
-    if (!this.currentModelSupportsVision()) {
+    if (!this.currentModelSupportsEffectiveVision()) {
       const imageAttachments = this.collectImageAttachments(attachments)
       if (imageAttachments.length > 0) {
         const hasModLens = activeTools.includes(MODLENS_READ_IMAGE_TOOL_ID) &&
@@ -6656,10 +6770,10 @@ export struct ChatPage {
       }
     }
 
-    if (!this.currentModelSupportsDocuments()) {
+    if (!this.currentModelSupportsNativePdfDocuments()) {
       const pdfAttachments = this.collectPdfAttachments(attachments)
       if (pdfAttachments.length > 0) {
-        if (activeTools.includes(PDF_TOOLKIT_TOOL_ID)) {
+        if (!this.currentModelSupportsDocuments() && activeTools.includes(PDF_TOOLKIT_TOOL_ID)) {
           content = this.appendDocumentContext(content, this.buildPdfToTextToolInstruction(pdfAttachments))
         } else {
           const pdfContext = await this.buildInlinePdfTextContext(pdfAttachments)
@@ -6668,9 +6782,12 @@ export struct ChatPage {
           }
         }
       }
+    }
+
+    if (!this.currentModelSupportsNativeOfficeDocuments()) {
       const docxAttachments = this.collectDocxAttachments(attachments)
       if (docxAttachments.length > 0) {
-        if (activeTools.includes(DOCX_TOOLKIT_TOOL_ID)) {
+        if (!this.currentModelSupportsDocuments() && activeTools.includes(DOCX_TOOLKIT_TOOL_ID)) {
           content = this.appendDocumentContext(content,
             this.buildOfficeToTextToolInstruction(docxAttachments, 'DOCX', DOCX_TOOLKIT_TOOL_ID))
         } else {
@@ -6682,7 +6799,7 @@ export struct ChatPage {
       }
       const xlsxAttachments = this.collectXlsxAttachments(attachments)
       if (xlsxAttachments.length > 0) {
-        if (activeTools.includes(XLSX_TOOLKIT_TOOL_ID)) {
+        if (!this.currentModelSupportsDocuments() && activeTools.includes(XLSX_TOOLKIT_TOOL_ID)) {
           content = this.appendDocumentContext(content,
             this.buildOfficeToTextToolInstruction(xlsxAttachments, 'XLSX', XLSX_TOOLKIT_TOOL_ID))
         } else {
@@ -6693,6 +6810,7 @@ export struct ChatPage {
         }
       }
     }
+    content = this.appendWorkspaceAttachmentImportHintForSend(content, attachments, activeTools, [])
     return content
   }
 
@@ -6733,8 +6851,7 @@ export struct ChatPage {
     // 降级为排队，压缩结束后再作为正常消息发出。
     if (delivery === InFlightMessageDelivery.STEER && !this.isContextCompactionInProgress()) {
       let steeringRequestContent = message.content
-      if (message.attachments.length > 0 &&
-        (!this.currentModelSupportsVision() || !this.currentModelSupportsDocuments())) {
+      if (message.attachments.length > 0) {
         this.isPreparingInFlightSend = true
         try {
           steeringRequestContent = await this.prepareSteeringAttachmentRequestContent(

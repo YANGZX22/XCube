@@ -6,6 +6,7 @@ import { MessageAttachment, AttachmentType } from '../models/ChatModels'
 import { util } from '@kit.ArkTS'
 import { getAttachmentStorageService } from '../services/AttachmentStorageService'
 import { getAppUiState } from '../state/AppUiState'
+import { getWorkspaceMimeType } from '../utils/WorkspaceFileCodec'
 import { createMenuSymbolIcon, SelectMaterialModifier } from '../utils/WrappedMaterialSupport'
 
 interface AttachmentMenuOption extends SelectOption {
@@ -300,15 +301,27 @@ export struct AttachmentPicker {
       'pdf': 'application/pdf',
       'doc': 'application/msword',
       'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'xls': 'application/vnd.ms-excel',
       'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'ppt': 'application/vnd.ms-powerpoint',
+      'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      'zip': 'application/zip',
       'txt': 'text/plain',
       'md': 'text/markdown',
+      'csv': 'text/csv',
+      'tsv': 'text/tab-separated-values',
+      'json': 'application/json',
+      'xml': 'application/xml',
+      'yaml': 'application/x-yaml',
+      'yml': 'application/x-yaml',
       'jpg': 'image/jpeg',
       'jpeg': 'image/jpeg',
       'png': 'image/png',
       'gif': 'image/gif',
-      'webp': 'image/webp'
+      'webp': 'image/webp',
+      'bmp': 'image/bmp',
+      'svg': 'image/svg+xml'
     }
-    return mimeTypes[ext] || 'application/octet-stream'
+    return mimeTypes[ext] || getWorkspaceMimeType(fileName)
   }
 }
