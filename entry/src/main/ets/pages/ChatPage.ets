@@ -694,7 +694,7 @@ export struct ChatPage {
         tool.config.sourceLabel
       )
       return tool.id === PYTHON_SANDBOX_TOOL_ID && sessionId !== this.sessionId ?
-        ToolApprovalResult.cancel() : decision
+        ToolApprovalResult.unavailable('请在申请完全权限的对话中确认') : decision
     })
     this.releaseToolCallbacks = (): void => {
       releaseAskUser()
@@ -4682,6 +4682,11 @@ export struct ChatPage {
             systemMaterial: createAppImmersiveMaterial(),
             preferType: SheetType.BOTTOM,
             maskColor: '#66000000',
+            onWillDismiss: (dismissAction: DismissSheetAction) => {
+              this.handleToolExecutionApprovalSheetWillDismiss(dismissAction)
+            },
+            onWillSpringBackWhenDismiss: (_springBackAction: SpringBackAction) => {
+            },
             onDisappear: () => {
               this.scheduleSheetDisappearCleanup((): void => {
                 this.handleToolExecutionApprovalSheetDisappear()
@@ -7008,6 +7013,14 @@ export struct ChatPage {
     this.showToolExecutionApprovalSheet = false
   }
 
+  private handleToolExecutionApprovalSheetWillDismiss(dismissAction: DismissSheetAction): void {
+    // 屏蔽点击蒙层空白区域的误触关闭，防止不小心点到弹窗外部导致审批中断
+    if (dismissAction.reason === DismissReason.TOUCH_OUTSIDE) {
+      return
+    }
+    dismissAction.dismiss()
+  }
+
   private handleToolExecutionApprovalSheetDisappear(): void {
     this.showToolExecutionApprovalSheet = false
     const resolver = this.pendingToolExecutionApprovalResolver
@@ -7019,7 +7032,7 @@ export struct ChatPage {
     this.resetToolExecutionApprovalState()
     if (resolver !== null) {
       resolver(decision === null
-        ? ToolApprovalResult.cancel('工具审批面板已关闭，本次工具调用未执行。')
+        ? ToolApprovalResult.reject('用户关闭了工具审批面板，本次工具调用未执行。请不要继续重复调用同一工具，直接向用户说明未执行或询问是否修改后继续。')
         : decision)
     }
   }
@@ -7035,7 +7048,7 @@ export struct ChatPage {
     this.pendingToolExecutionApprovalToolId = ''
     this.showToolExecutionApprovalSheet = false
     this.resetToolExecutionApprovalState()
-    resolver(ToolApprovalResult.cancel(message))
+    resolver(ToolApprovalResult.unavailable(message))
   }
 
   private async requestToolExecutionApproval(
@@ -7053,7 +7066,7 @@ export struct ChatPage {
         this.pendingToolExecutionApprovalDecision = null
         this.pendingToolExecutionApprovalToolCall = null
         this.pendingToolExecutionApprovalToolId = ''
-        previousResolver(ToolApprovalResult.cancel('新的工具审批请求已替换当前审批，本次工具调用未执行。'))
+        previousResolver(ToolApprovalResult.unavailable('新的工具审批请求已替换当前审批，本次工具调用未执行。'))
       }
       this.toolExecutionApprovalSourceLabel = sourceLabel.trim()
       this.toolExecutionApprovalName = toolName.trim() !== ''

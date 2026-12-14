@@ -45,8 +45,11 @@ export function formatToolExecutionError(error: Object): string {
 export function requiresToolApproval(config: ToolConfig, argumentsJson: string = '', sessionId: string = ''): boolean {
   if (config.id === PYTHON_SANDBOX_TOOL_ID) {
     try {
-      const action = parsePythonSandboxRequestArguments(argumentsJson).action
-      return action?.trim().toLowerCase() === 'request_full_access' && sessionId.trim() !== '' &&
+      const parsed = parsePythonSandboxRequestArguments(argumentsJson)
+      const requestsFullAccess = parsed.request_full_access === true ||
+        `${parsed.request_full_access ?? ''}`.trim().toLowerCase() === 'true' ||
+        parsed.action?.trim().toLowerCase() === 'request_full_access'
+      return requestsFullAccess && sessionId.trim() !== '' &&
         !getPythonWorkspaceService().hasFullAccess(sessionId)
     } catch (_error) {
       return false
@@ -462,12 +465,28 @@ export class ToolExecutionService {
       )
     }
 
+    if (!this.isCancelled()) {
+      return new ToolResult(
+        toolCall.id,
+        JSON.stringify({
+          error: '用户关闭了工具审批',
+          rejected: true,
+          message: approval.message !== ''
+            ? approval.message
+            : '工具审批面板已关闭，本次工具调用未执行。请直接向用户说明未执行或询问是否调整后继续。'
+        }),
+        true,
+        tool.config.name,
+        tool.config.sourceLabel
+      )
+    }
+
     return new ToolResult(
       toolCall.id,
       JSON.stringify({
         error: '工具审批已取消',
         cancelled: true,
-        message: approval.message !== '' ? approval.message : '工具审批面板已关闭，本次工具调用未执行。'
+        message: approval.message !== '' ? approval.message : '用户已停止生成，本次工具调用未执行。'
       }),
       true,
       tool.config.name,
