@@ -64,6 +64,7 @@ export interface ChatManualSearchFlowDependencies {
   onSetSearchCancelled: (value: boolean) => void
   onBeforeManualSearchStart: () => void
   onSetNewEmptySession: (value: boolean) => void
+  onSessionResolved: () => void
   onDraftCommitted: () => void
   onMarkAutoTaskFailed: (message: string) => void
   onMarkAutoTaskCompleted: () => void
@@ -123,8 +124,23 @@ export class ChatManualSearchFlow {
     return taskId
   }
 
+  private shouldReleaseSendingForTask(taskId: string): boolean {
+    const activeTaskId = this.deps.getCurrentTaskId()
+    if (activeTaskId === taskId) {
+      return true
+    }
+    if (activeTaskId !== '') {
+      return false
+    }
+    const sid = this.deps.getSessionId()
+    return sid === '' || !this.deps.chatViewModel.hasActiveRequestForSession(sid)
+  }
+
   private completeTask(taskId: string): void {
     this.deps.chatTaskOrchestrator.completeTask(taskId)
+    if (!this.shouldReleaseSendingForTask(taskId)) {
+      return
+    }
     if (this.deps.getCurrentTaskId() === taskId) {
       this.deps.onSetCurrentTaskId('')
     }
@@ -133,6 +149,9 @@ export class ChatManualSearchFlow {
 
   private failTask(taskId: string, errorMessage: string): void {
     this.deps.chatTaskOrchestrator.failTask(taskId, errorMessage)
+    if (!this.shouldReleaseSendingForTask(taskId)) {
+      return
+    }
     if (this.deps.getCurrentTaskId() === taskId) {
       this.deps.onSetCurrentTaskId('')
     }
@@ -160,7 +179,25 @@ export class ChatManualSearchFlow {
     this.deps.onSetSearchCancelled(false)
     this.deps.onBeforeManualSearchStart()
 
-    const userMessage = this.createPendingUserMessage(messageContent, attachmentsToSend, annotations)
+    const forkContext = this.deps.chatViewModel.peekPendingForkContext()
+    this.deps.chatViewModel.setPendingForkContext(null)
+
+    let userMessage: ChatMessage | null = null
+    if (forkContext !== null) {
+      const existingIndex = this.deps.messages.findIndex((m: ChatMessage) => m.id === forkContext.aiParentId)
+      if (existingIndex >= 0) {
+        userMessage = this.deps.messages[existingIndex]
+      }
+    }
+    if (userMessage === null) {
+      userMessage = await this.createAndPersistPendingUserMessage(messageContent, attachmentsToSend, annotations)
+    }
+
+    if (this.deps.isSearchCancelled()) {
+      this.deps.onSetSending(false)
+      this.completeTask(taskId)
+      return
+    }
 
     if (isPureUrl && extractedUrl !== null) {
       await this.performUrlFetchAsync(extractedUrl, messageContent, userMessage, attachmentsToSend, requestId, taskId)
@@ -175,13 +212,20 @@ export class ChatManualSearchFlow {
     return Date.now().toString() + Math.random().toString(36).substring(2, 9)
   }
 
-  createPendingUserMessage(content: string, attachments: MessageAttachment[] = [], annotations: ReplyAnnotation[] = []): ChatMessage {
+  async createAndPersistPendingUserMessage(
+    content: string,
+    attachments: MessageAttachment[] = [],
+    annotations: ReplyAnnotation[] = []
+  ): Promise<ChatMessage> {
     const userMessage = new ChatMessage(
       this.generateId(),
       MessageRole.USER,
       content,
       ''
     )
+    userMessage.parentId = this.deps.messages.length > 0
+      ? this.deps.messages[this.deps.messages.length - 1].id
+      : ''
     userMessage.isSearching = false
     userMessage.replyAnnotations = annotations.slice()
     for (let i = 0; i < attachments.length; i++) {
@@ -192,6 +236,8 @@ export class ChatManualSearchFlow {
     this.deps.onSetNewEmptySession(false)
     this.deps.onDraftCommitted()
     this.deps.onScrollBottom()
+    await this.deps.chatViewModel.persistStandaloneUserMessage(userMessage, content, annotations.length)
+    this.deps.onSessionResolved()
     return userMessage
   }
 
@@ -505,66 +551,68 @@ export class ChatManualSearchFlow {
 
     const modelId = this.deps.getCurrentModelId()
     const billing = this.getModelBillingSnapshot(currentProvider, modelId)
-    let userAdded = false
-    await this.deps.chatViewModel.sendMessageWithSearchResult(
-      pendingUser.content,
-      searchResult,
-      currentProvider.id,
-      currentProvider.type,
-      currentProvider.apiStyle,
-      effectiveApiKey,
-      currentProvider.baseUrl,
-      modelId,
-      this.deps.getCurrentModelName(),
-      this.deps.getMessages().filter((message: ChatMessage) => message.id !== pendingUser.id),
-      attachmentsToSend,
-      0,
-      (userMessage: ChatMessage): void => {
-        userAdded = true
-        const allMessages = this.deps.messages
-        const index = allMessages.findIndex((message: ChatMessage) => message.id === pendingUser.id)
-        if (index >= 0) {
-          syncChatMessageFromSource(allMessages[index], userMessage)
-        } else {
-          allMessages.push(userMessage)
+    pendingUser.searchSource = 'manual'
+    pendingUser.isSearching = false
+    await this.deps.chatViewModel.persistStandaloneUserMessage(pendingUser)
+    // pendingUser 已在搜索启动时入库并绑定好 parentId，这里复用其节点挂载 AI 回复，避免重复插入用户消息
+    this.deps.chatViewModel.setPendingForkContext({ aiParentId: pendingUser.id })
+    try {
+      await this.deps.chatViewModel.sendMessageWithSearchResult(
+        pendingUser.content,
+        searchResult,
+        currentProvider.id,
+        currentProvider.type,
+        currentProvider.apiStyle,
+        effectiveApiKey,
+        currentProvider.baseUrl,
+        modelId,
+        this.deps.getCurrentModelName(),
+        this.deps.getMessages(),
+        attachmentsToSend,
+        0,
+        (_userMessage: ChatMessage): void => {
+          // 分叉复用模式下不会新建用户消息
+        },
+        (aiMessage: ChatMessage): void => {
+          applyEstimatedBilling(aiMessage, this.deps.messages, billing, true)
+          this.deps.messages.push(aiMessage)
           this.deps.onSyncMessages()
-        }
-      },
-      (aiMessage: ChatMessage): void => {
-        if (!userAdded) {
-          // 重新生成会复用原用户消息，此时移除仅用于显示搜索进度的临时副本。
-          const index = this.deps.messages.findIndex((message: ChatMessage) => message.id === pendingUser.id)
-          if (index >= 0) this.deps.messages.splice(index, 1)
-        }
-        applyEstimatedBilling(aiMessage, this.deps.messages, billing, true)
-        this.deps.messages.push(aiMessage)
-        this.deps.onSyncMessages()
-        this.deps.onScrollBottom()
-      },
-      (aiMessage: ChatMessage): void => {
-        applyEstimatedBilling(aiMessage, this.deps.messages, billing)
-        const index = this.deps.messages.findIndex((message: ChatMessage) => message.id === aiMessage.id)
-        if (index < 0) {
-          console.warn('ChatManualSearchFlow', `[sendSearchResultMessage] ai message not found: ${aiMessage.id}`)
-          return
-        }
-        syncChatMessageFromSource(this.deps.messages[index], aiMessage)
-        this.deps.onScrollBottom()
-      },
-      (): void => {
-        this.deps.onSetSending(false)
-        this.completeTask(taskId)
-      },
-      (error: string): void => {
-        this.deps.onSetSending(false)
-        this.failTask(taskId, error)
-        this.deps.onShowError(error)
-      },
-      this.deps.useReasoningLevel(currentProvider.id, modelId),
-      currentProvider.apiPath || undefined,
-      currentProvider.customHeadersJson || undefined,
-      pendingUser.replyAnnotations,
-      pendingUser.timestamp
-    )
+          this.deps.onScrollBottom()
+        },
+        (aiMessage: ChatMessage): void => {
+          applyEstimatedBilling(aiMessage, this.deps.messages, billing)
+          const index = this.deps.messages.findIndex((message: ChatMessage) => message.id === aiMessage.id)
+          if (index < 0) {
+            console.warn('ChatManualSearchFlow', `[sendSearchResultMessage] ai message not found: ${aiMessage.id}`)
+            return
+          }
+          syncChatMessageFromSource(this.deps.messages[index], aiMessage)
+          this.deps.onScrollBottom()
+        },
+        (): void => {
+          if (this.shouldReleaseSendingForTask(taskId)) {
+            this.deps.onSetSending(false)
+          }
+          this.completeTask(taskId)
+        },
+        (error: string): void => {
+          const shouldRelease = this.shouldReleaseSendingForTask(taskId)
+          if (shouldRelease) {
+            this.deps.onSetSending(false)
+          }
+          this.failTask(taskId, error)
+          if (shouldRelease) {
+            this.deps.onShowError(error)
+          }
+        },
+        this.deps.useReasoningLevel(currentProvider.id, modelId),
+        currentProvider.apiPath || undefined,
+        currentProvider.customHeadersJson || undefined,
+        pendingUser.replyAnnotations,
+        pendingUser.timestamp
+      )
+    } finally {
+      this.deps.chatViewModel.setPendingForkContext(null)
+    }
   }
 }

@@ -2397,10 +2397,55 @@ export class AIApiService {
     return counts
   }
 
+  // 合并连续的普通 user 消息（例如模型尚未输出即停止、切换模型后直接发送新问题时产生的连续 user 轮次），
+  // 避免 Anthropic / Gemini / DeepSeek-Reasoner 等要求角色严格交替的服务商返回 HTTP 400。
+  coalesceConsecutiveUserMessages(rawMessages: RequestMessage[]): RequestMessage[] {
+    if (rawMessages.length <= 1) {
+      return rawMessages
+    }
+    const normalized: RequestMessage[] = []
+    for (let i = 0; i < rawMessages.length; i++) {
+      const current = rawMessages[i]
+      if (normalized.length > 0) {
+        const previous = normalized[normalized.length - 1]
+        if (previous.role === 'user' &&
+          current.role === 'user' &&
+          !previous.isToolResultMessage() &&
+          !current.isToolResultMessage() &&
+          previous.sourceToolCallId === '' &&
+          current.sourceToolCallId === '') {
+          const textParts: string[] = []
+          if (previous.content !== '') {
+            textParts.push(previous.content)
+          }
+          if (current.content !== '') {
+            textParts.push(current.content)
+          }
+          const mergedAttachments: MessageAttachment[] = []
+          for (let j = 0; j < previous.attachments.length; j++) {
+            mergedAttachments.push(previous.attachments[j])
+          }
+          for (let j = 0; j < current.attachments.length; j++) {
+            mergedAttachments.push(current.attachments[j])
+          }
+          const merged = new RequestMessage('user', textParts.join('\n\n'), mergedAttachments)
+          merged.conversationUserId = current.conversationUserId !== ''
+            ? current.conversationUserId
+            : previous.conversationUserId
+          merged.skillPromptTokens = previous.skillPromptTokens + current.skillPromptTokens
+          normalized[normalized.length - 1] = merged
+          continue
+        }
+      }
+      normalized.push(current)
+    }
+    return normalized
+  }
+
   // 构建请求体
   private buildRequestBody(
     config: AIApiConfig,
-    messages: RequestMessage[],
+    rawMessages: RequestMessage[],
     model: string,
     temperature: number,
     maxTokens: number,
@@ -2409,6 +2454,7 @@ export class AIApiService {
     toolChoice?: string,
     forceChatCompletions: boolean = false
   ): OpenAIRequestBody | OpenAIResponsesRequestBody | AnthropicRequestBody | GoogleRequestBody {
+    const messages = this.coalesceConsecutiveUserMessages(rawMessages)
     const reasoningRequestStrategy = this.getReasoningRequestStrategy(config, model)
     const options = resolveReasoningLevelOptions(this.toCompatibilityInfo(config), model,
       reasoningRequestStrategy !== ReasoningRequestStrategy.NONE, config.modelReasoningStrategyOverride, config.modelReasoningEfforts)
@@ -3507,12 +3553,22 @@ export class AIApiService {
 
     const textDecoder = util.TextDecoder.create('utf-8')
     let buffer = ''
+    let inBandErrorMessage = ''
+    let callbackSettled = false
+    const recordInBandError = (err: string): void => {
+      if (err !== '' && inBandErrorMessage === '') {
+        inBandErrorMessage = err
+      }
+    }
 
     return this.httpService.streamPost(
       url,
       JSON.stringify(requestBody),
       headers,
       (chunk: ArrayBuffer) => {
+        if (callbackSettled) {
+          return
+        }
         try {
           const text = textDecoder.decodeToString(new Uint8Array(chunk), { stream: true })
           buffer += normalizeSseLineEndings(text)
@@ -3527,7 +3583,7 @@ export class AIApiService {
               lines[i],
               toolStreamState,
               onData,
-              onError,
+              recordInBandError,
               onReasoningData,
               onImageData,
               onUsage
@@ -3538,6 +3594,9 @@ export class AIApiService {
         }
       },
       (response) => {
+        if (callbackSettled) {
+          return
+        }
         if (buffer.trim() !== '') {
           this.handleStreamLine(
             config.apiStyle,
@@ -3545,22 +3604,35 @@ export class AIApiService {
             buffer,
             toolStreamState,
             onData,
-            onError,
+            recordInBandError,
             onReasoningData,
             onImageData,
             onUsage
           )
           buffer = ''
         }
+        callbackSettled = true
         if (!response.success) {
-          console.error('AIApiService', `Stream response error: ${response.errorMessage}`)
-          onError(response.errorMessage)
+          const finalError = inBandErrorMessage !== ''
+            ? (response.statusCode > 0 ? `HTTP ${response.statusCode}: ${inBandErrorMessage}` : inBandErrorMessage)
+            : response.errorMessage
+          console.error('AIApiService', `Stream response error: ${finalError}`)
+          onError(finalError)
+          return
+        }
+        if (inBandErrorMessage !== '') {
+          console.error('AIApiService', `Stream in-band error: ${inBandErrorMessage}`)
+          onError(inBandErrorMessage)
           return
         }
         console.info('AIApiService', 'Stream completed successfully')
         onComplete()
       },
       (error) => {
+        if (callbackSettled) {
+          return
+        }
+        callbackSettled = true
         console.error('AIApiService', `Stream error: ${error}`)
         onError(error)
       }
@@ -3632,12 +3704,22 @@ export class AIApiService {
 
     const textDecoder = util.TextDecoder.create('utf-8')
     let buffer = ''
+    let inBandErrorMessage = ''
+    let callbackSettled = false
+    const recordInBandError = (err: string): void => {
+      if (err !== '' && inBandErrorMessage === '') {
+        inBandErrorMessage = err
+      }
+    }
 
     return this.httpService.streamPost(
       url,
       JSON.stringify(requestBody),
       headers,
       (chunk: ArrayBuffer) => {
+        if (callbackSettled) {
+          return
+        }
         try {
           const text = textDecoder.decodeToString(new Uint8Array(chunk), { stream: true })
           buffer += normalizeSseLineEndings(text)
@@ -3652,7 +3734,7 @@ export class AIApiService {
               lines[i],
               toolStreamState,
               onData,
-              onError,
+              recordInBandError,
               onReasoningData,
               onImageData,
               onToolCallDelta,
@@ -3664,6 +3746,9 @@ export class AIApiService {
         }
       },
       (response) => {
+        if (callbackSettled) {
+          return
+        }
         if (buffer.trim() !== '') {
           this.handleStreamLineWithTools(
             config.apiStyle,
@@ -3671,7 +3756,7 @@ export class AIApiService {
             buffer,
             toolStreamState,
             onData,
-            onError,
+            recordInBandError,
             onReasoningData,
             onImageData,
             onToolCallDelta,
@@ -3679,9 +3764,18 @@ export class AIApiService {
           )
           buffer = ''
         }
+        callbackSettled = true
         if (!response.success) {
-          console.error('AIApiService', `Stream response error: ${response.errorMessage}`)
-          onError(response.errorMessage)
+          const finalError = inBandErrorMessage !== ''
+            ? (response.statusCode > 0 ? `HTTP ${response.statusCode}: ${inBandErrorMessage}` : inBandErrorMessage)
+            : response.errorMessage
+          console.error('AIApiService', `Stream response error: ${finalError}`)
+          onError(finalError)
+          return
+        }
+        if (inBandErrorMessage !== '') {
+          console.error('AIApiService', `Stream in-band error: ${inBandErrorMessage}`)
+          onError(inBandErrorMessage)
           return
         }
         console.info('AIApiService', 'Stream completed successfully')
@@ -3689,6 +3783,10 @@ export class AIApiService {
         onComplete(accumulatedToolCalls)
       },
       (error) => {
+        if (callbackSettled) {
+          return
+        }
+        callbackSettled = true
         console.error('AIApiService', `Stream error: ${error}`)
         onError(error)
       }

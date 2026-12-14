@@ -426,8 +426,23 @@ export class ChatSendFlow {
     return new ModelBillingSnapshot(model)
   }
 
+  private shouldReleaseSendingForTask(taskId: string): boolean {
+    const activeTaskId = this.deps.getCurrentTaskId()
+    if (activeTaskId === taskId) {
+      return true
+    }
+    if (activeTaskId !== '') {
+      return false
+    }
+    const sid = this.deps.getSessionId()
+    return sid === '' || !this.deps.chatViewModel.hasActiveRequestForSession(sid)
+  }
+
   private handleTaskCompleted(taskId: string): void {
     this.deps.chatTaskOrchestrator.completeTask(taskId)
+    if (!this.shouldReleaseSendingForTask(taskId)) {
+      return
+    }
     if (this.deps.getCurrentTaskId() === taskId) {
       this.deps.onSetCurrentTaskId('')
     }
@@ -437,6 +452,9 @@ export class ChatSendFlow {
 
   private handleTaskFailed(taskId: string, error: string, showError: boolean): void {
     this.deps.chatTaskOrchestrator.failTask(taskId, error)
+    if (!this.shouldReleaseSendingForTask(taskId)) {
+      return
+    }
     if (this.deps.getCurrentTaskId() === taskId) {
       this.deps.onSetCurrentTaskId('')
     }

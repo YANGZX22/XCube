@@ -2604,7 +2604,11 @@ export class DatabaseService {
       search_references: searchReferencesJson
     }
     try {
-      await this.rdbStore.insert(TableNames.MESSAGES, valueBucket)
+      await this.rdbStore.insert(
+        TableNames.MESSAGES,
+        valueBucket,
+        relationalStore.ConflictResolution.ON_CONFLICT_REPLACE
+      )
 
       // 保存附件
       if (message.attachments.length > 0) {
@@ -2696,7 +2700,11 @@ export class DatabaseService {
       size: attachment.size
     }
     try {
-      await this.rdbStore.insert(TableNames.ATTACHMENTS, valueBucket)
+      await this.rdbStore.insert(
+        TableNames.ATTACHMENTS,
+        valueBucket,
+        relationalStore.ConflictResolution.ON_CONFLICT_REPLACE
+      )
     } catch (error) {
       console.error('DatabaseService', `Failed to add attachment: ${JSON.stringify(error)}`)
     }

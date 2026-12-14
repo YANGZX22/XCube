@@ -54,11 +54,13 @@ export class ChatStopFlow {
       return
     }
 
+    const hasEffectiveSearchReferences =
+      lastMessage.searchReferences.length > 0 && lastMessage.searchSource !== 'manual'
     const isEmptyAssistantPlaceholder =
       lastMessage.content.trim().length === 0 &&
       lastMessage.reasoningContent.trim().length === 0 &&
       lastMessage.attachments.length === 0 &&
-      lastMessage.searchReferences.length === 0 &&
+      !hasEffectiveSearchReferences &&
       lastMessage.toolCalls.length === 0 &&
       lastMessage.toolResults.length === 0
     if (isEmptyAssistantPlaceholder && (lastMessage.isSearching || lastMessage.isGenerating)) {

@@ -58,7 +58,10 @@ export class ChatSelectionFlow {
     }
 
     await this.deps.chatViewModel.deleteMessagesFromIndex(selectedMessageIds)
-    const remainingMessages = filterMessagesByRemovedIds(this.deps.messages, selectedMessageIds)
+    const session = this.deps.chatViewModel.getCurrentSession()
+    const remainingMessages = session !== null
+      ? this.deps.chatViewModel.getActivePath()
+      : filterMessagesByRemovedIds(this.deps.messages, selectedMessageIds)
     this.deps.messages.splice(0, this.deps.messages.length, ...remainingMessages)
     this.deps.onSyncMessages()
     this.exitMode()

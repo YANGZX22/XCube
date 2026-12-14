@@ -352,6 +352,7 @@ export struct ChatPage {
   private readonly contextWindow: ContextWindowState = new ContextWindowState()
   private contextUsageIsLive: boolean = false
   private releaseLiveContextUsage?: () => void
+  private releaseReconnectNotices?: () => void
   // /compact 正在执行：一次只允许一个手动压缩请求
   private isCompactingContext: boolean = false
   // 本会话的上下文压缩闸门状态（手动与自动压缩共用）。压缩期间暂停模型输出、
@@ -745,6 +746,10 @@ export struct ChatPage {
         this.scheduleContextUsageRefresh()
       }
     })
+    this.releaseReconnectNotices = this.chatViewModel.subscribeReconnectNotices((sessionId: string, message: string): void => {
+      if (sessionId !== this.sessionId || !this.isPageVisible) return
+      this.showChatSnack(message, 2200)
+    })
 
     // 初始化TTS服务
     this.initTTSService()
@@ -860,6 +865,8 @@ export struct ChatPage {
     this.contextUsageRefreshSequence++
     this.releaseLiveContextUsage?.()
     this.releaseLiveContextUsage = undefined
+    this.releaseReconnectNotices?.()
+    this.releaseReconnectNotices = undefined
     this.clearInitialBottomAlignmentRetries()
     this.clearRuntimeStateWatchdog()
     this.clearHistoryPreviewCollapseTimer()
@@ -3774,6 +3781,9 @@ export struct ChatPage {
       },
       onSetSending: (value: boolean): void => {
         this.isSending = value
+        if (!value) {
+          this.refreshActivePathVersions()
+        }
       },
       onSetLoading: (value: boolean): void => {
         this.isLoading = value
@@ -3821,6 +3831,9 @@ export struct ChatPage {
       },
       onSetSending: (value: boolean): void => {
         this.isSending = value
+        if (!value) {
+          this.refreshActivePathVersions()
+        }
       },
       onSetSearchCancelled: (value: boolean): void => {
         this.isSearchCancelled = value
@@ -3831,6 +3844,9 @@ export struct ChatPage {
       },
       onSetNewEmptySession: (value: boolean): void => {
         this.isNewEmptySession = value
+      },
+      onSessionResolved: (): void => {
+        this.syncCurrentSessionFromViewModel()
       },
       onDraftCommitted: (): void => this.commitSentDraft?.(),
       onMarkAutoTaskFailed: (message: string): void => {
@@ -7067,6 +7083,7 @@ export struct ChatPage {
       this.forcedToolIdsOnce = []
       this.showError($r('app.string.action_failed_retry'))
     } finally {
+      this.chatViewModel.setPendingForkContext(null)
       this.commitSentDraft = undefined
       this.isSendDispatching = false
     }

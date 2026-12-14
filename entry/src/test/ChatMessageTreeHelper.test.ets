@@ -3,6 +3,9 @@ import { ChatMessage, MessageRole } from '../main/ets/models/ChatModels'
 import {
   buildLegacyChain,
   computeActivePath,
+  computeReparentFixesForDeletedIds,
+  resolveActiveLeafAfterBatchDelete,
+  resolveActiveLeafAfterSubtreeDelete,
   resolveDisplayLeafId,
   shouldBuildLegacyChain
 } from '../main/ets/pages/chat/ChatMessageTreeHelper'
@@ -89,6 +92,65 @@ export default function chatMessageTreeHelperTest() {
 
       expect(resolveDisplayLeafId(allMessages, user.id, [earlier.id, later.id])).assertEqual(later.id)
       expect(resolveDisplayLeafId(allMessages, user.id, [later.id, earlier.id])).assertEqual(later.id)
+    })
+
+    it('recovers_earlier_history_when_parent_link_is_broken', 0, () => {
+      const user1 = createTreeMessage('user-1', MessageRole.USER, '', 10)
+      const ai1 = createTreeMessage('ai-1', MessageRole.ASSISTANT, 'user-1', 20)
+      const user2 = createTreeMessage('user-2', MessageRole.USER, 'ai-1', 30)
+      // 模拟中间某次异常 AI 气泡未落库，但下一条消息 user-3 的 parentId 指向了缺失的 ghost-ai-2
+      const user3 = createTreeMessage('user-3', MessageRole.USER, 'ghost-ai-2', 50)
+      const ai3 = createTreeMessage('ai-3', MessageRole.ASSISTANT, 'user-3', 60)
+      const allMessages = [user1, ai1, user2, user3, ai3]
+
+      const activePath = computeActivePath(allMessages, ai3.id)
+      expect(activePath.length).assertEqual(5)
+      expect(activePath[0].id).assertEqual(user1.id)
+      expect(activePath[1].id).assertEqual(ai1.id)
+      expect(activePath[2].id).assertEqual(user2.id)
+      expect(activePath[3].id).assertEqual(user3.id)
+      expect(activePath[4].id).assertEqual(ai3.id)
+    })
+
+    it('switches_to_surviving_sibling_subtree_after_deleting_regenerated_branch', 0, () => {
+      const user1 = createTreeMessage('user-1', MessageRole.USER, '', 10)
+      const ai1V1 = createTreeMessage('ai-1-v1', MessageRole.ASSISTANT, 'user-1', 20)
+      const followUpUser = createTreeMessage('user-2', MessageRole.USER, 'ai-1-v1', 30)
+      const followUpAi = createTreeMessage('ai-2', MessageRole.ASSISTANT, 'user-2', 40)
+      const ai1V2 = createTreeMessage('ai-1-v2', MessageRole.ASSISTANT, 'user-1', 50)
+
+      const remainingAfterDeletingV2 = [user1, ai1V1, followUpUser, followUpAi]
+      const nextLeafId = resolveActiveLeafAfterSubtreeDelete(remainingAfterDeletingV2, ai1V2)
+      expect(nextLeafId).assertEqual(followUpAi.id)
+
+      const activePath = computeActivePath(remainingAfterDeletingV2, nextLeafId)
+      expect(activePath.length).assertEqual(4)
+      expect(activePath[1].id).assertEqual(ai1V1.id)
+      expect(activePath[3].id).assertEqual(followUpAi.id)
+    })
+
+    it('reparents_surviving_children_when_batch_deleting_middle_messages', 0, () => {
+      const user1 = createTreeMessage('user-1', MessageRole.USER, '', 10)
+      const ai1 = createTreeMessage('ai-1', MessageRole.ASSISTANT, 'user-1', 20)
+      const user2 = createTreeMessage('user-2', MessageRole.USER, 'ai-1', 30)
+      const ai2 = createTreeMessage('ai-2', MessageRole.ASSISTANT, 'user-2', 40)
+      const before = [user1, ai1, user2, ai2]
+      const deletedSet = new Set<string>(['ai-1', 'user-2'])
+
+      const fixes = computeReparentFixesForDeletedIds(before, deletedSet)
+      expect(fixes.length).assertEqual(1)
+      expect(fixes[0].messageId).assertEqual('ai-2')
+      expect(fixes[0].parentId).assertEqual('user-1')
+
+      ai2.parentId = fixes[0].parentId
+      const remaining = [user1, ai2]
+      const nextLeaf = resolveActiveLeafAfterBatchDelete(before, remaining, ai2.id, deletedSet)
+      expect(nextLeaf).assertEqual(ai2.id)
+
+      const path = computeActivePath(remaining, nextLeaf)
+      expect(path.length).assertEqual(2)
+      expect(path[0].id).assertEqual(user1.id)
+      expect(path[1].id).assertEqual(ai2.id)
     })
   })
 }

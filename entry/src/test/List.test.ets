@@ -43,6 +43,7 @@ import nativeFileInputTest from './NativeFileInput.test';
 import pdfPageSelectionTest from './PdfPageSelection.test';
 import handAdaptiveTest from './HandAdaptive.test';
 import workspaceTerminalTest from './WorkspaceTerminal.test';
+import networkRetryUtilsTest from './NetworkRetryUtils.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -90,4 +91,5 @@ export default function testsuite() {
   pdfPageSelectionTest();
   handAdaptiveTest();
   workspaceTerminalTest();
+  networkRetryUtilsTest();
 }

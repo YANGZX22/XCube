@@ -1,5 +1,12 @@
 import { http } from '@kit.NetworkKit'
 import { util } from '@kit.ArkTS'
+import {
+  computeRetryBackoffMs,
+  isRetryableHttpStatus,
+  isRetryableNetworkOrStreamError,
+  MAX_HTTP_RETRY_ATTEMPTS,
+  sleepWithCancel
+} from '../utils/NetworkRetryUtils'
 
 // NetStack readTimeout 最终使用 uint32_t；取有符号 32 位最大值可避免跨层溢出，
 // 对聊天流式请求等价于约 24.8 天，实际使用中视为不设应用侧时限。
@@ -191,8 +198,44 @@ export class HttpService {
     return await this.requestWithController(config)
   }
 
-  // 发送 HTTP 请求（支持取消控制器）
+  // 发送 HTTP 请求（支持取消控制器与瞬时网络故障自动重连）
   async requestWithController(config: HttpRequestConfig, controller?: HttpRequestController): Promise<HttpResponse> {
+    const allowAutoRetry = config.method !== HttpMethod.DELETE
+    const maxRetries = allowAutoRetry ? MAX_HTTP_RETRY_ATTEMPTS : 0
+    const isCancelledFn = (): boolean => controller !== undefined && controller.isCancelled()
+
+    let lastResponse: HttpResponse = this.buildCancelledResponse()
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (isCancelledFn()) {
+        return this.buildCancelledResponse()
+      }
+      lastResponse = await this.executeSingleRequestWithController(config, controller)
+      if (lastResponse.success || isCancelledFn() || attempt >= maxRetries) {
+        return lastResponse
+      }
+      const shouldRetry = lastResponse.statusCode > 0
+        ? isRetryableHttpStatus(lastResponse.statusCode)
+        : isRetryableNetworkOrStreamError(lastResponse.errorMessage)
+      if (!shouldRetry) {
+        return lastResponse
+      }
+      const backoffMs = computeRetryBackoffMs(attempt + 1, lastResponse.errorMessage)
+      console.warn(
+        'HttpService',
+        `[requestWithController] Transient error (${lastResponse.statusCode || lastResponse.errorMessage}), retrying (${attempt + 1}/${maxRetries}) in ${backoffMs}ms`
+      )
+      const canContinue = await sleepWithCancel(backoffMs, isCancelledFn)
+      if (!canContinue) {
+        return this.buildCancelledResponse()
+      }
+    }
+    return lastResponse
+  }
+
+  private async executeSingleRequestWithController(
+    config: HttpRequestConfig,
+    controller?: HttpRequestController
+  ): Promise<HttpResponse> {
     const httpRequest = http.createHttp()
     let requestId = ''
 
@@ -603,15 +646,18 @@ export class HttpService {
     const httpRequest = http.createHttp()
 
     let dataEnded = false
+    let settled = false
     let resolvedCode: number = -1
-    // 仅保留最后一个 data chunk 的引用（零拷贝），用于错误响应时提取错误信息
-    let lastDataChunk: ArrayBuffer | null = null
+    // 保留至多 8KB 的前序分片文本（用于非 2xx 分片错误响应时拼接完整的 JSON 错误体）
+    let errorPreviewText = ''
+    const errorDecoder = util.TextDecoder.create('utf-8')
 
-    // 当 dataEnd 和 requestInStream 都完成后，再触发 onComplete
+    // 当 dataEnd 和 requestInStream 都完成后，再触发 onComplete（与 onError 严格互斥）
     const tryFinish = (): void => {
-      if (!dataEnded || resolvedCode < 0) {
+      if (settled || !dataEnded || resolvedCode < 0) {
         return
       }
+      settled = true
       const isSuccess = resolvedCode >= 200 && resolvedCode < 300
       const result: HttpResponse = {
         success: isSuccess,
@@ -620,10 +666,7 @@ export class HttpService {
         errorMessage: ''
       }
       if (!result.success) {
-        let errorBody = ''
-        if (lastDataChunk !== null) {
-          errorBody = new util.TextDecoder('utf-8').decodeToString(new Uint8Array(lastDataChunk))
-        }
+        const errorBody = errorPreviewText.trim()
         if (errorBody !== '') {
           result.errorMessage = `HTTP ${resolvedCode}: ${errorBody}`
           console.error('HttpService', `[streamPost] Error response body: ${errorBody}`)
@@ -631,7 +674,7 @@ export class HttpService {
           result.errorMessage = `HTTP Error: ${resolvedCode}`
         }
       }
-      lastDataChunk = null
+      errorPreviewText = ''
       if (onComplete) {
         onComplete(result)
       }
@@ -644,9 +687,16 @@ export class HttpService {
 
     // 监听数据接收事件
     httpRequest.on('dataReceive', (data: ArrayBuffer) => {
+      if (settled) {
+        return
+      }
       console.info('HttpService', `[streamPost] Data chunk received: ${data.byteLength} bytes`)
+      if (errorPreviewText.length < 8192) {
+        const decoded = errorDecoder.decodeToString(new Uint8Array(data), { stream: true })
+        const remaining = 8192 - errorPreviewText.length
+        errorPreviewText += decoded.length > remaining ? decoded.substring(0, remaining) : decoded
+      }
       onData(data)
-      lastDataChunk = data
     })
 
     // 监听数据接收进度事件
@@ -684,6 +734,11 @@ export class HttpService {
       resolvedCode = code
       tryFinish()
     }).catch((error: Error) => {
+      if (settled) {
+        return
+      }
+      settled = true
+      errorPreviewText = ''
       console.error('HttpService', `[streamPost] Error: ${JSON.stringify(error)}`)
       if (onError) {
         onError(HttpService.formatHttpError(error))

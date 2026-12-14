@@ -35,6 +35,7 @@ import { buildRequiredSkillPrompt, skillReferenceText } from '../utils/SlashComm
 import { ChatMessage, ChatSession, MessageRole, ProviderType, ApiStyle, OpenAITransport, MessageAttachment, AttachmentType, ContextCompactionUiState, ReasoningLevel, ToolDefinition, ToolCall, ToolResult, SearchReference, ModelInfo, ModelProvider, AssistantResponseSegment, AssistantResponseSegmentType } from '../models/ChatModels'
 import {
   extractNativeAttachmentText,
+  isNativeFileInputRejected,
   markNativeFileInputRejected
 } from '../services/NativeFileInputService'
 import { WebSearchResult, SearchResult, getWebSearchService } from '../services/WebSearchService'
@@ -56,7 +57,10 @@ import {
   getVersionInfo,
   MessageVersionInfo,
   resolveDisplayLeafId,
-  shouldBuildLegacyChain
+  shouldBuildLegacyChain,
+  resolveActiveLeafAfterSubtreeDelete,
+  computeReparentFixesForDeletedIds,
+  resolveActiveLeafAfterBatchDelete
 } from '../pages/chat/ChatMessageTreeHelper'
 import { createThrottle, ThrottleUtil } from '../utils/ThrottleUtil'
 import {
@@ -91,7 +95,10 @@ import {
   getContextCompactionService
 } from '../services/ContextCompactionService'
 import {
-  ReasoningRequestStrategy
+  CompatibilityProviderInfo,
+  ReasoningRequestStrategy,
+  supportsInlinePdfWireInput,
+  supportsMoonshotDocumentExtraction
 } from '../services/ProviderCompatibilityRegistry'
 import {
   buildContextUsageFromRequestTokens,
@@ -119,6 +126,15 @@ import {
   ChatInFlightMessage,
   InFlightMessageDelivery
 } from '../pages/chat/ChatInFlightMessage'
+import {
+  buildReconnectNoticeText,
+  buildSeamlessContinuationPrompt,
+  computeRetryBackoffMs,
+  isRetryableNetworkOrStreamError,
+  MAX_STREAM_CONTINUATION_ATTEMPTS,
+  MAX_STREAM_RETRY_ATTEMPTS,
+  sleepWithCancel
+} from '../utils/NetworkRetryUtils'
 
 // 标题生成状态
 export interface TitleGenerationCallbacks {
@@ -231,6 +247,7 @@ class PersistedKnowledgeToolResult {
 interface PendingAIMessageInfo {
   message: ChatMessage
   sessionId: string
+  session: ChatSession | null
   persisted: boolean
   onUpdated: (message: ChatMessage) => void
   steeringSupported: boolean
@@ -253,7 +270,7 @@ interface SendParentage {
 
 // 活跃请求信息（每请求独立，用于 stopGeneration 时取消）
 interface ActiveRequestInfo {
-  httpRequest: http.HttpRequest
+  httpRequest: http.HttpRequest | null
   cancelCallback: () => void
 }
 
@@ -316,6 +333,7 @@ export class ChatViewModel {
   private pendingAIMessages: Map<string, PendingAIMessageInfo> = new Map()
   private liveContexts: Map<string, LiveRequestContext> = new Map()
   private contextListeners: Set<(sessionId: string) => void> = new Set()
+  private reconnectNoticeListeners: Set<(sessionId: string, message: string) => void> = new Set()
   // 用户在回答过程中追加的引导。只有模型的下一次请求边界才会消费，绝不销毁当前流。
   private pendingSteeringMessages: Map<string, ChatInFlightMessage[]> = new Map()
   // 标题生成回调
@@ -491,6 +509,21 @@ export class ChatViewModel {
     setAppUiStateValue(AppStorageKeys.SESSION_LIST_REFRESH_AT, Date.now())
   }
 
+  subscribeReconnectNotices(listener: (sessionId: string, message: string) => void): () => void {
+    this.reconnectNoticeListeners.add(listener)
+    return (): void => {
+      this.reconnectNoticeListeners.delete(listener)
+    }
+  }
+
+  private notifyReconnectNotice(sessionId: string, message: string): void {
+    this.reconnectNoticeListeners.forEach((listener: (sid: string, msg: string) => void) => {
+      try {
+        listener(sessionId, message)
+      } catch (_error) {}
+    })
+  }
+
   private cloneAttachments(attachments: MessageAttachment[]): MessageAttachment[] {
     const cloned: MessageAttachment[] = []
     for (let i = 0; i < attachments.length; i++) {
@@ -526,7 +559,80 @@ export class ChatViewModel {
       attachment.base64Data = attachments[i].base64Data
       cloned.push(attachment)
     }
+    if (this.currentSession !== null && this.currentSession.id !== '' && cloned.length > 0) {
+      this.registerSessionAttachments(this.currentSession.id, cloned)
+    }
     return cloned
+  }
+
+  private registerSessionAttachments(sessionId: string, attachments: MessageAttachment[]): void {
+    if (sessionId.trim() === '' || attachments.length === 0) {
+      return
+    }
+    getDocumentAttachmentRegistryService().registerAttachments(sessionId, attachments)
+  }
+
+  private registerAllSessionMessageAttachments(session: ChatSession | null): void {
+    if (session === null || session.id.trim() === '') {
+      return
+    }
+    for (let i = 0; i < session.messages.length; i++) {
+      if (session.messages[i].attachments.length > 0) {
+        this.registerSessionAttachments(session.id, session.messages[i].attachments)
+      }
+    }
+  }
+
+  private buildCompatibilityInfoForProvider(
+    providerId: string,
+    baseUrl: string = '',
+    apiStyle?: ApiStyle
+  ): CompatibilityProviderInfo {
+    const provider = this.providerViewModel.getProviderById(providerId)
+    const resolvedBaseUrl = baseUrl !== '' ? baseUrl : (provider !== null ? provider.baseUrl : '')
+    const resolvedStyle = apiStyle !== undefined ? apiStyle : (provider !== null ? provider.apiStyle : ApiStyle.OPENAI)
+    return {
+      providerId: providerId,
+      baseUrl: resolvedBaseUrl,
+      apiStyle: resolvedStyle,
+      openaiTransport: this.getOpenAITransportForProvider(providerId)
+    }
+  }
+
+  private supportsNativePdfWireForModel(
+    providerId: string,
+    modelId: string,
+    modelSupportsDocuments: boolean,
+    baseUrl: string = '',
+    apiStyle?: ApiStyle
+  ): boolean {
+    if (!modelSupportsDocuments || isNativeFileInputRejected(providerId, modelId, false)) {
+      return false
+    }
+    const info = this.buildCompatibilityInfoForProvider(providerId, baseUrl, apiStyle)
+    return supportsInlinePdfWireInput(info) || supportsMoonshotDocumentExtraction(info)
+  }
+
+  private supportsNativeOfficeWireForModel(
+    providerId: string,
+    modelId: string,
+    modelSupportsDocuments: boolean,
+    baseUrl: string = '',
+    apiStyle?: ApiStyle
+  ): boolean {
+    if (!modelSupportsDocuments || isNativeFileInputRejected(providerId, modelId, false)) {
+      return false
+    }
+    const info = this.buildCompatibilityInfoForProvider(providerId, baseUrl, apiStyle)
+    return supportsMoonshotDocumentExtraction(info)
+  }
+
+  private supportsNativeVisionWireForModel(
+    providerId: string,
+    modelId: string,
+    modelSupportsVision: boolean
+  ): boolean {
+    return modelSupportsVision && !isNativeFileInputRejected(providerId, modelId, true)
   }
 
   private async ensureAttachmentBase64Data(attachment: MessageAttachment): Promise<boolean> {
@@ -562,8 +668,9 @@ export class ChatViewModel {
 
   private filterNativeUnsupportedAttachments(
     attachments: MessageAttachment[],
-    modelSupportsDocuments: boolean,
-    modelSupportsVision: boolean
+    supportsNativePdfDocuments: boolean,
+    supportsNativeVision: boolean,
+    supportsNativeOfficeDocuments: boolean = false
   ): MessageAttachment[] {
     const filtered: MessageAttachment[] = []
     for (let i = 0; i < attachments.length; i++) {
@@ -574,11 +681,22 @@ export class ChatViewModel {
         isPythonSandboxImageAttachmentId(attachment.id)) {
         continue
       }
-      if (!modelSupportsDocuments &&
-        (this.isPdfAttachment(attachment) || isOfficeOpenXmlDocumentAttachment(attachment))) {
+      if (this.isPdfAttachment(attachment) && !supportsNativePdfDocuments) {
         continue
       }
-      if (!modelSupportsVision && this.isImageAttachment(attachment)) {
+      if (isOfficeOpenXmlDocumentAttachment(attachment) && !supportsNativeOfficeDocuments) {
+        continue
+      }
+      if (this.isImageAttachment(attachment)) {
+        if (!supportsNativeVision) {
+          continue
+        }
+        filtered.push(attachment)
+        continue
+      }
+      if (!this.isPdfAttachment(attachment) &&
+        !isOfficeOpenXmlDocumentAttachment(attachment) &&
+        !this.aiApiService.isTextFileAttachment(attachment)) {
         continue
       }
       filtered.push(attachment)
@@ -588,8 +706,9 @@ export class ChatViewModel {
 
   private filterNativeUnsupportedAttachmentsInMessages(
     messages: RequestMessage[],
-    modelSupportsDocuments: boolean,
-    modelSupportsVision: boolean
+    supportsNativePdfDocuments: boolean,
+    supportsNativeVision: boolean,
+    supportsNativeOfficeDocuments: boolean = false
   ): void {
     for (let i = 0; i < messages.length; i++) {
       if (messages[i].attachments.length === 0) {
@@ -597,9 +716,95 @@ export class ChatViewModel {
       }
       messages[i].attachments = this.filterNativeUnsupportedAttachments(
         messages[i].attachments,
-        modelSupportsDocuments,
-        modelSupportsVision
+        supportsNativePdfDocuments,
+        supportsNativeVision,
+        supportsNativeOfficeDocuments
       )
+    }
+  }
+
+  private async prepareUnsupportedAttachmentsForRequest(
+    messages: RequestMessage[],
+    sessionId: string,
+    providerId: string,
+    modelId: string,
+    modelSupportsDocuments: boolean,
+    modelSupportsVision: boolean,
+    baseUrl: string = '',
+    apiStyle?: ApiStyle
+  ): Promise<void> {
+    const supportsNativePdf = this.supportsNativePdfWireForModel(
+      providerId, modelId, modelSupportsDocuments, baseUrl, apiStyle
+    )
+    const supportsNativeOffice = this.supportsNativeOfficeWireForModel(
+      providerId, modelId, modelSupportsDocuments, baseUrl, apiStyle
+    )
+    const supportsNativeVision = this.supportsNativeVisionWireForModel(
+      providerId, modelId, modelSupportsVision
+    )
+    const removalIndexes: number[] = []
+
+    for (let i = 0; i < messages.length; i++) {
+      const message = messages[i]
+      if (message.attachments.length === 0) {
+        continue
+      }
+      const retained: MessageAttachment[] = []
+      const degradedSections: string[] = []
+      for (let j = 0; j < message.attachments.length; j++) {
+        const attachment = message.attachments[j]
+        if (isPythonSandboxFileAttachmentId(attachment.id) ||
+          isPythonSandboxImageAttachmentId(attachment.id)) {
+          continue
+        }
+        let canKeepOnWire = false
+        if (this.isImageAttachment(attachment)) {
+          canKeepOnWire = supportsNativeVision
+        } else if (this.aiApiService.isTextFileAttachment(attachment)) {
+          canKeepOnWire = true
+        } else if (this.isPdfAttachment(attachment)) {
+          canKeepOnWire = supportsNativePdf
+        } else if (isOfficeOpenXmlDocumentAttachment(attachment)) {
+          canKeepOnWire = supportsNativeOffice
+        }
+        if (canKeepOnWire) {
+          retained.push(attachment)
+          continue
+        }
+        const alreadyHandledByFallbackPrompt =
+          message.content.includes('回答文档内容前必须先调用') ||
+          message.content.includes('需要阅读图片中的文字时请调用') ||
+          message.content.includes('必须先调用 vision_read_image') ||
+          message.content.includes('以下是 APP 自动从用户上传') ||
+          (attachment.name !== '' && message.content.includes(`[${attachment.name}]\n`))
+        if (!alreadyHandledByFallbackPrompt || message.sourceToolCallId !== '') {
+          const extracted = await extractNativeAttachmentText(attachment, sessionId)
+          if (extracted.trim() !== '') {
+            degradedSections.push(this.buildDegradedToolText(attachment.name, extracted))
+          } else {
+            const label = attachment.name !== '' ? attachment.name : 'attachment'
+            degradedSections.push(`[已附带文件: ${label} (attachmentId: ${attachment.id}, ${attachment.size} bytes)]`)
+          }
+        }
+      }
+      message.attachments = retained
+      if (degradedSections.length > 0) {
+        const joined = degradedSections.join('\n\n')
+        if (message.sourceToolCallId !== '') {
+          this.rewriteToolResultWithText(messages, message.sourceToolCallId, joined)
+          if (retained.length === 0) {
+            removalIndexes.push(i)
+          }
+        } else {
+          message.content = message.content.trim() !== ''
+            ? `${message.content}\n\n${joined}`
+            : joined
+        }
+      }
+    }
+
+    for (let i = removalIndexes.length - 1; i >= 0; i--) {
+      messages.splice(removalIndexes[i], 1)
     }
   }
 
@@ -663,6 +868,52 @@ export class ChatViewModel {
   // 设置下一次发送的分叉上下文（由重新生成调用，发送时消费一次）
   setPendingForkContext(context: SendForkContext | null): void {
     this.pendingForkContext = context
+  }
+
+  peekPendingForkContext(): SendForkContext | null {
+    return this.pendingForkContext
+  }
+
+  hasPendingForkContext(): boolean {
+    return this.pendingForkContext !== null
+  }
+
+  // 确保当前活跃会话已落库（供手动联网搜索等前置阶段提前持久化用户消息使用）
+  async ensureActiveSessionForSend(): Promise<ChatSession | null> {
+    await this.persistPendingSession()
+    if (this.currentSession === null) {
+      const assistant = await this.assistantService.getCurrentAssistantForNewChat()
+      await this.createNewSession('', assistant.id, assistant.defaultModelId, assistant.defaultProviderId)
+    }
+    return this.currentSession
+  }
+
+  // 独立持久化单条用户消息并推进 activeLeafId（防止手动搜索中断/失败后用户消息未入库导致会话或父链丢失）
+  async persistStandaloneUserMessage(
+    userMessage: ChatMessage,
+    draftTitleContent: string = '',
+    annotationCount: number = 0
+  ): Promise<void> {
+    const session = await this.ensureActiveSessionForSend()
+    if (session === null || session.id === '') {
+      return
+    }
+    const shouldAutoGenerateTitle = this.isFirstRoundSession(session)
+    this.appendMessageToSessionIfMissing(session, userMessage)
+    session.activeLeafId = userMessage.id
+    await this.databaseService.addMessage(session.id, userMessage)
+    await this.databaseService.updateSessionActiveLeaf(session.id, userMessage.id)
+    if (shouldAutoGenerateTitle && draftTitleContent !== '') {
+      const title = this.buildDraftTitle(
+        getAnnotatedDisplayText(
+          skillReferenceText(draftTitleContent, getSkillService().referenceCommands),
+          annotationCount
+        )
+      )
+      session.title = title
+      await this.databaseService.updateSessionTitle(session.id, title)
+      this.notifySessionListChanged()
+    }
   }
 
   // 消费分叉上下文并解析本次发送的父子关系。
@@ -736,6 +987,7 @@ export class ChatViewModel {
     // 生成中的回答还没落库，activeLeafId 仍停在用户消息上。只在内存里把叶子前移到这条消息，
     // 保证"生成途中离开页面再返回"时它仍在活跃路径上；落库由流式结束/停止时的推进负责。
     session.activeLeafId = resolveDisplayLeafId(session.messages, session.activeLeafId, pendingMessageIds)
+    this.registerAllSessionMessageAttachments(session)
     this.currentSession = session
     this.sessionStore.setCurrentSession(session)
     return session
@@ -811,11 +1063,16 @@ export class ChatViewModel {
     onUpdated: (message: ChatMessage) => void,
     steeringSupported: boolean = false,
     hasSkillTool: boolean = false,
-    activeToolNames: string[] = []
+    activeToolNames: string[] = [],
+    session: ChatSession | null = null
   ): void {
+    const resolvedSession = session !== null
+      ? session
+      : (this.currentSession !== null && this.currentSession.id === sessionId ? this.currentSession : null)
     this.pendingAIMessages.set(message.id, {
       message: message,
       sessionId: sessionId,
+      session: resolvedSession,
       persisted: false,
       onUpdated: onUpdated,
       steeringSupported: steeringSupported,
@@ -886,6 +1143,7 @@ export class ChatViewModel {
 
     if (requiredSkillId && !target.hasSkillTool) return false
     item.requiredSkillId = requiredSkillId
+    this.registerSessionAttachments(sessionId, attachments)
     const pending = this.pendingSteeringMessages.get(sessionId) ?? []
     pending.push(item)
     this.pendingSteeringMessages.set(sessionId, pending)
@@ -929,14 +1187,19 @@ export class ChatViewModel {
     this.pendingSteeringMessages.delete(sessionId)
 
     const requestMessages: RequestMessage[] = []
-    const supportsDocuments = this.getCurrentModelSupportsDocuments(providerId, modelId)
-    const supportsVision = this.getCurrentModelSupportsVision(providerId, modelId)
+    const rawSupportsDocuments = this.getCurrentModelSupportsDocuments(providerId, modelId)
+    const rawSupportsVision = this.getCurrentModelSupportsVision(providerId, modelId)
+    const supportsNativePdf = this.supportsNativePdfWireForModel(providerId, modelId, rawSupportsDocuments)
+    const supportsNativeOffice = this.supportsNativeOfficeWireForModel(providerId, modelId, rawSupportsDocuments)
+    const supportsNativeVision = this.supportsNativeVisionWireForModel(providerId, modelId, rawSupportsVision)
     for (let i = 0; i < pending.length; i++) {
+      this.registerSessionAttachments(sessionId, pending[i].attachments)
       let preparedAttachments = await this.prepareOutgoingAttachments(pending[i].attachments)
       preparedAttachments = this.filterNativeUnsupportedAttachments(
         preparedAttachments,
-        supportsDocuments,
-        supportsVision
+        supportsNativePdf,
+        supportsNativeVision,
+        supportsNativeOffice
       )
       const effectiveSteeringContent = pending[i].requestContent !== '' ? pending[i].requestContent : pending[i].content
       let guidance = buildSteeringRequestContent(getAnnotatedRequestText(
@@ -1365,10 +1628,13 @@ export class ChatViewModel {
     await this.prepareHistoryAttachments(requestMessages, true, pendingMessage)
     // 与真正发送链路保持一致：不支持原生附件的模型会先移除文件/图片，随后只接收
     // fallback 提示、工具 schema 和工具返回文本，不能再把本地文件大小计入上下文。
+    const rawSupportsDocuments = this.getCurrentModelSupportsDocuments(providerId, modelId)
+    const rawSupportsVision = this.getCurrentModelSupportsVision(providerId, modelId)
     this.filterNativeUnsupportedAttachmentsInMessages(
       requestMessages,
-      this.getCurrentModelSupportsDocuments(providerId, modelId),
-      this.getCurrentModelSupportsVision(providerId, modelId)
+      this.supportsNativePdfWireForModel(providerId, modelId, rawSupportsDocuments, provider.baseUrl, provider.apiStyle),
+      this.supportsNativeVisionWireForModel(providerId, modelId, rawSupportsVision),
+      this.supportsNativeOfficeWireForModel(providerId, modelId, rawSupportsDocuments, provider.baseUrl, provider.apiStyle)
     )
     const apiConfig: AIApiConfig = {
       providerId: provider.id,
@@ -1580,13 +1846,18 @@ export class ChatViewModel {
     try {
       // 流式解析状态是实例级的，摘要请求用独立实例，避免污染正在进行的对话请求
       const isolatedApiService = AIApiService.createIsolated()
-      this.filterNativeUnsupportedAttachmentsInMessages(
-        requestMessages,
-        this.getCurrentModelSupportsDocuments(provider.id, modelId),
-        this.getCurrentModelSupportsVision(provider.id, modelId)
-      )
       await this.prepareHistoryAttachments(requestMessages)
-      await isolatedApiService.prepareProviderDocumentMessages(apiConfig, requestMessages)
+      await this.prepareUnsupportedAttachmentsForRequest(
+        requestMessages,
+        session.id,
+        provider.id,
+        modelId,
+        this.getCurrentModelSupportsDocuments(provider.id, modelId),
+        this.getCurrentModelSupportsVision(provider.id, modelId),
+        provider.baseUrl,
+        provider.apiStyle
+      )
+      await isolatedApiService.prepareProviderDocumentMessages(apiConfig, requestMessages, undefined, session.id)
       const window = this.getCurrentModelContextWindow(provider.id, modelId)
       const maximum = this.getConfiguredMaxOutputTokens(provider.id, modelId)
       const output = Math.min(summaryOutputBudget ?? maximum, maximum,
@@ -1806,7 +2077,7 @@ export class ChatViewModel {
     return content.replace(/<think>[\s\S]*?<\/think>/g, '').trim()
   }
 
-  // 判断待持久化消息是否包含有效内容（空占位消息不应跨会话残留）
+  // 判断待持久化消息是否包含有效内容（空占位消息不应跨会话残留；与 ChatStopFlow 判据严格一致）
   private hasMeaningfulPendingMessageContent(message: ChatMessage): boolean {
     if (message.content.trim() !== '') {
       return true
@@ -1817,7 +2088,7 @@ export class ChatViewModel {
     if (message.attachments.length > 0) {
       return true
     }
-    if (message.searchReferences.length > 0) {
+    if (message.searchReferences.length > 0 && message.searchSource !== 'manual') {
       return true
     }
     if (message.toolCalls.length > 0) {
@@ -1832,6 +2103,52 @@ export class ChatViewModel {
   // 丢弃指定待持久化 AI 消息（用于 stop 后清理空占位）
   discardPendingAIMessage(messageId: string): void {
     this.clearPendingAIMessageIfMatches(messageId)
+  }
+
+  // 流式尚未开始即被取消时，清理未产生内容的临时 AI 占位消息
+  private cleanupCancelledPreStreamAIMessage(aiMessage: ChatMessage): void {
+    aiMessage.finishGeneration()
+    aiMessage.isSearching = false
+    this.clearContextCompactionUi(aiMessage)
+    if (!this.hasMeaningfulPendingMessageContent(aiMessage)) {
+      this.clearPendingAIMessageIfMatches(aiMessage.id)
+    }
+  }
+
+  // 在异常或中断结束且 AI 气泡保留在界面上时，同步写入内存会话并落库，防止后续发送把 parentId 挂在未落库节点上导致整段前序历史断链丢失
+  private persistTerminalAIMessageToSession(
+    snapshotSession: ChatSession | null,
+    snapshotSessionId: string,
+    aiMessage: ChatMessage
+  ): void {
+    if (snapshotSession === null || snapshotSessionId === '') {
+      this.clearPendingAIMessageIfMatches(aiMessage.id)
+      return
+    }
+    const pendingInfo = this.pendingAIMessages.get(aiMessage.id)
+    if (pendingInfo !== undefined && pendingInfo.persisted) {
+      this.appendMessageToSessionIfMissing(snapshotSession, aiMessage)
+      this.clearPendingAIMessageIfMatches(aiMessage.id)
+      return
+    }
+    if (pendingInfo !== undefined) {
+      pendingInfo.persisted = true
+    }
+    this.appendMessageToSessionIfMissing(snapshotSession, aiMessage)
+    snapshotSession.activeLeafId = aiMessage.id
+    this.clearPendingAIMessageIfMatches(aiMessage.id)
+    const messageId = aiMessage.id
+    ;(async () => {
+      try {
+        await this.databaseService.addMessage(snapshotSessionId, aiMessage)
+        // 仅当会话叶子尚未被后续新发言/重发推进时才更新数据库 activeLeafId，避免慢写入覆盖新叶子
+        if (snapshotSession.activeLeafId === messageId) {
+          await this.databaseService.updateSessionActiveLeaf(snapshotSessionId, messageId)
+        }
+      } catch (e) {
+        console.error('ChatViewModel', `Failed to persist terminal AI message: ${JSON.stringify(e)}`)
+      }
+    })()
   }
 
   private persistPendingAIMessageIfNeeded(): void {
@@ -1865,13 +2182,21 @@ export class ChatViewModel {
       const msgToSave = info.message
       const sessionId = info.sessionId
       const messageId = msgToSave.id
+      const targetSession = info.session !== null
+        ? info.session
+        : (this.currentSession !== null && this.currentSession.id === sessionId ? this.currentSession : null)
+      // 立即同步更新内存会话与活跃叶子，保证紧接着切换模型、切换分支或刷新版本计数时内存树结构完整一致
+      if (targetSession !== null) {
+        this.appendMessageToSessionIfMissing(targetSession, msgToSave)
+        targetSession.activeLeafId = messageId
+      }
+      info.onUpdated(msgToSave)
       ;(async () => {
         try {
           await this.databaseService.addMessage(sessionId, msgToSave)
-          // 中断保存的 AI 消息同样推进活跃叶子，保证退出后回来展示这条分支
-          await this.databaseService.updateSessionActiveLeaf(sessionId, messageId)
-          if (this.currentSession !== null && this.currentSession.id === sessionId) {
-            this.currentSession.activeLeafId = messageId
+          // 仅当活跃叶子未被用户随后发起的新请求推进时才回写，防止覆盖新分支的 activeLeafId
+          if (targetSession === null || targetSession.activeLeafId === messageId) {
+            await this.databaseService.updateSessionActiveLeaf(sessionId, messageId)
           }
           this.clearPendingAIMessageIfMatches(messageId)
           console.info('ChatViewModel', `Pending AI message persisted on stop: ${messageId}`)
@@ -1887,11 +2212,18 @@ export class ChatViewModel {
     }
   }
 
-  private registerActiveRequest(requestId: string, httpRequest: http.HttpRequest, cancelCallback: () => void): void {
+  private registerActiveRequest(requestId: string, httpRequest: http.HttpRequest | null, cancelCallback: () => void): void {
     this.activeRequests.set(requestId, {
       httpRequest: httpRequest,
       cancelCallback: cancelCallback
     } as ActiveRequestInfo)
+  }
+
+  private updateActiveRequestHandle(requestId: string, httpRequest: http.HttpRequest | null): void {
+    const existing = this.activeRequests.get(requestId)
+    if (existing !== undefined) {
+      existing.httpRequest = httpRequest
+    }
   }
 
   private startTrackedStream(requestId: string, start: () => http.HttpRequest): http.HttpRequest {
@@ -1924,7 +2256,8 @@ export class ChatViewModel {
     })
 
     try {
-      await this.aiApiService.prepareProviderDocumentMessages(apiConfig, requestMessages, controller)
+      const activeSessionId = this.currentSession?.id ?? ''
+      await this.aiApiService.prepareProviderDocumentMessages(apiConfig, requestMessages, controller, activeSessionId)
     } catch (error) {
       if (this.isCancelled(cancelSnapshot) || controller.isCancelled()) {
         console.info('ChatViewModel', 'Provider document preparation cancelled')
@@ -2110,6 +2443,9 @@ export class ChatViewModel {
     annotations: ReplyAnnotation[] = []
   ): Promise<void> {
     const cancelSnapshot = this.cancelToken
+    // 入口处立即消费 pendingForkContext，防止异步准备阶段中断后残留分叉标记吞掉下一条普通用户消息
+    const parentage = this.resolveSendParentage(messages)
+    const historySource = this.buildForkAwareHistorySource(messages, parentage.forkContext).slice()
     this.toolExecutionService.resetWebSearchQueryState()
     getWebSearchService().resetSearchResultDedup()
     // 首次发送消息时，先持久化待处理的会话
@@ -2130,11 +2466,8 @@ export class ChatViewModel {
     // 快照会话信息，后续所有异步回调中使用快照而非 this.currentSession，避免并发请求时会话被覆盖
     const snapshotSessionId = this.currentSession?.id ?? ''
     const snapshotSession = this.currentSession
+    this.registerSessionAttachments(snapshotSessionId, attachments)
     const shouldAutoGenerateTitle = this.isFirstRoundSession(snapshotSession)
-    // 解析对话树父子关系（分叉模式下不创建新用户消息）
-    const parentage = this.resolveSendParentage(messages)
-    // 分叉模式下 messages 末条是被重发的用户消息，构建历史时需排除它（其内容作为本轮 user 消息）
-    const historySource = this.buildForkAwareHistorySource(messages, parentage.forkContext).slice()
     const preserveToolProtocol = apiStyle === ApiStyle.OPENAI &&
       this.getOpenAITransportForProvider(providerId) !== OpenAITransport.RESPONSES
     const historyMessages = this.buildConversationRequestHistory(historySource, contextStartIndex, preserveToolProtocol)
@@ -2166,28 +2499,17 @@ export class ChatViewModel {
         userMessage.searchSource = 'document_tool_hint'
         userMessage.searchQuery = userDocumentToolHint
       }
+      if (snapshotSession !== null) {
+        this.appendMessageToSessionIfMissing(snapshotSession, userMessage)
+        snapshotSession.activeLeafId = userMessage.id
+      }
       // 通知 UI 添加用户消息（优先渲染，避免”返回再进来只剩用户消息/无模型信息”）
       onUserMessageAdded(userMessage)
     }
 
-    // 提前创建 AI 消息占位符：如果用户在模型响应前退出页面，stopGeneration 仍能持久化该消息
-    const aiMessage = new ChatMessage(
-      this.generateId(),
-      MessageRole.ASSISTANT,
-      '',
-      modelName,
-      modelId
-    )
-    aiMessage.parentId = parentage.forkContext !== null ? parentage.forkContext.aiParentId : (userMessage !== null ? userMessage.id : '')
-    aiMessage.startGeneration()
-    onAIMessageAdded(aiMessage)
-    this.addPendingAIMessage(aiMessage, snapshotSessionId, onAIMessageUpdated, true)
-
-    // 保存用户消息到数据库
+    // 用户消息已进入界面且草稿已清空，无论随后是否按下停止都必须确保落库，避免产生悬空父节点
     if (snapshotSession !== null && userMessage !== null) {
       await this.databaseService.addMessage(snapshotSessionId, userMessage)
-      this.appendMessageToSessionIfMissing(snapshotSession, userMessage)
-      // 先把活跃叶子推进到新用户消息，保证中途中断也展示新分支
       await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, userMessage.id)
       if (shouldAutoGenerateTitle) {
         const title = this.buildDraftTitle(getAnnotatedDisplayText(skillReferenceText(content, getSkillService().referenceCommands), annotations.length))
@@ -2199,6 +2521,19 @@ export class ChatViewModel {
     if (this.isCancelled(cancelSnapshot)) {
       return
     }
+
+    // 创建 AI 消息占位符（仅在未被取消时推入 UI，避免停止后残留幽灵生成气泡）
+    const aiMessage = new ChatMessage(
+      this.generateId(),
+      MessageRole.ASSISTANT,
+      '',
+      modelName,
+      modelId
+    )
+    aiMessage.parentId = parentage.forkContext !== null ? parentage.forkContext.aiParentId : (userMessage !== null ? userMessage.id : '')
+    aiMessage.startGeneration()
+    onAIMessageAdded(aiMessage)
+    this.addPendingAIMessage(aiMessage, snapshotSessionId, onAIMessageUpdated, true, false, [], snapshotSession)
 
 	    // 构建请求消息列表（从上下文起始位置开始，过滤掉上下文清空标记）
 	    const requestMessages: RequestMessage[] = []
@@ -2216,10 +2551,20 @@ export class ChatViewModel {
     question.conversationUserId = aiMessage.parentId
     requestMessages.push(question)
 
-    // 懒加载历史附件
+    // 懒加载历史附件并自动转写当前供应商不支持直传的原生附件
     await this.prepareHistoryAttachments(requestMessages)
-    this.filterNativeUnsupportedAttachmentsInMessages(requestMessages, modelSupportsDocuments, modelSupportsVision)
+    await this.prepareUnsupportedAttachmentsForRequest(
+      requestMessages,
+      snapshotSessionId,
+      providerId,
+      modelId,
+      modelSupportsDocuments,
+      modelSupportsVision,
+      baseUrl,
+      apiStyle
+    )
     if (this.isCancelled(cancelSnapshot)) {
+      this.cleanupCancelledPreStreamAIMessage(aiMessage)
       return
     }
 
@@ -2239,6 +2584,7 @@ export class ChatViewModel {
     await this.prepareProviderDocumentsForRequest(apiConfig, requestMessages, cancelSnapshot)
 
     if (this.isCancelled(cancelSnapshot)) {
+      this.cleanupCancelledPreStreamAIMessage(aiMessage)
       return
     }
 
@@ -2249,7 +2595,12 @@ export class ChatViewModel {
     let resetCurrentRoundThrottles = (): void => {}
     const requestTemperature = await this.getRequestTemperature(apiConfig)
 
-    const startStreamingRound = async (): Promise<void> => {
+    const startStreamingRound = async (
+      streamRetryCount: number = 0,
+      streamContinuationCount: number = 0,
+      mergePreviousContentSegment: boolean = false,
+      retriedWithoutNativeAttachments: boolean = false
+    ): Promise<void> => {
       if (cancelled || this.isCancelled(cancelSnapshot)) {
         return
       }
@@ -2267,13 +2618,24 @@ export class ChatViewModel {
       let hasReceivedFirstChunk = false
       let rawContentChunkReceived = false
       let rawReasoningChunkReceived = false
+      let roundGeneratedImage = false
       let roundInterruptedForSteering = false
+      let roundAutoRetryStarted = false
+      let roundTerminalSettled = false
       let roundHttpRequest: http.HttpRequest | null = null
       let roundGeneratedContent = ''
       let roundGeneratedReasoning = ''
       let roundContentSegment: AssistantResponseSegment | null = null
       let roundReasoningSegment: AssistantResponseSegment | null = null
-      const isRoundInactive = (): boolean => cancelled || roundInterruptedForSteering || this.isCancelled(cancelSnapshot)
+      if (mergePreviousContentSegment && reasoningLevel === ReasoningLevel.OFF &&
+        aiMessage.responseSegments.length > 0) {
+        const tailSeg = aiMessage.responseSegments[aiMessage.responseSegments.length - 1]
+        if (tailSeg.type === AssistantResponseSegmentType.CONTENT) {
+          roundContentSegment = tailSeg
+        }
+      }
+      const isRoundInactive = (): boolean => cancelled || roundInterruptedForSteering ||
+        roundAutoRetryStarted || roundTerminalSettled || this.isCancelled(cancelSnapshot)
       const localFirstChunkThrottle = createThrottle(50)
       const localContentThrottle = createThrottle(150)
       const localReasoningThrottle = createThrottle(150)
@@ -2281,6 +2643,23 @@ export class ChatViewModel {
         localFirstChunkThrottle.reset()
         localContentThrottle.reset()
         localReasoningThrottle.reset()
+      }
+
+      const rollbackCurrentRoundReasoningOnly = (): void => {
+        if (roundGeneratedReasoning !== '' && aiMessage.reasoningContent.length >= roundGeneratedReasoning.length) {
+          aiMessage.reasoningContent = aiMessage.reasoningContent.substring(
+            0,
+            aiMessage.reasoningContent.length - roundGeneratedReasoning.length
+          )
+        }
+        if (roundReasoningSegment !== null) {
+          const segIdx = aiMessage.responseSegments.indexOf(roundReasoningSegment)
+          if (segIdx >= 0) {
+            aiMessage.responseSegments.splice(segIdx, 1)
+          }
+          roundReasoningSegment = null
+        }
+        roundGeneratedReasoning = ''
       }
 
       const appendRoundContent = (value: string): void => {
@@ -2376,7 +2755,7 @@ export class ChatViewModel {
             aiMessage.finishGeneration()
             onAIMessageUpdated(aiMessage)
             this.clearPendingSteeringMessages(snapshotSessionId)
-            this.clearPendingAIMessageIfMatches(aiMessage.id)
+            this.persistTerminalAIMessageToSession(snapshotSession, snapshotSessionId, aiMessage)
             this.unregisterActiveRequest(requestId)
             onError(message)
           })
@@ -2465,18 +2844,139 @@ export class ChatViewModel {
             estimateTextTokens(roundGeneratedContent) + estimateTextTokens(roundGeneratedReasoning)
           )
           usageTracker.applyToMessage()
-          this.fillEmptyAIContentPlaceholder(aiMessage, error)
-          aiMessage.finishGeneration()
-          onAIMessageUpdated(aiMessage)
-          this.clearPendingSteeringMessages(snapshotSessionId)
-          if (userCancelled) {
-            console.info('ChatViewModel', 'Request cancelled by user')
-            onComplete()
-          } else {
-            onError(error)
+
+          const isCancelledNow = (): boolean => cancelled || userCancelled || this.isCancelled(cancelSnapshot)
+          const finishRoundWithError = (): void => {
+            if (roundTerminalSettled || cancelled || this.isCancelled(cancelSnapshot)) {
+              return
+            }
+            roundTerminalSettled = true
+            this.fillEmptyAIContentPlaceholder(aiMessage, error)
+            aiMessage.finishGeneration()
+            onAIMessageUpdated(aiMessage)
+            this.clearPendingSteeringMessages(snapshotSessionId)
+            this.persistTerminalAIMessageToSession(snapshotSession, snapshotSessionId, aiMessage)
+            if (userCancelled) {
+              console.info('ChatViewModel', 'Request cancelled by user')
+              onComplete()
+            } else {
+              onError(error)
+            }
+            this.unregisterActiveRequest(requestId)
           }
-          this.clearPendingAIMessageIfMatches(aiMessage.id)
-          this.unregisterActiveRequest(requestId)
+
+          if (!isCancelledNow() && !retriedWithoutNativeAttachments && !roundGeneratedImage &&
+            roundGeneratedContent === '' &&
+            this.isNativeAttachmentRejection(error) &&
+            this.hasNativeAttachmentsInMessages(requestMessages)) {
+            roundAutoRetryStarted = true
+            resetCurrentRoundThrottles()
+            rollbackCurrentRoundReasoningOnly()
+            onAIMessageUpdated(aiMessage)
+            if (roundHttpRequest !== null) {
+              try {
+                roundHttpRequest.destroy()
+              } catch (_err) {}
+            }
+            this.updateActiveRequestHandle(requestId, null)
+            this.aiApiService.resetThinkingState()
+            console.warn('ChatViewModel',
+              `[sendMessage] Provider rejected native attachment; degrading to text: ${error}`)
+            this.notifyReconnectNotice(
+              snapshotSessionId,
+              pickPromptText(getAppPromptLanguage(), '当前接口不支持原生文件直传，已自动提取文本重试…',
+                'Provider rejected native file input; retrying with extracted text...')
+            )
+            this.degradeNativeAttachmentsToText(
+              requestMessages,
+              snapshotSessionId,
+              providerId,
+              modelId,
+              error
+            ).then((): void => {
+              if (isCancelledNow()) {
+                return
+              }
+              startStreamingRound(streamRetryCount, streamContinuationCount, mergePreviousContentSegment, true)
+                .catch((degradeRetryErr: Object): void => {
+                  console.error('ChatViewModel', `[sendMessage] Retry after native degradation failed: ${JSON.stringify(degradeRetryErr)}`)
+                  finishRoundWithError()
+                })
+            }).catch((degradeErr: Object): void => {
+              console.error('ChatViewModel', `[sendMessage] Failed to degrade native attachment: ${JSON.stringify(degradeErr)}`)
+              finishRoundWithError()
+            })
+            return
+          }
+
+          if (!isCancelledNow() && !roundGeneratedImage && isRetryableNetworkOrStreamError(error)) {
+            if (roundGeneratedContent === '' && streamRetryCount < MAX_STREAM_RETRY_ATTEMPTS) {
+              roundAutoRetryStarted = true
+              resetCurrentRoundThrottles()
+              rollbackCurrentRoundReasoningOnly()
+              onAIMessageUpdated(aiMessage)
+              if (roundHttpRequest !== null) {
+                try {
+                  roundHttpRequest.destroy()
+                } catch (_err) {}
+              }
+              this.updateActiveRequestHandle(requestId, null)
+              this.aiApiService.resetThinkingState()
+              const nextAttempt = streamRetryCount + 1
+              const backoffMs = computeRetryBackoffMs(nextAttempt, error)
+              this.notifyReconnectNotice(
+                snapshotSessionId,
+                buildReconnectNoticeText(nextAttempt, MAX_STREAM_RETRY_ATTEMPTS, false, getAppPromptLanguage())
+              )
+              console.warn('ChatViewModel', `[sendMessage] Transient error, auto-retrying (${nextAttempt}/${MAX_STREAM_RETRY_ATTEMPTS}) in ${backoffMs}ms: ${error}`)
+              sleepWithCancel(backoffMs, isCancelledNow).then((canContinue: boolean): void => {
+                if (!canContinue || isCancelledNow()) {
+                  return
+                }
+                startStreamingRound(nextAttempt, streamContinuationCount, mergePreviousContentSegment)
+                  .catch((retryErr: Object): void => {
+                    console.error('ChatViewModel', `[sendMessage] Auto-retry failed: ${JSON.stringify(retryErr)}`)
+                    finishRoundWithError()
+                  })
+              })
+              return
+            }
+            if (roundGeneratedContent !== '' && streamContinuationCount < MAX_STREAM_CONTINUATION_ATTEMPTS) {
+              roundAutoRetryStarted = true
+              resetCurrentRoundThrottles()
+              if (roundHttpRequest !== null) {
+                try {
+                  roundHttpRequest.destroy()
+                } catch (_err) {}
+              }
+              this.updateActiveRequestHandle(requestId, null)
+              this.aiApiService.resetThinkingState()
+              const nextCont = streamContinuationCount + 1
+              const backoffMs = computeRetryBackoffMs(nextCont, error)
+              this.notifyReconnectNotice(
+                snapshotSessionId,
+                buildReconnectNoticeText(nextCont, MAX_STREAM_CONTINUATION_ATTEMPTS, true, getAppPromptLanguage())
+              )
+              console.warn('ChatViewModel', `[sendMessage] Mid-stream drop, resuming (${nextCont}/${MAX_STREAM_CONTINUATION_ATTEMPTS}) in ${backoffMs}ms: ${error}`)
+              const partialAssistant = new RequestMessage('assistant', roundGeneratedContent)
+              partialAssistant.reasoningContent = roundGeneratedReasoning
+              requestMessages.push(partialAssistant)
+              requestMessages.push(new RequestMessage('user', buildSeamlessContinuationPrompt(getAppPromptLanguage())))
+              sleepWithCancel(backoffMs, isCancelledNow).then((canContinue: boolean): void => {
+                if (!canContinue || isCancelledNow()) {
+                  return
+                }
+                startStreamingRound(0, nextCont, true)
+                  .catch((contErr: Object): void => {
+                    console.error('ChatViewModel', `[sendMessage] Auto-continuation failed: ${JSON.stringify(contErr)}`)
+                    finishRoundWithError()
+                  })
+              })
+              return
+            }
+          }
+
+          finishRoundWithError()
         },
         requestTemperature,
         requestMaxOutputTokens,
@@ -2494,6 +2994,7 @@ export class ChatViewModel {
           if (isRoundInactive()) {
             return
           }
+          roundGeneratedImage = true
           try {
             await this.saveAIGeneratedImage(base64Data, mimeType, aiMessage, onAIMessageUpdated, true)
           } catch (error) {
@@ -2562,6 +3063,8 @@ export class ChatViewModel {
     customHeadersJson?: string
   ): Promise<void> {
     const cancelSnapshot = this.cancelToken
+    const parentage = this.resolveSendParentage(messages)
+    const historySource = this.buildForkAwareHistorySource(messages, parentage.forkContext).slice()
     await this.persistPendingSession()
     if (this.isCancelled(cancelSnapshot)) {
       return
@@ -2578,11 +3081,8 @@ export class ChatViewModel {
     // 快照会话信息，后续所有异步回调中使用快照而非 this.currentSession
     const snapshotSessionId = this.currentSession?.id ?? ''
     const snapshotSession = this.currentSession
+    this.registerSessionAttachments(snapshotSessionId, attachments)
     const shouldAutoGenerateTitle = this.isFirstRoundSession(snapshotSession)
-    // 解析对话树父子关系（分叉模式下不创建新用户消息）
-    const parentage = this.resolveSendParentage(messages)
-    // 分叉模式下 messages 末条是被重发的用户消息，构建历史时需排除它
-    const historySource = this.buildForkAwareHistorySource(messages, parentage.forkContext).slice()
     const preserveToolProtocol = apiStyle === ApiStyle.OPENAI &&
       this.getOpenAITransportForProvider(providerId) !== OpenAITransport.RESPONSES
     const historyMessages = this.buildConversationRequestHistory(historySource, contextStartIndex, preserveToolProtocol)
@@ -2620,7 +3120,19 @@ Answer the user's question from this material. State any material gaps or unavai
       for (let i = 0; i < attachments.length; i++) {
         userMessage.attachments.push(attachments[i])
       }
+      if (snapshotSession !== null) {
+        this.appendMessageToSessionIfMissing(snapshotSession, userMessage)
+        snapshotSession.activeLeafId = userMessage.id
+      }
       onUserMessageAdded(userMessage)
+    }
+
+    if (snapshotSession !== null && userMessage !== null) {
+      await this.databaseService.addMessage(snapshotSessionId, userMessage)
+      await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, userMessage.id)
+    }
+    if (this.isCancelled(cancelSnapshot)) {
+      return
     }
 
     const aiMessage = new ChatMessage(
@@ -2633,16 +3145,7 @@ Answer the user's question from this material. State any material gaps or unavai
     aiMessage.parentId = parentage.forkContext !== null ? parentage.forkContext.aiParentId : (userMessage !== null ? userMessage.id : '')
     aiMessage.startGeneration()
     onAIMessageAdded(aiMessage)
-    this.addPendingAIMessage(aiMessage, snapshotSessionId, onAIMessageUpdated)
-
-    if (snapshotSession !== null && userMessage !== null) {
-      await this.databaseService.addMessage(snapshotSessionId, userMessage)
-      this.appendMessageToSessionIfMissing(snapshotSession, userMessage)
-      await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, userMessage.id)
-    }
-    if (this.isCancelled(cancelSnapshot)) {
-      return
-    }
+    this.addPendingAIMessage(aiMessage, snapshotSessionId, onAIMessageUpdated, false, false, [], snapshotSession)
 
 	    // 构建请求消息列表
 	    const requestMessages: RequestMessage[] = []
@@ -2659,7 +3162,18 @@ Answer the user's question from this material. State any material gaps or unavai
     requestMessages.push(question)
 
     await this.prepareHistoryAttachments(requestMessages)
+    await this.prepareUnsupportedAttachmentsForRequest(
+      requestMessages,
+      snapshotSessionId,
+      providerId,
+      modelId,
+      this.getCurrentModelSupportsDocuments(providerId, modelId),
+      this.getCurrentModelSupportsVision(providerId, modelId),
+      baseUrl,
+      apiStyle
+    )
     if (this.isCancelled(cancelSnapshot)) {
+      this.cleanupCancelledPreStreamAIMessage(aiMessage)
       return
     }
 
@@ -2677,6 +3191,7 @@ Answer the user's question from this material. State any material gaps or unavai
     await this.prepareProviderDocumentsForRequest(apiConfig, requestMessages, cancelSnapshot)
 
     if (this.isCancelled(cancelSnapshot)) {
+      this.cleanupCancelledPreStreamAIMessage(aiMessage)
       return
     }
 
@@ -2685,207 +3200,392 @@ Answer the user's question from this material. State any material gaps or unavai
     const requestUsage = await this.prepareDirectRoundInput(apiConfig, modelId, ReasoningLevel.OFF,
       requestMessages, historySource, snapshotSession, aiMessage, requestId, usageTracker, onAIMessageUpdated,
       (): boolean => this.isCancelled(cancelSnapshot))
-    if (this.isCancelled(cancelSnapshot)) return
+    if (this.isCancelled(cancelSnapshot)) {
+      this.cleanupCancelledPreStreamAIMessage(aiMessage)
+      return
+    }
     const requestMaxOutputTokens = resolveRequestMaxOutputTokens(
       this.getConfiguredMaxOutputTokens(providerId, modelId),
       this.getCurrentModelContextWindow(providerId, modelId),
       requestUsage.usedTokens
     )
 
-    // 每请求独立的状态（通过闭包隔离）
-    let cancelled = false
-    let userCancelled = false
-    let hasReceivedFirstChunk = false
-    const localFirstChunkThrottle = createThrottle(50)
-    const localContentThrottle = createThrottle(150)
-    const localReasoningThrottle = createThrottle(150)
-
     const requestTemperature = await this.getRequestTemperature(apiConfig)
     if (this.isCancelled(cancelSnapshot)) {
+      this.cleanupCancelledPreStreamAIMessage(aiMessage)
       return
     }
 
-    const updateLiveInput = this.beginLiveContextRound(requestId, snapshotSessionId, apiConfig.providerId, modelId,
-      requestUsage)
-    usageTracker.beginRound(requestUsage.usedTokens)
-    usageTracker.applyToMessage()
-    onAIMessageUpdated(aiMessage)
-    const httpRequest = this.startTrackedStream(requestId, () => this.aiApiService.streamChatRequest(
+    this.runDirectStreamWithAutoReconnect(
       apiConfig,
       requestMessages,
       modelId,
-      (contentChunk: string) => {
-        if (cancelled) {
-          return
-        }
-        if (contentChunk !== '') {
-          usageTracker.recordFirstToken()
-        }
-        usageTracker.addEstimatedOutput(estimateTextTokens(contentChunk))
-        if (!hasReceivedFirstChunk) {
-          localFirstChunkThrottle.throttle(contentChunk, (throttledContent: string) => {
-            if (cancelled) {
-              return
-            }
-            aiMessage.content += throttledContent
-            onAIMessageUpdated(aiMessage)
-            hasReceivedFirstChunk = true
-          })
-        } else {
-          localContentThrottle.throttle(contentChunk, (throttledContent: string) => {
-            if (cancelled) {
-              return
-            }
-            aiMessage.content += throttledContent
-            onAIMessageUpdated(aiMessage)
-          })
-        }
-      },
-      async () => {
-        if (cancelled) {
-          return
-        }
-        localContentThrottle.flush((throttledContent: string) => {
-          if (cancelled) {
-            return
-          }
-          if (throttledContent !== '') {
-            aiMessage.content += throttledContent
-            onAIMessageUpdated(aiMessage)
-          }
-        })
-        localReasoningThrottle.flush((throttledReasoning: string) => {
-          if (cancelled) {
-            return
-          }
-          if (throttledReasoning !== '') {
-            aiMessage.reasoningContent += throttledReasoning
-            onAIMessageUpdated(aiMessage)
-          }
-        })
-        localFirstChunkThrottle.flush((throttledContent: string) => {
-          if (cancelled) {
-            return
-          }
-          if (throttledContent !== '') {
-            aiMessage.content += throttledContent
-            onAIMessageUpdated(aiMessage)
-          }
-        })
-        this.fillEmptyAIContentPlaceholder(aiMessage)
-        usageTracker.finishRound(estimateTextTokens(aiMessage.content) + estimateTextTokens(aiMessage.reasoningContent))
-        usageTracker.applyToMessage()
-        aiMessage.finishGeneration()
-        onAIMessageUpdated(aiMessage)
-        if (snapshotSession !== null) {
-          await this.databaseService.addMessage(snapshotSessionId, aiMessage)
-          this.appendMessageToSessionIfMissing(snapshotSession, aiMessage)
-          await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, aiMessage.id)
-          this.markPendingAIMessagePersisted(aiMessage.id)
-          this.clearPendingAIMessageIfMatches(aiMessage.id)
-          if (shouldAutoGenerateTitle) {
-            this.generateSmartTitle(snapshotSession)
-          }
-        }
-        this.unregisterActiveRequest(requestId)
-        onComplete()
-      },
-      (error: string) => {
-        if (cancelled) {
-          return
-        }
-        localContentThrottle.flush((throttledContent: string) => {
-          if (cancelled) {
-            return
-          }
-          if (throttledContent !== '') {
-            aiMessage.content += throttledContent
-            onAIMessageUpdated(aiMessage)
-          }
-        })
-        localReasoningThrottle.flush((throttledReasoning: string) => {
-          if (cancelled) {
-            return
-          }
-          if (throttledReasoning !== '') {
-            aiMessage.reasoningContent += throttledReasoning
-            onAIMessageUpdated(aiMessage)
-          }
-        })
-        localFirstChunkThrottle.flush((throttledContent: string) => {
-          if (cancelled) {
-            return
-          }
-          if (throttledContent !== '') {
-            aiMessage.content += throttledContent
-            onAIMessageUpdated(aiMessage)
-          }
-        })
-        usageTracker.finishRound(estimateTextTokens(aiMessage.content) + estimateTextTokens(aiMessage.reasoningContent))
-        usageTracker.applyToMessage()
-        this.fillEmptyAIContentPlaceholder(aiMessage, error)
-        aiMessage.finishGeneration()
-        onAIMessageUpdated(aiMessage)
-
-        if (userCancelled) {
-          console.info('ChatViewModel', 'Request cancelled by user')
-          onComplete()
-        } else {
-          onError(error)
-        }
-        this.clearPendingAIMessageIfMatches(aiMessage.id)
-        this.unregisterActiveRequest(requestId)
-      },
-	      requestTemperature,
-      requestMaxOutputTokens,
-      (reasoningContent: string) => {
-        if (cancelled) {
-          return
-        }
-        if (reasoningContent !== '') {
-          usageTracker.recordFirstToken()
-        }
-        usageTracker.addEstimatedOutput(estimateTextTokens(reasoningContent))
-        localReasoningThrottle.throttle(reasoningContent, (throttledContent: string) => {
-          if (cancelled) {
-            return
-          }
-          aiMessage.reasoningContent += throttledContent
-          onAIMessageUpdated(aiMessage)
-        })
-      },
-      async (base64Data: string, mimeType: string) => {
-        if (cancelled) {
-          return
-        }
-        try {
-          await this.saveAIGeneratedImage(base64Data, mimeType, aiMessage, onAIMessageUpdated)
-        } catch (error) {
-          console.error('ChatViewModel', `Failed to save AI generated image: ${JSON.stringify(error)}`)
-        }
-      },
       ReasoningLevel.OFF,
-      (usage: UsageInfo): void => {
-        updateLiveInput(usage.prompt_tokens)
-        usageTracker.updateCurrentRoundUsage(
-          usage.prompt_tokens,
-          usage.completion_tokens,
-          usage.cache_read_tokens ?? 0,
-          usage.cache_write_tokens ?? 0
-        )
-        usageTracker.applyToMessage()
-        onAIMessageUpdated(aiMessage)
-      }
-    ))
+      requestTemperature,
+      requestMaxOutputTokens,
+      requestUsage,
+      usageTracker,
+      requestId,
+      cancelSnapshot,
+      snapshotSession,
+      snapshotSessionId,
+      shouldAutoGenerateTitle,
+      aiMessage,
+      onAIMessageUpdated,
+      onComplete,
+      onError
+    )
+  }
 
-    // 注册到活跃请求 Map
-    this.registerActiveRequest(requestId, httpRequest, () => {
-      cancelled = true
-      userCancelled = true
-      localFirstChunkThrottle.reset()
-      localContentThrottle.reset()
-      localReasoningThrottle.reset()
-    })
+  private runDirectStreamWithAutoReconnect(
+    apiConfig: AIApiConfig,
+    requestMessages: RequestMessage[],
+    modelId: string,
+    reasoningLevel: string,
+    requestTemperature: number,
+    requestMaxOutputTokens: number,
+    requestUsage: ContextUsage,
+    usageTracker: RequestTokenUsageTracker,
+    requestId: string,
+    cancelSnapshot: number,
+    snapshotSession: ChatSession | null,
+    snapshotSessionId: string,
+    shouldAutoGenerateTitle: boolean,
+    aiMessage: ChatMessage,
+    onAIMessageUpdated: (message: ChatMessage) => void,
+    onComplete: () => void,
+    onError: (error: string) => void
+  ): void {
+    let cancelled = false
+    let userCancelled = false
+    let resetAttemptThrottles = (): void => {}
+
+    const startAttempt = (
+      streamRetryCount: number = 0,
+      streamContinuationCount: number = 0,
+      retriedWithoutNativeAttachments: boolean = false
+    ): void => {
+      if (cancelled || this.isCancelled(cancelSnapshot)) {
+        return
+      }
+      let hasReceivedFirstChunk = false
+      let attemptAutoRetryStarted = false
+      let attemptTerminalSettled = false
+      let attemptGeneratedImage = false
+      let attemptContent = ''
+      let attemptReasoning = ''
+      let attemptHttpRequest: http.HttpRequest | null = null
+      const localFirstChunkThrottle = createThrottle(50)
+      const localContentThrottle = createThrottle(150)
+      const localReasoningThrottle = createThrottle(150)
+      resetAttemptThrottles = (): void => {
+        localFirstChunkThrottle.reset()
+        localContentThrottle.reset()
+        localReasoningThrottle.reset()
+      }
+      const isAttemptInactive = (): boolean => cancelled || attemptAutoRetryStarted ||
+        attemptTerminalSettled || this.isCancelled(cancelSnapshot)
+
+      const updateLiveInput = this.beginLiveContextRound(
+        requestId,
+        snapshotSessionId,
+        apiConfig.providerId,
+        modelId,
+        requestUsage
+      )
+      usageTracker.beginRound(requestUsage.usedTokens)
+      usageTracker.applyToMessage()
+      onAIMessageUpdated(aiMessage)
+
+      const httpRequest = this.startTrackedStream(requestId, () => this.aiApiService.streamChatRequest(
+        apiConfig,
+        requestMessages,
+        modelId,
+        (contentChunk: string) => {
+          if (isAttemptInactive()) {
+            return
+          }
+          if (contentChunk !== '') {
+            usageTracker.recordFirstToken()
+          }
+          usageTracker.addEstimatedOutput(estimateTextTokens(contentChunk))
+          if (!hasReceivedFirstChunk) {
+            localFirstChunkThrottle.throttle(contentChunk, (throttledContent: string) => {
+              if (isAttemptInactive()) {
+                return
+              }
+              attemptContent += throttledContent
+              aiMessage.content += throttledContent
+              onAIMessageUpdated(aiMessage)
+              hasReceivedFirstChunk = true
+            })
+          } else {
+            localContentThrottle.throttle(contentChunk, (throttledContent: string) => {
+              if (isAttemptInactive()) {
+                return
+              }
+              attemptContent += throttledContent
+              aiMessage.content += throttledContent
+              onAIMessageUpdated(aiMessage)
+            })
+          }
+        },
+        async () => {
+          if (isAttemptInactive()) {
+            return
+          }
+          localContentThrottle.flush((throttledContent: string) => {
+            if (!isAttemptInactive() && throttledContent !== '') {
+              attemptContent += throttledContent
+              aiMessage.content += throttledContent
+              onAIMessageUpdated(aiMessage)
+            }
+          })
+          localReasoningThrottle.flush((throttledReasoning: string) => {
+            if (!isAttemptInactive() && throttledReasoning !== '') {
+              attemptReasoning += throttledReasoning
+              aiMessage.reasoningContent += throttledReasoning
+              onAIMessageUpdated(aiMessage)
+            }
+          })
+          localFirstChunkThrottle.flush((throttledContent: string) => {
+            if (!isAttemptInactive() && throttledContent !== '') {
+              attemptContent += throttledContent
+              aiMessage.content += throttledContent
+              onAIMessageUpdated(aiMessage)
+            }
+          })
+          this.fillEmptyAIContentPlaceholder(aiMessage)
+          usageTracker.finishRound(estimateTextTokens(attemptContent) + estimateTextTokens(attemptReasoning))
+          usageTracker.applyToMessage()
+          aiMessage.finishGeneration()
+          onAIMessageUpdated(aiMessage)
+          if (snapshotSession !== null) {
+            await this.databaseService.addMessage(snapshotSessionId, aiMessage)
+            this.appendMessageToSessionIfMissing(snapshotSession, aiMessage)
+            await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, aiMessage.id)
+            this.markPendingAIMessagePersisted(aiMessage.id)
+            this.clearPendingAIMessageIfMatches(aiMessage.id)
+            if (shouldAutoGenerateTitle) {
+              this.generateSmartTitle(snapshotSession)
+            }
+          }
+          this.unregisterActiveRequest(requestId)
+          onComplete()
+        },
+        (error: string) => {
+          if (isAttemptInactive()) {
+            return
+          }
+          localContentThrottle.flush((throttledContent: string) => {
+            if (!isAttemptInactive() && throttledContent !== '') {
+              attemptContent += throttledContent
+              aiMessage.content += throttledContent
+              onAIMessageUpdated(aiMessage)
+            }
+          })
+          localReasoningThrottle.flush((throttledReasoning: string) => {
+            if (!isAttemptInactive() && throttledReasoning !== '') {
+              attemptReasoning += throttledReasoning
+              aiMessage.reasoningContent += throttledReasoning
+              onAIMessageUpdated(aiMessage)
+            }
+          })
+          localFirstChunkThrottle.flush((throttledContent: string) => {
+            if (!isAttemptInactive() && throttledContent !== '') {
+              attemptContent += throttledContent
+              aiMessage.content += throttledContent
+              onAIMessageUpdated(aiMessage)
+            }
+          })
+          usageTracker.finishRound(estimateTextTokens(attemptContent) + estimateTextTokens(attemptReasoning))
+          usageTracker.applyToMessage()
+
+          const isCancelledNow = (): boolean => cancelled || userCancelled || this.isCancelled(cancelSnapshot)
+          const finishAttemptWithError = (): void => {
+            if (attemptTerminalSettled || cancelled || this.isCancelled(cancelSnapshot)) {
+              return
+            }
+            attemptTerminalSettled = true
+            this.fillEmptyAIContentPlaceholder(aiMessage, error)
+            aiMessage.finishGeneration()
+            onAIMessageUpdated(aiMessage)
+            this.persistTerminalAIMessageToSession(snapshotSession, snapshotSessionId, aiMessage)
+            if (userCancelled) {
+              console.info('ChatViewModel', 'Request cancelled by user')
+              onComplete()
+            } else {
+              onError(error)
+            }
+            this.unregisterActiveRequest(requestId)
+          }
+
+          if (!isCancelledNow() && !retriedWithoutNativeAttachments && !attemptGeneratedImage &&
+            attemptContent === '' &&
+            this.isNativeAttachmentRejection(error) &&
+            this.hasNativeAttachmentsInMessages(requestMessages)) {
+            attemptAutoRetryStarted = true
+            resetAttemptThrottles()
+            if (attemptReasoning !== '' && aiMessage.reasoningContent.length >= attemptReasoning.length) {
+              aiMessage.reasoningContent = aiMessage.reasoningContent.substring(
+                0,
+                aiMessage.reasoningContent.length - attemptReasoning.length
+              )
+            }
+            onAIMessageUpdated(aiMessage)
+            if (attemptHttpRequest !== null) {
+              try {
+                attemptHttpRequest.destroy()
+              } catch (_err) {}
+            }
+            this.updateActiveRequestHandle(requestId, null)
+            this.aiApiService.resetThinkingState()
+            this.notifyReconnectNotice(
+              snapshotSessionId,
+              pickPromptText(getAppPromptLanguage(), '当前接口不支持原生文件直传，已自动提取文本重试…',
+                'Provider rejected native file input; retrying with extracted text...')
+            )
+            this.degradeNativeAttachmentsToText(
+              requestMessages,
+              snapshotSessionId,
+              apiConfig.providerId,
+              modelId,
+              error
+            ).then((): void => {
+              if (!isCancelledNow()) {
+                startAttempt(streamRetryCount, streamContinuationCount, true)
+              }
+            }).catch((degradeErr: Object): void => {
+              console.error('ChatViewModel', `[directStream] Failed to degrade native attachment: ${JSON.stringify(degradeErr)}`)
+              finishAttemptWithError()
+            })
+            return
+          }
+
+          if (!isCancelledNow() && !attemptGeneratedImage && isRetryableNetworkOrStreamError(error)) {
+            if (attemptContent === '' && streamRetryCount < MAX_STREAM_RETRY_ATTEMPTS) {
+              attemptAutoRetryStarted = true
+              resetAttemptThrottles()
+              if (attemptReasoning !== '' && aiMessage.reasoningContent.length >= attemptReasoning.length) {
+                aiMessage.reasoningContent = aiMessage.reasoningContent.substring(
+                  0,
+                  aiMessage.reasoningContent.length - attemptReasoning.length
+                )
+              }
+              onAIMessageUpdated(aiMessage)
+              if (attemptHttpRequest !== null) {
+                try {
+                  attemptHttpRequest.destroy()
+                } catch (_err) {}
+              }
+              this.updateActiveRequestHandle(requestId, null)
+              this.aiApiService.resetThinkingState()
+              const nextAttempt = streamRetryCount + 1
+              const backoffMs = computeRetryBackoffMs(nextAttempt, error)
+              this.notifyReconnectNotice(
+                snapshotSessionId,
+                buildReconnectNoticeText(nextAttempt, MAX_STREAM_RETRY_ATTEMPTS, false, getAppPromptLanguage())
+              )
+              sleepWithCancel(backoffMs, isCancelledNow).then((canContinue: boolean): void => {
+                if (!canContinue || isCancelledNow()) {
+                  return
+                }
+                startAttempt(nextAttempt, streamContinuationCount)
+              })
+              return
+            }
+            if (attemptContent !== '' && streamContinuationCount < MAX_STREAM_CONTINUATION_ATTEMPTS) {
+              attemptAutoRetryStarted = true
+              resetAttemptThrottles()
+              if (attemptHttpRequest !== null) {
+                try {
+                  attemptHttpRequest.destroy()
+                } catch (_err) {}
+              }
+              this.updateActiveRequestHandle(requestId, null)
+              this.aiApiService.resetThinkingState()
+              const nextCont = streamContinuationCount + 1
+              const backoffMs = computeRetryBackoffMs(nextCont, error)
+              this.notifyReconnectNotice(
+                snapshotSessionId,
+                buildReconnectNoticeText(nextCont, MAX_STREAM_CONTINUATION_ATTEMPTS, true, getAppPromptLanguage())
+              )
+              const partialAssistant = new RequestMessage('assistant', attemptContent)
+              partialAssistant.reasoningContent = attemptReasoning
+              requestMessages.push(partialAssistant)
+              requestMessages.push(new RequestMessage('user', buildSeamlessContinuationPrompt(getAppPromptLanguage())))
+              sleepWithCancel(backoffMs, isCancelledNow).then((canContinue: boolean): void => {
+                if (!canContinue || isCancelledNow()) {
+                  return
+                }
+                startAttempt(0, nextCont)
+              })
+              return
+            }
+          }
+
+          finishAttemptWithError()
+        },
+        requestTemperature,
+        requestMaxOutputTokens,
+        (reasoningContent: string) => {
+          if (isAttemptInactive()) {
+            return
+          }
+          if (reasoningContent !== '') {
+            usageTracker.recordFirstToken()
+          }
+          usageTracker.addEstimatedOutput(estimateTextTokens(reasoningContent))
+          localReasoningThrottle.throttle(reasoningContent, (throttledContent: string) => {
+            if (isAttemptInactive()) {
+              return
+            }
+            attemptReasoning += throttledContent
+            aiMessage.reasoningContent += throttledContent
+            onAIMessageUpdated(aiMessage)
+          })
+        },
+        async (base64Data: string, mimeType: string) => {
+          if (isAttemptInactive()) {
+            return
+          }
+          attemptGeneratedImage = true
+          try {
+            await this.saveAIGeneratedImage(base64Data, mimeType, aiMessage, onAIMessageUpdated)
+          } catch (error) {
+            console.error('ChatViewModel', `Failed to save AI generated image: ${JSON.stringify(error)}`)
+          }
+        },
+        reasoningLevel,
+        (usage: UsageInfo): void => {
+          if (isAttemptInactive()) {
+            return
+          }
+          updateLiveInput(usage.prompt_tokens)
+          usageTracker.updateCurrentRoundUsage(
+            usage.prompt_tokens,
+            usage.completion_tokens,
+            usage.cache_read_tokens ?? 0,
+            usage.cache_write_tokens ?? 0
+          )
+          usageTracker.applyToMessage()
+          onAIMessageUpdated(aiMessage)
+        }
+      ))
+      attemptHttpRequest = httpRequest
+      const existing = this.activeRequests.get(requestId)
+      if (existing !== undefined) {
+        existing.httpRequest = httpRequest
+      } else {
+        this.registerActiveRequest(requestId, httpRequest, () => {
+          cancelled = true
+          userCancelled = true
+          resetAttemptThrottles()
+        })
+      }
+    }
+
+    startAttempt()
   }
 
   // 带搜索结果上下文发送消息（新版）
@@ -2914,6 +3614,8 @@ Answer the user's question from this material. State any material gaps or unavai
     startedAt: number = Date.now()
   ): Promise<void> {
     const cancelSnapshot = this.cancelToken
+    const parentage = this.resolveSendParentage(messages)
+    const historySource = this.buildForkAwareHistorySource(messages, parentage.forkContext).slice()
     await this.persistPendingSession()
     if (this.isCancelled(cancelSnapshot)) {
       return
@@ -2930,11 +3632,8 @@ Answer the user's question from this material. State any material gaps or unavai
     // 快照会话信息，后续所有异步回调中使用快照而非 this.currentSession
     const snapshotSessionId = this.currentSession?.id ?? ''
     const snapshotSession = this.currentSession
+    this.registerSessionAttachments(snapshotSessionId, attachments)
     const shouldAutoGenerateTitle = this.isFirstRoundSession(snapshotSession)
-    // 解析对话树父子关系（分叉模式下不创建新用户消息）
-    const parentage = this.resolveSendParentage(messages)
-    // 分叉模式下 messages 末条是被重发的用户消息，构建历史时需排除它
-    const historySource = this.buildForkAwareHistorySource(messages, parentage.forkContext).slice()
     const preserveToolProtocol = apiStyle === ApiStyle.OPENAI &&
       this.getOpenAITransportForProvider(providerId) !== OpenAITransport.RESPONSES
     const historyMessages = this.buildConversationRequestHistory(historySource, contextStartIndex, preserveToolProtocol)
@@ -2990,7 +3689,19 @@ Use relevant facts already present in these results to answer directly. Report m
       for (let i = 0; i < searchResult.references.length; i++) {
         userMessage.searchReferences.push(searchResult.references[i])
       }
+      if (snapshotSession !== null) {
+        this.appendMessageToSessionIfMissing(snapshotSession, userMessage)
+        snapshotSession.activeLeafId = userMessage.id
+      }
       onUserMessageAdded(userMessage)
+    }
+
+    if (snapshotSession !== null && userMessage !== null) {
+      await this.databaseService.addMessage(snapshotSessionId, userMessage)
+      await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, userMessage.id)
+    }
+    if (this.isCancelled(cancelSnapshot)) {
+      return
     }
 
     const aiMessage = new ChatMessage(
@@ -3012,16 +3723,7 @@ Use relevant facts already present in these results to answer directly. Report m
     }
 
     onAIMessageAdded(aiMessage)
-    this.addPendingAIMessage(aiMessage, snapshotSessionId, onAIMessageUpdated)
-
-    if (snapshotSession !== null && userMessage !== null) {
-      await this.databaseService.addMessage(snapshotSessionId, userMessage)
-      this.appendMessageToSessionIfMissing(snapshotSession, userMessage)
-      await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, userMessage.id)
-    }
-    if (this.isCancelled(cancelSnapshot)) {
-      return
-    }
+    this.addPendingAIMessage(aiMessage, snapshotSessionId, onAIMessageUpdated, false, false, [], snapshotSession)
 
 	    // 构建请求消息列表
 	    const requestMessages: RequestMessage[] = []
@@ -3039,7 +3741,18 @@ Use relevant facts already present in these results to answer directly. Report m
     requestMessages.push(question)
 
     await this.prepareHistoryAttachments(requestMessages)
+    await this.prepareUnsupportedAttachmentsForRequest(
+      requestMessages,
+      snapshotSessionId,
+      providerId,
+      modelId,
+      this.getCurrentModelSupportsDocuments(providerId, modelId),
+      this.getCurrentModelSupportsVision(providerId, modelId),
+      baseUrl,
+      apiStyle
+    )
     if (this.isCancelled(cancelSnapshot)) {
+      this.cleanupCancelledPreStreamAIMessage(aiMessage)
       return
     }
 
@@ -3057,6 +3770,7 @@ Use relevant facts already present in these results to answer directly. Report m
     await this.prepareProviderDocumentsForRequest(apiConfig, requestMessages, cancelSnapshot)
 
     if (this.isCancelled(cancelSnapshot)) {
+      this.cleanupCancelledPreStreamAIMessage(aiMessage)
       return
     }
 
@@ -3065,207 +3779,41 @@ Use relevant facts already present in these results to answer directly. Report m
     const requestUsage = await this.prepareDirectRoundInput(apiConfig, modelId, reasoningLevel,
       requestMessages, historySource, snapshotSession, aiMessage, requestId, usageTracker, onAIMessageUpdated,
       (): boolean => this.isCancelled(cancelSnapshot))
-    if (this.isCancelled(cancelSnapshot)) return
+    if (this.isCancelled(cancelSnapshot)) {
+      this.cleanupCancelledPreStreamAIMessage(aiMessage)
+      return
+    }
     const requestMaxOutputTokens = resolveRequestMaxOutputTokens(
       this.getConfiguredMaxOutputTokens(providerId, modelId),
       this.getCurrentModelContextWindow(providerId, modelId),
       requestUsage.usedTokens
     )
 
-    // 每请求独立的状态（通过闭包隔离）
-    let cancelled = false
-    let userCancelled = false
-    let hasReceivedFirstChunk = false
-    const localFirstChunkThrottle = createThrottle(50)
-    const localContentThrottle = createThrottle(150)
-    const localReasoningThrottle = createThrottle(150)
-
     const requestTemperature = await this.getRequestTemperature(apiConfig)
     if (this.isCancelled(cancelSnapshot)) {
+      this.cleanupCancelledPreStreamAIMessage(aiMessage)
       return
     }
 
-    const updateLiveInput = this.beginLiveContextRound(requestId, snapshotSessionId, apiConfig.providerId, modelId,
-      requestUsage)
-    usageTracker.beginRound(requestUsage.usedTokens)
-    usageTracker.applyToMessage()
-    onAIMessageUpdated(aiMessage)
-    const httpRequest = this.startTrackedStream(requestId, () => this.aiApiService.streamChatRequest(
+    this.runDirectStreamWithAutoReconnect(
       apiConfig,
       requestMessages,
       modelId,
-      (contentChunk: string) => {
-        if (cancelled) {
-          return
-        }
-        if (contentChunk !== '') {
-          usageTracker.recordFirstToken()
-        }
-        usageTracker.addEstimatedOutput(estimateTextTokens(contentChunk))
-        if (!hasReceivedFirstChunk) {
-          localFirstChunkThrottle.throttle(contentChunk, (throttledContent: string) => {
-            if (cancelled) {
-              return
-            }
-            aiMessage.content += throttledContent
-            onAIMessageUpdated(aiMessage)
-            hasReceivedFirstChunk = true
-          })
-        } else {
-          localContentThrottle.throttle(contentChunk, (throttledContent: string) => {
-            if (cancelled) {
-              return
-            }
-            aiMessage.content += throttledContent
-            onAIMessageUpdated(aiMessage)
-          })
-        }
-      },
-      async () => {
-        if (cancelled) {
-          return
-        }
-        localContentThrottle.flush((throttledContent: string) => {
-          if (cancelled) {
-            return
-          }
-          if (throttledContent !== '') {
-            aiMessage.content += throttledContent
-            onAIMessageUpdated(aiMessage)
-          }
-        })
-        localReasoningThrottle.flush((throttledReasoning: string) => {
-          if (cancelled) {
-            return
-          }
-          if (throttledReasoning !== '') {
-            aiMessage.reasoningContent += throttledReasoning
-            onAIMessageUpdated(aiMessage)
-          }
-        })
-        localFirstChunkThrottle.flush((throttledContent: string) => {
-          if (cancelled) {
-            return
-          }
-          if (throttledContent !== '') {
-            aiMessage.content += throttledContent
-            onAIMessageUpdated(aiMessage)
-          }
-        })
-        this.fillEmptyAIContentPlaceholder(aiMessage)
-        usageTracker.finishRound(estimateTextTokens(aiMessage.content) + estimateTextTokens(aiMessage.reasoningContent))
-        usageTracker.applyToMessage()
-        aiMessage.finishGeneration()
-        onAIMessageUpdated(aiMessage)
-        if (snapshotSession !== null) {
-          await this.databaseService.addMessage(snapshotSessionId, aiMessage)
-          this.appendMessageToSessionIfMissing(snapshotSession, aiMessage)
-          await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, aiMessage.id)
-          this.markPendingAIMessagePersisted(aiMessage.id)
-          this.clearPendingAIMessageIfMatches(aiMessage.id)
-          if (shouldAutoGenerateTitle) {
-            this.generateSmartTitle(snapshotSession)
-          }
-        }
-        this.unregisterActiveRequest(requestId)
-        onComplete()
-      },
-      (error: string) => {
-        if (cancelled) {
-          return
-        }
-        localContentThrottle.flush((throttledContent: string) => {
-          if (cancelled) {
-            return
-          }
-          if (throttledContent !== '') {
-            aiMessage.content += throttledContent
-            onAIMessageUpdated(aiMessage)
-          }
-        })
-        localReasoningThrottle.flush((throttledReasoning: string) => {
-          if (cancelled) {
-            return
-          }
-          if (throttledReasoning !== '') {
-            aiMessage.reasoningContent += throttledReasoning
-            onAIMessageUpdated(aiMessage)
-          }
-        })
-        localFirstChunkThrottle.flush((throttledContent: string) => {
-          if (cancelled) {
-            return
-          }
-          if (throttledContent !== '') {
-            aiMessage.content += throttledContent
-            onAIMessageUpdated(aiMessage)
-          }
-        })
-        usageTracker.finishRound(estimateTextTokens(aiMessage.content) + estimateTextTokens(aiMessage.reasoningContent))
-        usageTracker.applyToMessage()
-        this.fillEmptyAIContentPlaceholder(aiMessage, error)
-        aiMessage.finishGeneration()
-        onAIMessageUpdated(aiMessage)
-
-        if (userCancelled) {
-          console.info('ChatViewModel', 'Request cancelled by user')
-          onComplete()
-        } else {
-          onError(error)
-        }
-        this.clearPendingAIMessageIfMatches(aiMessage.id)
-        this.unregisterActiveRequest(requestId)
-      },
-	      requestTemperature,
-      requestMaxOutputTokens,
-      (reasoningContent: string) => {
-        if (cancelled) {
-          return
-        }
-        if (reasoningContent !== '') {
-          usageTracker.recordFirstToken()
-        }
-        usageTracker.addEstimatedOutput(estimateTextTokens(reasoningContent))
-        localReasoningThrottle.throttle(reasoningContent, (throttledContent: string) => {
-          if (cancelled) {
-            return
-          }
-          aiMessage.reasoningContent += throttledContent
-          onAIMessageUpdated(aiMessage)
-        })
-      },
-      async (base64Data: string, mimeType: string) => {
-        if (cancelled) {
-          return
-        }
-        try {
-          await this.saveAIGeneratedImage(base64Data, mimeType, aiMessage, onAIMessageUpdated)
-        } catch (error) {
-          console.error('ChatViewModel', `Failed to save AI generated image: ${JSON.stringify(error)}`)
-        }
-      },
       reasoningLevel,
-      (usage: UsageInfo): void => {
-        updateLiveInput(usage.prompt_tokens)
-        usageTracker.updateCurrentRoundUsage(
-          usage.prompt_tokens,
-          usage.completion_tokens,
-          usage.cache_read_tokens ?? 0,
-          usage.cache_write_tokens ?? 0
-        )
-        usageTracker.applyToMessage()
-        onAIMessageUpdated(aiMessage)
-      }
-    ))
-
-    // 注册到活跃请求 Map
-    this.registerActiveRequest(requestId, httpRequest, () => {
-      cancelled = true
-      userCancelled = true
-      localFirstChunkThrottle.reset()
-      localContentThrottle.reset()
-      localReasoningThrottle.reset()
-    })
+      requestTemperature,
+      requestMaxOutputTokens,
+      requestUsage,
+      usageTracker,
+      requestId,
+      cancelSnapshot,
+      snapshotSession,
+      snapshotSessionId,
+      shouldAutoGenerateTitle,
+      aiMessage,
+      onAIMessageUpdated,
+      onComplete,
+      onError
+    )
   }
 
   // 发送消息并使用 Function Calling 工具
@@ -3299,6 +3847,9 @@ Use relevant facts already present in these results to answer directly. Report m
     annotations: ReplyAnnotation[] = []
   ): Promise<void> {
     const cancelSnapshot = this.cancelToken
+    const parentage = this.resolveSendParentage(messages)
+    // Snapshot the exact path before the UI appends this turn's user/assistant placeholders.
+    const historySource = this.buildForkAwareHistorySource(messages, parentage.forkContext).slice()
     // 工具模式拥有独立的用户请求生命周期。每次发送都必须清空上一轮的搜索分页与
     // URL 去重状态，否则相同关键词会被误当成上一轮的后续页，博查还会因此改写查询词。
     this.toolExecutionService.resetWebSearchQueryState()
@@ -3321,17 +3872,15 @@ Use relevant facts already present in these results to answer directly. Report m
     // 快照会话信息，后续所有异步回调中使用快照而非 this.currentSession
     const snapshotSessionId = this.currentSession?.id ?? ''
     const snapshotSession = this.currentSession
+    this.registerSessionAttachments(snapshotSessionId, attachments)
     const shouldAutoGenerateTitle = this.isFirstRoundSession(snapshotSession)
-    // 解析对话树父子关系（分叉模式下不创建新用户消息）
-    const parentage = this.resolveSendParentage(messages)
-    // Snapshot the exact path before the UI appends this turn's user/assistant placeholders.
-    const historySource = this.buildForkAwareHistorySource(messages, parentage.forkContext).slice()
     const historyMessages = this.buildConversationRequestHistory(
       historySource,
       contextStartIndex,
       apiStyle === ApiStyle.OPENAI
     )
     const requestAttachments = await this.prepareOutgoingAttachments(attachments)
+    const promptOptions = await this.getToolPromptOptions(tools)
     const effectiveRequestContent = getAnnotatedRequestText(requestContent !== '' ? requestContent : content, annotations)
     if (this.isCancelled(cancelSnapshot)) {
       return
@@ -3359,38 +3908,17 @@ Use relevant facts already present in these results to answer directly. Report m
         userMessage.searchSource = 'document_tool_hint'
         userMessage.searchQuery = userDocumentToolHint
       }
+      if (snapshotSession !== null) {
+        this.appendMessageToSessionIfMissing(snapshotSession, userMessage)
+        snapshotSession.activeLeafId = userMessage.id
+      }
       // 通知 UI 添加用户消息（优先渲染）
       onUserMessageAdded(userMessage)
     }
 
-    // 提前创建 AI 消息占位符，确保中途退出页面也能恢复模型信息/重新生成
-    const aiMessage = new ChatMessage(
-      this.generateId(),
-      MessageRole.ASSISTANT,
-      '',
-      modelName,
-      modelId
-    )
-    aiMessage.parentId = parentage.forkContext !== null ? parentage.forkContext.aiParentId : (userMessage !== null ? userMessage.id : '')
-    aiMessage.startGeneration()
-
-    const promptOptions = await this.getToolPromptOptions(tools)
-    const webSearchCallLimit = promptOptions.webSearchCallLimit
-    const knowledgeSearchCallLimit = promptOptions.knowledgeSearchCallLimit
-    const requestTools = promptOptions.subAgent ? appendSubAgentResultTool(tools) : tools
-    const hasSkillTool = tools.some(tool => tool.function.name === 'use_skill')
-    const activeToolNames: string[] = []
-    for (let i = 0; i < requestTools.length; i++) {
-      activeToolNames.push(requestTools[i].function.name)
-    }
-
-    onAIMessageAdded(aiMessage)
-    this.addPendingAIMessage(aiMessage, snapshotSessionId, onAIMessageUpdated, true, hasSkillTool, activeToolNames)
-
-    // 保存用户消息到数据库
+    // 保存用户消息到数据库（无论随后是否停止都确保用户消息已落库，避免悬空节点）
     if (snapshotSession !== null && userMessage !== null) {
       await this.databaseService.addMessage(snapshotSessionId, userMessage)
-      this.appendMessageToSessionIfMissing(snapshotSession, userMessage)
       await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, userMessage.id)
       if (shouldAutoGenerateTitle) {
         const title = this.buildDraftTitle(getAnnotatedDisplayText(skillReferenceText(content, getSkillService().referenceCommands), annotations.length))
@@ -3402,6 +3930,29 @@ Use relevant facts already present in these results to answer directly. Report m
     if (this.isCancelled(cancelSnapshot)) {
       return
     }
+
+    const webSearchCallLimit = promptOptions.webSearchCallLimit
+    const knowledgeSearchCallLimit = promptOptions.knowledgeSearchCallLimit
+    const requestTools = promptOptions.subAgent ? appendSubAgentResultTool(tools) : tools
+    const hasSkillTool = tools.some(tool => tool.function.name === 'use_skill')
+    const activeToolNames: string[] = []
+    for (let i = 0; i < requestTools.length; i++) {
+      activeToolNames.push(requestTools[i].function.name)
+    }
+
+    // 创建 AI 消息占位符（仅在未被取消时推入 UI，防止在异步准备阶段停止后仍插入幽灵气泡）
+    const aiMessage = new ChatMessage(
+      this.generateId(),
+      MessageRole.ASSISTANT,
+      '',
+      modelName,
+      modelId
+    )
+    aiMessage.parentId = parentage.forkContext !== null ? parentage.forkContext.aiParentId : (userMessage !== null ? userMessage.id : '')
+    aiMessage.startGeneration()
+
+    onAIMessageAdded(aiMessage)
+    this.addPendingAIMessage(aiMessage, snapshotSessionId, onAIMessageUpdated, true, hasSkillTool, activeToolNames, snapshotSession)
 
     // 构建请求消息列表
     const requestMessages: RequestMessage[] = []
@@ -3431,16 +3982,27 @@ Use relevant facts already present in these results to answer directly. Report m
     requestUser.conversationUserId = userMessage?.id ?? parentage.forkContext?.aiParentId ?? ''
     requestMessages.push(requestUser)
 
-    // 懒加载历史附件
+    // 懒加载历史附件并自动转写当前供应商不支持直传的原生附件
     await this.prepareHistoryAttachments(requestMessages)
-    this.filterNativeUnsupportedAttachmentsInMessages(requestMessages, modelSupportsDocuments, modelSupportsVision)
+    await this.prepareUnsupportedAttachmentsForRequest(
+      requestMessages,
+      snapshotSessionId,
+      providerId,
+      modelId,
+      modelSupportsDocuments,
+      modelSupportsVision,
+      baseUrl,
+      apiStyle
+    )
     if (this.isCancelled(cancelSnapshot)) {
+      this.cleanupCancelledPreStreamAIMessage(aiMessage)
       return
     }
 
     await this.prepareProviderDocumentsForRequest(apiConfig, requestMessages, cancelSnapshot)
 
     if (this.isCancelled(cancelSnapshot)) {
+      this.cleanupCancelledPreStreamAIMessage(aiMessage)
       return
     }
 
@@ -3510,9 +4072,21 @@ Use relevant facts already present in these results to answer directly. Report m
       reasoningLevel,
       requestTools,
       promptOptions.currentTime,
-      new ToolExecutionContext(snapshotSessionId, requestId, 'main',
-        apiConfig.modelSupportsVision === true, apiConfig.modelSupportsDocuments === true,
-        apiConfig.providerId, modelId),
+      new ToolExecutionContext(
+        snapshotSessionId,
+        requestId,
+        'main',
+        this.supportsNativeVisionWireForModel(apiConfig.providerId, modelId, apiConfig.modelSupportsVision === true),
+        this.supportsNativePdfWireForModel(
+          apiConfig.providerId,
+          modelId,
+          apiConfig.modelSupportsDocuments === true,
+          apiConfig.baseUrl,
+          apiConfig.apiStyle
+        ),
+        apiConfig.providerId,
+        modelId
+      ),
       async (
         toolCall: ToolCall,
         allowedFunctionNames: string[],
@@ -4146,7 +4720,9 @@ Use relevant facts already present in these results to answer directly. Report m
     usageTracker: RequestTokenUsageTracker,
     automaticCompactionState: AutomaticCompactionState,
     compactionSourceMessages: ChatMessage[],
-    retriedWithoutNativeToolInputs: boolean = false
+    retriedWithoutNativeToolInputs: boolean = false,
+    streamRetryCount: number = 0,
+    streamContinuationCount: number = 0
   ): Promise<void> {
     if (isCancelledFn()) {
       return
@@ -4176,6 +4752,16 @@ Use relevant facts already present in these results to answer directly. Report m
       if (isCancelledFn()) {
         return
       }
+    }
+    // 工具轮或引导轮可能追加了新的原生文档附件（如 Moonshot 场景），必须在每轮请求前完成供应商文档预处理
+    await this.aiApiService.prepareProviderDocumentMessages(
+      apiConfig,
+      requestMessages,
+      undefined,
+      snapshotSessionId
+    )
+    if (isCancelledFn()) {
+      return
     }
     const roundOptions = new ToolRoundOptions()
     roundOptions.webSearchCount = this.countCompletedWebSearchCalls(aiMessage)
@@ -4289,11 +4875,15 @@ Use relevant facts already present in these results to answer directly. Report m
     // 同一轮可能收到多次错误投递：SSE 错误体一次，非 2xx 收尾再一次。降级只能跑一遍，
     // 且开始降级后后续投递不得再弹 toast——否则用户会在一次成功的回答旁看到报错。
     let nativeToolInputFallbackStarted = false
+    let roundAutoRetryStarted = false
+    let roundTerminalSettled = false
+    let roundGeneratedImage = false
     let roundCompactionResumeStarted = false
     let roundHttpRequest: http.HttpRequest | null = null
     let maybeInterruptForAutomaticCompaction = (): void => {}
     const isRoundInactive = (): boolean => isCancelledFn() || roundInterruptedForCompaction ||
-      roundInterruptedForSteering || automaticCompactionState.roundSequence !== roundSequence
+      roundInterruptedForSteering || roundAutoRetryStarted || nativeToolInputFallbackStarted ||
+      roundTerminalSettled || automaticCompactionState.roundSequence !== roundSequence
 
     const appendResponseTextSegment = (type: AssistantResponseSegmentType, content: string): void => {
       if (content === '') {
@@ -4594,7 +5184,7 @@ Use relevant facts already present in these results to answer directly. Report m
         aiMessage.finishGeneration()
         aiMessage.isSearching = false
         onAIMessageUpdated(aiMessage)
-        this.clearPendingAIMessageIfMatches(aiMessage.id)
+        this.persistTerminalAIMessageToSession(snapshotSession, snapshotSessionId, aiMessage)
         this.unregisterActiveRequest(requestId)
         getSubAgentService().clearRuntime()
         onError(message)
@@ -4840,9 +5430,21 @@ Use relevant facts already present in these results to answer directly. Report m
             this.buildAllowedToolFunctionNames(toolsForThisRound),
             webSearchCallLimit,
             knowledgeSearchCallLimit,
-            new ToolExecutionContext(snapshotSessionId, requestId, 'main',
-              apiConfig.modelSupportsVision === true, apiConfig.modelSupportsDocuments === true,
-              apiConfig.providerId, modelId)
+            new ToolExecutionContext(
+              snapshotSessionId,
+              requestId,
+              'main',
+              this.supportsNativeVisionWireForModel(apiConfig.providerId, modelId, apiConfig.modelSupportsVision === true),
+              this.supportsNativePdfWireForModel(
+                apiConfig.providerId,
+                modelId,
+                apiConfig.modelSupportsDocuments === true,
+                apiConfig.baseUrl,
+                apiConfig.apiStyle
+              ),
+              apiConfig.providerId,
+              modelId
+            )
           )
           if (isCancelledFn()) {
             return
@@ -4852,9 +5454,18 @@ Use relevant facts already present in these results to answer directly. Report m
           if (this.hasCancelledToolResult(toolResults)) {
             console.info('ChatViewModel', 'Tool execution was cancelled')
             aiMessage.finishGeneration()
+            aiMessage.isSearching = false
+            this.clearContextCompactionUi(aiMessage)
             onAIMessageUpdated(aiMessage)
-            onComplete()
+            if (this.hasMeaningfulPendingMessageContent(aiMessage)) {
+              this.persistTerminalAIMessageToSession(snapshotSession, snapshotSessionId, aiMessage)
+            } else {
+              this.clearPendingAIMessageIfMatches(aiMessage.id)
+            }
+            this.unregisterActiveRequest(requestId)
+            getSubAgentService().clearRuntime()
             this.toolExecutionService.clearCancelCheckCallback()
+            onComplete()
             return
           }
 
@@ -5132,7 +5743,7 @@ Use relevant facts already present in these results to answer directly. Report m
         }
       },
       (error: string) => {
-        if (isRoundInactive() || nativeToolInputFallbackStarted) {
+        if (isRoundInactive() || nativeToolInputFallbackStarted || roundAutoRetryStarted) {
           return
         }
         this.setPendingAIMessageSteeringInterrupter(aiMessage.id, undefined)
@@ -5157,16 +5768,19 @@ Use relevant facts already present in these results to answer directly. Report m
         if (roundInterruptedForCompaction || roundInterruptedForSteering) {
           return
         }
-        flushBufferedRoundOutput()
         usageTracker.finishRound(roundGeneratedContentTokens + roundGeneratedReasoningTokens)
         usageTracker.applyToMessage()
 
         const finishWithError = (): void => {
-          if (!aiMessage.isGenerating || isCancelledFn()) return
+          if (roundTerminalSettled || !aiMessage.isGenerating || isCancelledFn()) return
+          roundTerminalSettled = true
+          flushBufferedRoundOutput()
           this.fillEmptyAIContentPlaceholder(aiMessage, error)
           aiMessage.finishGeneration()
           aiMessage.isSearching = false
+          this.clearContextCompactionUi(aiMessage)
           onAIMessageUpdated(aiMessage)
+          this.persistTerminalAIMessageToSession(snapshotSession, snapshotSessionId, aiMessage)
 
           if (isUserCancelledFn()) {
             setUserCancelled(false)
@@ -5175,28 +5789,30 @@ Use relevant facts already present in these results to answer directly. Report m
           } else {
             onError(error)
           }
-          this.clearPendingAIMessageIfMatches(aiMessage.id)
           this.unregisterActiveRequest(requestId)
           getSubAgentService().clearRuntime()
         }
 
         // 模型能力被标成支持原生文档/图片，但该接口并不接受对应的 content part 时，整轮会
-        // 直接 400。工具本身已经成功，丢掉原生文件重试一次比让这一轮彻底失败更有用。
+        // 直接 400。无论附件来自用户消息还是工具结果，自动提取本地文本并重试一次。
         if (!isUserCancelledFn() && !isCancelledFn() && !retriedWithoutNativeToolInputs &&
-          this.isNativeToolInputRejection(error) &&
-          this.hasNativeToolInputs(requestMessages)) {
+          this.isNativeAttachmentRejection(error) &&
+          this.hasNativeAttachmentsInMessages(requestMessages)) {
           nativeToolInputFallbackStarted = true
           console.warn('ChatViewModel',
-            `Provider rejected tool-supplied native file input; falling back to text: ${error}`)
+            `Provider rejected native attachment input; falling back to text: ${error}`)
+          this.notifyReconnectNotice(
+            snapshotSessionId,
+            pickPromptText(getAppPromptLanguage(), '当前接口不支持原生文件直传，已自动提取文本重试…',
+              'Provider rejected native file input; retrying with extracted text...')
+          )
           rollbackStreamedRoundOutput()
           discardCurrentRoundResponseSegments()
           roundContentBuffer = ''
           roundReasoningBuffer = ''
-          aiMessage.content = ''
-          aiMessage.reasoningContent = ''
           onAIMessageUpdated(aiMessage)
-          this.degradeNativeToolInputsToText(requestMessages, snapshotSessionId,
-            apiConfig.providerId, modelId).then((): void => {
+          this.degradeNativeAttachmentsToText(requestMessages, snapshotSessionId,
+            apiConfig.providerId, modelId, error).then((): void => {
             if (isCancelledFn()) {
               return
             }
@@ -5245,6 +5861,160 @@ Use relevant facts already present in these results to answer directly. Report m
           return
         }
 
+        const isRetryCancelledNow = (): boolean => isUserCancelledFn() || isCancelledFn()
+        if (!isRetryCancelledNow() && !roundToolExecutionStarted && !roundGeneratedImage &&
+          isRetryableNetworkOrStreamError(error)) {
+          const canCleanlyRetryRound = roundGeneratedContent === '' || roundHasToolCallDelta
+          if (canCleanlyRetryRound && streamRetryCount < MAX_STREAM_RETRY_ATTEMPTS) {
+            roundAutoRetryStarted = true
+            localFirstChunkThrottle.reset()
+            localContentThrottle.reset()
+            localReasoningThrottle.reset()
+            setHasReceivedFirstChunk(false)
+            rollbackStreamedRoundOutput()
+            discardCurrentRoundResponseSegments()
+            roundContentBuffer = ''
+            roundReasoningBuffer = ''
+            onAIMessageUpdated(aiMessage)
+            if (roundHttpRequest !== null) {
+              try {
+                roundHttpRequest.destroy()
+              } catch (_err) {}
+            }
+            this.updateActiveRequestHandle(requestId, null)
+            this.aiApiService.resetThinkingState()
+            const nextAttempt = streamRetryCount + 1
+            const backoffMs = computeRetryBackoffMs(nextAttempt, error)
+            this.notifyReconnectNotice(
+              snapshotSessionId,
+              buildReconnectNoticeText(nextAttempt, MAX_STREAM_RETRY_ATTEMPTS, false, getAppPromptLanguage())
+            )
+            console.warn(
+              'ChatViewModel',
+              `[executeToolCallLoop] Transient error, auto-retrying (${nextAttempt}/${MAX_STREAM_RETRY_ATTEMPTS}) in ${backoffMs}ms: ${error}`
+            )
+            sleepWithCancel(backoffMs, isRetryCancelledNow).then((canContinue: boolean): void => {
+              if (!canContinue || isRetryCancelledNow()) {
+                return
+              }
+              this.executeToolCallLoop(
+                apiConfig,
+                requestMessages,
+                modelId,
+                aiMessage,
+                onAIMessageUpdated,
+                onComplete,
+                onError,
+                tools,
+                toolCallbacks,
+                reasoningLevel,
+                requestTemperature,
+                iteration,
+                webSearchCallLimit,
+                knowledgeSearchCallLimit,
+                snapshotSessionId,
+                snapshotSession,
+                shouldAutoGenerateTitle,
+                requestId,
+                isCancelledFn,
+                isUserCancelledFn,
+                isToolCancelledFn,
+                setUserCancelled,
+                getHasReceivedFirstChunk,
+                setHasReceivedFirstChunk,
+                localFirstChunkThrottle,
+                localContentThrottle,
+                localReasoningThrottle,
+                usageTracker,
+                automaticCompactionState,
+                compactionSourceMessages,
+                retriedWithoutNativeToolInputs,
+                nextAttempt,
+                streamContinuationCount
+              ).catch((retryError: Object): void => {
+                console.error('ChatViewModel', `[executeToolCallLoop] Auto-retry failed: ${JSON.stringify(retryError)}`)
+                finishWithError()
+              })
+            })
+            return
+          }
+
+          if (!roundHasToolCallDelta && roundGeneratedContent !== '' &&
+            streamContinuationCount < MAX_STREAM_CONTINUATION_ATTEMPTS) {
+            roundAutoRetryStarted = true
+            localFirstChunkThrottle.reset()
+            localContentThrottle.reset()
+            localReasoningThrottle.reset()
+            setHasReceivedFirstChunk(false)
+            if (roundHttpRequest !== null) {
+              try {
+                roundHttpRequest.destroy()
+              } catch (_err) {}
+            }
+            this.updateActiveRequestHandle(requestId, null)
+            this.aiApiService.resetThinkingState()
+            const nextCont = streamContinuationCount + 1
+            const backoffMs = computeRetryBackoffMs(nextCont, error)
+            this.notifyReconnectNotice(
+              snapshotSessionId,
+              buildReconnectNoticeText(nextCont, MAX_STREAM_CONTINUATION_ATTEMPTS, true, getAppPromptLanguage())
+            )
+            console.warn(
+              'ChatViewModel',
+              `[executeToolCallLoop] Mid-stream drop, resuming (${nextCont}/${MAX_STREAM_CONTINUATION_ATTEMPTS}) in ${backoffMs}ms: ${error}`
+            )
+            const partialAssistant = new RequestMessage('assistant', roundGeneratedContent)
+            partialAssistant.reasoningContent = roundGeneratedReasoning
+            requestMessages.push(partialAssistant)
+            requestMessages.push(new RequestMessage('user', buildSeamlessContinuationPrompt(getAppPromptLanguage())))
+            automaticCompactionState.mergeNextContentSegment = true
+            sleepWithCancel(backoffMs, isRetryCancelledNow).then((canContinue: boolean): void => {
+              if (!canContinue || isRetryCancelledNow()) {
+                return
+              }
+              this.executeToolCallLoop(
+                apiConfig,
+                requestMessages,
+                modelId,
+                aiMessage,
+                onAIMessageUpdated,
+                onComplete,
+                onError,
+                tools,
+                toolCallbacks,
+                reasoningLevel,
+                requestTemperature,
+                iteration,
+                webSearchCallLimit,
+                knowledgeSearchCallLimit,
+                snapshotSessionId,
+                snapshotSession,
+                shouldAutoGenerateTitle,
+                requestId,
+                isCancelledFn,
+                isUserCancelledFn,
+                isToolCancelledFn,
+                setUserCancelled,
+                getHasReceivedFirstChunk,
+                setHasReceivedFirstChunk,
+                localFirstChunkThrottle,
+                localContentThrottle,
+                localReasoningThrottle,
+                usageTracker,
+                automaticCompactionState,
+                compactionSourceMessages,
+                retriedWithoutNativeToolInputs,
+                0,
+                nextCont
+              ).catch((contError: Object): void => {
+                console.error('ChatViewModel', `[executeToolCallLoop] Auto-continuation failed: ${JSON.stringify(contError)}`)
+                finishWithError()
+              })
+            })
+            return
+          }
+        }
+
         finishWithError()
       },
 	      requestTemperature,
@@ -5268,6 +6038,7 @@ Use relevant facts already present in these results to answer directly. Report m
         if (isRoundInactive()) {
           return
         }
+        roundGeneratedImage = true
         try {
           await this.saveAIGeneratedImage(base64Data, mimeType, aiMessage, onAIMessageUpdated, true)
         } catch (error) {
@@ -5484,32 +6255,55 @@ Use relevant facts already present in these results to answer directly. Report m
     onAIMessageUpdated(aiMessage)
   }
 
-  // 删除消息
+  // 删除单条消息（自动重连子节点父指针并修正 activeLeafId，避免产生断链）
   async deleteMessage(messageId: string): Promise<void> {
-    await this.databaseService.deleteMessage(messageId)
-    if (this.currentSession !== null) {
-      const index = this.currentSession.messages.findIndex((m: ChatMessage) => m.id === messageId)
-      if (index >= 0) {
-        this.currentSession.messages.splice(index, 1)
-        this.currentSession.messageCount = Math.max(0, this.currentSession.messageCount - 1)
-      }
-    }
+    await this.deleteMessagesFromIndex([messageId])
   }
 
-  // 批量删除消息（用于重新生成功能）
+  // 批量删除消息（自动把存活子节点重连到最近的存活祖先并修正 activeLeafId，防止断链丢历史）
   async deleteMessagesFromIndex(messageIds: string[]): Promise<void> {
-    await this.databaseService.deleteMessagesByIds(messageIds)
+    if (messageIds.length === 0) {
+      return
+    }
+    const deletedSet = new Set<string>(messageIds)
     if (this.currentSession !== null) {
-      // 从 currentSession.messages 中移除这些消息
+      const snapshotBefore = this.currentSession.messages.slice()
+      const previousActiveLeafId = this.currentSession.activeLeafId
+      const reparentFixes = computeReparentFixesForDeletedIds(snapshotBefore, deletedSet)
+
+      for (let i = 0; i < reparentFixes.length; i++) {
+        const fix = reparentFixes[i]
+        const targetIndex = this.currentSession.messages.findIndex((m: ChatMessage) => m.id === fix.messageId)
+        if (targetIndex >= 0) {
+          this.currentSession.messages[targetIndex].parentId = fix.parentId
+        }
+        await this.databaseService.updateMessageParentId(fix.messageId, fix.parentId)
+      }
+
+      await this.databaseService.deleteMessagesByIds(messageIds)
+
       for (let i = 0; i < messageIds.length; i++) {
         this.clearPendingAIMessageIfMatches(messageIds[i])
         const index = this.currentSession.messages.findIndex((m: ChatMessage) => m.id === messageIds[i])
         if (index >= 0) {
           this.currentSession.messages.splice(index, 1)
-          this.currentSession.messageCount = Math.max(0, this.currentSession.messageCount - 1)
         }
       }
+      this.currentSession.messageCount = this.currentSession.messages.length
+
+      const nextLeafId = resolveActiveLeafAfterBatchDelete(
+        snapshotBefore,
+        this.currentSession.messages,
+        previousActiveLeafId,
+        deletedSet
+      )
+      if (this.currentSession.activeLeafId !== nextLeafId) {
+        this.currentSession.activeLeafId = nextLeafId
+        await this.databaseService.updateSessionActiveLeaf(this.currentSession.id, nextLeafId)
+      }
+      return
     }
+    await this.databaseService.deleteMessagesByIds(messageIds)
   }
 
   // ============ 消息级对话树版本 ============
@@ -5555,7 +6349,7 @@ Use relevant facts already present in these results to answer directly. Report m
 
   /**
    * 删除某条消息及其整条子树（其全部后代）。
-   * 删除后把活跃叶子修正到被删消息的父节点（若父节点存在），否则回退到时间线最后一条。
+   * 若存在存活的兄弟版本，自动切到最近的兄弟分支叶子；否则回退到父节点或剩余最新消息。
    * 返回删除后的新活跃路径。
    */
   async deleteMessageSubtree(message: ChatMessage): Promise<ChatMessage[] | null> {
@@ -5577,15 +6371,7 @@ Use relevant facts already present in these results to answer directly. Report m
       }
     }
     this.currentSession.messageCount = all.length
-    // 修正活跃叶子
-    const parentId = message.parentId
-    let newLeafId = ''
-    if (parentId !== '') {
-      const parentExists = all.some((m: ChatMessage) => m.id === parentId)
-      if (parentExists) {
-        newLeafId = parentId
-      }
-    }
+    const newLeafId = resolveActiveLeafAfterSubtreeDelete(all, message)
     this.currentSession.activeLeafId = newLeafId
     await this.databaseService.updateSessionActiveLeaf(this.currentSession.id, newLeafId)
     return computeActivePath(all, this.currentSession.activeLeafId)
@@ -5635,6 +6421,8 @@ Use relevant facts already present in these results to answer directly. Report m
   stopGeneration(): void {
     // 取消令牌前移：确保”仍在准备阶段的发送流程”也能被终止
     this.cancelToken = this.cancelToken + 1
+    // 清空可能尚未消费的分叉上下文，防止中断后残留并吞掉下一条普通用户消息
+    this.pendingForkContext = null
     this.toolExecutionService.cancelAllPendingAskUserAnswers()
     this.pendingSteeringMessages.clear()
 
@@ -5644,10 +6432,12 @@ Use relevant facts already present in these results to answer directly. Report m
     // 遍历所有活跃请求，调用取消回调并销毁 HTTP 请求
     this.activeRequests.forEach((info: ActiveRequestInfo, requestId: string) => {
       info.cancelCallback()
-      try {
-        info.httpRequest.destroy()
-      } catch (e) {
-        // ignore destroy errors
+      if (info.httpRequest !== null) {
+        try {
+          info.httpRequest.destroy()
+        } catch (e) {
+          // ignore destroy errors
+        }
       }
       this.unregisterActiveRequest(requestId)
     })
@@ -6197,40 +6987,85 @@ ${context !== '' ? context : '(无历史对话)'}
     return false
   }
 
-  private hasNativeToolInputs(messages: RequestMessage[]): boolean {
+  private hasNativeAttachmentsInMessages(messages: RequestMessage[]): boolean {
     for (let i = 0; i < messages.length; i++) {
-      if (messages[i].sourceToolCallId !== '' && messages[i].attachments.length > 0) {
+      if (messages[i].attachments.length > 0) {
         return true
       }
     }
     return false
   }
 
-  // 接口拒收原生文件后，由 APP 就地把原文件换成本地提取的文本，并改写配对的工具结果，
-  // 使这段历史看起来就像该工具本来就返回了文本。模型不需要知道降级发生过，也就不必
-  // 多花一轮重新调用工具；否则实现细节会漏进模型的思考过程。
-  private async degradeNativeToolInputsToText(
+  private isFileSpecificRejectionError(error: string): boolean {
+    const normalized = error.toLowerCase()
+    return normalized.includes('file_id') ||
+      normalized.includes('file_data') ||
+      normalized.includes('part type: file') ||
+      normalized.includes('type=file') ||
+      normalized.includes('input_file') ||
+      normalized.includes('document') ||
+      normalized.includes('application/pdf')
+  }
+
+  // 接口拒收原生文件后，由 APP 就地把原文件换成本地提取的文本：
+  // - 对工具提供的附件：改写配对的工具结果并移除临时 user 载体；
+  // - 对用户/历史消息附件：在保留原 user 消息的前提下，移除拒收的二进制附件并内联追加提取文本；
+  // - 若报错明确指向 file/document 且请求内存在 FILE 附件，优先只降级 FILE，保留合法的视觉图片能力。
+  private async degradeNativeAttachmentsToText(
     messages: RequestMessage[],
     sessionId: string,
     providerId: string,
-    modelId: string
+    modelId: string,
+    error: string = ''
   ): Promise<void> {
+    let hasFileAttachment = false
+    for (let i = 0; i < messages.length; i++) {
+      for (let j = 0; j < messages[i].attachments.length; j++) {
+        if (messages[i].attachments[j].type !== AttachmentType.IMAGE) {
+          hasFileAttachment = true
+          break
+        }
+      }
+      if (hasFileAttachment) {
+        break
+      }
+    }
+    const degradeFilesOnly = hasFileAttachment && this.isFileSpecificRejectionError(error)
+
     const removalIndexes: number[] = []
     for (let i = 0; i < messages.length; i++) {
       const message = messages[i]
-      if (message.sourceToolCallId === '' || message.attachments.length === 0) {
+      if (message.attachments.length === 0) {
         continue
       }
+      const retained: MessageAttachment[] = []
       const sections: string[] = []
       for (let j = 0; j < message.attachments.length; j++) {
         const attachment = message.attachments[j]
-        markNativeFileInputRejected(providerId, modelId, attachment.type === AttachmentType.IMAGE)
+        const isImage = attachment.type === AttachmentType.IMAGE
+        if (degradeFilesOnly && isImage) {
+          retained.push(attachment)
+          continue
+        }
+        markNativeFileInputRejected(providerId, modelId, isImage)
         const text = await extractNativeAttachmentText(attachment, sessionId)
         sections.push(this.buildDegradedToolText(attachment.name, text))
       }
-      this.rewriteToolResultWithText(messages, message.sourceToolCallId, sections.join('\n\n'))
-      message.attachments = []
-      removalIndexes.push(i)
+      message.attachments = retained
+      if (sections.length === 0) {
+        continue
+      }
+      const joinedText = sections.join('\n\n')
+      if (message.sourceToolCallId !== '') {
+        this.rewriteToolResultWithText(messages, message.sourceToolCallId, joinedText)
+        if (retained.length === 0) {
+          removalIndexes.push(i)
+        }
+      } else {
+        message.content = message.content.trim() !== ''
+          ? `${message.content}\n\n${joinedText}`
+          : joinedText
+      }
     }
     for (let i = removalIndexes.length - 1; i >= 0; i--) {
       messages.splice(removalIndexes[i], 1)
@@ -6260,16 +7095,17 @@ ${context !== '' ? context : '(无历史对话)'}
     }
   }
 
-  // 一次失败会投递两遍：SSE 错误体里的裸消息（如 ".messages[6]: file must have a file_id
-  // or file_data"）先到，非 2xx 收尾的 "HTTP 400: {...}" 后到。两种形态都必须识别，
-  // 否则先到的那条会先弹 toast，用户就会在一次成功的回答旁看到报错。
   // 只认请求被判为非法的状态码/错误类型；超时、网络中断等瞬时错误不能触发降级，
   // 否则一次抖动就会让模型永久看不到原文件。
-  private isNativeToolInputRejection(error: string): boolean {
+  private isNativeAttachmentRejection(error: string): boolean {
     const normalized = error.toLowerCase()
     return normalized.includes('400') || normalized.includes('413') ||
       normalized.includes('415') || normalized.includes('422') ||
-      normalized.includes('invalid_request') ||
+      normalized.includes('invalid_request') || normalized.includes('invalid request') ||
+      normalized.includes('invalid part type') || normalized.includes('part type: file') ||
+      normalized.includes('param incorrect') || normalized.includes('invalid parameter') ||
+      normalized.includes('invalid_parameter') || normalized.includes('media_type') ||
+      normalized.includes('unsupported mime') || normalized.includes('only application/pdf') ||
       normalized.includes('file_id') || normalized.includes('file_data')
   }
 

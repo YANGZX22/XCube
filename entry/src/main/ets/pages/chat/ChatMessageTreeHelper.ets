@@ -131,19 +131,27 @@ export function collectSubtreeIds(allMessages: ChatMessage[], node: ChatMessage)
 
 /**
  * 计算当前活跃路径：从 activeLeafId 沿 parentId 回溯到根，再反转。
- * - activeLeafId 为空或找不到对应消息时，回退为按 timestamp 升序的线性序列（兼容旧数据）。
+ * - activeLeafId 为空或找不到对应消息时：
+ *   - 若会话已存在树结构（任意消息有 parentId），回退到最新消息所在分支路径，避免把多分支混排成单列；
+ *   - 若为未建链旧数据，回退为按 timestamp 升序的线性序列。
+ * - 回溯途中若遇到断链（parentId 指向未落库或被旧版单条删除的节点），自动回退衔接时间线上最近的前驱节点，
+ *   防止断链之前的整段历史对话丢失。
  */
 export function computeActivePath(allMessages: ChatMessage[], activeLeafId: string): ChatMessage[] {
   if (allMessages.length === 0) {
     return []
   }
   const map = buildMessageMap(allMessages)
-  const leaf = activeLeafId !== '' ? map.get(activeLeafId) : undefined
+  const ordered = sortByTimestampAsc(allMessages)
+  let leaf = activeLeafId !== '' ? map.get(activeLeafId) : undefined
   if (leaf === undefined) {
-    // 回退：旧数据没有树结构，直接按时间线性返回全部消息
-    const linear = sortByTimestampAsc(allMessages)
-    stampVersionInfo(allMessages, linear)
-    return linear
+    const hasTreeStructure = activeLeafId !== '' && allMessages.some((m: ChatMessage) => m.parentId !== '')
+    if (!hasTreeStructure) {
+      // 回退：旧数据没有树结构，直接按时间线性返回全部消息
+      stampVersionInfo(allMessages, ordered)
+      return ordered
+    }
+    leaf = ordered[ordered.length - 1]
   }
   const reversed: ChatMessage[] = []
   let current: ChatMessage | undefined = leaf
@@ -154,11 +162,41 @@ export function computeActivePath(allMessages: ChatMessage[], activeLeafId: stri
     if (current.parentId === '') {
       break
     }
-    current = map.get(current.parentId)
+    const directParent = map.get(current.parentId)
+    if (directParent !== undefined) {
+      current = directParent
+    } else {
+      current = recoverBrokenParent(ordered, current, visited)
+    }
   }
   reversed.reverse()
   stampVersionInfo(allMessages, reversed)
   return reversed
+}
+
+// 当节点的 parentId 在消息表中缺失（断链）时，在时间线前驱中寻找最近的未访问节点进行自愈衔接
+function recoverBrokenParent(
+  orderedMessages: ChatMessage[],
+  brokenNode: ChatMessage,
+  visited: Set<string>
+): ChatMessage | undefined {
+  let brokenIndex = -1
+  for (let i = 0; i < orderedMessages.length; i++) {
+    if (orderedMessages[i].id === brokenNode.id) {
+      brokenIndex = i
+      break
+    }
+  }
+  if (brokenIndex <= 0) {
+    return undefined
+  }
+  for (let i = brokenIndex - 1; i >= 0; i--) {
+    const candidate = orderedMessages[i]
+    if (!visited.has(candidate.id)) {
+      return candidate
+    }
+  }
+  return undefined
 }
 
 // 给路径上的每条消息写入运行时版本信息（versionIndex / versionCount）
@@ -252,4 +290,116 @@ function isNewerMessage(candidate: ChatMessage, current: ChatMessage): boolean {
     return candidate.timestamp > current.timestamp
   }
   return candidate.id > current.id
+}
+
+/**
+ * 删除某条消息子树后，解析新的 activeLeafId：
+ * 1. 若被删消息存在存活的兄弟版本（同一 parentId），优先切到前一个兄弟版本所在子树的最新叶子（若无前驱兄弟则取第一个后继兄弟），
+ *    避免把 activeLeafId 停在父节点上导致其余存活兄弟分支在 UI 上隐藏且无法切换回来；
+ * 2. 若无存活兄弟且父节点仍存在，回退到父节点；
+ * 3. 否则回退到剩余消息中时间线最新的一条（无剩余消息则为空串）。
+ */
+export function resolveActiveLeafAfterSubtreeDelete(
+  remainingMessages: ChatMessage[],
+  deletedMessage: ChatMessage
+): string {
+  if (remainingMessages.length === 0) {
+    return ''
+  }
+  const parentId = deletedMessage.parentId
+  const survivingSiblings = getChildren(remainingMessages, parentId)
+  if (survivingSiblings.length > 0) {
+    let chosenSibling: ChatMessage = survivingSiblings[0]
+    for (let i = 0; i < survivingSiblings.length; i++) {
+      if (isNewerMessage(deletedMessage, survivingSiblings[i])) {
+        chosenSibling = survivingSiblings[i]
+      } else {
+        break
+      }
+    }
+    return resolveLeafOfSubtree(remainingMessages, chosenSibling).id
+  }
+  if (parentId !== '') {
+    for (let i = 0; i < remainingMessages.length; i++) {
+      if (remainingMessages[i].id === parentId) {
+        return parentId
+      }
+    }
+  }
+  const ordered = sortByTimestampAsc(remainingMessages)
+  return ordered[ordered.length - 1].id
+}
+
+/**
+ * 当按消息 ID 集合删除非完整子树（例如多选删除中间若干条消息）时，
+ * 计算所有存活子消息需要重连到的最近存活祖先，防止产生断链导致前序历史丢失。
+ */
+export function computeReparentFixesForDeletedIds(
+  allMessagesBeforeDelete: ChatMessage[],
+  deletedIds: Set<string>
+): LegacyChainFix[] {
+  if (allMessagesBeforeDelete.length === 0 || deletedIds.size === 0) {
+    return []
+  }
+  const map = buildMessageMap(allMessagesBeforeDelete)
+  const fixes: LegacyChainFix[] = []
+  for (let i = 0; i < allMessagesBeforeDelete.length; i++) {
+    const msg = allMessagesBeforeDelete[i]
+    if (deletedIds.has(msg.id)) {
+      continue
+    }
+    if (msg.parentId === '' || !deletedIds.has(msg.parentId)) {
+      continue
+    }
+    let candidateParentId = msg.parentId
+    const visited = new Set<string>()
+    visited.add(msg.id)
+    while (candidateParentId !== '' && deletedIds.has(candidateParentId) && !visited.has(candidateParentId)) {
+      visited.add(candidateParentId)
+      const deletedNode = map.get(candidateParentId)
+      candidateParentId = deletedNode !== undefined ? deletedNode.parentId : ''
+    }
+    if (candidateParentId !== '' && (!map.has(candidateParentId) || deletedIds.has(candidateParentId))) {
+      candidateParentId = ''
+    }
+    if (candidateParentId !== msg.parentId) {
+      fixes.push({ messageId: msg.id, parentId: candidateParentId })
+    }
+  }
+  return fixes
+}
+
+/**
+ * 多选删除若干节点（并完成重连）后，若原 activeLeafId 被删，计算新的 activeLeafId。
+ */
+export function resolveActiveLeafAfterBatchDelete(
+  allMessagesBeforeDelete: ChatMessage[],
+  remainingMessages: ChatMessage[],
+  previousActiveLeafId: string,
+  deletedIds: Set<string>
+): string {
+  if (remainingMessages.length === 0) {
+    return ''
+  }
+  if (previousActiveLeafId !== '' && !deletedIds.has(previousActiveLeafId)) {
+    const remainingMap = buildMessageMap(remainingMessages)
+    if (remainingMap.has(previousActiveLeafId)) {
+      return previousActiveLeafId
+    }
+  }
+  const beforeMap = buildMessageMap(allMessagesBeforeDelete)
+  const remainingMap = buildMessageMap(remainingMessages)
+  let ancestorId = previousActiveLeafId
+  const visited = new Set<string>()
+  while (ancestorId !== '' && !visited.has(ancestorId)) {
+    visited.add(ancestorId)
+    const surviving = remainingMap.get(ancestorId)
+    if (surviving !== undefined) {
+      return resolveLeafOfSubtree(remainingMessages, surviving).id
+    }
+    const oldNode = beforeMap.get(ancestorId)
+    ancestorId = oldNode !== undefined ? oldNode.parentId : ''
+  }
+  const ordered = sortByTimestampAsc(remainingMessages)
+  return ordered[ordered.length - 1].id
 }
