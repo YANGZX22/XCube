@@ -1,5 +1,6 @@
 import { isBuiltinSkillId } from '../config/BuiltinSkillIds'
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/AdaptiveSheetOptions'
 import { SettingsSectionHeading } from './settings/SettingsSectionHeading'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
@@ -2882,7 +2883,7 @@ export struct ToolsCenterPanel {
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showBrowserConfigSheet, this.BrowserConfigSheetBuilder(), {
+        .bindSheet($$this.showBrowserConfigSheet, this.BrowserConfigSheetBuilder(), withAdaptiveSheetOptions({
           height: SheetSize.FIT_CONTENT,
           showClose: false,
           dragBar: true,
@@ -2890,12 +2891,12 @@ export struct ToolsCenterPanel {
           systemMaterial: createAppImmersiveMaterial(),
           preferType: SheetType.BOTTOM,
           onDisappear: (): void => { this.showBrowserConfigSheet = false }
-        })
+        }, AdaptiveBindSheetSize.STANDARD))
 
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showSearchConfigSheet, this.SearchConfigSheetBuilder(), {
+        .bindSheet($$this.showSearchConfigSheet, this.SearchConfigSheetBuilder(), withAdaptiveSheetOptions({
           height: SheetSize.FIT_CONTENT,
           showClose: false,
           dragBar: true,
@@ -2914,12 +2915,12 @@ export struct ToolsCenterPanel {
             this.showSearchConfigSheet = false
             this.loadSearchSettings()
           }
-        })
+        }, AdaptiveBindSheetSize.STANDARD))
 
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showModLensConfigSheet, this.ModLensConfigSheetBuilder(), {
+        .bindSheet($$this.showModLensConfigSheet, this.ModLensConfigSheetBuilder(), withAdaptiveSheetOptions({
           systemMaterial: createAppImmersiveMaterial(),
           height: SheetSize.LARGE,
           detents: [SheetSize.LARGE],
@@ -2934,12 +2935,12 @@ export struct ToolsCenterPanel {
             this.enableModLensAfterSave = false
             this.loadModLensConfig()
           }
-        })
+        }, AdaptiveBindSheetSize.STANDARD))
 
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showSkillConfigSheet, this.SkillConfigSheetBuilder(), {
+        .bindSheet($$this.showSkillConfigSheet, this.SkillConfigSheetBuilder(), withAdaptiveSheetOptions({
           height: SheetSize.LARGE,
           detents: [SheetSize.LARGE],
           showClose: false,
@@ -2956,12 +2957,12 @@ export struct ToolsCenterPanel {
             this.originalSkillEntry = ''
             this.loadSkills()
           }
-        })
+        }, AdaptiveBindSheetSize.WIDE))
 
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showMcpServerSheet, this.McpServerSheetBuilder(), {
+        .bindSheet($$this.showMcpServerSheet, this.McpServerSheetBuilder(), withAdaptiveSheetOptions({
           systemMaterial: createAppImmersiveMaterial(),
           height: SheetSize.LARGE,
           detents: [SheetSize.LARGE],
@@ -2971,7 +2972,7 @@ export struct ToolsCenterPanel {
           onDisappear: () => {
             this.showMcpServerSheet = false
           }
-        })
+        }, AdaptiveBindSheetSize.WIDE))
     }
     .width('100%')
     .height('100%')

@@ -1,4 +1,5 @@
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/AdaptiveSheetOptions'
 import { MaterialEffectPreset } from '../config/MaterialEffectPreset'
 import { SettingsSectionHeading } from '../components/settings/SettingsSectionHeading'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from '../components/settings/SettingsTypography'
@@ -943,7 +944,7 @@ struct AboutPage {
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showWhatsNewSheet, this.WhatsNewSheetBuilder(), {
+        .bindSheet($$this.showWhatsNewSheet, this.WhatsNewSheetBuilder(), withAdaptiveSheetOptions({
           height: SheetSize.FIT_CONTENT,
           dragBar: true,
           showClose: false,
@@ -957,12 +958,12 @@ struct AboutPage {
           onDisappear: () => {
             this.showWhatsNewSheet = false
           }
-        })
+        }, AdaptiveBindSheetSize.STANDARD))
     }
     .width('100%')
     .height('100%')
     .backgroundColor(getAppUiState().themeBackground)
-    .bindSheet($$this.showLicensesSheet, this.LicensesSheetBuilder(), {
+    .bindSheet($$this.showLicensesSheet, this.LicensesSheetBuilder(), withAdaptiveSheetOptions({
       height: SheetSize.LARGE,
       detents: [SheetSize.LARGE],
       dragBar: true,
@@ -975,7 +976,7 @@ struct AboutPage {
       onDisappear: () => {
         this.showLicensesSheet = false
       }
-    })
+    }, AdaptiveBindSheetSize.WIDE))
   }
 
   @Builder

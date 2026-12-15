@@ -136,8 +136,7 @@ export struct ChatMessageListItem {
       }
       .width('100%')
       .constraintSize({
-        maxWidth: getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT ?
-          99999 : this.getEffectiveContentMaxWidth()
+        maxWidth: this.getEffectiveContentMaxWidth()
       })
     }
     .width('100%')

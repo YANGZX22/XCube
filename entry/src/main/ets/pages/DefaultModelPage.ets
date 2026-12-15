@@ -4,6 +4,7 @@ import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/I
 import { PromptTemplateEditor, PromptVariable } from '../components/settings/PromptTemplateEditor'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
 import { HdsSheetContainer } from '../components/HdsSheetContainer'
+import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/AdaptiveSheetOptions'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 // 默认模型配置页面
 import { DefaultModelService } from '../services/DefaultModelService'
@@ -226,7 +227,7 @@ struct DefaultModelPage {
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showModelSheet, this.ModelSelectSheet(), {
+        .bindSheet($$this.showModelSheet, this.ModelSelectSheet(), withAdaptiveSheetOptions({
           height: SheetSize.LARGE,
           dragBar: true,
           showClose: false,
@@ -234,12 +235,12 @@ struct DefaultModelPage {
           blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
           systemMaterial: getStaticSheetMaterial(),
           preferType: SheetType.BOTTOM
-        })
+        }, AdaptiveBindSheetSize.STANDARD))
 
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showPromptSheet, this.PromptEditSheet(), {
+        .bindSheet($$this.showPromptSheet, this.PromptEditSheet(), withAdaptiveSheetOptions({
           height: SheetSize.LARGE,
           dragBar: true,
           showClose: false,
@@ -248,7 +249,7 @@ struct DefaultModelPage {
           systemMaterial: getStaticSheetMaterial(),
           preferType: SheetType.BOTTOM,
           keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE
-        })
+        }, AdaptiveBindSheetSize.WIDE))
     }
     .width('100%')
     .height('100%')

@@ -1,4 +1,5 @@
 import { skillReferenceText } from '../utils/SlashCommandUtils'
+import { stripMarkdownForPreview } from '../utils/ChatSessionDisplayHelper'
 import { parseReplyAnnotations, ReplyAnnotation } from '../models/ReplyAnnotation'
 import { getBuiltinBrowserManager } from './BuiltinBrowserManager'
 import { relationalStore } from '@kit.ArkData'
@@ -1011,7 +1012,7 @@ export class DatabaseService {
     if (content === '') {
       return ''
     }
-    const normalized = content.replace(/\s+/g, ' ').trim()
+    const normalized = stripMarkdownForPreview(content)
     if (normalized.length === 0) {
       return ''
     }

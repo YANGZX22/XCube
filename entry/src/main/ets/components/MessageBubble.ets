@@ -1,6 +1,7 @@
 import { AiThemePreview } from './chat/AiThemePreview'
 import { ChatThemeProposal, readThemeProposal } from '../utils/AiThemeUtils'
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/AdaptiveSheetOptions'
 import { InteractiveMaterialRow } from './InteractiveMaterialRow'
 import { FileIcon } from './FileIcon'
 import { ChatRichContentSurface } from './ChatRichContentSurface'
@@ -714,14 +715,14 @@ export struct MessageBubble {
         TransitionEffect.OPACITY
       ).animation({ duration: this.isManuscriptMode ? 500 : 250, curve: Curve.EaseOut })
     )
-    .bindSheet($$this.showLatexPreview, this.LatexPreviewSheet(), {
+    .bindSheet($$this.showLatexPreview, this.LatexPreviewSheet(), withAdaptiveSheetOptions({
       systemMaterial: createAppImmersiveMaterial(),
       height: '32%',
       detents: ['32%', '50%'],
       dragBar: true,
       showClose: false,
       maskColor: '#00000000'
-    })
+    }, AdaptiveBindSheetSize.STANDARD))
   }
 
   @Builder
@@ -3228,7 +3229,7 @@ export struct MessageBubble {
             }
           }
           .width('100%')
-          .bindSheet($$this.showSubAgentPreviewSheet, this.SubAgentPreviewSheet(), {
+          .bindSheet($$this.showSubAgentPreviewSheet, this.SubAgentPreviewSheet(), withAdaptiveSheetOptions({
             height: '75%',
             detents: ['75%', '100%'],
             dragBar: false,
@@ -3237,7 +3238,7 @@ export struct MessageBubble {
             systemMaterial: createAppImmersiveMaterial({
               materialColor: Color.Transparent
             })
-          })
+          }, AdaptiveBindSheetSize.WIDE))
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)

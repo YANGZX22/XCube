@@ -3,6 +3,7 @@ import { getThemeService } from '../../services/ThemeService'
 import { getAppUiState } from '../../state/AppUiState'
 import { OPEN_THEME_DESIGN_CHAT } from '../../config/BuiltinSkillIds'
 import { createAppImmersiveMaterial } from '../../utils/AppMaterial'
+import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../../utils/AdaptiveSheetOptions'
 import { pickLocalizedText } from '../../utils/LocalizedTextUtils'
 import { shouldUseWrappedMaterial } from '../../utils/WrappedMaterialSupport'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../ImmersiveListSurface'
@@ -115,11 +116,11 @@ export struct AiThemeCard {
       }
     }
     .width('100%')
-    .bindSheet($$this.previewOpen, this.SavedPreview(), {
+    .bindSheet($$this.previewOpen, this.SavedPreview(), withAdaptiveSheetOptions({
       height: SheetSize.FIT_CONTENT, dragBar: true, showClose: false,
       preferType: SheetType.BOTTOM, backgroundColor: Color.Transparent,
       blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
       systemMaterial: createAppImmersiveMaterial()
-    })
+    }, AdaptiveBindSheetSize.STANDARD))
   }
 }

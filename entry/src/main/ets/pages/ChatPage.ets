@@ -1,12 +1,20 @@
 import { createAppImmersiveMaterial, getCardMaterialPreset } from '../utils/AppMaterial'
+import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/AdaptiveSheetOptions'
 import { MaterialEffectPreset } from '../config/MaterialEffectPreset'
 import { MAX_REPLY_ANNOTATIONS, ReplyAnnotation } from '../models/ReplyAnnotation'
 import { ReplyAnnotationEditor } from '../components/chat/ReplyAnnotationEditor'
 import { ContextWindowDialog } from '../components/chat/ContextWindowDialog'
 import { ChatSessionSidebar } from '../components/chat/ChatSessionSidebar'
-import { OPEN_TAB_FROM_CHAT_SIDEBAR } from './index/IndexNavigationTabs'
+import {
+  CLOSE_WORKSPACE_SPLIT_PANE,
+  OPEN_TAB_FROM_CHAT_SIDEBAR,
+  OPEN_WORKSPACE_SPLIT_PANE,
+  TOGGLE_EXPANDED_SIDEBAR,
+  WorkspaceSplitPaneRequest
+} from './index/IndexNavigationTabs'
+import { isLandscapeExpandedLayout } from '../utils/SettingsPageLayoutHelper'
 import { NewChatWelcome } from '../components/chat/NewChatWelcome'
-import { getSessionsForAssistant } from '../utils/ChatSessionDisplayHelper'
+import { getSessionsForAssistant, stripMarkdownForPreview } from '../utils/ChatSessionDisplayHelper'
 import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
 import { ImmersiveMaterialAnchor } from '../components/ImmersiveMaterialBackdrop'
 import { BuiltinBrowserState } from '../services/BuiltinBrowserService'
@@ -337,6 +345,7 @@ export struct ChatPage {
   @Local inputAreaHeightVp: number = 0
   @Local multiSelectToolbarHeightVp: number = 0
   @Local chatViewportHeightVp: number = 0
+  @Local chatViewportWidthVp: number = 0
   // 输入框是否处于焦点状态（用于控制预览气泡显示）
   @Local isInputFocused: boolean = false
   // 计算滚动偏移
@@ -1291,13 +1300,13 @@ export struct ChatPage {
   }
 
   private getCanvasPanelWidthVp(): number {
-    if (this.windowWidthVp <= 380) {
-      return Math.max(284, this.windowWidthVp - 24)
+    const hostWidth = this.chatViewportWidthVp > 0 ? this.chatViewportWidthVp : this.windowWidthVp
+    const maxSafeWidth = hostWidth > 0 ? Math.max(240, hostWidth - 28) : 380
+    if (hostWidth <= 380) {
+      return Math.max(240, hostWidth - 28)
     }
-    if (this.layoutSizeClass === LayoutSizeClass.EXPANDED) {
-      return 380
-    }
-    return 330
+    const preferred = this.layoutSizeClass === LayoutSizeClass.EXPANDED ? 380 : 330
+    return Math.min(preferred, maxSafeWidth)
   }
 
   private getWorkspacePanelHostHeightVp(): number {
@@ -2255,6 +2264,10 @@ export struct ChatPage {
     })
   }
 
+  private isLandscapeExpandedMode(): boolean {
+    return isLandscapeExpandedLayout(this.layoutSizeClass, this.windowWidthVp, this.windowHeightVp)
+  }
+
   private async openWorkspacePageAfterDraftFlush(initialPath: string, initialView: string): Promise<void> {
     if (this.sessionId === '' && this.hasDraftContent()) {
       try {
@@ -2262,6 +2275,16 @@ export struct ChatPage {
       } catch (error) {
         console.warn('ChatPage', `Failed to flush draft before opening workspace: ${JSON.stringify(error)}`)
       }
+    }
+    if (this.isLandscapeExpandedMode()) {
+      const request: WorkspaceSplitPaneRequest = {
+        sessionId: this.sessionId,
+        sessionTitle: this.sessionTitle,
+        initialPath: initialPath,
+        initialView: initialView
+      }
+      this.getUIContext().getHostContext()?.eventHub.emit(OPEN_WORKSPACE_SPLIT_PANE, request)
+      return
     }
     this.navPathStack.pushPath({
       name: 'PythonWorkspacePage',
@@ -2286,6 +2309,9 @@ export struct ChatPage {
 
   private async handleBrowserOpen(): Promise<void> {
     this.safeStopInputSession()
+    if (this.isLandscapeExpandedMode()) {
+      this.getUIContext().getHostContext()?.eventHub.emit(CLOSE_WORKSPACE_SPLIT_PANE)
+    }
     try {
       await getBuiltinBrowserManager().showForUser(this.sessionId)
     } catch (error) {
@@ -4323,9 +4349,6 @@ export struct ChatPage {
   }
 
   private getPageTopAvoidHeight(): number {
-    if (this.layoutSizeClass === LayoutSizeClass.EXPANDED) {
-      return 0
-    }
     return this.px2vp(this.topAvoidHeight)
   }
 
@@ -4373,10 +4396,15 @@ export struct ChatPage {
       showContextProgress: (this.messages.length > 0 || this.hasDraftContent()) && this.contextWindow.usage.resolved,
       contextPercent: this.contextWindow.usage.percent,
       contextOverThreshold: this.contextWindow.usage.overThreshold,
+      embeddedInExpandedLayout: this.isLandscapeExpandedMode(),
+      expandedSidebarCollapsed: getAppUiState().expandedSidebarCollapsed,
       onNewChat: (): void => {
         this.switchChat({})
       },
       onOpenSessionList: (): void => this.setSessionSidebarVisible(!this.sessionSidebarVisible),
+      onExpandSidebar: (): void => {
+        this.getUIContext().getHostContext()?.eventHub.emit(TOGGLE_EXPANDED_SIDEBAR)
+      },
       onContextProgressClick: (): void => {
         this.openContextUsageDialog()
       },
@@ -4409,21 +4437,31 @@ export struct ChatPage {
 
   @Builder
   private ChatWithSidebar() {
-    ChatSessionSidebar({
-      visible: this.sessionSidebarVisible,
-      searchExpanded: this.sessionSidebarSearchExpanded,
-      activeSessionId: this.sessionId || this.routeParams?.sessionId || '',
-      topInset: this.getPageTopAvoidHeight(),
-      bottomInset: this.px2vp(this.bottomAvoidHeight),
-      loadSessions: (): Promise<ChatSession[]> => this.loadSidebarSessions(),
-      onVisibleChange: (visible: boolean): void => this.setSessionSidebarVisible(visible),
-      onSearchExpandedChange: (expanded: boolean): void => this.setSidebarSearchExpanded(expanded),
-      onOpenTab: (index: number): void => this.openSidebarTab(index),
-      onToggleFavorite: (session: ChatSession, onToggled: (archived: boolean) => void): void =>
-        this.handleToggleArchiveChat(session, onToggled),
-      onDelete: (session: ChatSession, onDeleted: () => void): void => this.handleDeleteChat(session.id, session.title, onDeleted),
-      onSelect: (session: ChatSession): void => this.selectSidebarSession(session)
-    }) {
+    if (this.isLandscapeExpandedMode()) {
+      this.ChatMainContent()
+    } else {
+      ChatSessionSidebar({
+        visible: this.sessionSidebarVisible,
+        searchExpanded: this.sessionSidebarSearchExpanded,
+        activeSessionId: this.sessionId || this.routeParams?.sessionId || '',
+        topInset: this.getPageTopAvoidHeight(),
+        bottomInset: this.px2vp(this.bottomAvoidHeight),
+        loadSessions: (): Promise<ChatSession[]> => this.loadSidebarSessions(),
+        onVisibleChange: (visible: boolean): void => this.setSessionSidebarVisible(visible),
+        onSearchExpandedChange: (expanded: boolean): void => this.setSidebarSearchExpanded(expanded),
+        onOpenTab: (index: number): void => this.openSidebarTab(index),
+        onToggleFavorite: (session: ChatSession, onToggled: (archived: boolean) => void): void =>
+          this.handleToggleArchiveChat(session, onToggled),
+        onDelete: (session: ChatSession, onDeleted: () => void): void => this.handleDeleteChat(session.id, session.title, onDeleted),
+        onSelect: (session: ChatSession): void => this.selectSidebarSession(session)
+      }) {
+        this.ChatMainContent()
+      }
+    }
+  }
+
+  @Builder
+  private ChatMainContent() {
       Stack() {
         // 消息列表 - 占满全屏
         ChatMessageListSection({
@@ -4742,7 +4780,7 @@ export struct ChatPage {
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.isModelSelectorVisible, this.ModelSelectorSheetBuilder(), {
+        .bindSheet($$this.isModelSelectorVisible, this.ModelSelectorSheetBuilder(), withAdaptiveSheetOptions({
           height: this.modelSheetActivePanel === 'edit'
             ? (this.isModelEditAdvancedExpanded ? SheetSize.LARGE : SheetSize.FIT_CONTENT)
             : SheetSize.LARGE,
@@ -4761,12 +4799,12 @@ export struct ChatPage {
               this.isModelEditAdvancedExpanded = false
             })
           }
-        })
+        }, AdaptiveBindSheetSize.STANDARD))
 
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showMessageWebSheet, this.MessageWebSheetBuilder(), {
+        .bindSheet($$this.showMessageWebSheet, this.MessageWebSheetBuilder(), withAdaptiveSheetOptions({
           systemMaterial: createAppImmersiveMaterial(),
           height: SheetSize.LARGE,
           detents: [SheetSize.LARGE],
@@ -4779,11 +4817,11 @@ export struct ChatPage {
               this.showMessageWebSheet = false
             })
           }
-        })
+        }, AdaptiveBindSheetSize.WIDE))
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showPdfPreviewSheet, this.PdfPreviewSheetBuilder(), {
+        .bindSheet($$this.showPdfPreviewSheet, this.PdfPreviewSheetBuilder(), withAdaptiveSheetOptions({
           systemMaterial: createAppImmersiveMaterial(),
           height: SheetSize.LARGE,
           detents: [SheetSize.LARGE],
@@ -4794,11 +4832,11 @@ export struct ChatPage {
               this.closePdfPreview()
             })
           }
-        })
+        }, AdaptiveBindSheetSize.WIDE))
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showSharePreview, this.SharePreviewBuilder(), {
+        .bindSheet($$this.showSharePreview, this.SharePreviewBuilder(), withAdaptiveSheetOptions({
           height: SheetSize.LARGE,
           dragBar: true,
           showClose: false,
@@ -4815,12 +4853,12 @@ export struct ChatPage {
               this.showSharePreview = false
             })
           }
-        })
+        }, AdaptiveBindSheetSize.WIDE))
 
         Column()
           .width(0)
           .height(0)
-          .bindSheet($$this.showToolPickerSheet, this.ToolPickerBuilder(), {
+          .bindSheet($$this.showToolPickerSheet, this.ToolPickerBuilder(), withAdaptiveSheetOptions({
             height: SheetSize.FIT_CONTENT,
             dragBar: true,
             showClose: false,
@@ -4832,12 +4870,12 @@ export struct ChatPage {
                 this.showToolPickerSheet = false
               })
             }
-          })
+          }, AdaptiveBindSheetSize.STANDARD))
 
         Column()
           .width(0)
           .height(0)
-          .bindSheet($$this.showToolExecutionApprovalSheet, this.ToolExecutionApprovalSheetBuilder(), {
+          .bindSheet($$this.showToolExecutionApprovalSheet, this.ToolExecutionApprovalSheetBuilder(), withAdaptiveSheetOptions({
             height: SheetSize.FIT_CONTENT,
             dragBar: true,
             showClose: false,
@@ -4855,12 +4893,12 @@ export struct ChatPage {
                 this.handleToolExecutionApprovalSheetDisappear()
               })
             }
-          })
+          }, AdaptiveBindSheetSize.COMPACT))
 
         Column()
           .width(0)
           .height(0)
-          .bindSheet($$this.showVoiceInputSheet, this.VoiceInputSheetBuilder(), {
+          .bindSheet($$this.showVoiceInputSheet, this.VoiceInputSheetBuilder(), withAdaptiveSheetOptions({
             height: SheetSize.FIT_CONTENT,
             dragBar: true,
             showClose: false,
@@ -4872,7 +4910,7 @@ export struct ChatPage {
                 this.showVoiceInputSheet = false
               })
             }
-          })
+          }, AdaptiveBindSheetSize.COMPACT))
 
 
         // 多选工具栏（多选模式时显示）
@@ -4933,7 +4971,6 @@ export struct ChatPage {
       .clip(true)
       .backgroundColor(this.themeBackground)
       .accessibilityLevel(this.sessionSidebarVisible ? 'no-hide-descendants' : 'auto')
-    }
   }
 
   build() {
@@ -4946,6 +4983,10 @@ export struct ChatPage {
           const height = this.readMeasuredAreaHeight(area)
           if (height > 0 && Math.abs(height - this.chatViewportHeightVp) > 0.5) {
             this.chatViewportHeightVp = height
+          }
+          const width = this.readMeasuredAreaWidth(area)
+          if (width > 0 && Math.abs(width - this.chatViewportWidthVp) > 0.5) {
+            this.chatViewportWidthVp = width
           }
           this.syncTTSOverlayState()
         })
@@ -5569,12 +5610,15 @@ export struct ChatPage {
   }
 
   private buildMessagePreviewText(message: ChatMessage, maxLength: number): string {
-    const contentPreview = this.normalizeInlinePreviewText(getAnnotatedDisplayText(message.content, message.replyAnnotations.length), maxLength)
+    const contentPreview = this.normalizeInlinePreviewText(
+      stripMarkdownForPreview(getAnnotatedDisplayText(message.content, message.replyAnnotations.length)),
+      maxLength
+    )
     if (contentPreview !== '') {
       return contentPreview
     }
     if (message.reasoningContent.trim() !== '') {
-      return this.normalizeInlinePreviewText(message.reasoningContent, maxLength)
+      return this.normalizeInlinePreviewText(stripMarkdownForPreview(message.reasoningContent), maxLength)
     }
     if (message.searchQuery.trim() !== '') {
       return `${pickLocalizedText('搜索：', 'Search: ')}${this.normalizeInlinePreviewText(message.searchQuery, maxLength)}`
@@ -5596,16 +5640,6 @@ export struct ChatPage {
     return !this.showImagePreview && !this.isMultiSelectMode && !this.isEditingMessage && this.messages.length > 0
   }
 
-  private stripMarkdownForWheelPreview(text: string): string {
-    return text
-      .replace(/```[\s\S]*?```/g, ' [代码] ')
-      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-      .replace(/[#>*_`~]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-  }
-
   private buildHistoryWheelItems(): ChatHistoryWheelItem[] {
     const items: ChatHistoryWheelItem[] = []
     for (let i = 0; i < this.messages.length; i++) {
@@ -5613,21 +5647,18 @@ export struct ChatPage {
       const roleLabel = this.getMessageRoleLabel(message.role)
       let headerTitle = `${roleLabel} · #${i + 1}`
       if (message.role === MessageRole.ASSISTANT && i > 0 && this.messages[i - 1].role === MessageRole.USER) {
-        const question = this.stripMarkdownForWheelPreview(
-          this.buildMessagePreviewText(this.messages[i - 1], 48)
-        )
+        const question = this.buildMessagePreviewText(this.messages[i - 1], 48)
         if (question !== '') {
           headerTitle = question
         }
       }
-      const rawPreview = this.buildMessagePreviewText(message, 180)
-      const cleanedPreview = this.stripMarkdownForWheelPreview(rawPreview)
+      const preview = this.buildMessagePreviewText(message, 180)
       items.push(new ChatHistoryWheelItem(
         i,
         message.role,
         roleLabel,
         headerTitle,
-        cleanedPreview !== '' ? cleanedPreview : rawPreview
+        preview
       ))
     }
     return items
@@ -6069,6 +6100,14 @@ export struct ChatPage {
       return 0
     }
     return height
+  }
+
+  private readMeasuredAreaWidth(area: Area): number {
+    const width = area.width
+    if (typeof width !== 'number' || Number.isNaN(width)) {
+      return 0
+    }
+    return width
   }
 
   private readCurrentScrollOffset(): number {

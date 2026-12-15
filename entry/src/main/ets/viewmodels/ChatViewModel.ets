@@ -32,6 +32,7 @@ import { getProviderViewModel, ProviderViewModel } from './ProviderViewModel'
 import { getAssistantService, AssistantService, AssistantRuntimeConfig } from '../services/AssistantService'
 import { getSkillService } from '../services/SkillService'
 import { buildRequiredSkillPrompt, skillReferenceText } from '../utils/SlashCommandUtils'
+import { stripMarkdownForPreview } from '../utils/ChatSessionDisplayHelper'
 import { ChatMessage, ChatSession, MessageRole, ProviderType, ApiStyle, OpenAITransport, MessageAttachment, AttachmentType, ContextCompactionUiState, ReasoningLevel, ToolDefinition, ToolCall, ToolResult, SearchReference, ModelInfo, ModelProvider, AssistantResponseSegment, AssistantResponseSegmentType } from '../models/ChatModels'
 import {
   extractNativeAttachmentText,
@@ -850,7 +851,7 @@ export class ChatViewModel {
   }
 
   private buildDraftPreview(content: string, attachments: MessageAttachment[]): string {
-    const normalized = content.replace(/\s+/g, ' ').trim()
+    const normalized = stripMarkdownForPreview(content)
     if (normalized !== '') {
       if (normalized.length <= 48) {
         return normalized

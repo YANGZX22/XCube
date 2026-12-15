@@ -1,6 +1,16 @@
 import { INDEX_TAB_ASSISTANTS, INDEX_TAB_CHAT, INDEX_TAB_KNOWLEDGE, INDEX_TAB_SETTINGS } from './IndexTabsVisibilityHelper'
 
 export const OPEN_TAB_FROM_CHAT_SIDEBAR: string = 'xcube.chatSidebar.openTab'
+export const TOGGLE_EXPANDED_SIDEBAR: string = 'xcube.expanded.toggleSidebar'
+export const OPEN_WORKSPACE_SPLIT_PANE: string = 'xcube.expanded.openWorkspaceSplitPane'
+export const CLOSE_WORKSPACE_SPLIT_PANE: string = 'xcube.expanded.closeWorkspaceSplitPane'
+
+export interface WorkspaceSplitPaneRequest {
+  sessionId: string
+  sessionTitle: string
+  initialPath: string
+  initialView: string
+}
 
 export interface IndexNavigationTab {
   index: number

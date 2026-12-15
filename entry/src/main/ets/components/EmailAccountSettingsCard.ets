@@ -1,4 +1,5 @@
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/AdaptiveSheetOptions'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
@@ -750,7 +751,7 @@ export struct EmailAccountSettingsCard {
       .padding(16)
       .borderRadius(LIST_MATERIAL_CARD_RADIUS)
       .backgroundColor(Color.Transparent)
-      .bindSheet($$this.showConfigSheet, this.ConfigSheetContent(), {
+      .bindSheet($$this.showConfigSheet, this.ConfigSheetContent(), withAdaptiveSheetOptions({
         height: SheetSize.FIT_CONTENT,
         dragBar: true,
         showClose: false,
@@ -759,7 +760,7 @@ export struct EmailAccountSettingsCard {
         systemMaterial: createAppImmersiveMaterial(),
         preferType: SheetType.BOTTOM,
         keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE
-      })
+      }, AdaptiveBindSheetSize.STANDARD))
     }
   }
 }

@@ -1,4 +1,3 @@
-import { uiMaterial } from '@kit.ArkUI'
 import { HdsNavigation, HdsNavigationTitleBarOptions, HdsNavigationTitleMode, HdsSideBar } from '@kit.UIDesignKit'
 import { ChatSession } from '../../models/ChatModels'
 import { VisualEffectsMode } from '../../models/ThemeColors'
@@ -6,7 +5,6 @@ import { SessionFilterType } from '../../pages/index/IndexPageTypes'
 import { buildSessionGroupsForIndex, getFilteredSessionsForIndex, getSessionGroupTitle } from '../../pages/index/IndexSessionGroupHelper'
 import { rebuildSessionListGroupViewModels, SessionListGroupViewModel, SessionListItemData } from '../../pages/index/IndexSessionListDataSource'
 import { getAppUiState } from '../../state/AppUiState'
-import { createAppImmersiveMaterial } from '../../utils/AppMaterial'
 import { getSessionPreviewBodyText } from '../../utils/ChatSessionDisplayHelper'
 import { withColorAlpha } from '../../utils/ColorAlphaUtils'
 import { buildHdsTopNavigationTitleBarOptions, createChatTitleBarBlurOptions } from '../../utils/HdsVisualEffectUtil'
@@ -15,10 +13,8 @@ import {
   APP_MENU_BORDER_RADIUS,
   APP_MENU_ITEM_FONT,
   createMenuSymbolIcon,
-  getAppMenuOptions,
-  shouldUseWrappedMaterial
+  getAppMenuOptions
 } from '../../utils/WrappedMaterialSupport'
-import { ImmersiveMaterialBackdrop } from '../ImmersiveMaterialBackdrop'
 import { ChatSessionSidebarHeader, SIDEBAR_HEADER_HEIGHT } from './ChatSessionSidebarHeader'
 import { ChatSidebarNavigation, SIDEBAR_DIVIDER_HEIGHT, SIDEBAR_TAB_HEIGHT, SIDEBAR_TAB_TRAVEL } from './ChatSidebarNavigation'
 import { getSettingsTypography } from '../settings/SettingsTypography'
@@ -27,8 +23,6 @@ const SESSION_ROW_HEIGHT: number = 58
 const GROUP_HEADING_MIN_HEIGHT: number = 36
 const STATUS_ROW_HEIGHT: number = 44
 const SIDEBAR_WIDTH: string = '75%'
-// 向左、上、下适度外扩并由父容器裁切，仅保留沉浸光感材质右侧的高光白边。
-const SIDEBAR_EDGE_OVERBLEED: number = 8
 
 @ComponentV2
 export struct ChatSessionSidebar {
@@ -364,23 +358,6 @@ export struct ChatSessionSidebar {
     })
   }
 
-  private get topBackdropOverbleed(): number {
-    return Math.ceil(Math.max(0, this.topInset)) + SIDEBAR_EDGE_OVERBLEED
-  }
-
-  private get bottomBackdropOverbleed(): number {
-    return Math.ceil(Math.max(0, this.bottomInset)) + SIDEBAR_EDGE_OVERBLEED
-  }
-
-  private createSidebarMaterial(): uiMaterial.Material | undefined {
-    // 厚度与光感统一跟随「卡片与按钮」的强 / 均衡 / 弱预设。
-    return createAppImmersiveMaterial({
-      materialColor: Color.Transparent,
-      applyShadow: false,
-      lightEffect: {}
-    })
-  }
-
   @Builder
   private ManuscriptBookmarkSidebar() {
     // 手稿模式下弃用沉浸光感与外围投影，改为平铺通高的纸质书签面板。
@@ -449,20 +426,7 @@ export struct ChatSessionSidebar {
     if (this.isManuscriptMode) {
       this.ManuscriptBookmarkSidebar()
     } else {
-      Stack({ alignContent: Alignment.TopStart }) {
-        Stack() {
-          ImmersiveMaterialBackdrop({
-            cornerRadius: 0,
-            applyShadow: false,
-            materialFactory: (): uiMaterial.Material | undefined => this.createSidebarMaterial()
-          })
-        }
-        .width(`calc(100% + ${SIDEBAR_EDGE_OVERBLEED}vp)`)
-        .height(`calc(100% + ${this.topBackdropOverbleed + this.bottomBackdropOverbleed}vp)`)
-        .position({ x: -SIDEBAR_EDGE_OVERBLEED, y: -this.topBackdropOverbleed })
-        .hitTestBehavior(HitTestMode.None)
-        .accessibilityLevel('no-hide-descendants')
-
+      Column() {
         HdsNavigation() {
           this.SessionListBody()
         }
@@ -473,10 +437,11 @@ export struct ChatSessionSidebar {
         .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
       }
       .width('100%').height('100%').clip(true)
+      .backgroundColor(getAppUiState().themeSurface)
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-      .border(shouldUseWrappedMaterial() ? undefined : {
+      .border({
         width: { right: 0.5 },
-        color: getAppUiState().isDarkMode ? '#29FFFFFF' : '#40FFFFFF'
+        color: getAppUiState().themeDivider
       })
     }
   }
@@ -511,7 +476,7 @@ export struct ChatSessionSidebar {
       isSideBarBlur: false,
       contentAreaMask: false,
       scaleContentEnabled: false,
-      sideBarColor: this.isManuscriptMode ? getAppUiState().themeSurface : Color.Transparent,
+      sideBarColor: getAppUiState().themeSurface,
       contentColor: getAppUiState().themeBackground,
       sideBarPanelBuilder: (): void => this.SessionList(),
       contentPanelBuilder: (): void => this.ContentPanel()

@@ -1,4 +1,5 @@
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/AdaptiveSheetOptions'
 import { SearchReference } from '../models/ChatModels'
 import { webview } from '@kit.ArkWeb'
 import { getAppUiState } from '../state/AppUiState'
@@ -197,7 +198,7 @@ export struct SearchReferenceCard {
       offsetX: 0,
       offsetY: 3
     })
-    .bindSheet($$this.showWebSheet, this.WebSheetBuilder(), {
+    .bindSheet($$this.showWebSheet, this.WebSheetBuilder(), withAdaptiveSheetOptions({
       systemMaterial: createAppImmersiveMaterial(),
       height: SheetSize.LARGE,
       detents: [SheetSize.LARGE],
@@ -207,7 +208,7 @@ export struct SearchReferenceCard {
         this.sheetUrl = ''
         this.sheetTitle = ''
       }
-    })
+    }, AdaptiveBindSheetSize.WIDE))
   }
 
   @Builder

@@ -22,11 +22,11 @@ import { BrowserInspection, inspectBrowserPage } from '../services/BuiltinBrowse
 import {
   browserDelay, BrowserCapture, BrowserTypingResult, BuiltinBrowserHostAdapter, BuiltinBrowserService, BuiltinBrowserState
 } from '../services/BuiltinBrowserService'
-import { BuiltinBrowserManagerState } from '../services/BuiltinBrowserManager'
 
 const MODEL_POINTER_ID: number = 787
 const BROWSER_PRESENT_DURATION: number = 320
 const BROWSER_DISMISS_DURATION: number = 260
+const BROWSER_SIDE_PANE_DURATION: number = 220
 const BROWSER_TOOLBAR_CONTROL_SIZE: number = 32
 const BROWSER_HISTORY_BUTTON_WIDTH: number = 38
 const BROWSER_ADDRESS_RADIUS: number = BROWSER_TOOLBAR_CONTROL_SIZE / 2
@@ -743,6 +743,7 @@ struct BuiltinBrowserTab {
 export struct BuiltinBrowserHost {
   @Param browser: BuiltinBrowserService = new BuiltinBrowserService()
   @Param state: BuiltinBrowserState = new BuiltinBrowserState()
+  @Event onSidePaneVisibleChange: (visible: boolean) => void = (_visible: boolean): void => {}
   @Local appState: AppUiState = getAppUiState()
   @Local address: string = ''
   @Local addressEditing: boolean = false
@@ -750,18 +751,36 @@ export struct BuiltinBrowserHost {
   @Local presentationOnTop: boolean = false
   private presentationTimer: number = -1
   private presentationSequence: number = 0
+  private reportedSidePaneVisible: boolean = false
+
+  private get sidePaneWidthVp(): number {
+    return this.appState.expandedBrowserSidePaneWidthVp
+  }
 
   aboutToAppear(): void {
     this.syncPresentation()
   }
 
   aboutToDisappear(): void {
-    this.stopPresentation()
+    this.stopPresentation(false)
   }
 
   @Monitor('state.visible', 'state.generation')
   onPresentationChanged(): void {
     this.syncPresentation()
+  }
+
+  @Monitor('appState.expandedBrowserSidePaneWidthVp')
+  onSidePaneWidthChanged(): void {
+    const shouldReport = this.isSidePaneMode() && this.state.visible && this.state.sessionId !== ''
+    if (this.reportedSidePaneVisible !== shouldReport) {
+      this.reportedSidePaneVisible = shouldReport
+      this.onSidePaneVisibleChange(shouldReport)
+    }
+  }
+
+  private isSidePaneMode(): boolean {
+    return this.sidePaneWidthVp > 0
   }
 
   private cancelPresentationCallbacks(): void {
@@ -772,10 +791,27 @@ export struct BuiltinBrowserHost {
     }
   }
 
-  private stopPresentation(): void {
+  private stopPresentation(animateCollapse: boolean = false): void {
     this.cancelPresentationCallbacks()
     // Return the same Web to its normal position behind the chat for background model operations.
     this.presentationOnTop = false
+    if (this.reportedSidePaneVisible) {
+      this.reportedSidePaneVisible = false
+      if (animateCollapse && this.isSidePaneMode()) {
+        try {
+          this.getUIContext().animateTo({
+            duration: BROWSER_SIDE_PANE_DURATION,
+            curve: Curve.EaseOut
+          }, (): void => {
+            this.onSidePaneVisibleChange(false)
+          })
+        } catch (_error) {
+          this.onSidePaneVisibleChange(false)
+        }
+      } else {
+        this.onSidePaneVisibleChange(false)
+      }
+    }
     try {
       this.getUIContext().animateTo({ duration: 0 }, (): void => {
         this.presentationOffset = '0%'
@@ -788,14 +824,15 @@ export struct BuiltinBrowserHost {
   private syncPresentation(): void {
     this.cancelPresentationCallbacks()
     if (this.state.sessionId === '' || (!this.state.visible && !this.presentationOnTop)) {
-      this.stopPresentation()
+      this.stopPresentation(this.state.sessionId === '')
       return
     }
     const sequence = this.presentationSequence
     if (!this.state.visible) {
       // Only the visual layer remains on top during dismissal. Service visibility changes immediately;
       // the existing Web, model ownership, execution and screenshot flow are untouched.
-      this.presentationTimer = setTimeout((): void => this.finishDismissal(sequence), BROWSER_DISMISS_DURATION + 64)
+      const dismissDuration = this.isSidePaneMode() ? BROWSER_SIDE_PANE_DURATION : BROWSER_DISMISS_DURATION
+      this.presentationTimer = setTimeout((): void => this.finishDismissal(sequence), dismissDuration + 64)
       this.animatePresentation(sequence, false)
       return
     }
@@ -806,7 +843,7 @@ export struct BuiltinBrowserHost {
     }
     this.presentationOnTop = true
     this.presentationOffset = '100%'
-    // Commit the below-screen position before starting the render-thread animation.
+    // Commit the off-screen position before starting the render-thread animation.
     this.presentationTimer = setTimeout((): void => {
       this.presentationTimer = -1
       this.animatePresentation(sequence, true)
@@ -815,25 +852,40 @@ export struct BuiltinBrowserHost {
 
   private finishDismissal(sequence: number): void {
     if (sequence === this.presentationSequence && !this.state.visible) {
-      this.stopPresentation()
+      this.stopPresentation(false)
     }
   }
 
   private animatePresentation(sequence: number, showing: boolean): void {
     if (sequence !== this.presentationSequence || this.state.visible !== showing || this.state.sessionId === '') return
+    const sidePane = this.isSidePaneMode()
+    const duration = sidePane
+      ? BROWSER_SIDE_PANE_DURATION
+      : (showing ? BROWSER_PRESENT_DURATION : BROWSER_DISMISS_DURATION)
+    const curve = sidePane
+      ? Curve.EaseOut
+      : (showing ? Curve.EaseOut : Curve.EaseIn)
     try {
       this.getUIContext().animateTo({
-        duration: showing ? BROWSER_PRESENT_DURATION : BROWSER_DISMISS_DURATION,
-        curve: showing ? Curve.EaseOut : Curve.EaseIn,
+        duration: duration,
+        curve: curve,
         onFinish: (): void => {
           if (!showing) this.finishDismissal(sequence)
         }
       }, (): void => {
         this.presentationOffset = showing ? '0%' : '100%'
+        if (sidePane && this.reportedSidePaneVisible !== showing) {
+          this.reportedSidePaneVisible = showing
+          this.onSidePaneVisibleChange(showing)
+        }
       })
     } catch (_error) {
-      this.stopPresentation()
+      this.stopPresentation(false)
       this.presentationOnTop = this.state.visible && this.state.sessionId !== ''
+      if (sidePane && this.presentationOnTop) {
+        this.reportedSidePaneVisible = true
+        this.onSidePaneVisibleChange(true)
+      }
     }
   }
 
@@ -936,9 +988,17 @@ export struct BuiltinBrowserHost {
   }
 
   build() {
-    Column() {
-      if (this.state.sessionId !== '') {
+    Row() {
+      Column() {
+        if (this.state.sessionId !== '') {
         Row({ space: 8 }) {
+          Row({ space: 8 }) {
+            this.HeaderActionButton(() => pickLocalizedText('关闭浏览器', 'Close browser'), $r('sys.symbol.xmark'),
+              '#EF4444', $r('app.color.status_error'),
+              () => this.browser.closeSession(this.state.sessionId))
+            this.HeaderActionButton(() => pickLocalizedText('隐藏浏览器', 'Hide browser'), $r('sys.symbol.minus'),
+              '#F5C542', '#F5C542', () => this.browser.hide())
+          }.flexShrink(0)
           Column({ space: 2 }) {
             Text(getLocalizedBuiltinToolName('builtin_browser')).fontSize(16).fontWeight(FontWeight.Medium)
               .fontColor(this.appState.themeTextPrimary)
@@ -947,16 +1007,11 @@ export struct BuiltinBrowserHost {
               .fontSize(12).fontColor(this.appState.themeTextSecondary)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-          if (this.state.owner === 'paused') {
-            this.HeaderActionButton(() => pickLocalizedText('继续模型', 'Resume'), null,
-              this.appState.themePrimary, this.appState.themePrimary, () => this.browser.resume())
-          }
           Row({ space: 8 }) {
-            this.HeaderActionButton(() => pickLocalizedText('关闭浏览器', 'Close browser'), $r('sys.symbol.xmark'),
-              '#EF4444', $r('app.color.status_error'),
-              () => this.browser.closeSession(this.state.sessionId))
-            this.HeaderActionButton(() => pickLocalizedText('隐藏浏览器', 'Hide browser'), $r('sys.symbol.minus'),
-              '#F5C542', '#F5C542', () => this.browser.hide())
+            if (this.state.owner === 'paused') {
+              this.HeaderActionButton(() => pickLocalizedText('继续模型', 'Resume'), null,
+                this.appState.themePrimary, this.appState.themePrimary, () => this.browser.resume())
+            }
             this.HeaderActionButton(() => this.state.owner === 'user' ? pickLocalizedText('交给模型', 'Give control') :
               pickLocalizedText('接管页面', 'Take over'), null, this.appState.themePrimary, this.appState.themePrimary, () => {
                 if (this.state.owner === 'user') {
@@ -966,7 +1021,7 @@ export struct BuiltinBrowserHost {
                 }
               })
           }.flexShrink(0)
-        }.width('100%').padding({ left: 8, right: 8, top: 6, bottom: 6 })
+        }.width('100%').padding({ left: 8, right: 8, top: 6, bottom: 6 }).alignItems(VerticalAlign.Center)
 
         Row({ space: 6 }) {
           InteractiveMaterialRow({
@@ -1032,6 +1087,7 @@ export struct BuiltinBrowserHost {
 
         Progress({ value: this.state.progress, total: 100, type: ProgressType.Linear })
           .width('100%').height(2).color(this.appState.themePrimary)
+          .padding({ left: 8, right: 8 })
           .opacity(this.state.loading ? 1 : 0)
         if (this.state.error !== '') {
           Text(this.state.error).fontSize(12).fontColor(this.appState.themeTextSecondary)
@@ -1041,49 +1097,55 @@ export struct BuiltinBrowserHost {
           Text(pickLocalizedText('点击“接管页面”操作，完成后交给模型', 'Tap Take over to interact, then Give control'))
             .fontSize(12).fontColor(this.appState.themePrimary).padding(8)
         }
-        Stack() {
-          ForEach([this.state.generation], (generation: number) => {
-            BuiltinBrowserTab({ browser: this.browser, generation: generation })
-          }, (generation: number): string => generation.toString())
-          // This sibling blocks physical pointer/scroll input until explicit takeover.
-          // Model events target the Web's BuilderNode directly, so they never hit this surface.
-          if (this.state.owner !== 'user') {
-            Column().width('100%').height('100%').backgroundColor(Color.Transparent)
-              .hitTestBehavior(HitTestMode.Block)
+        Column() {
+          Stack() {
+            ForEach([this.state.generation], (generation: number) => {
+              BuiltinBrowserTab({ browser: this.browser, generation: generation })
+            }, (generation: number): string => generation.toString())
+            // This sibling blocks physical pointer/scroll input until explicit takeover.
+            // Model events target the Web's BuilderNode directly, so they never hit this surface.
+            if (this.state.owner !== 'user') {
+              Column().width('100%').height('100%').backgroundColor(Color.Transparent)
+                .hitTestBehavior(HitTestMode.Block)
+            }
+            // A sibling overlay never enters Web-only screenshots or intercepts model/user input.
+            // Keep the glow through dismissal; destroy it once hidden, paused or handed over.
+            if (this.presentationOnTop && this.state.modelRequestActive && this.state.owner === 'model') {
+              BrowserEdgeFlowLight({
+                cornerRadius: BROWSER_VIEWPORT_CORNER_RADIUS,
+                edgeWidth: BROWSER_VIEWPORT_FLOW_WIDTH,
+                animationDuration: BROWSER_VIEWPORT_FLOW_DURATION
+              })
+            }
           }
-          // A sibling overlay never enters Web-only screenshots or intercepts model/user input.
-          // Keep the glow through dismissal; destroy it once hidden, paused or handed over.
-          if (this.presentationOnTop && this.state.modelRequestActive && this.state.owner === 'model') {
-            BrowserEdgeFlowLight({
-              cornerRadius: BROWSER_VIEWPORT_CORNER_RADIUS,
-              edgeWidth: BROWSER_VIEWPORT_FLOW_WIDTH,
-              animationDuration: BROWSER_VIEWPORT_FLOW_DURATION
-            })
-          }
+          .width('100%').height('100%')
+          .borderRadius(BROWSER_VIEWPORT_CORNER_RADIUS)
+          .clip(true)
         }
         .width('100%').layoutWeight(1)
-        .borderRadius(BROWSER_VIEWPORT_CORNER_RADIUS)
-        .clip(true)
+        .padding({ left: 8, right: 8, bottom: this.isSidePaneMode() ? 8 : 0 })
+        }
       }
+      .width(this.isSidePaneMode() ? this.sidePaneWidthVp : '100%')
+      .height('100%')
+      // The full-screen root already reaches the navigation indicator. A second bottom inset
+      // leaves an empty strip below Web; let the viewport fill the remaining height instead.
+      .padding({ top: this.getUIContext().px2vp(this.appState.topAvoidHeight) })
+      .backgroundColor(this.appState.themeBackground)
+      .translate(this.isSidePaneMode()
+        ? { x: this.presentationOnTop ? this.presentationOffset : '0%' }
+        : { y: this.presentationOnTop ? this.presentationOffset : '0%' })
+      .hitTestBehavior(this.state.visible ? HitTestMode.Default : HitTestMode.None)
+      .accessibilityLevel(this.state.visible ? 'auto' : 'no-hide-descendants')
     }
-    .width('100%').height('100%')
-    // The full-screen root already reaches the navigation indicator. A second bottom inset
-    // leaves an empty strip below Web; let the viewport fill the remaining height instead.
-    .padding({ top: this.getUIContext().px2vp(this.appState.topAvoidHeight) })
-    .backgroundColor(this.appState.themeBackground)
-    .translate({ y: this.presentationOnTop ? this.presentationOffset : '0%' })
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.End)
+    .clip(true)
     // Keep a real, laid-out Web viewport behind the opaque main UI. Visibility.Hidden/opacity(0)
     // would stop painting or blank the component snapshot. Moving this same node preserves tab state.
     .visibility(this.state.sessionId !== '' ? Visibility.Visible : Visibility.Hidden)
-    .hitTestBehavior(this.state.visible ? HitTestMode.Default : HitTestMode.None)
-    .accessibilityLevel(this.state.visible ? 'auto' : 'no-hide-descendants')
+    .hitTestBehavior(HitTestMode.None)
     .zIndex(this.presentationOnTop ? 100 : -1)
   }
-}
-
-@Builder
-export function BuiltinBrowserHosts(state: BuiltinBrowserManagerState) {
-  ForEach(state.sessions, (browser: BuiltinBrowserService) => {
-    BuiltinBrowserHost({ browser: browser, state: browser.state })
-  }, (browser: BuiltinBrowserService): string => `${browser.instanceId}`)
 }

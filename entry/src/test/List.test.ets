@@ -44,6 +44,8 @@ import pdfPageSelectionTest from './PdfPageSelection.test';
 import handAdaptiveTest from './HandAdaptive.test';
 import workspaceTerminalTest from './WorkspaceTerminal.test';
 import networkRetryUtilsTest from './NetworkRetryUtils.test';
+import chatSessionDisplayHelperTest from './ChatSessionDisplayHelper.test';
+import adaptiveSheetOptionsTest from './AdaptiveSheetOptions.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -92,4 +94,6 @@ export default function testsuite() {
   handAdaptiveTest();
   workspaceTerminalTest();
   networkRetryUtilsTest();
+  chatSessionDisplayHelperTest();
+  adaptiveSheetOptionsTest();
 }

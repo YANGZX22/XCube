@@ -1,4 +1,5 @@
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/AdaptiveSheetOptions'
 import { webview } from '@kit.ArkWeb'
 import { pasteboard } from '@kit.BasicServicesKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
@@ -277,13 +278,13 @@ export struct HtmlPreviewCard {
     .border({ width: 1, color: getAppUiState().themeDivider })
     .clip(true)
     .margin({ top: 18, bottom: 18 })
-    .bindSheet($$this.showFullScreen, this.FullScreenBuilder(), {
+    .bindSheet($$this.showFullScreen, this.FullScreenBuilder(), withAdaptiveSheetOptions({
       systemMaterial: createAppImmersiveMaterial(),
       height: SheetSize.LARGE,
       detents: [SheetSize.LARGE],
       dragBar: true,
       showClose: false
-    })
+    }, AdaptiveBindSheetSize.WIDE))
   }
 
   @Builder
@@ -433,13 +434,13 @@ export struct HtmlPreviewCard {
     } else {
       ChatRichContentSurface({ content: (): void => { this.PreviewCardContent() } })
         .margin({ top: 8, bottom: 4 })
-        .bindSheet($$this.showFullScreen, this.FullScreenBuilder(), {
+        .bindSheet($$this.showFullScreen, this.FullScreenBuilder(), withAdaptiveSheetOptions({
           systemMaterial: createAppImmersiveMaterial(),
           height: SheetSize.LARGE,
           detents: [SheetSize.LARGE],
           dragBar: true,
           showClose: false
-        })
+        }, AdaptiveBindSheetSize.WIDE))
     }
   }
 

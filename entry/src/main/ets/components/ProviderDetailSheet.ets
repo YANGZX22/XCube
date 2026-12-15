@@ -1,4 +1,5 @@
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/AdaptiveSheetOptions'
 import { getSettingsTypography, SettingsFont, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
@@ -1328,7 +1329,7 @@ export struct ProviderDetailPanel {
     Column()
       .width(0)
       .height(0)
-      .bindSheet($$this.showSheet, this.UnifiedSheetBuilder(), {
+      .bindSheet($$this.showSheet, this.UnifiedSheetBuilder(), withAdaptiveSheetOptions({
         height: this.activeSheet === 'edit'
           ? (this.isModelEditAdvancedExpanded ? SheetSize.LARGE : SheetSize.FIT_CONTENT)
           : SheetSize.LARGE,
@@ -1345,7 +1346,7 @@ export struct ProviderDetailPanel {
         onDisappear: () => {
           this.clearEditState()
         }
-      })
+      }, AdaptiveBindSheetSize.STANDARD))
   }
 
   @Builder
@@ -1625,7 +1626,7 @@ export struct ProviderDetailPanel {
               .onClick(() => {
                 this.openIconEditor()
               })
-              .bindSheet($$this.showTextIconEditor, this.IconEditSheetBuilder(), {
+              .bindSheet($$this.showTextIconEditor, this.IconEditSheetBuilder(), withAdaptiveSheetOptions({
                 systemMaterial: createAppImmersiveMaterial(),
                 height: SheetSize.FIT_CONTENT,
                 dragBar: true,
@@ -1634,7 +1635,7 @@ export struct ProviderDetailPanel {
                 onDisappear: () => {
                   this.showTextIconEditor = false
                 }
-              })
+              }, AdaptiveBindSheetSize.COMPACT))
           }
 
           Column({ space: 3 }) {

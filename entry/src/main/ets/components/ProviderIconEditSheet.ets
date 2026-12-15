@@ -1,4 +1,5 @@
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/AdaptiveSheetOptions'
 import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
@@ -248,7 +249,7 @@ export struct ProviderIconEditSheet {
         fallbackColor: $r('app.color.text_tertiary')
       })
         .alignSelf(ItemAlign.Center)
-        .bindSheet($$this.showColorPicker, this.ColorPickerSheet(), {
+        .bindSheet($$this.showColorPicker, this.ColorPickerSheet(), withAdaptiveSheetOptions({
           systemMaterial: createAppImmersiveMaterial(),
           height: SheetSize.FIT_CONTENT,
           dragBar: true,
@@ -258,7 +259,7 @@ export struct ProviderIconEditSheet {
           onDisappear: () => {
             this.showColorPicker = false
           }
-        })
+        }, AdaptiveBindSheetSize.COMPACT))
 
       Row({ space: 8 }) {
         this.SourceButton(ICON_EDIT_MODE_TEXT, $r('app.string.icon_source_text'))

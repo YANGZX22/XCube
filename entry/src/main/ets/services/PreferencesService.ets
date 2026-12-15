@@ -104,6 +104,9 @@ export class PreferenceKeys {
   static readonly CODE_BLOCK_SHOW_LINE_NUMBERS: string = 'code_block_show_line_numbers'
   static readonly WORKSPACE_CODE_WRAP_LINES: string = 'workspace_code_wrap_lines'
   static readonly WORKSPACE_CODE_SHOW_LINE_NUMBERS: string = 'workspace_code_show_line_numbers'
+  static readonly EXPANDED_SIDEBAR_WIDTH_VP: string = 'expanded_sidebar_width_vp'
+  static readonly EXPANDED_RIGHT_PANE_WIDTH_VP: string = 'expanded_right_pane_width_vp'
+  static readonly EXPANDED_SPLIT_LIST_WIDTH_VP: string = 'expanded_split_list_width_vp'
 
   // 聊天输入设置
   static readonly CHAT_INPUT_ENTER_KEY_SEND: string = 'chat_input_enter_key_send'

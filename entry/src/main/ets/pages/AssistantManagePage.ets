@@ -1,4 +1,5 @@
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/AdaptiveSheetOptions'
 import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from '../components/settings/SettingsTypography'
 import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
 import { AssistantGreetingNameField } from '../components/AssistantGreetingNameField'
@@ -1157,19 +1158,19 @@ struct AssistantManagePage {
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showModelSheet, this.ModelSheetBuilder(), {
+        .bindSheet($$this.showModelSheet, this.ModelSheetBuilder(), withAdaptiveSheetOptions({
           height: SheetSize.LARGE,
           dragBar: true,
           showClose: false,
           backgroundColor: Color.Transparent,
           blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
           systemMaterial: getStaticSheetMaterial()
-        })
+        }, AdaptiveBindSheetSize.STANDARD))
 
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showAvatarEditorSheet, this.AvatarEditorSheetBuilder(), {
+        .bindSheet($$this.showAvatarEditorSheet, this.AvatarEditorSheetBuilder(), withAdaptiveSheetOptions({
           systemMaterial: createAppImmersiveMaterial(),
           height: SheetSize.FIT_CONTENT,
           dragBar: true,
@@ -1179,7 +1180,7 @@ struct AssistantManagePage {
           onDisappear: () => {
             this.showAvatarEditorSheet = false
           }
-        })
+        }, AdaptiveBindSheetSize.COMPACT))
     }
     .width('100%')
     .height('100%')

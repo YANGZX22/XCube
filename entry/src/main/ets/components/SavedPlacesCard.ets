@@ -1,5 +1,6 @@
 import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/AdaptiveSheetOptions'
 import { getSettingsTypography, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
@@ -950,7 +951,7 @@ export struct SavedPlacesCard {
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showEditorSheet, this.EditorSheetBuilder(), {
+        .bindSheet($$this.showEditorSheet, this.EditorSheetBuilder(), withAdaptiveSheetOptions({
           systemMaterial: createAppImmersiveMaterial(),
           height: SheetSize.LARGE,
           detents: [SheetSize.LARGE],
@@ -960,7 +961,7 @@ export struct SavedPlacesCard {
           onDisappear: (): void => {
             this.showEditorSheet = false
           }
-        })
+        }, AdaptiveBindSheetSize.STANDARD))
     }
     .width('100%')
   }

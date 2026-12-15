@@ -285,11 +285,13 @@ struct WorkspaceCompactIconButton {
 }
 
 @ComponentV2
-struct PythonWorkspacePageContent {
+export struct PythonWorkspacePageContent {
   @Param sessionId: string = ''
   @Param sessionTitle: string = ''
   @Param initialPath: string = ''
   @Param initialView: string = ''
+  @Param embeddedInSidePane: boolean = false
+  @Param openRequestTick: number = 0
   @Event onClose: () => void = (): void => {}
 
   @Local files: PythonWorkspaceFileInfo[] = []
@@ -378,7 +380,28 @@ struct PythonWorkspacePageContent {
   }
 
   private isWideLayout(): boolean {
+    if (this.embeddedInSidePane) {
+      return false
+    }
     return getAppUiState().windowWidthVp >= WIDE_LAYOUT_MIN_WIDTH_VP
+  }
+
+  private applyInitialTarget(): void {
+    const trimmedPath = this.initialPath.trim()
+    if (trimmedPath !== '' && this.findFile(trimmedPath) !== null) {
+      this.selectedPath = trimmedPath
+      this.activeTab = 'files'
+      this.readSelectedFile()
+      return
+    }
+    if (this.initialView === 'terminal') {
+      this.activeTab = 'terminal'
+      this.showWideTerminalPanel = true
+      this.segmentSyncTick += 1
+    } else if (this.initialView === 'files') {
+      this.activeTab = 'files'
+      this.segmentSyncTick += 1
+    }
   }
 
   aboutToAppear(): void {
@@ -388,7 +411,9 @@ struct PythonWorkspacePageContent {
       this.activeTab = 'terminal'
       this.showWideTerminalPanel = true
     }
-    pythonWorkspaceBackHandler = (): boolean => this.handleSystemBackPressed()
+    if (!this.embeddedInSidePane) {
+      pythonWorkspaceBackHandler = (): boolean => this.handleSystemBackPressed()
+    }
     this.stopObserving = observeAppUiState(AppStorageKeys.PYTHON_WORKSPACE_REFRESH_AT, (): void => {
       this.loadWorkspace(false)
     })
@@ -401,15 +426,13 @@ struct PythonWorkspacePageContent {
       this.showLineNumbers = state.workspaceCodeShowLineNumbers
     })
     this.loadWorkspace()
-    if (this.initialPath.trim() !== '' && this.findFile(this.initialPath.trim()) !== null) {
-      this.selectedPath = this.initialPath.trim()
-      this.activeTab = 'files'
-      this.readSelectedFile()
-    }
+    this.applyInitialTarget()
   }
 
   aboutToDisappear(): void {
-    pythonWorkspaceBackHandler = null
+    if (!this.embeddedInSidePane) {
+      pythonWorkspaceBackHandler = null
+    }
     this.stopObserving?.()
     this.stopObserving = null
     this.stopObservingCodeDisplay?.()
@@ -421,6 +444,16 @@ struct PythonWorkspacePageContent {
   onSessionIdChanged(): void {
     this.closeFile()
     this.loadWorkspace()
+    this.applyInitialTarget()
+  }
+
+  @Monitor('openRequestTick')
+  onOpenRequestTickChanged(): void {
+    if (this.openRequestTick <= 0) {
+      return
+    }
+    this.loadWorkspace(false)
+    this.applyInitialTarget()
   }
 
   // 刷新保留当前打开的文件：还在就重新读，已经没了才退回空态
@@ -1412,9 +1445,13 @@ struct PythonWorkspacePageContent {
   @Builder
   private TopBar() {
     Row({ space: 8 }) {
-      this.IconButton($r('sys.symbol.chevron_left'), $r('app.string.action_back'), (): void => {
-        this.requestClosePage()
-      })
+      this.IconButton(
+        this.embeddedInSidePane ? $r('sys.symbol.xmark') : $r('sys.symbol.chevron_left'),
+        this.embeddedInSidePane ? pickLocalizedText('关闭工作区', 'Close workspace') : $r('app.string.action_back'),
+        (): void => {
+          this.requestClosePage()
+        }
+      )
 
       Column({ space: 1 }) {
         Text(pickLocalizedText('工作区', 'Workspace'))

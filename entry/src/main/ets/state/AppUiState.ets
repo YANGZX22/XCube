@@ -40,6 +40,8 @@ export class AppUiState {
   @Trace windowWidthVp: number = 0
   @Trace windowHeightVp: number = 0
   @Trace layoutSizeClass: string = LayoutSizeClass.COMPACT
+  @Trace expandedSidebarCollapsed: boolean = false
+  @Trace expandedBrowserSidePaneWidthVp: number = 0
   @Trace settingsDetailPresentationMode: string = SettingsPagePresentationMode.PAGE
   @Trace settingsHandAdaptiveChangedAt: number = 0
   @Trace colorTheme: string = 'lavender'

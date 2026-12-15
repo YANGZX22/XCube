@@ -1,4 +1,5 @@
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/AdaptiveSheetOptions'
 import { getSettingsTypography, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
@@ -339,7 +340,7 @@ export struct AssistantAvatarEditorSheet {
         Column()
           .width(0)
           .height(0)
-          .bindSheet($$this.showColorPicker, this.ColorPickerSheet(), {
+          .bindSheet($$this.showColorPicker, this.ColorPickerSheet(), withAdaptiveSheetOptions({
             height: SheetSize.FIT_CONTENT,
             dragBar: true,
             showClose: false,
@@ -349,7 +350,7 @@ export struct AssistantAvatarEditorSheet {
             onDisappear: () => {
               this.showColorPicker = false
             }
-          })
+          }, AdaptiveBindSheetSize.COMPACT))
       }
       .width('100%')
       .padding({ left: 20, right: 20, top: 10, bottom: 26 })

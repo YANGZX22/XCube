@@ -78,6 +78,8 @@ export struct ChatNavigationTitleContent {
   @Param showContextProgress: boolean = false
   @Param contextPercent: number = 0
   @Param contextOverThreshold: boolean = false
+  @Param embeddedInExpandedLayout: boolean = false
+  @Param expandedSidebarCollapsed: boolean = false
 
   @Event onModelSelect: () => void = () => {}
   @Event onRegenerateTitle: () => void = () => {}
@@ -88,6 +90,7 @@ export struct ChatNavigationTitleContent {
   @Event onDeleteChat: () => void = () => {}
   @Event onBack: () => void = () => {}
   @Event onOpenSessionList: () => void = () => {}
+  @Event onExpandSidebar: () => void = () => {}
 
   @Local private isEditingTitle: boolean = false
   @Local private editingTitleInput: string = ''
@@ -365,7 +368,9 @@ export struct ChatNavigationTitleContent {
 
   @Builder
   private NavigationCapsule() {
-    if (this.isManuscriptMode) {
+    if (this.embeddedInExpandedLayout) {
+      // 宽屏收起侧边栏时由首页左侧竖向快捷胶囊统一承接展开入口，这里不再重复绘制按钮。
+    } else if (this.isManuscriptMode) {
       Row({ space: CHAT_NAVIGATION_ACTION_BUTTON_SPACE }) {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           SymbolGlyph($r('sys.symbol.chevron_left'))

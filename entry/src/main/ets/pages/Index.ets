@@ -6,6 +6,7 @@ import {
 } from '../config/BuiltinSkillIds'
 import { createSkillDraft } from '../utils/SlashCommandUtils'
 import { createAppImmersiveMaterial, getCardMaterialPreset, isAppMaterialEnabled } from '../utils/AppMaterial'
+import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/AdaptiveSheetOptions'
 import { MaterialEffectPreset } from '../config/MaterialEffectPreset'
 import { getSettingsTypography } from '../components/settings/SettingsTypography'
 import { ImmersiveFieldSurface } from '../components/ImmersiveFieldSurface'
@@ -63,8 +64,17 @@ import { BalanceResult, getProviderBalanceService, ProviderBalanceService } from
 import { AppStorageKeys } from '../config/AppStorageKeys'
 import { SettingsRouteName } from '../config/SettingsRouteName'
 import {
+  clampExpandedRightPaneWidth,
+  clampExpandedSidebarWidth,
+  clampExpandedSplitListWidth,
+  EXPANDED_PANE_SPLITTER_WIDTH_VP,
+  EXPANDED_SPLIT_DETAIL_MIN_WIDTH_VP,
+  EXPANDED_SPLIT_LIST_MAX_WIDTH_VP,
+  EXPANDED_SPLIT_LIST_MIN_WIDTH_VP,
   getIndexChatListPaneWidth,
-  LayoutSizeClass
+  LayoutSizeClass,
+  resolveExpandedPaneWidths,
+  resolveExpandedSplitListWidth
 } from '../config/LayoutProfile'
 import { createButtonTouchHandler, getButtonScale } from '../utils/ButtonAnimationUtils'
 import {
@@ -100,9 +110,10 @@ import {
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { ImmersiveTaskAlertBanner } from '../components/ImmersiveTaskAlertBanner'
 import { PyodideWebHost } from '../components/PyodideWebHost'
-import { BuiltinBrowserHosts } from '../components/BuiltinBrowserHost'
+import { BuiltinBrowserHost } from '../components/BuiltinBrowserHost'
 import { ChatWindowOverlay, ChatWindowOverlays } from '../components/chat/ChatWindowOverlay'
 import { BuiltinBrowserManagerState, getBuiltinBrowserManager } from '../services/BuiltinBrowserManager'
+import { BuiltinBrowserService } from '../services/BuiltinBrowserService'
 import { KnowledgeBasePanel } from '../components/KnowledgeBasePanel'
 import { KnowledgeEmbeddingSelectSheetContent } from '../components/KnowledgeEmbeddingSelectSheetContent'
 import { ModelSelectorContent } from '../components/ModelSelector'
@@ -136,7 +147,19 @@ import {
   shouldHideCompactTabsBarForIndex,
   shouldHideCompactTabsHostForIndex
 } from './index/IndexTabsVisibilityHelper'
-import { INDEX_NAVIGATION_TABS, IndexNavigationTab, OPEN_TAB_FROM_CHAT_SIDEBAR } from './index/IndexNavigationTabs'
+import {
+  CLOSE_WORKSPACE_SPLIT_PANE,
+  INDEX_NAVIGATION_TABS,
+  IndexNavigationTab,
+  OPEN_TAB_FROM_CHAT_SIDEBAR,
+  OPEN_WORKSPACE_SPLIT_PANE,
+  TOGGLE_EXPANDED_SIDEBAR,
+  WorkspaceSplitPaneRequest
+} from './index/IndexNavigationTabs'
+import { ExpandedHomeSidebar } from '../components/index/ExpandedHomeSidebar'
+import { ExpandedPaneSplitter } from '../components/index/ExpandedPaneSplitter'
+import { ExpandedCollapsedSidebarRail } from '../components/index/ExpandedCollapsedSidebarRail'
+import { PythonWorkspacePageContent } from './PythonWorkspacePage'
 import {
   getSettingsSheetTitleText
 } from './index/IndexSettingsTextHelper'
@@ -188,11 +211,32 @@ import {
 
 type SessionListLoadState = 'unloaded' | 'loading' | 'ready'
 
+interface AssistantSwipeRowBounds {
+  windowY: number
+  height: number
+}
+
 @Entry
 @ComponentV2
 struct Index {
   @Provider('chatWindowOverlays') private chatOverlays: ChatWindowOverlays = new ChatWindowOverlays()
   @Local browserManagerState: BuiltinBrowserManagerState = getBuiltinBrowserManager().state
+  @Local private expandedWorkspacePaneOpen: boolean = false
+  @Local private expandedBrowserPaneOpen: boolean = false
+  @Local private expandedRootWidthVp: number = 0
+  @Local private expandedWorkspaceSessionId: string = ''
+  @Local private expandedWorkspaceSessionTitle: string = ''
+  @Local private expandedWorkspaceInitialPath: string = ''
+  @Local private expandedWorkspaceInitialView: string = ''
+  @Local private expandedWorkspaceRequestTick: number = 0
+  @Local private customExpandedSidebarWidthVp: number = 0
+  @Local private customExpandedRightPaneWidthVp: number = 0
+  @Local private customExpandedSplitListWidthVp: number = 0
+  private sidebarDragStartWidthVp: number = 0
+  private sidebarDragRightPaneWidthVp: number = 0
+  private rightPaneDragStartWidthVp: number = 0
+  private rightPaneDragSidebarWidthVp: number = 0
+  private splitListDragStartWidthVp: number = 0
   private static readonly COMPACT_TABS_BAR_HEIGHT: number = 56
   private static readonly ASSISTANT_SWIPE_ACTION_WIDTH: number = 76
   private static readonly ASSISTANT_SWIPE_ACTION_GAP: number = 10
@@ -212,7 +256,7 @@ struct Index {
   private static readonly COMPACT_DRAWN_TAB_PADDING: number = 12
   private static readonly EXPANDED_NAVIGATION_RAIL_WIDTH: number = 72
   private static readonly EXPANDED_FLOATING_NAVIGATION_RADIUS: number = 28
-  private static readonly KNOWLEDGE_SPLIT_TITLE_END_GUARD: number = 56
+  private static readonly EXPANDED_COLLAPSED_SIDEBAR_GUARD_WIDTH: number = 60
   private static readonly TAB_ASSISTANTS: number = INDEX_TAB_ASSISTANTS
   private static readonly TAB_CHAT: number = INDEX_TAB_CHAT
   private static readonly TAB_KNOWLEDGE: number = INDEX_TAB_KNOWLEDGE
@@ -227,6 +271,7 @@ struct Index {
   @Local knowledgeEmailImportRequestTick: number = 0
   @Local knowledgeRefreshRequestTick: number = 0
   @Local showKnowledgeImportMenu: boolean = false
+  @Local showKnowledgeTitleOverflowMenu: boolean = false
   @Local private knowledgeUpdateIconX: number = -1
   @Local private knowledgeUsageIconX: number = -1
   @Local private knowledgeActionCenterY: number = -1
@@ -273,6 +318,17 @@ struct Index {
   @Local isSearchExpanded: boolean = false
   @Local currentSessionFilter: SessionFilterType = SessionFilterType.ALL
   @Local assistants: Assistant[] = []
+  @Local private assistantSwipeOverlayTarget: Assistant | null = null
+  @Local private assistantSwipeOverlaySide: 'start' | 'end' = 'start'
+  @Local private assistantSwipeOverlayTopY: number = 0
+  @Local private assistantSwipeOverlayHeight: number = 76
+  @Local private assistantSwipeOverlayTranslateX: number = 0
+  @Local private assistantSwipeOverlayOpacity: number = 0
+  private assistantHostWindowY: number = -1
+  private assistantHostWidthVp: number = 0
+  private assistantSwipeAnimTimerId: number = -1
+  private assistantSwipeLastOffsetById: Map<string, number> = new Map()
+  private assistantRowBoundsById: Map<string, AssistantSwipeRowBounds> = new Map()
   @Local currentAssistantName: string = '默认助手'
   @Local currentAssistantAvatarSymbol: string = 'AI'
   @Local currentAssistantColor: string = DEFAULT_PRIMARY_COLOR
@@ -486,6 +542,7 @@ struct Index {
   }
 
   onLayoutSizeClassChanged(): void {
+    this.syncExpandedBrowserSidePaneWidth()
     if (this.currentTabIndex === Index.TAB_SETTINGS && this.settingsNavPathStack.size() > 0) {
       this.syncSettingsDetailPresentationMode()
     }
@@ -505,6 +562,10 @@ struct Index {
   }
 
   onWindowMetricsChanged(): void {
+    if (!this.isExpandedLayout() && this.expandedWorkspacePaneOpen) {
+      this.expandedWorkspacePaneOpen = false
+    }
+    this.syncExpandedBrowserSidePaneWidth()
     if (this.currentTabIndex === Index.TAB_SETTINGS) {
       this.syncSettingsDetailPresentationMode()
       if (this.isSettingsSplitMode()) {
@@ -530,22 +591,293 @@ struct Index {
   }
 
   private getExpandedSettingsListWidth(): number {
-    return getIndexChatListPaneWidth(this.windowWidthVp)
+    return this.getExpandedSplitListPaneWidth()
+  }
+
+  private get isExpandedSidebarCollapsed(): boolean {
+    return getAppUiState().expandedSidebarCollapsed
+  }
+
+  private hasVisibleBuiltinBrowser(): boolean {
+    const sessions = this.browserManagerState.sessions
+    for (let i = 0; i < sessions.length; i++) {
+      if (sessions[i].state.visible && sessions[i].state.sessionId !== '') {
+        return true
+      }
+    }
+    return false
+  }
+
+  private isExpandedBrowserPaneVisible(): boolean {
+    return this.isExpandedLayout() && this.currentTabIndex === Index.TAB_CHAT && this.expandedBrowserPaneOpen
+  }
+
+  private isExpandedWorkspacePaneVisible(): boolean {
+    return this.isExpandedLayout() && this.currentTabIndex === Index.TAB_CHAT &&
+      this.expandedWorkspacePaneOpen && !this.expandedBrowserPaneOpen
+  }
+
+  private hasExpandedRightPane(): boolean {
+    return this.isExpandedBrowserPaneVisible() || this.isExpandedWorkspacePaneVisible()
+  }
+
+  private getExpandedLayoutWidthVp(): number {
+    return this.expandedRootWidthVp > 0 ? this.expandedRootWidthVp : this.windowWidthVp
+  }
+
+  private getExpandedVisibleSplitterCount(): number {
+    return (this.isExpandedSidebarCollapsed ? 0 : 1) + (this.hasExpandedRightPane() ? 1 : 0)
+  }
+
+  private getExpandedSidebarPaneWidth(): number {
+    if (this.isExpandedSidebarCollapsed) {
+      return 0
+    }
+    return resolveExpandedPaneWidths(
+      this.getExpandedLayoutWidthVp(),
+      true,
+      this.hasExpandedRightPane(),
+      this.customExpandedSidebarWidthVp,
+      this.customExpandedRightPaneWidthVp
+    ).sidebarWidth
+  }
+
+  private getExpandedRightPaneWidthValue(): number {
+    const effectiveWidth = Math.max(0, this.getExpandedLayoutWidthVp() - this.getExpandedCollapsedSidebarGuardWidth())
+    return resolveExpandedPaneWidths(
+      effectiveWidth,
+      !this.isExpandedSidebarCollapsed,
+      true,
+      this.customExpandedSidebarWidthVp,
+      this.customExpandedRightPaneWidthVp
+    ).rightPaneWidth
+  }
+
+  private syncExpandedBrowserSidePaneWidth(): void {
+    const nextWidth = this.isExpandedLayout() ? this.getExpandedRightPaneWidthValue() : 0
+    if (getAppUiState().expandedBrowserSidePaneWidthVp !== nextWidth) {
+      getAppUiState().expandedBrowserSidePaneWidthVp = nextWidth
+    }
+  }
+
+  private async loadExpandedPaneWidths(): Promise<void> {
+    const prefs = getPreferencesService()
+    const savedSidebar = await prefs.getNumber(PreferenceKeys.EXPANDED_SIDEBAR_WIDTH_VP, 0)
+    const savedRightPane = await prefs.getNumber(PreferenceKeys.EXPANDED_RIGHT_PANE_WIDTH_VP, 0)
+    const savedSplitList = await prefs.getNumber(PreferenceKeys.EXPANDED_SPLIT_LIST_WIDTH_VP, 0)
+    if (savedSidebar > 0) {
+      this.customExpandedSidebarWidthVp = savedSidebar
+    }
+    if (savedRightPane > 0) {
+      this.customExpandedRightPaneWidthVp = savedRightPane
+    }
+    if (savedSplitList > 0) {
+      this.customExpandedSplitListWidthVp = savedSplitList
+    }
+    this.syncExpandedBrowserSidePaneWidth()
+  }
+
+  private persistExpandedSidebarWidth(widthVp: number): void {
+    getPreferencesService().setNumber(PreferenceKeys.EXPANDED_SIDEBAR_WIDTH_VP, widthVp).catch((err: Error): void => {
+      console.warn('Index', `Failed to save expanded sidebar width: ${err.message}`)
+    })
+  }
+
+  private persistExpandedRightPaneWidth(widthVp: number): void {
+    getPreferencesService().setNumber(PreferenceKeys.EXPANDED_RIGHT_PANE_WIDTH_VP, widthVp).catch((err: Error): void => {
+      console.warn('Index', `Failed to save expanded right pane width: ${err.message}`)
+    })
+  }
+
+  private persistExpandedSplitListWidth(widthVp: number): void {
+    getPreferencesService().setNumber(PreferenceKeys.EXPANDED_SPLIT_LIST_WIDTH_VP, widthVp).catch((err: Error): void => {
+      console.warn('Index', `Failed to save expanded split list width: ${err.message}`)
+    })
+  }
+
+  private handleSplitListSplitterDragStart(): void {
+    this.splitListDragStartWidthVp = this.getExpandedSplitListPaneWidth()
+  }
+
+  private handleSplitListSplitterDragDelta(deltaX: number): void {
+    const nextWidth = clampExpandedSplitListWidth(
+      this.getExpandedKnowledgeHostWidth(),
+      this.splitListDragStartWidthVp + deltaX
+    )
+    if (this.customExpandedSplitListWidthVp !== nextWidth) {
+      this.customExpandedSplitListWidthVp = nextWidth
+      if (this.showKnowledgeTitleOverflowMenu && this.getKnowledgeTitleMenuMaxCount() >= 4) {
+        this.showKnowledgeTitleOverflowMenu = false
+      }
+    }
+  }
+
+  private handleSplitListSplitterDragEnd(): void {
+    if (this.customExpandedSplitListWidthVp > 0) {
+      this.persistExpandedSplitListWidth(this.customExpandedSplitListWidthVp)
+    }
+  }
+
+  private resetExpandedSplitListWidth(): void {
+    this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseOut }, (): void => {
+      this.customExpandedSplitListWidthVp = 0
+    })
+    this.persistExpandedSplitListWidth(0)
+  }
+
+  private handleSidebarSplitterDragStart(): void {
+    this.sidebarDragStartWidthVp = this.getExpandedSidebarPaneWidth()
+    this.sidebarDragRightPaneWidthVp = this.hasExpandedRightPane() ? this.getExpandedRightPaneWidthValue() : 0
+  }
+
+  private handleSidebarSplitterDragDelta(deltaX: number): void {
+    const nextWidth = clampExpandedSidebarWidth(
+      this.getExpandedLayoutWidthVp(),
+      this.sidebarDragStartWidthVp + deltaX,
+      this.sidebarDragRightPaneWidthVp,
+      this.getExpandedVisibleSplitterCount()
+    )
+    if (this.customExpandedSidebarWidthVp !== nextWidth) {
+      this.customExpandedSidebarWidthVp = nextWidth
+      this.syncExpandedBrowserSidePaneWidth()
+    }
+  }
+
+  private handleSidebarSplitterDragEnd(): void {
+    if (this.customExpandedSidebarWidthVp > 0) {
+      this.persistExpandedSidebarWidth(this.customExpandedSidebarWidthVp)
+    }
+  }
+
+  private resetExpandedSidebarWidth(): void {
+    this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseOut }, (): void => {
+      this.customExpandedSidebarWidthVp = 0
+      this.syncExpandedBrowserSidePaneWidth()
+    })
+    this.persistExpandedSidebarWidth(0)
+  }
+
+  private handleRightPaneSplitterDragStart(): void {
+    this.rightPaneDragStartWidthVp = this.getExpandedRightPaneWidthValue()
+    this.rightPaneDragSidebarWidthVp = this.getExpandedSidebarPaneWidth()
+  }
+
+  private handleRightPaneSplitterDragDelta(deltaX: number): void {
+    const effectiveWidth = Math.max(0, this.getExpandedLayoutWidthVp() - this.getExpandedCollapsedSidebarGuardWidth())
+    const nextWidth = clampExpandedRightPaneWidth(
+      effectiveWidth,
+      this.rightPaneDragStartWidthVp - deltaX,
+      this.rightPaneDragSidebarWidthVp,
+      this.getExpandedVisibleSplitterCount()
+    )
+    if (this.customExpandedRightPaneWidthVp !== nextWidth) {
+      this.customExpandedRightPaneWidthVp = nextWidth
+      this.syncExpandedBrowserSidePaneWidth()
+    }
+  }
+
+  private handleRightPaneSplitterDragEnd(): void {
+    if (this.customExpandedRightPaneWidthVp > 0) {
+      this.persistExpandedRightPaneWidth(this.customExpandedRightPaneWidthVp)
+    }
+  }
+
+  private resetExpandedRightPaneWidth(): void {
+    this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseOut }, (): void => {
+      this.customExpandedRightPaneWidthVp = 0
+      this.syncExpandedBrowserSidePaneWidth()
+    })
+    this.persistExpandedRightPaneWidth(0)
+  }
+
+  private toggleExpandedSidebar(): void {
+    if (this.assistantSwipeOverlayTarget !== null) {
+      this.clearAssistantSwipeOverlay()
+      this.assistantListScroller.closeAllSwipeActions()
+    }
+    this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, (): void => {
+      getAppUiState().expandedSidebarCollapsed = !getAppUiState().expandedSidebarCollapsed
+      this.syncExpandedBrowserSidePaneWidth()
+    })
+  }
+
+  private closeExpandedWorkspacePane(): void {
+    if (!this.expandedWorkspacePaneOpen) {
+      return
+    }
+    this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, (): void => {
+      this.expandedWorkspacePaneOpen = false
+    })
+  }
+
+  private readonly handleToggleExpandedSidebar = (): void => {
+    this.toggleExpandedSidebar()
+  }
+
+  private hideVisibleBuiltinBrowsers(): void {
+    const sessions = this.browserManagerState.sessions
+    for (let i = 0; i < sessions.length; i++) {
+      if (sessions[i].state.visible) {
+        sessions[i].hide()
+      }
+    }
+  }
+
+  private readonly handleBuiltinBrowserSidePaneVisibleChange = (visible: boolean): void => {
+    if (visible) {
+      this.expandedWorkspacePaneOpen = false
+      this.expandedBrowserPaneOpen = true
+    } else {
+      this.expandedBrowserPaneOpen = this.hasVisibleBuiltinBrowser()
+    }
+  }
+
+  private readonly handleOpenWorkspaceSplitPane = (request?: WorkspaceSplitPaneRequest): void => {
+    if (!this.isExpandedLayout()) {
+      return
+    }
+    this.hideVisibleBuiltinBrowsers()
+    const nextSessionId = request?.sessionId ?? this.getActiveSessionIdForChatList()
+    const nextSessionTitle = request?.sessionTitle ?? ''
+    const nextInitialPath = request?.initialPath ?? ''
+    const nextInitialView = request?.initialView ?? ''
+    this.expandedWorkspaceSessionId = nextSessionId
+    this.expandedWorkspaceSessionTitle = nextSessionTitle
+    this.expandedWorkspaceInitialPath = nextInitialPath
+    this.expandedWorkspaceInitialView = nextInitialView
+    this.expandedWorkspaceRequestTick += 1
+    this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, (): void => {
+      this.expandedBrowserPaneOpen = false
+      this.expandedWorkspacePaneOpen = true
+    })
+  }
+
+  private readonly handleCloseWorkspaceSplitPane = (): void => {
+    this.closeExpandedWorkspacePane()
+  }
+
+  private getExpandedCollapsedSidebarGuardWidth(): number {
+    return this.isExpandedSidebarCollapsed
+      ? Index.EXPANDED_COLLAPSED_SIDEBAR_GUARD_WIDTH
+      : 0
   }
 
   private getExpandedKnowledgeHostWidth(): number {
-    return Math.max(0, this.windowWidthVp - Index.EXPANDED_NAVIGATION_RAIL_WIDTH)
+    const leftOccupiedWidth = this.isExpandedSidebarCollapsed
+      ? this.getExpandedCollapsedSidebarGuardWidth()
+      : this.getExpandedSidebarPaneWidth() + EXPANDED_PANE_SPLITTER_WIDTH_VP
+    return Math.max(0, this.getExpandedLayoutWidthVp() - leftOccupiedWidth)
+  }
+
+  private getExpandedSplitListPaneWidth(): number {
+    return resolveExpandedSplitListWidth(
+      this.getExpandedKnowledgeHostWidth(),
+      this.customExpandedSplitListWidthVp
+    )
   }
 
   private getExpandedKnowledgeListPaneWidth(): number {
-    const hostWidth = this.getExpandedKnowledgeHostWidth()
-    if (this.windowWidthVp >= 1360) {
-      return Math.min(520, hostWidth * 0.5)
-    }
-    if (this.windowWidthVp >= 1120) {
-      return Math.min(480, hostWidth * 0.5)
-    }
-    return Math.min(440, Math.max(400, hostWidth * 0.5))
+    return this.getExpandedSplitListPaneWidth()
   }
 
   private getExpandedKnowledgePreviewPaneWidth(): number {
@@ -601,11 +933,20 @@ struct Index {
   }
 
   private switchToTab(index: number, shouldEnsureSettingsSplitLanding: boolean = true): void {
+    if (index !== Index.TAB_CHAT && this.isExpandedLayout()) {
+      this.expandedWorkspacePaneOpen = false
+      this.expandedBrowserPaneOpen = false
+      this.hideVisibleBuiltinBrowsers()
+    }
     if (index !== Index.TAB_SETTINGS) {
       this.dismissSettingsSheetForNavigation()
     }
+    if (index !== Index.TAB_ASSISTANTS) {
+      this.clearAssistantSwipeOverlay()
+    }
     if (index !== Index.TAB_KNOWLEDGE) {
       this.showKnowledgeImportMenu = false
+      this.showKnowledgeTitleOverflowMenu = false
     }
     this.currentTabIndex = index
     if (index === Index.TAB_CHAT) {
@@ -668,6 +1009,25 @@ struct Index {
 
   private openChatRouteAfterSearchReset(params: ChatPageRouteParams, animated: boolean = true): void {
     this.currentChatRouteName = Index.CHAT_PAGE_ROUTE
+    if (this.isExpandedLayout()) {
+      const targetSessionId = params.sessionId ?? ''
+      if (this.expandedWorkspacePaneOpen) {
+        if (targetSessionId === '') {
+          this.expandedWorkspacePaneOpen = false
+        } else {
+          this.expandedWorkspaceSessionId = targetSessionId
+          this.expandedWorkspaceSessionTitle = params.sessionTitle ?? ''
+          this.expandedWorkspaceInitialPath = ''
+          this.expandedWorkspaceInitialView = ''
+        }
+      }
+      if (this.chatTabNavStack.size() > 0) {
+        this.chatTabNavStack.replacePath({ name: Index.CHAT_PAGE_ROUTE, param: params }, false)
+        return
+      }
+      this.chatTabNavStack.pushPath({ name: Index.CHAT_PAGE_ROUTE, param: params }, false)
+      return
+    }
     if (this.isChatSplitLayout() && this.chatTabNavStack.size() > 0) {
       this.chatTabNavStack.replacePath({ name: Index.CHAT_PAGE_ROUTE, param: params }, animated)
       return
@@ -686,7 +1046,7 @@ struct Index {
   }
 
   private isChatSplitLayout(): boolean {
-    return this.layoutSizeClass !== LayoutSizeClass.COMPACT && this.isLandscapeWindow()
+    return !this.isExpandedLayout() && this.layoutSizeClass !== LayoutSizeClass.COMPACT && this.isLandscapeWindow()
   }
 
   private getChatNavigationMode(): NavigationMode {
@@ -697,8 +1057,18 @@ struct Index {
     if (this.currentTabIndex !== Index.TAB_CHAT) {
       return
     }
-    const wantsPlaceholder = this.isChatSplitLayout()
     const stackSize = this.chatTabNavStack.size()
+    if (this.isExpandedLayout()) {
+      if (stackSize === 0) {
+        this.currentChatRouteName = Index.CHAT_PAGE_ROUTE
+        this.chatTabNavStack.pushPath({ name: Index.CHAT_PAGE_ROUTE, param: {} as ChatPageRouteParams }, false)
+      } else if (stackSize === 1 && this.isChatTabTopPlaceholder()) {
+        this.currentChatRouteName = Index.CHAT_PAGE_ROUTE
+        this.chatTabNavStack.replacePath({ name: Index.CHAT_PAGE_ROUTE, param: {} as ChatPageRouteParams }, false)
+      }
+      return
+    }
+    const wantsPlaceholder = this.isChatSplitLayout()
     if (wantsPlaceholder) {
       if (stackSize === 0) {
         this.currentChatRouteName = Index.CHAT_DETAIL_EMPTY_ROUTE
@@ -870,9 +1240,13 @@ struct Index {
     })
 
     this.getUIContext().getHostContext()?.eventHub.on(OPEN_TAB_FROM_CHAT_SIDEBAR, this.openTabFromChatSidebar)
+    this.getUIContext().getHostContext()?.eventHub.on(TOGGLE_EXPANDED_SIDEBAR, this.handleToggleExpandedSidebar)
+    this.getUIContext().getHostContext()?.eventHub.on(OPEN_WORKSPACE_SPLIT_PANE, this.handleOpenWorkspaceSplitPane)
+    this.getUIContext().getHostContext()?.eventHub.on(CLOSE_WORKSPACE_SPLIT_PANE, this.handleCloseWorkspaceSplitPane)
     this.getUIContext().getHostContext()?.eventHub.on(OPEN_THEME_DESIGN_CHAT, this.openThemeDesignChat)
     this.getUIContext().getHostContext()?.eventHub.on(OPEN_MODEL_CONFIG_CHAT, this.openModelConfigChat)
     this.openInitialChat()
+    this.syncExpandedBrowserSidePaneWidth()
     this.registerAppUiStateObservers()
     this.loadAssistants()
     this.loadSessions()
@@ -896,6 +1270,9 @@ struct Index {
 
   aboutToDisappear(): void {
     this.getUIContext().getHostContext()?.eventHub.off(OPEN_TAB_FROM_CHAT_SIDEBAR, this.openTabFromChatSidebar)
+    this.getUIContext().getHostContext()?.eventHub.off(TOGGLE_EXPANDED_SIDEBAR, this.handleToggleExpandedSidebar)
+    this.getUIContext().getHostContext()?.eventHub.off(OPEN_WORKSPACE_SPLIT_PANE, this.handleOpenWorkspaceSplitPane)
+    this.getUIContext().getHostContext()?.eventHub.off(CLOSE_WORKSPACE_SPLIT_PANE, this.handleCloseWorkspaceSplitPane)
     this.getUIContext().getHostContext()?.eventHub.off(OPEN_THEME_DESIGN_CHAT, this.openThemeDesignChat)
     this.getUIContext().getHostContext()?.eventHub.off(OPEN_MODEL_CONFIG_CHAT, this.openModelConfigChat)
     this.clearTaskAlertTimer()
@@ -903,6 +1280,7 @@ struct Index {
       clearTimeout(this.whatsNewTimerId)
       this.whatsNewTimerId = -1
     }
+    this.clearAssistantSwipeOverlay()
     this.taskAlertVisible = false
     this.unregisterAppUiStateObservers()
     this.unsubscribeHoldingHand()
@@ -915,6 +1293,10 @@ struct Index {
   // 处理返回键/返回手势
   onBackPress(): boolean {
     if (getBuiltinBrowserManager().dismissOnBack()) {
+      return true
+    }
+    if (this.isExpandedWorkspacePaneVisible()) {
+      this.closeExpandedWorkspacePane()
       return true
     }
     if (this.chatOverlays.page?.gallery) {
@@ -1112,6 +1494,7 @@ struct Index {
     this.materialType = this.settingsManager.getMaterialType()
     this.lightColorMode = this.settingsManager.getLightColorMode()
     await this.loadHandAdaptiveSettings()
+    await this.loadExpandedPaneWidths()
     this.syncSettingsSummaryToStorage()
   }
 
@@ -1239,9 +1622,15 @@ struct Index {
       this.searchText = ''
       this.isSearchExpanded = false
     }
-    if (previousAssistantId !== this.currentAssistantId && this.isChatSplitLayout() && this.isChatDetailRouteActive()) {
-      this.currentChatRouteName = Index.CHAT_DETAIL_EMPTY_ROUTE
-      this.chatTabNavStack.replacePath({ name: Index.CHAT_DETAIL_EMPTY_ROUTE })
+    if (previousAssistantId !== this.currentAssistantId && (this.isExpandedLayout() || this.isChatSplitLayout()) && this.isChatDetailRouteActive()) {
+      if (this.isExpandedLayout()) {
+        this.expandedWorkspacePaneOpen = false
+        this.currentChatRouteName = Index.CHAT_PAGE_ROUTE
+        this.chatTabNavStack.replacePath({ name: Index.CHAT_PAGE_ROUTE, param: {} as ChatPageRouteParams }, false)
+      } else {
+        this.currentChatRouteName = Index.CHAT_DETAIL_EMPTY_ROUTE
+        this.chatTabNavStack.replacePath({ name: Index.CHAT_DETAIL_EMPTY_ROUTE })
+      }
     }
     this.refreshSessionListProjection()
   }
@@ -1638,7 +2027,7 @@ struct Index {
 
   async loadSessions(afterFirstChatShown: boolean = false): Promise<void> {
     // 首个聊天页显示后备好返回列表。后续刷新避开聊天转场，由 didShow 触发。
-    if (!afterFirstChatShown && !this.isChatSplitLayout() && this.isChatDetailRouteActive()) {
+    if (!afterFirstChatShown && !this.isExpandedLayout() && !this.isChatSplitLayout() && this.isChatDetailRouteActive()) {
       return
     }
     this.sessionLoadSeq = this.sessionLoadSeq + 1
@@ -1739,8 +2128,15 @@ struct Index {
     await this.chatViewModel.deleteSession(sessionId)
     this.sessions = this.sessions.filter((session: ChatSession): boolean => session.id !== sessionId)
     this.selectedSessionIds = this.selectedSessionIds.filter((selectedId: string): boolean => selectedId !== sessionId)
+    if (this.expandedWorkspaceSessionId === sessionId) {
+      this.expandedWorkspacePaneOpen = false
+      this.expandedWorkspaceSessionId = ''
+    }
     if (this.chatTabTopSessionId === sessionId) {
-      if (this.isChatSplitLayout()) {
+      if (this.isExpandedLayout()) {
+        this.currentChatRouteName = Index.CHAT_PAGE_ROUTE
+        this.chatTabNavStack.replacePath({ name: Index.CHAT_PAGE_ROUTE, param: {} as ChatPageRouteParams }, false)
+      } else if (this.isChatSplitLayout()) {
         this.currentChatRouteName = Index.CHAT_DETAIL_EMPTY_ROUTE
         this.chatTabNavStack.replacePath({ name: Index.CHAT_DETAIL_EMPTY_ROUTE })
       } else {
@@ -1778,7 +2174,7 @@ struct Index {
   }
 
   private getActiveSessionIdForChatList(): string {
-    if (!this.isChatSplitLayout()) {
+    if (!this.isExpandedLayout() && !this.isChatSplitLayout()) {
       return ''
     }
     if (this.activeChatSessionId !== '') {
@@ -1817,7 +2213,7 @@ struct Index {
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showSharePreview, this.SharePreviewBuilder(), {
+        .bindSheet($$this.showSharePreview, this.SharePreviewBuilder(), withAdaptiveSheetOptions({
           height: SheetSize.LARGE,
           dragBar: true,
           showClose: false,
@@ -1832,12 +2228,12 @@ struct Index {
           onDisappear: () => {
             this.showSharePreview = false
           }
-        })
+        }, AdaptiveBindSheetSize.WIDE))
 
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showBalanceSheet, this.BalanceSheetBuilder(), {
+        .bindSheet($$this.showBalanceSheet, this.BalanceSheetBuilder(), withAdaptiveSheetOptions({
           height: SheetSize.FIT_CONTENT,
           dragBar: true,
           showClose: false,
@@ -1847,12 +2243,12 @@ struct Index {
           onDisappear: () => {
             this.showBalanceSheet = false
           }
-        })
+        }, AdaptiveBindSheetSize.COMPACT))
 
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showKnowledgeEmbeddingSheet, this.KnowledgeEmbeddingSheetBuilder(), {
+        .bindSheet($$this.showKnowledgeEmbeddingSheet, this.KnowledgeEmbeddingSheetBuilder(), withAdaptiveSheetOptions({
           height: SheetSize.LARGE,
           dragBar: true,
           showClose: false,
@@ -1864,12 +2260,12 @@ struct Index {
           onDisappear: () => {
             this.showKnowledgeEmbeddingSheet = false
           }
-        })
+        }, AdaptiveBindSheetSize.STANDARD))
 
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showKnowledgeRerankSheet, this.KnowledgeRerankSheetBuilder(), {
+        .bindSheet($$this.showKnowledgeRerankSheet, this.KnowledgeRerankSheetBuilder(), withAdaptiveSheetOptions({
           height: SheetSize.LARGE,
           dragBar: true,
           showClose: false,
@@ -1881,12 +2277,12 @@ struct Index {
           onDisappear: () => {
             this.showKnowledgeRerankSheet = false
           }
-        })
+        }, AdaptiveBindSheetSize.STANDARD))
 
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showSettingsSheet, this.SettingsSheetBuilder(), {
+        .bindSheet($$this.showSettingsSheet, this.SettingsSheetBuilder(), withAdaptiveSheetOptions({
           height: this.getActiveSettingsSheetHeight(),
           dragBar: true,
           showClose: false,
@@ -1912,12 +2308,12 @@ struct Index {
             }
             this.activeSettingsSheetType = SettingsSheetType.NONE
           }
-        })
+        }, AdaptiveBindSheetSize.STANDARD))
 
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showSystemPromptSheet, this.SystemPromptSheetBuilder(), {
+        .bindSheet($$this.showSystemPromptSheet, this.SystemPromptSheetBuilder(), withAdaptiveSheetOptions({
           systemMaterial: createAppImmersiveMaterial(),
           height: SheetSize.LARGE,
           dragBar: true,
@@ -1927,12 +2323,12 @@ struct Index {
           onDisappear: () => {
             this.showSystemPromptSheet = false
           }
-        })
+        }, AdaptiveBindSheetSize.WIDE))
 
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showAssistantSwitchSheet, this.AssistantSwitchSheetBuilder(), {
+        .bindSheet($$this.showAssistantSwitchSheet, this.AssistantSwitchSheetBuilder(), withAdaptiveSheetOptions({
           height: SheetSize.MEDIUM,
           dragBar: true,
           showClose: false,
@@ -1942,12 +2338,12 @@ struct Index {
           onDisappear: () => {
             this.showAssistantSwitchSheet = false
           }
-        })
+        }, AdaptiveBindSheetSize.COMPACT))
 
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showAssistantEditorSheet, this.AssistantEditorSheetBuilder(), {
+        .bindSheet($$this.showAssistantEditorSheet, this.AssistantEditorSheetBuilder(), withAdaptiveSheetOptions({
           height: SheetSize.LARGE,
           dragBar: true,
           showClose: false,
@@ -1959,12 +2355,12 @@ struct Index {
             this.showAssistantModelSheet = false
             this.showAssistantAvatarEditorSheet = false
           }
-        })
+        }, AdaptiveBindSheetSize.STANDARD))
 
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showAssistantAvatarEditorSheet, this.AssistantAvatarEditorSheetBuilder(), {
+        .bindSheet($$this.showAssistantAvatarEditorSheet, this.AssistantAvatarEditorSheetBuilder(), withAdaptiveSheetOptions({
           height: SheetSize.FIT_CONTENT,
           dragBar: true,
           showClose: false,
@@ -1974,12 +2370,12 @@ struct Index {
           onDisappear: () => {
             this.showAssistantAvatarEditorSheet = false
           }
-        })
+        }, AdaptiveBindSheetSize.COMPACT))
 
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showAssistantModelSheet, this.AssistantModelSheetBuilder(), {
+        .bindSheet($$this.showAssistantModelSheet, this.AssistantModelSheetBuilder(), withAdaptiveSheetOptions({
           height: SheetSize.LARGE,
           dragBar: true,
           showClose: false,
@@ -1987,12 +2383,12 @@ struct Index {
           blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
           systemMaterial: getStaticSheetMaterial(),
           preferType: SheetType.BOTTOM
-        })
+        }, AdaptiveBindSheetSize.STANDARD))
 
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showWhatsNewSheet, this.WhatsNewSheetBuilder(), {
+        .bindSheet($$this.showWhatsNewSheet, this.WhatsNewSheetBuilder(), withAdaptiveSheetOptions({
           height: SheetSize.FIT_CONTENT,
           dragBar: true,
           showClose: false,
@@ -2004,7 +2400,7 @@ struct Index {
           onDisappear: () => {
             this.showWhatsNewSheet = false
           }
-        })
+        }, AdaptiveBindSheetSize.STANDARD))
 
       if (this.chatOverlays.page &&
         (this.chatOverlays.page.gallery !== null ||
@@ -2020,7 +2416,13 @@ struct Index {
       // Python 运行时必须跨导航常驻。如果挂在 ChatPage，用户打开工作区等子页时
       // WebView 会被销毁，正在加载包的请求只能等到超时。
       PyodideWebHost()
-      BuiltinBrowserHosts(this.browserManagerState)
+      ForEach(this.browserManagerState.sessions, (browser: BuiltinBrowserService) => {
+        BuiltinBrowserHost({
+          browser: browser,
+          state: browser.state,
+          onSidePaneVisibleChange: this.handleBuiltinBrowserSidePaneVisibleChange
+        })
+      }, (browser: BuiltinBrowserService): string => `${browser.instanceId}`)
     }
     .width('100%')
     .height('100%')
@@ -2126,37 +2528,156 @@ struct Index {
   @Builder
   ExpandedRoot() {
     Row() {
-      this.ExpandedNavigationRail()
-
-      Column() {
-        if (this.shouldApplyExpandedContentTopInset()) {
-          Column()
-            .width('100%')
-            .height(this.px2vp(this.topAvoidHeight))
-        }
-
-        if (this.currentTabIndex === Index.TAB_CHAT) {
-          Column() {
-            this.ChatTab()
+      // 第一栏：左侧常驻可折叠侧边栏（新建对话、功能入口、会话列表、底部设置）
+      if (!this.isExpandedSidebarCollapsed) {
+        ExpandedHomeSidebar({
+          widthVp: this.getExpandedSidebarPaneWidth(),
+          topInsetVp: this.px2vp(this.topAvoidHeight),
+          bottomInsetVp: this.px2vp(this.bottomAvoidHeight),
+          currentTabIndex: this.currentTabIndex,
+          activeSessionId: this.getActiveSessionIdForChatList(),
+          sessionGroups: this.sessionListGroups,
+          isLoading: this.sessionListLoadState !== 'ready',
+          searchText: this.searchText,
+          filterType: this.currentSessionFilter,
+          assistantName: this.currentAssistantName,
+          showAssistantSwitcher: this.assistants.length > 1,
+          onToggleCollapse: (): void => this.toggleExpandedSidebar(),
+          onNewChat: (): void => this.openChatRoute({} as ChatPageRouteParams),
+          onSelectTab: (tabIndex: number): void => this.activateNavigationTab(tabIndex),
+          onOpenSession: (session: ChatSession): void => {
+            this.openChatRoute({
+              sessionId: session.id,
+              sessionTitle: session.title,
+              modelId: session.modelId,
+              providerId: session.providerId
+            } as ChatPageRouteParams)
+          },
+          onSearchChange: (text: string): void => {
+            this.searchText = text
+            this.refreshSessionListProjection()
+          },
+          onToggleFilter: (): void => {
+            this.currentSessionFilter = this.currentSessionFilter === SessionFilterType.FAVORITE
+              ? SessionFilterType.ALL
+              : SessionFilterType.FAVORITE
+            this.refreshSessionListProjection()
+          },
+          onOpenAssistantSwitcher: (): void => {
+            this.showAssistantSwitchSheet = true
+          },
+          onToggleFavorite: (session: ChatSession): void => {
+            this.handleToggleFavoriteSession(session)
+          },
+          onShareSession: (session: ChatSession): void => {
+            this.handleShareSession(session)
+          },
+          onDeleteSession: (sessionId: string): void => {
+            this.confirmDeleteSession(sessionId)
           }
-          .width('100%')
-          .layoutWeight(1)
-          .padding({ bottom: 12 })
-        } else if (this.currentTabIndex === Index.TAB_ASSISTANTS) {
-          this.ExpandedAssistantsTab()
-        } else if (this.currentTabIndex === Index.TAB_KNOWLEDGE) {
-          this.ExpandedKnowledgeTab()
-        } else {
-          this.ExpandedSettingsTab()
+        })
+
+        ExpandedPaneSplitter({
+          accessibilityLabel: pickLocalizedText('拖动调整侧边栏宽度', 'Drag to resize sidebar'),
+          leftSurfaceColor: this.themeSurface,
+          rightSurfaceColor: this.themeBackground,
+          onResizeStart: (): void => this.handleSidebarSplitterDragStart(),
+          onResizeDelta: (deltaX: number): void => this.handleSidebarSplitterDragDelta(deltaX),
+          onResizeEnd: (): void => this.handleSidebarSplitterDragEnd(),
+          onReset: (): void => this.resetExpandedSidebarWidth()
+        })
+      }
+
+      // 第二栏：聊天内容区 / 助手 / 知识库 / 设置
+      Stack({ alignContent: Alignment.TopStart }) {
+        Column() {
+          if (this.currentTabIndex === Index.TAB_CHAT) {
+            Column() {
+              this.ChatTab()
+            }
+            .width('100%')
+            .layoutWeight(1)
+          } else if (this.currentTabIndex === Index.TAB_ASSISTANTS) {
+            this.ExpandedAssistantsTab()
+          } else if (this.currentTabIndex === Index.TAB_KNOWLEDGE) {
+            this.ExpandedKnowledgeTab()
+          } else {
+            this.ExpandedSettingsTab()
+          }
+        }
+        .width('100%')
+        .height('100%')
+        .padding({
+          left: (this.currentTabIndex === Index.TAB_KNOWLEDGE || this.currentTabIndex === Index.TAB_ASSISTANTS)
+            ? 0
+            : this.getExpandedCollapsedSidebarGuardWidth()
+        })
+        .backgroundColor(this.themeBackground)
+
+        if (this.isExpandedSidebarCollapsed) {
+          Column() {
+            ExpandedCollapsedSidebarRail({
+              currentTabIndex: this.currentTabIndex,
+              topInsetVp: this.px2vp(this.topAvoidHeight),
+              bottomInsetVp: this.px2vp(this.bottomAvoidHeight),
+              onExpandSidebar: (): void => this.toggleExpandedSidebar(),
+              onNewChat: (): void => this.openChatRoute({} as ChatPageRouteParams),
+              onSelectTab: (tabIndex: number): void => this.activateNavigationTab(tabIndex)
+            })
+          }
+          .width(Index.EXPANDED_COLLAPSED_SIDEBAR_GUARD_WIDTH)
+          .height('100%')
+          .backgroundColor(Color.Transparent)
+          .hitTestBehavior(HitTestMode.None)
+          .clip(false)
+          .zIndex(20)
         }
       }
       .layoutWeight(1)
       .height('100%')
       .backgroundColor(this.themeBackground)
+
+      // 第三栏：打开工作区或内置浏览器时自动切换为三段式
+      if (this.hasExpandedRightPane()) {
+        ExpandedPaneSplitter({
+          accessibilityLabel: pickLocalizedText('拖动调整右侧面板宽度', 'Drag to resize right pane'),
+          leftSurfaceColor: this.themeBackground,
+          rightSurfaceColor: this.themeBackground,
+          onResizeStart: (): void => this.handleRightPaneSplitterDragStart(),
+          onResizeDelta: (deltaX: number): void => this.handleRightPaneSplitterDragDelta(deltaX),
+          onResizeEnd: (): void => this.handleRightPaneSplitterDragEnd(),
+          onReset: (): void => this.resetExpandedRightPaneWidth()
+        })
+
+        Column() {
+          if (this.isExpandedWorkspacePaneVisible()) {
+            PythonWorkspacePageContent({
+              sessionId: this.expandedWorkspaceSessionId,
+              sessionTitle: this.expandedWorkspaceSessionTitle,
+              initialPath: this.expandedWorkspaceInitialPath,
+              initialView: this.expandedWorkspaceInitialView,
+              embeddedInSidePane: true,
+              openRequestTick: this.expandedWorkspaceRequestTick,
+              onClose: (): void => this.closeExpandedWorkspacePane()
+            })
+          }
+        }
+        .width(this.getExpandedRightPaneWidthValue())
+        .height('100%')
+        .backgroundColor(this.themeBackground)
+        .transition(TransitionEffect.move(TransitionEdge.END).animation({ duration: 220, curve: Curve.EaseOut }))
+      }
     }
     .width('100%')
     .height('100%')
     .backgroundColor(this.themeBackground)
+    .onSizeChange((_oldSize: SizeOptions, newSize: SizeOptions): void => {
+      const nextWidth = Number(newSize.width)
+      if (nextWidth > 0 && Math.abs(nextWidth - this.expandedRootWidthVp) >= 1) {
+        this.expandedRootWidthVp = nextWidth
+        this.syncExpandedBrowserSidePaneWidth()
+      }
+    })
   }
 
   @Builder
@@ -2203,8 +2724,31 @@ struct Index {
 
   @Builder
   ExpandedSettingsTab() {
-    Column() {
-      this.SettingsTab()
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column() {
+        this.SettingsTab()
+      }
+      .width('100%')
+      .height('100%')
+
+      if (this.isSettingsSplitMode()) {
+        Column() {
+          ExpandedPaneSplitter({
+            accessibilityLabel: pickLocalizedText('拖动调整设置列表宽度', 'Drag to resize settings list'),
+            overlayMode: true,
+            onResizeStart: (): void => this.handleSplitListSplitterDragStart(),
+            onResizeDelta: (deltaX: number): void => this.handleSplitListSplitterDragDelta(deltaX),
+            onResizeEnd: (): void => this.handleSplitListSplitterDragEnd(),
+            onReset: (): void => this.resetExpandedSplitListWidth()
+          })
+        }
+        .height('100%')
+        .position({
+          x: this.getExpandedSplitListPaneWidth() - EXPANDED_PANE_SPLITTER_WIDTH_VP / 2,
+          y: 0
+        })
+        .zIndex(10)
+      }
     }
     .width('100%')
     .layoutWeight(1)
@@ -3072,6 +3616,7 @@ struct Index {
     .backgroundColor(this.themeBackground)
     .titleBar(this.getCompactChatTitleBarOptions())
     .hideTitleBar(!this.showChatListRoot)
+    .hideNavBar(this.isExpandedLayout())
     .titleMode(HdsNavigationTitleMode.MINI)
     .systemBarStyle(
       { statusBarContentColor: getHdsStatusBarContentColor() },
@@ -3085,6 +3630,9 @@ struct Index {
   }
 
   private get showChatListRoot(): boolean {
+    if (this.isExpandedLayout()) {
+      return false
+    }
     return this.isChatSplitLayout() || this.sessionListLoadState !== 'unloaded'
   }
 
@@ -3476,6 +4024,188 @@ struct Index {
     return buildHdsTopNavigationTitleBarOptions(options, this)
   }
 
+  private getAssistantsCardHorizontalPadding(): number {
+    return this.isManuscriptMode() ? 32 : this.getAssistantsListHorizontalPadding()
+  }
+
+  private getExpandedAssistantsLeadingPadding(): number {
+    return (this.isExpandedLayout() ? this.getExpandedCollapsedSidebarGuardWidth() : 0) +
+      this.getAssistantsCardHorizontalPadding()
+  }
+
+  private getAssistantsListContainerHorizontalPadding(): number {
+    return this.isExpandedLayout() ? 0 : this.getAssistantsCardHorizontalPadding()
+  }
+
+  private getAssistantsRowLeadingPadding(): number {
+    return this.isExpandedLayout() ? this.getExpandedAssistantsLeadingPadding() : 0
+  }
+
+  private getAssistantsRowTrailingPadding(): number {
+    return this.isExpandedLayout() ? this.getAssistantsCardHorizontalPadding() : 0
+  }
+
+  private clearAssistantSwipeOverlay(): void {
+    if (this.assistantSwipeAnimTimerId !== -1) {
+      clearTimeout(this.assistantSwipeAnimTimerId)
+      this.assistantSwipeAnimTimerId = -1
+    }
+    this.assistantSwipeOverlayTarget = null
+    this.assistantSwipeOverlayOpacity = 0
+  }
+
+  private recordAssistantRowBounds(assistantId: string, area: Area): void {
+    const y = Number(area.globalPosition.y)
+    const height = Number(area.height)
+    if (!Number.isFinite(y) || !Number.isFinite(height) || height <= 0) {
+      return
+    }
+    this.assistantRowBoundsById.set(assistantId, { windowY: y, height: height })
+    if (this.assistantSwipeOverlayTarget !== null && this.assistantSwipeOverlayTarget.id === assistantId) {
+      this.syncAssistantSwipeOverlayMetrics(assistantId)
+    }
+  }
+
+  private syncAssistantSwipeOverlayMetrics(assistantId: string): boolean {
+    const bounds = this.assistantRowBoundsById.get(assistantId)
+    if (bounds === undefined || this.assistantHostWindowY < 0) {
+      return false
+    }
+    const verticalInset = this.isManuscriptMode() ? 6 : 0
+    this.assistantSwipeOverlayTopY = Math.max(0, bounds.windowY - this.assistantHostWindowY + verticalInset)
+    this.assistantSwipeOverlayHeight = Math.max(44, bounds.height - verticalInset * 2)
+    return true
+  }
+
+  private handleAssistantSwipeOffsetChange(assistant: Assistant, offset: number): void {
+    if (!this.isExpandedLayout()) {
+      return
+    }
+    const assistantId = assistant.id
+    const previousOffset = this.assistantSwipeLastOffsetById.get(assistantId) ?? 0
+    this.assistantSwipeLastOffsetById.set(assistantId, offset)
+    const isStart = offset > 6
+    const isEnd = offset < -6 && this.canDeleteAssistant(assistant)
+    if (isStart || isEnd) {
+      const side: 'start' | 'end' = isStart ? 'start' : 'end'
+      const isSameActive = this.assistantSwipeOverlayTarget !== null &&
+        this.assistantSwipeOverlayTarget.id === assistantId &&
+        this.assistantSwipeOverlaySide === side
+      if (!isSameActive) {
+        if (!this.syncAssistantSwipeOverlayMetrics(assistantId)) {
+          return
+        }
+        if (this.assistantSwipeAnimTimerId !== -1) {
+          clearTimeout(this.assistantSwipeAnimTimerId)
+          this.assistantSwipeAnimTimerId = -1
+        }
+        const startX = side === 'start'
+          ? -Index.ASSISTANT_SWIPE_ACTION_WIDTH - 8
+          : this.assistantHostWidthVp + 8
+        const targetX = side === 'start'
+          ? this.getExpandedAssistantsLeadingPadding()
+          : Math.max(0, this.assistantHostWidthVp - this.getAssistantsCardHorizontalPadding() -
+            Index.ASSISTANT_SWIPE_ACTION_WIDTH)
+        this.assistantSwipeOverlayTarget = assistant
+        this.assistantSwipeOverlaySide = side
+        this.assistantSwipeOverlayTranslateX = startX
+        this.assistantSwipeOverlayOpacity = 1
+        this.assistantSwipeAnimTimerId = setTimeout((): void => {
+          this.assistantSwipeAnimTimerId = -1
+          if (this.assistantSwipeOverlayTarget === null ||
+            this.assistantSwipeOverlayTarget.id !== assistantId ||
+            this.assistantSwipeOverlaySide !== side) {
+            return
+          }
+          try {
+            this.getUIContext().animateTo({ duration: 280, curve: Curve.EaseOut }, (): void => {
+              this.assistantSwipeOverlayTranslateX = targetX
+            })
+          } catch (_error) {
+            this.assistantSwipeOverlayTranslateX = targetX
+          }
+        }, 16)
+        return
+      }
+      this.syncAssistantSwipeOverlayMetrics(assistantId)
+      const absOffset = Math.abs(offset)
+      const absPrev = Math.abs(previousOffset)
+      if (absOffset < absPrev && absOffset < 48) {
+        this.assistantSwipeOverlayOpacity = Math.max(0, Math.min(1, (absOffset - 6) / 42))
+      } else if (absOffset >= 48 && this.assistantSwipeOverlayOpacity < 1) {
+        this.assistantSwipeOverlayOpacity = 1
+      }
+      return
+    }
+    if (Math.abs(offset) <= 6 &&
+      this.assistantSwipeOverlayTarget !== null &&
+      this.assistantSwipeOverlayTarget.id === assistantId) {
+      this.clearAssistantSwipeOverlay()
+    }
+  }
+
+  @Builder
+  private AssistantSwipePlaceholder() {
+    Row()
+      .width(Index.ASSISTANT_SWIPE_ACTION_WIDTH + Index.ASSISTANT_SWIPE_ACTION_GAP)
+      .height('100%')
+      .backgroundColor(Color.Transparent)
+      .hitTestBehavior(HitTestMode.None)
+  }
+
+  @Builder
+  private AssistantStartSwipeAction(assistant: Assistant) {
+    if (this.isExpandedLayout()) {
+      this.AssistantSwipePlaceholder()
+    } else {
+      this.AssistantStartSwipePanel(assistant)
+    }
+  }
+
+  @Builder
+  private AssistantEndSwipeAction(assistant: Assistant) {
+    if (this.isExpandedLayout()) {
+      this.AssistantSwipePlaceholder()
+    } else {
+      this.AssistantEndSwipePanel(assistant)
+    }
+  }
+
+  @Builder
+  private AssistantSwipeOverlayButton() {
+    if (this.isExpandedLayout() && this.assistantSwipeOverlayTarget !== null) {
+      Column() {
+        if (this.assistantSwipeOverlaySide === 'start') {
+          this.AssistantSwipeButton($r('sys.symbol.square_and_pencil'), $r('app.string.edit_assistant_short'),
+            this.themePrimary, (): void => {
+              const target = this.assistantSwipeOverlayTarget
+              this.clearAssistantSwipeOverlay()
+              this.assistantListScroller.closeAllSwipeActions()
+              if (target !== null) {
+                this.openAssistantEditor(target)
+              }
+            })
+        } else {
+          this.AssistantSwipeButton($r('sys.symbol.trash'), $r('app.string.delete'), '#EF4444', (): void => {
+            const target = this.assistantSwipeOverlayTarget
+            this.clearAssistantSwipeOverlay()
+            this.assistantListScroller.closeAllSwipeActions()
+            if (target !== null) {
+              this.deleteAssistantFromTab(target)
+            }
+          })
+        }
+      }
+      .width(Index.ASSISTANT_SWIPE_ACTION_WIDTH)
+      .height(this.assistantSwipeOverlayHeight)
+      .clip(false)
+      .opacity(this.assistantSwipeOverlayOpacity)
+      .position({ x: 0, y: this.assistantSwipeOverlayTopY })
+      .translate({ x: this.assistantSwipeOverlayTranslateX })
+      .zIndex(8)
+    }
+  }
+
   @Builder
   private AssistantsTabContent() {
     Stack({ alignContent: Alignment.BottomEnd }) {
@@ -3500,12 +4230,25 @@ struct Index {
       .mode(NavigationMode.Stack)
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
 
+      this.AssistantSwipeOverlayButton()
+
       if (this.isExpandedLayout()) {
         this.AssistantFloatingActionButton()
       }
     }
     .width('100%')
     .height('100%')
+    .clip(true)
+    .onAreaChange((_oldArea: Area, newArea: Area): void => {
+      const y = Number(newArea.globalPosition.y)
+      const width = Number(newArea.width)
+      if (Number.isFinite(y)) {
+        this.assistantHostWindowY = y
+      }
+      if (Number.isFinite(width) && width > 0) {
+        this.assistantHostWidthVp = width
+      }
+    })
   }
 
   @Builder
@@ -3515,19 +4258,12 @@ struct Index {
 
   @Builder
   ExpandedAssistantsTab() {
-    Row() {
-      Column() {
-        this.AssistantsTabContent()
-      }
-      .width('100%')
-      .height('100%')
-      .constraintSize({ maxWidth: 720 })
-      .backgroundColor(this.themeBackground)
+    Column() {
+      this.AssistantsTabContent()
     }
     .width('100%')
     .layoutWeight(1)
-    .justifyContent(FlexAlign.Center)
-    .padding({ bottom: 12 })
+    .backgroundColor(this.themeBackground)
   }
 
   private getKnowledgeTabBottomSpacerHeight(): number {
@@ -4103,6 +4839,27 @@ struct Index {
     .alignItems(VerticalAlign.Center)
   }
 
+  private getKnowledgeTitleMenuMaxCount(): number {
+    if (!this.isExpandedLayout()) {
+      return 4
+    }
+    const listWidth = this.getExpandedKnowledgeListPaneWidth()
+    if (listWidth >= 320) {
+      return 4
+    }
+    if (listWidth >= 272) {
+      return 3
+    }
+    return 2
+  }
+
+  private getKnowledgeTitleRightSafePadding(): number {
+    if (!this.isExpandedLayout()) {
+      return this.getTabTitleHorizontalPadding()
+    }
+    return this.getTabTitleHorizontalPadding() + this.getKnowledgeTitleMenuMaxCount() * 48 + 4
+  }
+
   @Builder
   private KnowledgeTitleStackBuilder() {
     if (this.isManuscriptMode()) {
@@ -4132,8 +4889,9 @@ struct Index {
       .width('100%')
       .height(Index.TAB_TITLE_BAR_HEIGHT)
       .padding({
-        left: this.getTabTitleHorizontalPadding(),
-        right: this.getTabTitleHorizontalPadding()
+        left: this.getTabTitleHorizontalPadding() +
+          (this.isExpandedLayout() ? this.getExpandedCollapsedSidebarGuardWidth() : 0),
+        right: this.getKnowledgeTitleRightSafePadding()
       })
       .alignItems(VerticalAlign.Center)
       .translate({ y: Index.TAB_TITLE_VERTICAL_OFFSET })
@@ -4144,10 +4902,7 @@ struct Index {
   private getKnowledgeTitleBarOptions(): HdsNavigationTitleBarOptions {
     const options = new HdsTopNavigationBlurOptions()
     options.startPaddingVp = Index.TAB_TITLE_BAR_HORIZONTAL_PADDING
-    options.endPaddingVp = Index.TAB_TITLE_BAR_HORIZONTAL_PADDING +
-      (this.isExpandedLayout()
-        ? this.getExpandedKnowledgePreviewPaneWidth() + Index.KNOWLEDGE_SPLIT_TITLE_END_GUARD
-        : 0)
+    options.endPaddingVp = Index.TAB_TITLE_BAR_HORIZONTAL_PADDING
     options.materialType = this.materialType
     options.materialLevel = this.materialLevel
     options.windowWidthVp = this.windowWidthVp
@@ -4155,11 +4910,11 @@ struct Index {
     options.maskExtraHeightVp = 0
     options.blurEffectiveEndOffsetVp = getHdsTopNavigationBlurEffectiveEndOffset(this.windowWidthVp,
       this.windowHeightVp)
-    // 向量模型与重排序模型是一对配置入口，和更新/用量一起平铺展示，
-    // 避免默认 maxCount=3 把已有的“更新知识库”折叠进“更多”
+    // 向量模型与重排序模型是一对配置入口，和更新/用量一起平铺展示；
+    // 分栏拖窄时按可用宽度自动收敛，溢出项通过自定义沉浸光感菜单承接（接入全局材质档位）。
     options.menuMaxCount = 4
     if (!this.isManuscriptMode()) {
-      options.menuItems = [
+      const allMenuItems: Array<HdsNavigationMenuItemOptions> = [
         {
           content: {
             label: pickLocalizedText('选择向量模型', 'Select embedding model'),
@@ -4211,13 +4966,37 @@ struct Index {
           }
         }
       ]
+      const slotCount = this.getKnowledgeTitleMenuMaxCount()
+      if (slotCount >= allMenuItems.length) {
+        options.menuItems = allMenuItems
+      } else {
+        const directCount = Math.max(0, slotCount - 1)
+        const visibleItems: Array<HdsNavigationMenuItemOptions> = allMenuItems.slice(0, directCount)
+        visibleItems.push({
+          content: {
+            label: pickLocalizedText('更多', 'More'),
+            icon: this.buildCompactChatTitleBarMenuIcon(
+              $r('sys.symbol.more'),
+              $r('app.color.text_primary')
+            ),
+            action: () => {
+              this.showKnowledgeTitleOverflowMenu = true
+            }
+          }
+        })
+        options.menuItems = visibleItems
+      }
     }
     options.stackBuilder = (): void => this.KnowledgeTitleStackBuilder()
     return buildHdsTopNavigationTitleBarOptions(options, this)
   }
 
+  private getExpandedKnowledgeSplitBoundaryX(): number {
+    return this.getExpandedCollapsedSidebarGuardWidth() + this.getExpandedKnowledgeListPaneWidth()
+  }
+
   @Builder
-  private KnowledgeTabScrollableContent() {
+  private KnowledgeTabScrollableContent(includeSplitTitleBar: boolean = false) {
     KnowledgeBasePanel({
       uploadRequestTick: this.knowledgeUploadRequestTick,
       emailImportRequestTick: this.knowledgeEmailImportRequestTick,
@@ -4229,7 +5008,9 @@ struct Index {
         Math.abs(this.knowledgeUsageIconX - this.knowledgeUpdateIconX) : 0,
       bottomSpacerHeight: this.getKnowledgeTabBottomSpacerHeight(),
       splitPreviewMode: this.isExpandedLayout(),
-      splitListPaneWidth: this.getExpandedKnowledgeListPaneWidth()
+      splitListPaneWidth: this.getExpandedKnowledgeListPaneWidth(),
+      leadingInsetVp: includeSplitTitleBar ? this.getExpandedCollapsedSidebarGuardWidth() : 0,
+      splitTitleBarOptions: includeSplitTitleBar ? this.getKnowledgeTitleBarOptions() : undefined
     })
   }
 
@@ -4255,21 +5036,49 @@ struct Index {
 
   @Builder
   private KnowledgeUploadFloatingActionButton() {
-    Button() {
-      SymbolGlyph($r('sys.symbol.plus'))
-        .fontSize(24)
-        .fontColor([Color.White])
+    Column() {
+      if (this.isManuscriptMode()) {
+        Button({ type: ButtonType.Circle, stateEffect: false }) {
+          SymbolGlyph($r('sys.symbol.plus'))
+            .fontSize(22)
+            .fontColor([this.themePrimary])
+        }
+        .width(INDEX_NEW_CHAT_FAB_SIZE)
+        .height(INDEX_NEW_CHAT_FAB_SIZE)
+        .padding(0)
+        .backgroundColor(this.themeSurface)
+        .border({ width: 0.5, color: this.themeDivider })
+        .onClick(() => {
+          this.fabPressed = false
+          this.showKnowledgeImportMenu = true
+        })
+      } else {
+        InteractiveMaterialButton({
+          surfaceWidth: INDEX_NEW_CHAT_FAB_SIZE,
+          surfaceHeight: INDEX_NEW_CHAT_FAB_SIZE,
+          buttonType: ButtonType.Circle,
+          materialColor: Color.Transparent,
+          interactive: true,
+          applyShadow: true,
+          accessibilityLabel: $r('app.string.knowledge_import_local'),
+          onActivate: (): void => {
+            this.fabPressed = false
+            this.showKnowledgeImportMenu = true
+          }
+        }) {
+          SymbolGlyph($r('sys.symbol.plus'))
+            .fontSize(26)
+            .fontColor([this.themePrimary])
+        }
+      }
     }
     .width(INDEX_NEW_CHAT_FAB_SIZE)
     .height(INDEX_NEW_CHAT_FAB_SIZE)
-    .borderRadius(INDEX_NEW_CHAT_FAB_SIZE / 2)
-    .backgroundColor(this.themePrimary)
-    .type(ButtonType.Circle)
-    .stateEffect(false)
-    .padding(0)
     .clip(false)
     .position({
-      x: this.shouldPlaceFabOnLeft() ? 0 : this.getExpandedKnowledgeListPaneWidth(),
+      x: this.shouldPlaceFabOnLeft()
+        ? this.getExpandedCollapsedSidebarGuardWidth()
+        : this.getExpandedKnowledgeSplitBoundaryX(),
       y: '100%'
     })
     .translate({ x: this.getFabOffsetX(), y: this.getFabOffsetY() })
@@ -4278,14 +5087,9 @@ struct Index {
       duration: 420,
       curve: curves.springMotion(0.75, 0.86)
     })
-    .shadow(this.getFabShadow(this.fabPressed ? 20 : 14))
     .onTouch(createButtonTouchHandler((pressed: boolean) => {
       this.fabPressed = pressed
     }))
-    .onClick(() => {
-      this.fabPressed = false
-      this.showKnowledgeImportMenu = true
-    })
     .bindMenu(this.showKnowledgeImportMenu, this.KnowledgeImportMenu(), getAppMenuOptions({
       placement: this.shouldPlaceFabOnLeft() ? Placement.TopLeft : Placement.TopRight,
       offset: { x: 0, y: -8 },
@@ -4296,19 +5100,48 @@ struct Index {
   }
 
   @Builder
-  private KnowledgePreviewTopMaskCover() {
-    if (this.isExpandedLayout()) {
-      Column()
-        .width(this.getExpandedKnowledgePreviewPaneWidth())
-        .height(this.getKnowledgeContentTopPadding())
-        .backgroundColor(this.themeBackground)
-        .border({
-          width: { left: 1 },
-          color: getAppUiState().themePrimaryLight
+  private KnowledgeTitleOverflowMenu() {
+    Menu() {
+      if (this.getKnowledgeTitleMenuMaxCount() <= 2) {
+        MenuItem({
+          symbolStartIcon: createMenuSymbolIcon(
+            this.knowledgeRerankSelection.isEnabled()
+              ? $r('sys.symbol.ranking_fill')
+              : $r('sys.symbol.ranking'),
+            this.knowledgeRerankSelection.isEnabled()
+              ? this.themePrimary
+              : $r('app.color.text_primary')
+          ),
+          content: pickLocalizedText('选择重排序模型', 'Select rerank model')
         })
-        .position({ x: this.getExpandedKnowledgeListPaneWidth(), y: 0 })
-        .zIndex(2)
+          .contentFont(APP_MENU_ITEM_FONT)
+          .onClick((): void => {
+            this.showKnowledgeTitleOverflowMenu = false
+            this.openKnowledgeRerankSelector()
+          })
+      }
+      if (this.getKnowledgeTitleMenuMaxCount() <= 3) {
+        MenuItem({
+          symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.doc_text_badge_leaf')),
+          content: pickLocalizedText('更新知识库', 'Update knowledge base')
+        })
+          .contentFont(APP_MENU_ITEM_FONT)
+          .onClick((): void => {
+            this.showKnowledgeTitleOverflowMenu = false
+            this.requestKnowledgeRefresh()
+          })
+        MenuItem({
+          symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.info_circle')),
+          content: $r('app.string.knowledge_usage_label')
+        })
+          .contentFont(APP_MENU_ITEM_FONT)
+          .onClick((): void => {
+            this.showKnowledgeTitleOverflowMenu = false
+            this.showKnowledgeUsageInfo()
+          })
+      }
     }
+    .borderRadius(APP_MENU_BORDER_RADIUS)
   }
 
   @Builder
@@ -4316,14 +5149,51 @@ struct Index {
     Row() {
       Stack({ alignContent: Alignment.BottomEnd }) {
         Column() {
-          this.KnowledgeTab()
+          this.KnowledgeTabScrollableContent(true)
         }
         .width('100%')
         .height('100%')
 
-        this.KnowledgePreviewTopMaskCover()
-
         this.KnowledgeUploadFloatingActionButton()
+
+        if (!this.isManuscriptMode() && this.getKnowledgeTitleMenuMaxCount() < 4) {
+          Column()
+            .width(1)
+            .height(1)
+            .position({
+              x: Math.max(0, this.getExpandedKnowledgeSplitBoundaryX() - Index.TAB_TITLE_BAR_HORIZONTAL_PADDING - 20),
+              y: this.px2vp(this.topAvoidHeight) + Index.TAB_TITLE_BAR_HEIGHT
+            })
+            .hitTestBehavior(HitTestMode.None)
+            .bindMenu(
+              this.showKnowledgeTitleOverflowMenu,
+              this.KnowledgeTitleOverflowMenu(),
+              getAppMenuOptions({
+                placement: Placement.BottomRight,
+                offset: { x: 20, y: 4 },
+                onDisappear: (): void => {
+                  this.showKnowledgeTitleOverflowMenu = false
+                }
+              })
+            )
+        }
+
+        Column() {
+          ExpandedPaneSplitter({
+            accessibilityLabel: pickLocalizedText('拖动调整知识库列表宽度', 'Drag to resize knowledge list'),
+            overlayMode: true,
+            onResizeStart: (): void => this.handleSplitListSplitterDragStart(),
+            onResizeDelta: (deltaX: number): void => this.handleSplitListSplitterDragDelta(deltaX),
+            onResizeEnd: (): void => this.handleSplitListSplitterDragEnd(),
+            onReset: (): void => this.resetExpandedSplitListWidth()
+          })
+        }
+        .height('100%')
+        .position({
+          x: this.getExpandedKnowledgeSplitBoundaryX() - EXPANDED_PANE_SPLITTER_WIDTH_VP / 2,
+          y: 0
+        })
+        .zIndex(10)
       }
       .width('100%')
       .height('100%')
@@ -4331,7 +5201,6 @@ struct Index {
     .width('100%')
     .layoutWeight(1)
     .justifyContent(FlexAlign.Center)
-    .padding({ bottom: 12 })
   }
 
   @Builder
@@ -4360,7 +5229,8 @@ struct Index {
       .width('100%')
       .height(Index.TAB_TITLE_BAR_HEIGHT)
       .padding({
-        left: this.getTabTitleHorizontalPadding(),
+        left: this.getTabTitleHorizontalPadding() +
+          (this.isExpandedLayout() ? this.getExpandedCollapsedSidebarGuardWidth() : 0),
         right: this.getTabTitleHorizontalPadding()
       })
       .alignItems(VerticalAlign.Center)
@@ -4515,9 +5385,16 @@ struct Index {
 
         if (this.isManuscriptMode()) {
           ListItem() {
-            ManuscriptPageTitle({
-              title: $r('app.string.assistant_manage_title'),
-              subtitle: pickLocalizedText('助手名录', 'ASSISTANT CATALOGUE')
+            Column() {
+              ManuscriptPageTitle({
+                title: $r('app.string.assistant_manage_title'),
+                subtitle: pickLocalizedText('助手名录', 'ASSISTANT CATALOGUE')
+              })
+            }
+            .width('100%')
+            .padding({
+              left: this.getAssistantsRowLeadingPadding(),
+              right: this.getAssistantsRowTrailingPadding()
             })
           }
           .focusable(false)
@@ -4525,22 +5402,42 @@ struct Index {
         }
 
         ListItem() {
-          this.AssistantSectionHeader($r('app.string.assistant_current_section'))
+          Column() {
+            this.AssistantSectionHeader($r('app.string.assistant_current_section'))
+          }
+          .width('100%')
+          .padding({
+            left: this.getAssistantsRowLeadingPadding(),
+            right: this.getAssistantsRowTrailingPadding()
+          })
         }
         .focusable(false)
         .selectable(false)
 
         ForEach([this.getWorkspaceCurrentAssistant()], (assistant: Assistant) => {
           ListItem({ style: ListItemStyle.NONE }) {
-            this.AssistantJumpCard(assistant, true)
+            Column() {
+              this.AssistantJumpCard(assistant, true)
+            }
+            .width('100%')
+            .padding({
+              left: this.getAssistantsRowLeadingPadding(),
+              right: this.getAssistantsRowTrailingPadding()
+            })
           }
+          .onAreaChange((_oldArea: Area, newArea: Area): void => {
+            this.recordAssistantRowBounds(assistant.id, newArea)
+          })
           .swipeAction({
-            start: this.AssistantStartSwipePanel(assistant),
+            start: this.AssistantStartSwipeAction(assistant),
             end: this.canDeleteAssistant(assistant) ? {
               builder: () => {
-                this.AssistantEndSwipePanel(assistant)
+                this.AssistantEndSwipeAction(assistant)
               }
-            } : undefined
+            } : undefined,
+            onOffsetChange: (offset: number): void => {
+              this.handleAssistantSwipeOffsetChange(assistant, offset)
+            }
           })
           .borderRadius(this.isManuscriptMode() ? 0 : LIST_MATERIAL_CARD_RADIUS)
           .clip(false)
@@ -4548,7 +5445,14 @@ struct Index {
 
         if (this.hasOtherAssistantsForWorkspace()) {
           ListItem() {
-            this.AssistantSectionHeader($r('app.string.assistant_others_section'))
+            Column() {
+              this.AssistantSectionHeader($r('app.string.assistant_others_section'))
+            }
+            .width('100%')
+            .padding({
+              left: this.getAssistantsRowLeadingPadding(),
+              right: this.getAssistantsRowTrailingPadding()
+            })
           }
           .focusable(false)
           .selectable(false)
@@ -4556,15 +5460,28 @@ struct Index {
 
         ForEach(this.getOtherAssistantsForWorkspace(), (assistant: Assistant) => {
           ListItem({ style: ListItemStyle.NONE }) {
-            this.AssistantJumpCard(assistant, false)
+            Column() {
+              this.AssistantJumpCard(assistant, false)
+            }
+            .width('100%')
+            .padding({
+              left: this.getAssistantsRowLeadingPadding(),
+              right: this.getAssistantsRowTrailingPadding()
+            })
           }
+          .onAreaChange((_oldArea: Area, newArea: Area): void => {
+            this.recordAssistantRowBounds(assistant.id, newArea)
+          })
           .swipeAction({
-            start: this.AssistantStartSwipePanel(assistant),
+            start: this.AssistantStartSwipeAction(assistant),
             end: this.canDeleteAssistant(assistant) ? {
               builder: () => {
-                this.AssistantEndSwipePanel(assistant)
+                this.AssistantEndSwipeAction(assistant)
               }
-            } : undefined
+            } : undefined,
+            onOffsetChange: (offset: number): void => {
+              this.handleAssistantSwipeOffsetChange(assistant, offset)
+            }
           })
           .borderRadius(this.isManuscriptMode() ? 0 : LIST_MATERIAL_CARD_RADIUS)
           .clip(false)
@@ -4578,7 +5495,11 @@ struct Index {
               .fontColor(getAppUiState().isDarkMode ? '#C99A52' : '#B68235')
               .width('100%')
               .textAlign(TextAlign.Center)
-              .padding({ top: 18, bottom: 12 })
+              .padding({
+                left: this.isExpandedLayout() ? this.getExpandedCollapsedSidebarGuardWidth() : 0,
+                top: 18,
+                bottom: 12
+              })
           }
           .focusable(false)
           .selectable(false)
@@ -4595,14 +5516,19 @@ struct Index {
       .height(0)
       .layoutWeight(1)
       .padding({
-        left: this.isManuscriptMode() ? 32 : this.getAssistantsListHorizontalPadding(),
-        right: this.isManuscriptMode() ? 32 : this.getAssistantsListHorizontalPadding(),
+        left: this.getAssistantsListContainerHorizontalPadding(),
+        right: this.getAssistantsListContainerHorizontalPadding(),
         top: this.isManuscriptMode() ? 0 : 2
       })
       .clip(false)
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
       .cachedCount(4)
+      .onDidScroll((): void => {
+        if (this.assistantSwipeOverlayTarget !== null) {
+          this.syncAssistantSwipeOverlayMetrics(this.assistantSwipeOverlayTarget.id)
+        }
+      })
     }
   }
 
@@ -4757,7 +5683,10 @@ struct Index {
     }
     .width(INDEX_NEW_CHAT_FAB_SIZE)
     .height(INDEX_NEW_CHAT_FAB_SIZE)
-    .position({ x: this.shouldPlaceFabOnLeft() ? 0 : '100%', y: '100%' })
+    .position({
+      x: this.shouldPlaceFabOnLeft() ? this.getExpandedCollapsedSidebarGuardWidth() : '100%',
+      y: '100%'
+    })
     .translate({ x: this.getFabOffsetX(), y: this.getFabOffsetY() })
     .scale(getButtonScale(this.fabPressed))
     .animation({
@@ -6613,6 +7542,11 @@ struct Index {
       )
       .mode(NavigationMode.Split)
       .navBarWidth(this.getExpandedSettingsListWidth())
+      .navBarWidthRange({
+        minWidth: EXPANDED_SPLIT_LIST_MIN_WIDTH_VP,
+        maxWidth: EXPANDED_SPLIT_LIST_MAX_WIDTH_VP
+      })
+      .minContentWidth(EXPANDED_SPLIT_DETAIL_MIN_WIDTH_VP)
       .hideBackButton(true)
       .hideToolBar(true)
       .onAppear(() => {

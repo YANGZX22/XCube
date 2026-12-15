@@ -1,4 +1,5 @@
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/AdaptiveSheetOptions'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
 import { FileIcon } from './FileIcon'
@@ -969,7 +970,7 @@ export struct EmailKnowledgeCategory {
       }
       .width('100%')
       .height('100%')
-      .bindSheet($$this.showPreviewSheet, this.PreviewSheetContent(), {
+      .bindSheet($$this.showPreviewSheet, this.PreviewSheetContent(), withAdaptiveSheetOptions({
         height: SheetSize.LARGE,
         detents: [SheetSize.LARGE],
         dragBar: true,
@@ -981,7 +982,7 @@ export struct EmailKnowledgeCategory {
           this.previewLoading = false
           this.previewError = ''
         }
-      })
+      }, AdaptiveBindSheetSize.WIDE))
     }
   }
 
@@ -989,7 +990,7 @@ export struct EmailKnowledgeCategory {
     Column()
       .width(0)
       .height(0)
-      .bindSheet($$this.showSearchSheet, this.SearchSheetContent(), {
+      .bindSheet($$this.showSearchSheet, this.SearchSheetContent(), withAdaptiveSheetOptions({
         height: SheetSize.LARGE,
         detents: [SheetSize.LARGE],
         dragBar: true,
@@ -1002,6 +1003,6 @@ export struct EmailKnowledgeCategory {
           this.previewLoading = false
           this.previewError = ''
         }
-      })
+      }, AdaptiveBindSheetSize.STANDARD))
   }
 }

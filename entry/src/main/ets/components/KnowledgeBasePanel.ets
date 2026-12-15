@@ -1,4 +1,5 @@
 import { createAppImmersiveMaterial, createInteractiveControlMaterial } from '../utils/AppMaterial'
+import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/AdaptiveSheetOptions'
 import { DRAWN_TITLE_ACTION_SIZE, shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import {
   APP_MENU_BORDER_RADIUS,
@@ -35,6 +36,10 @@ import { VisualEffectsMode } from '../models/ThemeColors'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { showSnackBar, SnackBarDisplayOptions, SnackBarTone } from '../utils/ToastUtil'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
+import { HdsNavigation, HdsNavigationTitleBarOptions, HdsNavigationTitleMode } from '@kit.UIDesignKit'
+import { getHdsStatusBarContentColor } from '../utils/HdsVisualEffectUtil'
+import { formatWorkspaceFileSize } from '../utils/WorkspaceExplorerTree'
+import { InteractiveMaterialButton } from './InteractiveMaterialButton'
 import { HdsSheetContainer } from './HdsSheetContainer'
 import { EmailKnowledgeCategory } from './EmailKnowledgeCategory'
 import { ManuscriptPageTitle } from './index/ManuscriptPageTitle'
@@ -47,6 +52,12 @@ const FILTER_CHIP_HEIGHT: number = 32
 const FILTER_FONT_SIZE: number = 13
 const FILTER_END_FADE: number = 16
 const IMPORT_PROGRESS_ROW_HEIGHT: number = 20
+const SWIPE_ACTION_BUTTON_SIZE: number = 52
+
+interface SwipeRowVerticalBounds {
+  windowY: number
+  height: number
+}
 
 @ComponentV2
 export struct KnowledgeBasePanel {
@@ -60,6 +71,8 @@ export struct KnowledgeBasePanel {
   @Param bottomSpacerHeight: number = 100
   @Param splitPreviewMode: boolean = false
   @Param splitListPaneWidth: number = 340
+  @Param leadingInsetVp: number = 0
+  @Param splitTitleBarOptions: HdsNavigationTitleBarOptions | undefined = undefined
   @Local files: KnowledgeFileEntry[] = []
   @Local importProgress: string = ''
   @Local isLoading: boolean = true
@@ -79,7 +92,15 @@ export struct KnowledgeBasePanel {
   @Local fileQuery: string = ''
   @Local private headerCollapsed: boolean = getPreferencesService().getKnowledgeHeaderCollapsedSync()
   @Local private paneWindowY: number = -1
+  @Local private rootWindowY: number = -1
   @Local private filterViewportWidth: number = 0
+  @Local private swipeOverlayDoc: KnowledgeDocument | null = null
+  @Local private swipeOverlayTopY: number = 0
+  @Local private swipeOverlayTranslateX: number = -SWIPE_ACTION_BUTTON_SIZE - 8
+  @Local private swipeOverlayOpacity: number = 0
+  private swipeAnimTimerId: number = -1
+  private swipeLastOffsetByDocId: Map<string, number> = new Map()
+  private rowVerticalBoundsByDocId: Map<string, SwipeRowVerticalBounds> = new Map()
 
   private readonly sortOptions: SelectOption[] = [
     { value: $r('app.string.knowledge_sort_recent') },
@@ -108,6 +129,10 @@ export struct KnowledgeBasePanel {
 
   private get listHorizontalPadding(): number {
     return this.isManuscriptMode ? 32 : 16
+  }
+
+  private get listLeadingPadding(): number {
+    return this.leadingInsetVp + this.listHorizontalPadding
   }
 
   @Computed
@@ -250,6 +275,10 @@ export struct KnowledgeBasePanel {
   }
 
   aboutToDisappear(): void {
+    if (this.swipeAnimTimerId !== -1) {
+      clearTimeout(this.swipeAnimTimerId)
+      this.swipeAnimTimerId = -1
+    }
     this.closePreviewResources()
   }
 
@@ -752,6 +781,7 @@ export struct KnowledgeBasePanel {
   }
 
   private closeAllSwipeActions(): void {
+    this.clearSwipeUpdateOverlay()
     try {
       this.listScroller.closeAllSwipeActions()
     } catch (_error) {
@@ -902,7 +932,7 @@ export struct KnowledgeBasePanel {
       }
     }
     .width('100%')
-    .padding({ left: this.listHorizontalPadding, right: this.listHorizontalPadding })
+    .padding({ left: this.listLeadingPadding, right: this.listHorizontalPadding })
     .clip(false)
     .hitTestBehavior(this.headerCollapsed && this.importProgress === '' ? HitTestMode.None : HitTestMode.Default)
   }
@@ -1029,6 +1059,183 @@ export struct KnowledgeBasePanel {
     }))
   }
 
+  private clearSwipeUpdateOverlay(): void {
+    if (this.swipeAnimTimerId !== -1) {
+      clearTimeout(this.swipeAnimTimerId)
+      this.swipeAnimTimerId = -1
+    }
+    this.swipeOverlayDoc = null
+    this.swipeOverlayTranslateX = -SWIPE_ACTION_BUTTON_SIZE - 8
+    this.swipeOverlayOpacity = 0
+  }
+
+  private getSwipeUpdateTargetX(): number {
+    return this.leadingInsetVp + this.listHorizontalPadding
+  }
+
+  private recordRowVerticalBounds(docId: string, area: Area): void {
+    const y = Number(area.globalPosition.y)
+    const height = Number(area.height)
+    if (!Number.isFinite(y) || !Number.isFinite(height) || height <= 0) {
+      return
+    }
+    this.rowVerticalBoundsByDocId.set(docId, { windowY: y, height: height })
+    if (this.swipeOverlayDoc !== null && this.swipeOverlayDoc.id === docId) {
+      this.syncSwipeOverlayTopY(docId)
+    }
+  }
+
+  private syncSwipeOverlayTopY(docId: string): boolean {
+    const bounds = this.rowVerticalBoundsByDocId.get(docId)
+    const baseWindowY = this.rootWindowY >= 0 ? this.rootWindowY : this.paneWindowY
+    if (bounds === undefined || baseWindowY < 0) {
+      return false
+    }
+    this.swipeOverlayTopY = Math.max(0, bounds.windowY - baseWindowY + (bounds.height - SWIPE_ACTION_BUTTON_SIZE) / 2)
+    return true
+  }
+
+  private handleFileSwipeOffsetChange(document: KnowledgeDocument, offset: number): void {
+    // 仅在平板宽屏分栏模式下使用跨层滑入动画，竖屏保持原生 swipeAction 动画不变。
+    if (!this.splitPreviewMode) {
+      return
+    }
+    const docId = document.id
+    const previousOffset = this.swipeLastOffsetByDocId.get(docId) ?? 0
+    this.swipeLastOffsetByDocId.set(docId, offset)
+    if (offset > 6) {
+      const isSameDoc = this.swipeOverlayDoc !== null && this.swipeOverlayDoc.id === docId
+      if (!isSameDoc) {
+        if (!this.syncSwipeOverlayTopY(docId)) {
+          return
+        }
+        if (this.swipeAnimTimerId !== -1) {
+          clearTimeout(this.swipeAnimTimerId)
+          this.swipeAnimTimerId = -1
+        }
+        this.swipeOverlayDoc = document
+        this.swipeOverlayTranslateX = -SWIPE_ACTION_BUTTON_SIZE - 8
+        this.swipeOverlayOpacity = 1
+        this.swipeAnimTimerId = setTimeout((): void => {
+          this.swipeAnimTimerId = -1
+          if (this.swipeOverlayDoc === null || this.swipeOverlayDoc.id !== docId) {
+            return
+          }
+          const targetX = this.getSwipeUpdateTargetX()
+          try {
+            this.getUIContext().animateTo({ duration: 280, curve: Curve.EaseOut }, (): void => {
+              this.swipeOverlayTranslateX = targetX
+            })
+          } catch (_error) {
+            this.swipeOverlayTranslateX = targetX
+          }
+        }, 16)
+        return
+      }
+      this.syncSwipeOverlayTopY(docId)
+      if (offset < previousOffset && offset < 42) {
+        this.swipeOverlayOpacity = Math.max(0, Math.min(1, (offset - 6) / 36))
+      } else if (offset >= 42 && this.swipeOverlayOpacity < 1) {
+        this.swipeOverlayOpacity = 1
+      }
+      return
+    }
+    if (offset <= 6 && this.swipeOverlayDoc !== null && this.swipeOverlayDoc.id === docId) {
+      this.clearSwipeUpdateOverlay()
+    }
+  }
+
+  @Builder
+  private FileSwipeStartPlaceholder() {
+    Row()
+      .width(SWIPE_ACTION_BUTTON_SIZE + this.listHorizontalPadding)
+      .height('100%')
+      .backgroundColor(Color.Transparent)
+      .hitTestBehavior(HitTestMode.None)
+  }
+
+  @Builder
+  private FileSwipeStartAction(row: RepeatItem<KnowledgeFileEntry>) {
+    if (this.splitPreviewMode) {
+      this.FileSwipeStartPlaceholder()
+    } else {
+      this.FileSwipeAction(row, false)
+    }
+  }
+
+  @Builder
+  private SwipeUpdateOverlayButton() {
+    if (this.splitPreviewMode && this.swipeOverlayDoc !== null) {
+      Column() {
+        InteractiveMaterialButton({
+          surfaceWidth: SWIPE_ACTION_BUTTON_SIZE,
+          surfaceHeight: SWIPE_ACTION_BUTTON_SIZE,
+          buttonType: ButtonType.Circle,
+          applyShadow: true,
+          isEnabled: !this.isWorking,
+          accessibilityLabel: pickLocalizedText('更新', 'Update'),
+          onActivate: (): void => {
+            const target = this.swipeOverlayDoc
+            this.closeAllSwipeActions()
+            if (target !== null) {
+              this.rebuildDocument(target)
+            }
+          }
+        }) {
+          Column({ space: 2 }) {
+            SymbolGlyph($r('sys.symbol.doc_text_badge_leaf'))
+              .fontSize(18)
+              .fontColor([this.themePrimary])
+            Text(pickLocalizedText('更新', 'Update'))
+              .fontSize(11)
+              .fontColor(this.themePrimary)
+              .maxLines(1)
+          }
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+        }
+      }
+      .width(SWIPE_ACTION_BUTTON_SIZE)
+      .height(SWIPE_ACTION_BUTTON_SIZE)
+      .clip(false)
+      .opacity(this.swipeOverlayOpacity)
+      .position({ x: 0, y: this.swipeOverlayTopY })
+      .translate({ x: this.swipeOverlayTranslateX })
+      .zIndex(8)
+    }
+  }
+
+  private findPreviewEntry(): KnowledgeFileEntry | undefined {
+    if (this.previewDocumentId === '') {
+      return undefined
+    }
+    for (let i = 0; i < this.files.length; i++) {
+      if (this.files[i].document.id === this.previewDocumentId) {
+        return this.files[i]
+      }
+    }
+    return undefined
+  }
+
+  private getPreviewSubtitleText(): string {
+    const entry = this.findPreviewEntry()
+    if (entry === undefined) {
+      return ''
+    }
+    const parts: string[] = []
+    if (entry.document.size > 0) {
+      parts.push(formatWorkspaceFileSize(entry.document.size))
+    }
+    if (entry.document.createdAt > 0) {
+      const date = new Date(entry.document.createdAt)
+      parts.push(`${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`)
+    }
+    if (entry.chunkCount > 0) {
+      parts.push(pickLocalizedText(`${entry.chunkCount} 个切片`, `${entry.chunkCount} chunks`))
+    }
+    return parts.join(' · ')
+  }
+
   @Builder
   private FileSwipeAction(row: RepeatItem<KnowledgeFileEntry>, remove: boolean) {
     Row() {
@@ -1043,8 +1250,8 @@ export struct KnowledgeBasePanel {
             .maxLines(1)
         }
       }
-      .width(52)
-      .height(52)
+      .width(SWIPE_ACTION_BUTTON_SIZE)
+      .height(SWIPE_ACTION_BUTTON_SIZE)
       .padding(0)
       .backgroundColor(Color.Transparent)
       .attributeModifier(this.swipeMaterial)
@@ -1059,6 +1266,97 @@ export struct KnowledgeBasePanel {
   }
 
   @Builder
+  private PreviewBodyContent() {
+    Column() {
+      if (this.previewError !== '') {
+        Column({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+            .fontSize(28)
+            .fontColor([$r('app.color.status_error')])
+
+          Text(this.previewError)
+            .fontSize(14)
+            .fontColor($r('app.color.text_secondary'))
+            .textAlign(TextAlign.Center)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .padding(24)
+      } else if (this.previewLoading) {
+        Column({ space: 10 }) {
+          LoadingProgress()
+            .width(28)
+            .height(28)
+            .color(this.themePrimary)
+
+          Text(pickLocalizedText('正在加载预览...', 'Loading preview...'))
+            .fontSize(14)
+            .fontColor($r('app.color.text_secondary'))
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+      } else if (this.previewKind === 'image' && this.previewPath !== '') {
+        Stack() {
+          Image(this.getImagePreviewSource())
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Contain)
+            .draggable(false)
+            .onError(() => {
+              this.previewError = pickLocalizedText('图片预览失败', 'Failed to preview image')
+            })
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .backgroundColor(Color.Black)
+      } else if (this.previewKind === 'pdf' && this.previewPath !== '') {
+        PdfView({
+          controller: this.pdfPreviewController,
+          pageLayout: pdfService.PageLayout.LAYOUT_SINGLE,
+          isContinuous: true,
+          showScroll: true,
+          pageFit: pdfService.PageFit.FIT_WIDTH
+        })
+          .width('100%')
+          .layoutWeight(1)
+      } else if (this.previewKind === 'text') {
+        Scroll() {
+          Column({ space: 12 }) {
+            Text(this.previewText)
+              .width('100%')
+              .fontSize(14)
+              .fontColor($r('app.color.text_primary'))
+              .lineHeight(22)
+
+            if (this.previewTextTruncated) {
+              Text(pickLocalizedText(
+                '预览已达到 200 万字符上限，索引同样只使用此前内容。',
+                'Preview reached the 2,000,000-character limit; the index uses the same prefix.'
+              ))
+                .width('100%')
+                .fontSize(12)
+                .fontColor($r('app.color.text_tertiary'))
+                .padding({ top: 8, bottom: 16 })
+            }
+          }
+          .width('100%')
+          .padding({ left: 20, right: 20, top: 16, bottom: 28 })
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Auto)
+      }
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
   private PreviewSheetContent() {
     HdsSheetContainer({
       title: this.previewTitle !== '' ? this.previewTitle : pickLocalizedText('文件预览', 'File preview'),
@@ -1068,93 +1366,7 @@ export struct KnowledgeBasePanel {
         this.closeDocumentPreview()
       }
     }) {
-      Column() {
-        if (this.previewError !== '') {
-          Column({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
-              .fontSize(28)
-              .fontColor([$r('app.color.status_error')])
-
-            Text(this.previewError)
-              .fontSize(14)
-              .fontColor($r('app.color.text_secondary'))
-              .textAlign(TextAlign.Center)
-          }
-          .width('100%')
-          .layoutWeight(1)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
-          .padding(24)
-        } else if (this.previewLoading) {
-          Column({ space: 10 }) {
-            LoadingProgress()
-              .width(28)
-              .height(28)
-              .color(this.themePrimary)
-
-            Text(pickLocalizedText('正在加载预览...', 'Loading preview...'))
-              .fontSize(14)
-              .fontColor($r('app.color.text_secondary'))
-          }
-          .width('100%')
-          .layoutWeight(1)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
-        } else if (this.previewKind === 'image' && this.previewPath !== '') {
-          Stack() {
-            Image(this.getImagePreviewSource())
-              .width('100%')
-              .height('100%')
-              .objectFit(ImageFit.Contain)
-              .draggable(false)
-              .onError(() => {
-                this.previewError = pickLocalizedText('图片预览失败', 'Failed to preview image')
-              })
-          }
-          .width('100%')
-          .layoutWeight(1)
-          .backgroundColor(Color.Black)
-        } else if (this.previewKind === 'pdf' && this.previewPath !== '') {
-          PdfView({
-            controller: this.pdfPreviewController,
-            pageLayout: pdfService.PageLayout.LAYOUT_SINGLE,
-            isContinuous: true,
-            showScroll: true,
-            pageFit: pdfService.PageFit.FIT_WIDTH
-          })
-            .width('100%')
-            .layoutWeight(1)
-        } else if (this.previewKind === 'text') {
-          Scroll() {
-            Column({ space: 12 }) {
-              Text(this.previewText)
-                .width('100%')
-                .fontSize(14)
-                .fontColor($r('app.color.text_primary'))
-                .lineHeight(22)
-
-              if (this.previewTextTruncated) {
-                Text(pickLocalizedText(
-                  '预览已达到 200 万字符上限，索引同样只使用此前内容。',
-                  'Preview reached the 2,000,000-character limit; the index uses the same prefix.'
-                ))
-                  .width('100%')
-                  .fontSize(12)
-                  .fontColor($r('app.color.text_tertiary'))
-                  .padding({ top: 8, bottom: 16 })
-              }
-            }
-            .width('100%')
-            .padding({ left: 20, right: 20, top: 16, bottom: 28 })
-            .alignItems(HorizontalAlign.Start)
-          }
-          .width('100%')
-          .layoutWeight(1)
-          .scrollBar(BarState.Auto)
-        }
-      }
-      .width('100%')
-      .height('100%')
+      this.PreviewBodyContent()
     }
   }
 
@@ -1225,24 +1437,34 @@ export struct KnowledgeBasePanel {
 
       if (this.isManuscriptMode) {
         ListItem({ style: ListItemStyle.NONE }) {
-          ManuscriptPageTitle({
-            title: $r('app.string.tab_knowledge'),
-            subtitle: pickLocalizedText('参考书目', 'REFERENCE LIBRARY'),
-            topPadding: FILE_TOOLBAR_ROW_GAP,
-            bottomPadding: 8
-          })
+          Column() {
+            ManuscriptPageTitle({
+              title: $r('app.string.tab_knowledge'),
+              subtitle: pickLocalizedText('参考书目', 'REFERENCE LIBRARY'),
+              topPadding: FILE_TOOLBAR_ROW_GAP,
+              bottomPadding: 8
+            })
+          }
+          .width('100%')
+          .padding({ left: this.leadingInsetVp })
         }
       }
 
       if (this.isLoading) {
         ListItem() {
           Row() { LoadingProgress().width(28).height(28).color(this.themePrimary) }
-            .width('100%').height(144).justifyContent(FlexAlign.Center)
+            .width('100%').height(144).padding({ left: this.leadingInsetVp }).justifyContent(FlexAlign.Center)
         }
       } else {
         if (this.visibleFiles.length === 0) {
           if (this.importProgress === '') {
-            ListItem() { this.EmptyFileList() }
+            ListItem() {
+              Column() {
+                this.EmptyFileList()
+              }
+              .width('100%')
+              .padding({ left: this.leadingInsetVp })
+            }
           }
         } else {
           Repeat<KnowledgeFileEntry>(this.visibleFiles)
@@ -1254,16 +1476,25 @@ export struct KnowledgeBasePanel {
                     working: this.isWorking,
                     processing: this.processingDocumentId === row.item.document.id,
                     selected: this.splitPreviewMode && this.previewDocumentId === row.item.document.id,
+                    compactMetadata: this.splitPreviewMode,
                     onOpen: (file: KnowledgeFileEntry): void => this.openDocumentPreview(file),
                     onRebuild: (document: KnowledgeDocument): void => this.rebuildDocument(document),
                     onDelete: (document: KnowledgeDocument): void => this.requestDeleteDocument(document)
                   })
                 }
                 .width('100%')
-                .padding({ left: this.listHorizontalPadding, right: this.listHorizontalPadding })
+                .padding({ left: this.listLeadingPadding, right: this.listHorizontalPadding })
               }
               .margin(getListCardMargin(this.isManuscriptMode, row.index))
-              .swipeAction({ start: this.FileSwipeAction(row, false), end: this.FileSwipeAction(row, true) })
+              .onAreaChange((_oldArea: Area, newArea: Area): void => {
+                this.recordRowVerticalBounds(row.item.document.id, newArea)
+              })
+              .swipeAction({
+                start: this.FileSwipeStartAction(row),
+                end: this.FileSwipeAction(row, true),
+                onOffsetChange: (offset: number): void =>
+                  this.handleFileSwipeOffsetChange(row.item.document, offset)
+              })
               .clip(false)
             })
             .key((file: KnowledgeFileEntry): string => file.document.id)
@@ -1281,6 +1512,11 @@ export struct KnowledgeBasePanel {
     .scrollBar(BarState.Auto)
     .edgeEffect(EdgeEffect.Spring)
     .cachedCount(4)
+    .onDidScroll((): void => {
+      if (this.swipeOverlayDoc !== null) {
+        this.syncSwipeOverlayTopY(this.swipeOverlayDoc.id)
+      }
+    })
   }
 
   @Builder
@@ -1322,41 +1558,124 @@ export struct KnowledgeBasePanel {
   }
 
   @Builder
-  private SplitPreviewPane() {
-    Column() {
-      if (this.topSpacerHeight > 0) {
-        Column()
-          .width('100%')
-          .height(this.topSpacerHeight)
+  private SplitPreviewHeader() {
+    Row({ space: 10 }) {
+      InteractiveMaterialButton({
+        surfaceWidth: 36,
+        surfaceHeight: 36,
+        buttonType: ButtonType.Circle,
+        applyShadow: true,
+        accessibilityLabel: pickLocalizedText('关闭预览', 'Close preview'),
+        onActivate: (): void => this.closeDocumentPreview()
+      }) {
+        SymbolGlyph($r('sys.symbol.xmark'))
+          .fontSize(17)
+          .fontColor([getAppUiState().themeTextPrimary])
       }
 
-      Stack() {
-        if (this.showPreviewSheet) {
-          this.PreviewSheetContent()
-        } else {
-          this.SplitPreviewPlaceholder()
+      Column({ space: 2 }) {
+        Text(this.previewTitle !== '' ? this.previewTitle : pickLocalizedText('文件预览', 'File preview'))
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(getAppUiState().themeTextPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.getPreviewSubtitleText() !== '') {
+          Text(this.getPreviewSubtitleText())
+            .fontSize(11.5)
+            .fontFeature('tnum')
+            .fontColor(getAppUiState().themeTextSecondary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
       }
-      .width('100%')
       .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      if (this.findPreviewEntry() !== undefined) {
+        InteractiveMaterialButton({
+          surfaceWidth: 36,
+          surfaceHeight: 36,
+          buttonType: ButtonType.Circle,
+          applyShadow: true,
+          isEnabled: !this.isWorking,
+          accessibilityLabel: $r('app.string.knowledge_rebuild_index'),
+          onActivate: (): void => {
+            const entry = this.findPreviewEntry()
+            if (entry !== undefined) {
+              this.rebuildDocument(entry.document)
+            }
+          }
+        }) {
+          SymbolGlyph($r('sys.symbol.doc_text_badge_leaf'))
+            .fontSize(17)
+            .fontColor([getAppUiState().themeTextPrimary])
+        }
+      }
+    }
+    .width('100%')
+    .height(56)
+    .padding({ left: 14, right: 14 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  private SplitPreviewPane() {
+    Column() {
+      if (this.showPreviewSheet) {
+        this.SplitPreviewHeader()
+
+        Column() {
+          Column() {
+            this.PreviewBodyContent()
+          }
+          .width('100%')
+          .height('100%')
+          .borderRadius(16)
+          .clip(true)
+          .backgroundColor(this.previewKind === 'image' ? Color.Black : getAppUiState().themeSurface)
+          .border({ width: 0.5, color: getAppUiState().themeDivider })
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .padding({ left: 12, right: 12, top: 4, bottom: 12 })
+      } else {
+        this.SplitPreviewPlaceholder()
+      }
     }
     .height('100%')
     .layoutWeight(1)
-    .border({
-      width: { left: 1 },
-      color: getAppUiState().themeDivider
-    })
+    .padding({ top: this.getUIContext().px2vp(getAppUiState().topAvoidHeight) })
     .backgroundColor(getAppUiState().themeBackground)
   }
 
   build() {
-    Stack() {
+    Stack({ alignContent: Alignment.TopStart }) {
       if (this.splitPreviewMode) {
         Row() {
           Column() {
-            ListMaterialScope({ content: (): void => this.FileBrowserPane() })
+            if (this.splitTitleBarOptions !== undefined) {
+              HdsNavigation() {
+                ListMaterialScope({ content: (): void => this.FileBrowserPane() })
+              }
+              .width('100%')
+              .height('100%')
+              .backgroundColor(getAppUiState().themeBackground)
+              .titleBar(this.splitTitleBarOptions)
+              .titleMode(HdsNavigationTitleMode.MINI)
+              .systemBarStyle(
+                { statusBarContentColor: getHdsStatusBarContentColor() },
+                { statusBarContentColor: getHdsStatusBarContentColor() }
+              )
+              .hideBackButton(true)
+              .hideToolBar(true)
+              .mode(NavigationMode.Stack)
+              .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
+            } else {
+              ListMaterialScope({ content: (): void => this.FileBrowserPane() })
+            }
           }
-          .width(this.splitListPaneWidth)
+          .width(this.leadingInsetVp + this.splitListPaneWidth)
           .height('100%')
 
           this.SplitPreviewPane()
@@ -1369,7 +1688,7 @@ export struct KnowledgeBasePanel {
         Column()
           .width(0)
           .height(0)
-          .bindSheet($$this.showPreviewSheet, this.PreviewSheetContent(), {
+          .bindSheet($$this.showPreviewSheet, this.PreviewSheetContent(), withAdaptiveSheetOptions({
             systemMaterial: createAppImmersiveMaterial(),
             height: SheetSize.LARGE,
             detents: [SheetSize.LARGE],
@@ -1380,8 +1699,10 @@ export struct KnowledgeBasePanel {
                 this.closeDocumentPreview()
               }
             }
-          })
+          }, AdaptiveBindSheetSize.WIDE))
       }
+
+      this.SwipeUpdateOverlayButton()
 
       EmailKnowledgeCategory({
         openRequestTick: this.emailImportRequestTick,
@@ -1392,5 +1713,12 @@ export struct KnowledgeBasePanel {
     .width('100%')
     .height('100%')
     .backgroundColor(getAppUiState().themeBackground)
+    .clip(true)
+    .onAreaChange((_previous: Area, current: Area): void => {
+      const y = Number(current.globalPosition.y)
+      if (Number.isFinite(y)) {
+        this.rootWindowY = y
+      }
+    })
   }
 }
