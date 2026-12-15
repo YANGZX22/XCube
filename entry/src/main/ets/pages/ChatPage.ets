@@ -353,6 +353,7 @@ export struct ChatPage {
   private contextUsageIsLive: boolean = false
   private releaseLiveContextUsage?: () => void
   private releaseReconnectNotices?: () => void
+  private releasePendingAIMessageChanges?: () => void
   // /compact 正在执行：一次只允许一个手动压缩请求
   private isCompactingContext: boolean = false
   // 本会话的上下文压缩闸门状态（手动与自动压缩共用）。压缩期间暂停模型输出、
@@ -750,6 +751,10 @@ export struct ChatPage {
       if (sessionId !== this.sessionId || !this.isPageVisible) return
       this.showChatSnack(message, 2200)
     })
+    this.releasePendingAIMessageChanges = this.chatViewModel.subscribePendingAIMessageChanges((sessionId: string): void => {
+      if (sessionId !== this.sessionId || this.isLoading || this.currentTaskId !== '') return
+      this.syncExternalActivePathFromRuntime(true)
+    })
 
     // 初始化TTS服务
     this.initTTSService()
@@ -867,6 +872,8 @@ export struct ChatPage {
     this.releaseLiveContextUsage = undefined
     this.releaseReconnectNotices?.()
     this.releaseReconnectNotices = undefined
+    this.releasePendingAIMessageChanges?.()
+    this.releasePendingAIMessageChanges = undefined
     this.clearInitialBottomAlignmentRetries()
     this.clearRuntimeStateWatchdog()
     this.clearHistoryPreviewCollapseTimer()
@@ -1889,6 +1896,7 @@ export struct ChatPage {
     if (!this.isPageVisible || this.sessionId === '') {
       return
     }
+    this.syncExternalActivePathFromRuntime(false)
     this.syncSendingStateFromRuntime()
     this.fixInconsistentState()
     this.updateRuntimeStateWatchdog()
@@ -2028,6 +2036,7 @@ export struct ChatPage {
     this.loadPlanState(false).catch((error: Error): void => {
       console.error('ChatPage', `Failed to refresh plan on page show: ${JSON.stringify(error)}`)
     })
+    this.syncExternalActivePathFromRuntime(false)
     this.syncSendingStateFromRuntime()
     this.fixInconsistentState()
     this.refreshProviders()
@@ -2110,6 +2119,7 @@ export struct ChatPage {
 
   private activateCurrentSessionRuntimeState(): void {
     this.syncActiveSessionBinding()
+    this.syncExternalActivePathFromRuntime(false)
     this.syncSendingStateFromRuntime()
     this.fixInconsistentState()
     this.getTaskAlertFlow().handleOpenSessionPayload(this.openSessionPayload)
@@ -3641,6 +3651,7 @@ export struct ChatPage {
         this.followExternalGeneration()
         return
       }
+      this.syncExternalActivePathFromRuntime(false)
       this.syncSendingStateFromRuntime()
       this.fixInconsistentState()
       // 生成结束后重算版本信息：本页不是发起方时，发送链路的 onSetSending 回调落在旧页面上
@@ -3649,12 +3660,40 @@ export struct ChatPage {
     }, 220)
   }
 
+  private hasSameMessageSequence(current: ChatMessage[], next: ChatMessage[]): boolean {
+    if (current.length !== next.length) {
+      return false
+    }
+    for (let i = 0; i < current.length; i++) {
+      if (current[i].id !== next[i].id || current[i] !== next[i]) {
+        return false
+      }
+    }
+    return true
+  }
+
+  private syncExternalActivePathFromRuntime(activateWatchdog: boolean): void {
+    if (this.sessionId === '' || this.currentTaskId !== '' || this.isEditingMessage) {
+      return
+    }
+    const activePath = this.chatViewModel.getActivePathWithPending(this.sessionId)
+    if (activePath.length > 0 && !this.hasSameMessageSequence(this.messages, activePath)) {
+      this.replaceMessages(activePath)
+      this.getScrollUiFlow().alignToBottomIfPinned()
+    }
+    if (activateWatchdog) {
+      this.syncSendingStateFromRuntime()
+      this.updateRuntimeStateWatchdog()
+    }
+  }
+
   // 本页只是旁观其他页面发起的生成（生成途中离开又返回）：
   // 发送链路的滚动回调仍绑在旧页面实例上，这里代为跟随流式增长。
   private followExternalGeneration(): void {
     if (this.currentTaskId !== '') {
       return
     }
+    this.syncExternalActivePathFromRuntime(false)
     this.getScrollUiFlow().alignToBottomIfPinned()
   }
 

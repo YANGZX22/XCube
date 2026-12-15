@@ -50,6 +50,7 @@ export struct ThinkingStatusIndicator {
   @Param statusKey: AgentStatusKey | undefined = undefined
   @Param animateIcon: boolean = false
   @Param playOutcomeAnimation: boolean = false
+  @Param playOnceOnAppear: boolean = false
 
   @Local private reduceMotion: boolean = false
   @Local private sweepOffset: number = SWEEP_START_OFFSET
@@ -530,7 +531,8 @@ export struct ThinkingStatusIndicator {
             status: this.statusKey,
             animated: this.isActive || this.animateIcon,
             iconSize: AGENT_STATUS_ICON_SIZE,
-            playOutcomeAnimation: this.playOutcomeAnimation
+            playOutcomeAnimation: this.playOutcomeAnimation,
+            playOnceOnAppear: this.playOnceOnAppear
           })
         }
         .scale({ x: this.iconPopScale, y: this.iconPopScale })

@@ -334,6 +334,7 @@ export class ChatViewModel {
   private liveContexts: Map<string, LiveRequestContext> = new Map()
   private contextListeners: Set<(sessionId: string) => void> = new Set()
   private reconnectNoticeListeners: Set<(sessionId: string, message: string) => void> = new Set()
+  private pendingAIMessageListeners: Set<(sessionId: string) => void> = new Set()
   // 用户在回答过程中追加的引导。只有模型的下一次请求边界才会消费，绝不销毁当前流。
   private pendingSteeringMessages: Map<string, ChatInFlightMessage[]> = new Map()
   // 标题生成回调
@@ -520,6 +521,24 @@ export class ChatViewModel {
     this.reconnectNoticeListeners.forEach((listener: (sid: string, msg: string) => void) => {
       try {
         listener(sessionId, message)
+      } catch (_error) {}
+    })
+  }
+
+  subscribePendingAIMessageChanges(listener: (sessionId: string) => void): () => void {
+    this.pendingAIMessageListeners.add(listener)
+    return (): void => {
+      this.pendingAIMessageListeners.delete(listener)
+    }
+  }
+
+  private notifyPendingAIMessageChanged(sessionId: string): void {
+    if (sessionId === '') {
+      return
+    }
+    this.pendingAIMessageListeners.forEach((listener: (sid: string) => void) => {
+      try {
+        listener(sessionId)
       } catch (_error) {}
     })
   }
@@ -943,10 +962,27 @@ export class ChatViewModel {
     return messages
   }
 
+  // 同步写入快照会话与当前活跃会话（生成途中离开又重新进入时，loadSession 会创建新的 currentSession 实例）
+  private syncMessageToMatchingSessions(
+    snapshotSession: ChatSession | null,
+    sessionId: string,
+    message: ChatMessage
+  ): void {
+    if (snapshotSession !== null) {
+      this.appendMessageToSessionIfMissing(snapshotSession, message)
+    }
+    if (this.currentSession !== null && this.currentSession !== snapshotSession && this.currentSession.id === sessionId) {
+      this.appendMessageToSessionIfMissing(this.currentSession, message)
+    }
+  }
+
   // AI 消息持久化后，推进会话活跃叶子指针
   private async advanceActiveLeaf(session: ChatSession | null, sessionId: string, leafId: string): Promise<void> {
     if (session !== null) {
       session.activeLeafId = leafId
+    }
+    if (this.currentSession !== null && this.currentSession !== session && this.currentSession.id === sessionId) {
+      this.currentSession.activeLeafId = leafId
     }
     if (sessionId !== '' && leafId !== '') {
       await this.databaseService.updateSessionActiveLeaf(sessionId, leafId)
@@ -1048,6 +1084,17 @@ export class ChatViewModel {
     return computeActivePath(this.currentSession.messages, this.currentSession.activeLeafId)
   }
 
+  // 计算当前会话包含待持久化生成中消息在内的活跃展示路径（不修改持久树结构）
+  getActivePathWithPending(sessionId: string): ChatMessage[] {
+    if (this.currentSession === null || this.currentSession.id !== sessionId) {
+      return []
+    }
+    const pendingMessageIds = this.collectPendingAIMessageIds(sessionId)
+    const merged = this.mergePendingAIMessagesIntoMessages(sessionId, this.currentSession.messages.slice())
+    const displayLeafId = resolveDisplayLeafId(merged, this.currentSession.activeLeafId, pendingMessageIds)
+    return computeActivePath(merged, displayLeafId)
+  }
+
   // 计算指定会话的活跃展示路径
   getActivePathForSession(session: ChatSession): ChatMessage[] {
     return computeActivePath(session.messages, session.activeLeafId)
@@ -1079,6 +1126,7 @@ export class ChatViewModel {
       hasSkillTool: hasSkillTool,
       activeToolNames: activeToolNames.slice()
     } as PendingAIMessageInfo)
+    this.notifyPendingAIMessageChanged(sessionId)
   }
 
   getActiveSteeringToolNames(sessionId: string): string[] {
@@ -2102,7 +2150,23 @@ export class ChatViewModel {
 
   // 丢弃指定待持久化 AI 消息（用于 stop 后清理空占位）
   discardPendingAIMessage(messageId: string): void {
+    const pendingInfo = this.pendingAIMessages.get(messageId)
     this.clearPendingAIMessageIfMatches(messageId)
+    if (this.currentSession === null) {
+      return
+    }
+    if (pendingInfo !== undefined && this.currentSession.id !== pendingInfo.sessionId) {
+      return
+    }
+    const idx = this.currentSession.messages.findIndex((m: ChatMessage): boolean => m.id === messageId)
+    if (idx < 0) {
+      return
+    }
+    const removed = this.currentSession.messages[idx]
+    this.currentSession.messages.splice(idx, 1)
+    if (this.currentSession.activeLeafId === messageId) {
+      this.currentSession.activeLeafId = resolveActiveLeafAfterSubtreeDelete(this.currentSession.messages, removed)
+    }
   }
 
   // 流式尚未开始即被取消时，清理未产生内容的临时 AI 占位消息
@@ -2127,22 +2191,29 @@ export class ChatViewModel {
     }
     const pendingInfo = this.pendingAIMessages.get(aiMessage.id)
     if (pendingInfo !== undefined && pendingInfo.persisted) {
-      this.appendMessageToSessionIfMissing(snapshotSession, aiMessage)
+      this.syncMessageToMatchingSessions(snapshotSession, snapshotSessionId, aiMessage)
       this.clearPendingAIMessageIfMatches(aiMessage.id)
       return
     }
     if (pendingInfo !== undefined) {
       pendingInfo.persisted = true
     }
-    this.appendMessageToSessionIfMissing(snapshotSession, aiMessage)
+    this.syncMessageToMatchingSessions(snapshotSession, snapshotSessionId, aiMessage)
     snapshotSession.activeLeafId = aiMessage.id
+    if (this.currentSession !== null && this.currentSession !== snapshotSession &&
+      this.currentSession.id === snapshotSessionId) {
+      this.currentSession.activeLeafId = aiMessage.id
+    }
     this.clearPendingAIMessageIfMatches(aiMessage.id)
     const messageId = aiMessage.id
     ;(async () => {
       try {
         await this.databaseService.addMessage(snapshotSessionId, aiMessage)
         // 仅当会话叶子尚未被后续新发言/重发推进时才更新数据库 activeLeafId，避免慢写入覆盖新叶子
-        if (snapshotSession.activeLeafId === messageId) {
+        const currentMatches = this.currentSession === null ||
+          this.currentSession.id !== snapshotSessionId ||
+          this.currentSession.activeLeafId === messageId
+        if (snapshotSession.activeLeafId === messageId && currentMatches) {
           await this.databaseService.updateSessionActiveLeaf(snapshotSessionId, messageId)
         }
       } catch (e) {
@@ -2186,16 +2257,23 @@ export class ChatViewModel {
         ? info.session
         : (this.currentSession !== null && this.currentSession.id === sessionId ? this.currentSession : null)
       // 立即同步更新内存会话与活跃叶子，保证紧接着切换模型、切换分支或刷新版本计数时内存树结构完整一致
+      this.syncMessageToMatchingSessions(targetSession, sessionId, msgToSave)
       if (targetSession !== null) {
-        this.appendMessageToSessionIfMissing(targetSession, msgToSave)
         targetSession.activeLeafId = messageId
+      }
+      if (this.currentSession !== null && this.currentSession !== targetSession &&
+        this.currentSession.id === sessionId) {
+        this.currentSession.activeLeafId = messageId
       }
       info.onUpdated(msgToSave)
       ;(async () => {
         try {
           await this.databaseService.addMessage(sessionId, msgToSave)
           // 仅当活跃叶子未被用户随后发起的新请求推进时才回写，防止覆盖新分支的 activeLeafId
-          if (targetSession === null || targetSession.activeLeafId === messageId) {
+          const currentMatches = this.currentSession === null ||
+            this.currentSession.id !== sessionId ||
+            this.currentSession.activeLeafId === messageId
+          if ((targetSession === null || targetSession.activeLeafId === messageId) && currentMatches) {
             await this.databaseService.updateSessionActiveLeaf(sessionId, messageId)
           }
           this.clearPendingAIMessageIfMatches(messageId)
@@ -2823,7 +2901,7 @@ export class ChatViewModel {
           onAIMessageUpdated(aiMessage)
           if (snapshotSession !== null) {
             await this.databaseService.addMessage(snapshotSessionId, aiMessage)
-            this.appendMessageToSessionIfMissing(snapshotSession, aiMessage)
+            this.syncMessageToMatchingSessions(snapshotSession, snapshotSessionId, aiMessage)
             await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, aiMessage.id)
             this.markPendingAIMessagePersisted(aiMessage.id)
             this.clearPendingAIMessageIfMatches(aiMessage.id)
@@ -3362,7 +3440,7 @@ Answer the user's question from this material. State any material gaps or unavai
           onAIMessageUpdated(aiMessage)
           if (snapshotSession !== null) {
             await this.databaseService.addMessage(snapshotSessionId, aiMessage)
-            this.appendMessageToSessionIfMissing(snapshotSession, aiMessage)
+            this.syncMessageToMatchingSessions(snapshotSession, snapshotSessionId, aiMessage)
             await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, aiMessage.id)
             this.markPendingAIMessagePersisted(aiMessage.id)
             this.clearPendingAIMessageIfMatches(aiMessage.id)
@@ -4357,7 +4435,7 @@ Use relevant facts already present in these results to answer directly. Report m
 
     if (snapshotSession !== null) {
       await this.databaseService.addMessage(snapshotSessionId, aiMessage)
-      this.appendMessageToSessionIfMissing(snapshotSession, aiMessage)
+      this.syncMessageToMatchingSessions(snapshotSession, snapshotSessionId, aiMessage)
       await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, aiMessage.id)
       this.markPendingAIMessagePersisted(aiMessage.id)
       this.clearPendingAIMessageIfMatches(aiMessage.id)

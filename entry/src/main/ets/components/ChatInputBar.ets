@@ -627,7 +627,7 @@ export struct ChatInputBar {
           }
 
           if (this.showManuscriptScrollBottom) {
-            this.ManuscriptFooterIconButton($r('sys.symbol.chevron_down'),
+            this.ManuscriptFooterIconButton($r('sys.symbol.arrow_down_to_line'),
               this.manuscriptScrollBottomLoading, () => {
                 this.onManuscriptScrollBottom()
               })

@@ -254,6 +254,37 @@ struct CreateWorkspaceItemDialogView {
 }
 
 @ComponentV2
+struct WorkspaceCompactIconButton {
+  @Require @Param icon: Resource
+  @Require @Param label: ResourceStr
+  @Param active: boolean = false
+  @Require @Param themePrimary: string
+  @Require @Param isDarkMode: boolean
+  @Event onActivate: () => void = (): void => {}
+
+  build() {
+    InteractiveMaterialButton({
+      surfaceWidth: 34,
+      surfaceHeight: 34,
+      buttonType: ButtonType.Circle,
+      accessibilityLabel: this.label,
+      applyShadow: true,
+      activeState: this.active,
+      materialColor: this.active
+        ? withColorAlpha(this.themePrimary, this.isDarkMode ? '44' : '32')
+        : Color.Transparent,
+      onActivate: (): void => {
+        this.onActivate()
+      }
+    }) {
+      SymbolGlyph(this.icon)
+        .fontSize(16)
+        .fontColor([this.active ? this.themePrimary : $r('app.color.text_primary')])
+    }
+  }
+}
+
+@ComponentV2
 struct PythonWorkspacePageContent {
   @Param sessionId: string = ''
   @Param sessionTitle: string = ''
@@ -1916,29 +1947,6 @@ struct PythonWorkspacePageContent {
   }
 
   @Builder
-  private CompactImmersiveIconButton(
-    icon: Resource,
-    label: ResourceStr,
-    active: boolean,
-    action: () => void
-  ) {
-    InteractiveMaterialButton({
-      surfaceWidth: 34,
-      surfaceHeight: 34,
-      buttonType: ButtonType.Circle,
-      accessibilityLabel: label,
-      applyShadow: true,
-      activeState: active,
-      materialColor: active ? withColorAlpha(this.themePrimary, this.isDarkMode ? '44' : '32') : Color.Transparent,
-      onActivate: action
-    }) {
-      SymbolGlyph(icon)
-        .fontSize(16)
-        .fontColor([active ? this.themePrimary : $r('app.color.text_primary')])
-    }
-  }
-
-  @Builder
   private EditorHeader() {
     Column({ space: 6 }) {
       // 第一行仅承载返回按钮 + 文件图标 + 完整文件名与路径元数据，右侧不放操作按钮，避免长文件名被挤压或光感背板遮挡
@@ -1983,19 +1991,23 @@ struct PythonWorkspacePageContent {
       // 第二行独立工具栏：左侧显示状态/视图开关，右侧放置沉浸光感操作按钮（运行、编辑、复制、保存到本地）
       Row({ space: 8 }) {
         if (this.previewKind === 'text' && this.previewError === '') {
-          this.CompactImmersiveIconButton(
-            $r('sys.symbol.return_down_left'),
-            pickLocalizedText('换行显示', 'Word wrap'),
-            this.wrapLines,
-            (): void => { this.toggleWrapLines() }
-          )
+          WorkspaceCompactIconButton({
+            icon: $r('sys.symbol.return_down_left'),
+            label: pickLocalizedText('换行显示', 'Word wrap'),
+            active: this.wrapLines,
+            themePrimary: this.themePrimary,
+            isDarkMode: this.isDarkMode,
+            onActivate: (): void => { this.toggleWrapLines() }
+          })
 
-          this.CompactImmersiveIconButton(
-            $r('sys.symbol.list_number'),
-            pickLocalizedText('行数显示', 'Line numbers'),
-            this.showLineNumbers,
-            (): void => { this.toggleShowLineNumbers() }
-          )
+          WorkspaceCompactIconButton({
+            icon: $r('sys.symbol.list_number'),
+            label: pickLocalizedText('行数显示', 'Line numbers'),
+            active: this.showLineNumbers,
+            themePrimary: this.themePrimary,
+            isDarkMode: this.isDarkMode,
+            onActivate: (): void => { this.toggleShowLineNumbers() }
+          })
 
           if (this.hasUnsavedChanges()) {
             Text(pickLocalizedText('未保存', 'Unsaved'))
@@ -2012,12 +2024,13 @@ struct PythonWorkspacePageContent {
         Blank().layoutWeight(1)
 
         if (this.previewKind === 'text' && this.previewError === '' && this.isEditing) {
-          this.CompactImmersiveIconButton(
-            $r('sys.symbol.xmark'),
-            $r('app.string.cancel'),
-            false,
-            (): void => { this.requestCancelEditMode() }
-          )
+          WorkspaceCompactIconButton({
+            icon: $r('sys.symbol.xmark'),
+            label: $r('app.string.cancel'),
+            themePrimary: this.themePrimary,
+            isDarkMode: this.isDarkMode,
+            onActivate: (): void => { this.requestCancelEditMode() }
+          })
 
           InteractiveMaterialButton({
             surfaceWidth: 78,
@@ -2086,28 +2099,31 @@ struct PythonWorkspacePageContent {
           }
 
           if (this.previewKind === 'text' && this.previewError === '') {
-            this.CompactImmersiveIconButton(
-              $r('sys.symbol.square_and_pencil'),
-              pickLocalizedText('编辑', 'Edit'),
-              false,
-              (): void => { this.enterEditMode() }
-            )
+            WorkspaceCompactIconButton({
+              icon: $r('sys.symbol.square_and_pencil'),
+              label: pickLocalizedText('编辑', 'Edit'),
+              themePrimary: this.themePrimary,
+              isDarkMode: this.isDarkMode,
+              onActivate: (): void => { this.enterEditMode() }
+            })
 
-            this.CompactImmersiveIconButton(
-              $r('sys.symbol.checkmark_square_on_square'),
-              $r('app.string.copy'),
-              false,
-              (): void => { this.copyPreviewContent() }
-            )
+            WorkspaceCompactIconButton({
+              icon: $r('sys.symbol.checkmark_square_on_square'),
+              label: $r('app.string.copy'),
+              themePrimary: this.themePrimary,
+              isDarkMode: this.isDarkMode,
+              onActivate: (): void => { this.copyPreviewContent() }
+            })
           }
 
           if (this.previewError === '') {
-            this.CompactImmersiveIconButton(
-              $r('sys.symbol.square_and_arrow_down'),
-              pickLocalizedText('保存到本地', 'Save to device'),
-              false,
-              (): void => { this.requestSaveWorkspaceFileToLocal(this.selectedPath) }
-            )
+            WorkspaceCompactIconButton({
+              icon: $r('sys.symbol.square_and_arrow_down'),
+              label: pickLocalizedText('保存到本地', 'Save to device'),
+              themePrimary: this.themePrimary,
+              isDarkMode: this.isDarkMode,
+              onActivate: (): void => { this.requestSaveWorkspaceFileToLocal(this.selectedPath) }
+            })
           }
         }
       }

@@ -1,31 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
-  <circle fill="none" cx="10.5" cy="13.5" r="7.5" stroke="#3B4453" stroke-width="1.8" />
-  <path fill="none" d="M3 13.5H18" stroke="#3B4453" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-  <g transform="translate(10.5 13.5)">
-    <g>
-      <animateTransform attributeName="transform" dur="2.6s" values="1 1;.68 1;.22 1;.68 1;1 1" keyTimes="0;0.25;0.5;0.75;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1" type="scale" />
-      <g transform="translate(-10.5 -13.5)">
-        <path fill="none" d="M10.5 6C14.642 6 18 9.358 18 13.5C18 17.642 14.642 21 10.5 21C6.358 21 3 17.642 3 13.5C3 9.358 6.358 6 10.5 6Z" stroke="#3B4453" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-      </g>
-    </g>
-  </g>
-  <g transform="translate(10.5 13.5)">
-    <g>
-      <animateTransform attributeName="transform" dur="2.6s" values=".22 1;.68 1;1 1;.68 1;.22 1" keyTimes="0;0.25;0.5;0.75;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1;.42 0 .58 1;.42 0 .58 1" type="scale" />
-      <g transform="translate(-10.5 -13.5)">
-        <path fill="none" d="M10.5 6C14.642 6 18 9.358 18 13.5C18 17.642 14.642 21 10.5 21C6.358 21 3 17.642 3 13.5C3 9.358 6.358 6 10.5 6Z" stroke="#3B4453" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-      </g>
-    </g>
-  </g>
-  <g transform="translate(19.5 4.5)">
-    <g>
-      <animateTransform attributeName="transform" dur="2.4s" values=".85 .85;1.12 1.12;.85 .85" keyTimes="0;0.5;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1" type="scale" />
-      <g>
-        <animateTransform attributeName="transform" dur="2.4s" values="0;45;90" keyTimes="0;0.5;1" repeatCount="indefinite" calcMode="spline" keySplines=".42 0 .58 1;.42 0 .58 1" type="rotate" />
-        <g transform="translate(-19.5 -4.5)">
-          <path d="M19.5 1.2Q19.995 4.005 22.8 4.5Q19.995 4.995 19.5 7.8Q19.005 4.995 16.2 4.5Q19.005 4.005 19.5 1.2Z" fill="#3D7BFF" stroke="#3D7BFF" stroke-width=".8" stroke-linejoin="round" />
-        </g>
-      </g>
-    </g>
-  </g>
+<g transform="translate(9.6 9.6)"><g><animateTransform attributeName="transform" type="scale" dur="2.4s" values="1 1;1 1;1.3 1.3;1.3 1.3" keyTimes="0;0.48;0.84;1" repeatCount="indefinite" calcMode="spline" keySplines="0 0 1 1;0 0 0.58 1;0 0 1 1"/><g transform="translate(-9.6 -9.6)"><circle cx="9.6" cy="9.6" r="7.6" fill="none" stroke="#3D7BFF" stroke-width="1.4" opacity="0"><animate attributeName="opacity" dur="2.4s" values="0;0;0.85;0;0" keyTimes="0;0.48;0.52;0.84;1" repeatCount="indefinite" calcMode="spline" keySplines="0 0 1 1;0 0 0.58 1;0 0 0.58 1;0 0 1 1"/></circle></g></g></g>
+<path fill="none" d="M12.99 16.4A7.6 7.6 0 1 1 16.4 12.99" stroke="#3B4453" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path fill="none" d="M9.6 2A3.8 7.6 0 0 0 9.6 17.2A3.8 7.6 0 0 0 9.6 2" stroke="#3B4453" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><animate attributeName="stroke" dur="2.4s" values="#3B4453;#3B4453;#3D7BFF;#3D7BFF;#3B4453;#3B4453" keyTimes="0;0.48;0.56;0.72;0.92;1" repeatCount="indefinite" calcMode="linear"/></path>
+<path fill="none" d="M2 9.6H5.8M13.4 9.6H17.2" stroke="#3B4453" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><animate attributeName="stroke" dur="2.4s" values="#3B4453;#3B4453;#3D7BFF;#3D7BFF;#3B4453;#3B4453" keyTimes="0;0.48;0.56;0.72;0.92;1" repeatCount="indefinite" calcMode="linear"/></path>
+<g transform="translate(9.6 9.6)"><g><animateTransform attributeName="transform" type="scale" dur="2.4s" values="1 1;1 1;1.5 1.5;1 1;1 1" keyTimes="0;0.48;0.56;0.7;1" repeatCount="indefinite" calcMode="spline" keySplines="0 0 1 1;0.3 0.7 0.4 1;0.42 0 0.58 1;0 0 1 1"/><g><animateTransform attributeName="transform" type="rotate" dur="2.4s" values="0;0;45;90;90" keyTimes="0;0.48;0.56;0.7;1" repeatCount="indefinite" calcMode="spline" keySplines="0 0 1 1;0.3 0.7 0.4 1;0.42 0 0.58 1;0 0 1 1"/><g transform="translate(-9.6 -9.6)"><path d="M9.6 7.2Q9.96 9.24 12 9.6Q9.96 9.96 9.6 12Q9.24 9.96 7.2 9.6Q9.24 9.24 9.6 7.2Z" fill="#3D7BFF" stroke="#3D7BFF" stroke-width="0.8" stroke-linejoin="round"/></g></g></g></g>
+<g><animateTransform attributeName="transform" type="translate" dur="2.4s" values="0 0;0 0;-0.6 -0.6;-0.6 -0.6;0 0;0 0" keyTimes="0;0.3;0.42;0.52;0.72;1" repeatCount="indefinite" calcMode="spline" keySplines="0 0 1 1;0.4 0 0.2 1;0 0 1 1;0.4 0 0.2 1;0 0 1 1"/><g transform="translate(14.4 14.4)"><g><animateTransform attributeName="transform" type="scale" dur="2.4s" values="1 1;1 1;0.8 0.8;1 1;1 1" keyTimes="0;0.42;0.46;0.52;1" repeatCount="indefinite" calcMode="spline" keySplines="0 0 1 1;0.42 0 1 1;0 0 0.58 1;0 0 1 1"/><g transform="translate(-14.4 -14.4)"><path d="M14.4 14.4L21.8 17.3L18.3 18.3L17.3 21.8Z" fill="#3B4453" stroke="#3B4453" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/></g></g></g></g>
 </svg>

@@ -94,6 +94,40 @@ export default function chatMessageTreeHelperTest() {
       expect(resolveDisplayLeafId(allMessages, user.id, [later.id, earlier.id])).assertEqual(later.id)
     })
 
+    it('keeps_regenerated_streaming_reply_visible_when_active_leaf_is_previous_reply', 0, () => {
+      const user1 = createTreeMessage('user-1', MessageRole.USER, '', 1)
+      const previousReply = createTreeMessage('assistant-1', MessageRole.ASSISTANT, 'user-1', 2)
+      const regeneratedReply = createTreeMessage('assistant-2', MessageRole.ASSISTANT, 'user-1', 5)
+      const allMessages = [user1, previousReply, regeneratedReply]
+
+      const displayLeafId = resolveDisplayLeafId(allMessages, previousReply.id, [regeneratedReply.id])
+      expect(displayLeafId).assertEqual(regeneratedReply.id)
+
+      const activePath = computeActivePath(allMessages, displayLeafId)
+      expect(activePath.length).assertEqual(2)
+      expect(activePath[0].id).assertEqual(user1.id)
+      expect(activePath[1].id).assertEqual(regeneratedReply.id)
+      expect(activePath[1].versionIndex).assertEqual(1)
+      expect(activePath[1].versionCount).assertEqual(2)
+    })
+
+    it('keeps_mid_conversation_regenerated_reply_visible_after_returning_to_the_page', 0, () => {
+      const user1 = createTreeMessage('user-1', MessageRole.USER, '', 1)
+      const ai1 = createTreeMessage('assistant-1', MessageRole.ASSISTANT, 'user-1', 2)
+      const user2 = createTreeMessage('user-2', MessageRole.USER, 'assistant-1', 3)
+      const ai2 = createTreeMessage('assistant-2', MessageRole.ASSISTANT, 'user-2', 4)
+      const regeneratedAi1 = createTreeMessage('assistant-1-v2', MessageRole.ASSISTANT, 'user-1', 10)
+      const allMessages = [user1, ai1, user2, ai2, regeneratedAi1]
+
+      const displayLeafId = resolveDisplayLeafId(allMessages, ai2.id, [regeneratedAi1.id])
+      expect(displayLeafId).assertEqual(regeneratedAi1.id)
+
+      const activePath = computeActivePath(allMessages, displayLeafId)
+      expect(activePath.length).assertEqual(2)
+      expect(activePath[0].id).assertEqual(user1.id)
+      expect(activePath[1].id).assertEqual(regeneratedAi1.id)
+    })
+
     it('recovers_earlier_history_when_parent_link_is_broken', 0, () => {
       const user1 = createTreeMessage('user-1', MessageRole.USER, '', 10)
       const ai1 = createTreeMessage('ai-1', MessageRole.ASSISTANT, 'user-1', 20)

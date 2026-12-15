@@ -230,9 +230,12 @@ export function buildLegacyChain(allMessages: ChatMessage[]): LegacyChainResult 
 /**
  * 解析用于展示的叶子消息 id。
  *
- * 生成中的 AI 回答要等流式结束才落库，此时会话的 activeLeafId 仍停在用户消息上。
- * 直接按 activeLeafId 回溯会把这条消息排除在活跃路径之外——表现为"生成途中离开页面，
- * 再回来时这条回答不见了"。这里在候选消息里挑出仍挂在当前叶子之下的最新一条作为展示叶子。
+ * 生成中的 AI 回答要等流式结束才落库：
+ * - 普通发送时，activeLeafId 停在刚落库的用户消息上，候选 AI 挂在其下方；
+ * - 重新生成或换模型重试时，activeLeafId 仍停在旧回复上，候选 AI 挂在当前活跃路径某个祖先（被复用的用户消息）下方。
+ * 直接按 activeLeafId 回溯会把这条生成中的消息排除在活跃路径之外——表现为"离开页面再回来时看不到新回复"。
+ * 这里在候选消息里挑出挂在当前叶子之下或从当前活跃路径祖先分叉出的最新一条作为展示叶子，
+ * 仍忽略挂在完全无关分支上的候选。
  *
  * candidateIds 为尚未落库的消息 id（顺序不限）。没有可用候选时返回原 activeLeafId。
  */
@@ -245,7 +248,8 @@ export function resolveDisplayLeafId(
     return activeLeafId
   }
   const map = buildMessageMap(allMessages)
-  if (!map.has(activeLeafId)) {
+  const activeLeaf = map.get(activeLeafId)
+  if (activeLeaf === undefined) {
     return activeLeafId
   }
   let best: ChatMessage | null = null
@@ -254,8 +258,10 @@ export function resolveDisplayLeafId(
     if (candidate === undefined || candidate.id === activeLeafId) {
       continue
     }
-    // 只接受挂在当前活跃路径末端之下的候选，避免把其他分支的生成结果拉进来
-    if (!isDescendantOf(map, candidate, activeLeafId)) {
+    const hangsUnderActiveLeaf = isDescendantOf(map, candidate, activeLeafId)
+    const forksFromActivePathAncestor =
+      candidate.parentId !== '' && isDescendantOf(map, activeLeaf, candidate.parentId)
+    if (!hangsUnderActiveLeaf && !forksFromActivePathAncestor) {
       continue
     }
     if (best === null || isNewerMessage(candidate, best)) {

@@ -156,6 +156,7 @@ function getSummaryFileParentDir(relativePath: string): string {
 export struct WorkspaceFileDiffCard {
   @Param payload: MessageWorkspaceChangesPayload = new MessageWorkspaceChangesPayload()
   @Param embedded: boolean = false
+  @Param playIntroAnimation: boolean = false
   @Event onOpenWorkspaceFile: (path: string) => void = (_path: string): void => {}
   @Event onOpenWorkspace: () => void = (): void => {}
 
@@ -298,7 +299,7 @@ export struct WorkspaceFileDiffCard {
         Flex({ direction: FlexDirection.Row, alignItems: ItemAlign.Center }) {
           AgentStatusIcon({
             status: AgentStatusKey.EDITING,
-            animated: false,
+            playOnceOnAppear: this.playIntroAnimation,
             iconSize: 16
           })
 
@@ -561,8 +562,6 @@ export struct WorkspaceFileDiffCard {
   }
 }
 
-const EDITING_INTRO_ANIMATION_DURATION_MS: number = 2400
-
 /**
  * 对话回合结束时的文件变更汇总卡片：
  * - 头部：[Editing 图标] N 个文件变更 +总新增行 -总删除行 ⌄   [ 📄 审阅 ]
@@ -571,37 +570,12 @@ const EDITING_INTRO_ANIMATION_DURATION_MS: number = 2400
 @ComponentV2
 export struct WorkspaceTurnSummaryCard {
   @Param payload: MessageWorkspaceChangesPayload = new MessageWorkspaceChangesPayload()
+  @Param playIntroAnimation: boolean = false
   @Event onOpenWorkspaceFile: (path: string) => void = (_path: string): void => {}
   @Event onOpenWorkspace: () => void = (): void => {}
 
   @Local isListExpanded: boolean = true
   @Local expandedDiffPaths: string[] = []
-  @Local private isEditingIntroAnimating: boolean = false
-  private editingIntroTimer: number = -1
-
-  aboutToAppear(): void {
-    this.startEditingIntroAnimation()
-  }
-
-  aboutToDisappear(): void {
-    this.clearEditingIntroTimer()
-  }
-
-  private clearEditingIntroTimer(): void {
-    if (this.editingIntroTimer !== -1) {
-      clearTimeout(this.editingIntroTimer)
-      this.editingIntroTimer = -1
-    }
-  }
-
-  private startEditingIntroAnimation(): void {
-    this.clearEditingIntroTimer()
-    this.isEditingIntroAnimating = true
-    this.editingIntroTimer = setTimeout((): void => {
-      this.editingIntroTimer = -1
-      this.isEditingIntroAnimating = false
-    }, EDITING_INTRO_ANIMATION_DURATION_MS)
-  }
 
   private get isDarkMode(): boolean {
     return getAppUiState().isDarkMode
@@ -659,7 +633,7 @@ export struct WorkspaceTurnSummaryCard {
         Row({ space: 6 }) {
           AgentStatusIcon({
             status: AgentStatusKey.EDITING,
-            animated: this.isEditingIntroAnimating,
+            playOnceOnAppear: this.playIntroAnimation,
             iconSize: 16
           })
 

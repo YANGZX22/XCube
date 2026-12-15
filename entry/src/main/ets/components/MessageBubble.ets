@@ -268,6 +268,7 @@ export struct MessageBubble {
   // lv-markdown-in 自带流式渲染，无需手动节流
   private boundMessageId: string = ''
   @Local private hasObservedGenerating: boolean = false
+  private suppressedTimelineBarIntroKeys: Set<string> = new Set<string>()
   private get speakingMessageId(): string {
     return getAppUiState().speakingMessageId
   }
@@ -395,6 +396,8 @@ export struct MessageBubble {
     this.expandedTimelineReasoningIds = []
     this.collapsedTimelineReasoningIds = []
     this.expandedTimelineBlockKeys = []
+    this.suppressedTimelineBarIntroKeys.clear()
+    this.seedInitialSuppressedTimelineBarIntroKeys()
   }
 
   aboutToDisappear(): void {
@@ -459,6 +462,8 @@ export struct MessageBubble {
     this.expandedTimelineReasoningIds = []
     this.collapsedTimelineReasoningIds = []
     this.expandedTimelineBlockKeys = []
+    this.suppressedTimelineBarIntroKeys.clear()
+    this.seedInitialSuppressedTimelineBarIntroKeys()
     this.showCacheHitPopup = false
     this.showLatexPreview = false
     this.latexPreviewText = ''
@@ -2519,8 +2524,35 @@ export struct MessageBubble {
     return this.expandedTimelineBlockKeys.includes(block.key)
   }
 
+  private suppressTimelineBarIntroAnimations(bars: TimelineBar[]): void {
+    for (let i = 0; i < bars.length; i++) {
+      const bar = bars[i]
+      if (bar.kind === TimelineBarKind.WORKSPACE_CHANGES || bar.kind === TimelineBarKind.SEARCH) {
+        this.suppressedTimelineBarIntroKeys.add(bar.contentKey)
+      }
+    }
+  }
+
+  private seedInitialSuppressedTimelineBarIntroKeys(): void {
+    if (!this.message.hasToolCalls() && !this.message.hasSearchReferences()) {
+      return
+    }
+    const listId = getAppUiState().chatOrderedResponseHistory
+      ? TIMELINE_BLOCK_LIST_ORDERED
+      : TIMELINE_BLOCK_LIST_PRE_CONTENT
+    const blocks = this.getTimelineBlocks(listId)
+    for (let i = 0; i < blocks.length; i++) {
+      if (blocks[i].kind === TimelineBlockKind.BARS) {
+        this.suppressTimelineBarIntroAnimations(blocks[i].bars)
+      }
+    }
+  }
+
   private toggleTimelineBarGroup(block: TimelineBlock): void {
     const shouldExpand = !this.isTimelineBarGroupExpanded(block)
+    if (shouldExpand) {
+      this.suppressTimelineBarIntroAnimations(this.getTimelineBarsForBlock(block))
+    }
     this.getUIContext().animateTo(getTimelineBarExpandAnimation(), () => {
       this.expandedTimelineBlockKeys = shouldExpand
         ? appendUniqueId(this.expandedTimelineBlockKeys, block.key)
@@ -2576,10 +2608,17 @@ export struct MessageBubble {
       pickLocalizedText(` · ${current.bars.length} 项`, ` · ${current.bars.length} items`)
   }
 
+  private isLatestTimelineBlock(block: TimelineBlock): boolean {
+    const blocks = this.getTimelineBlocks(block.listId)
+    return blocks.length > 0 && blocks[blocks.length - 1].key === block.key
+  }
+
   private isTimelineBarGroupActive(block: TimelineBlock): boolean {
     const status = this.resolveTimelineBarGroupStatus(block)
+    if (status === AgentStatusKey.ACTIVITY) {
+      return this.message.isGenerating && this.isLatestTimelineBlock(block)
+    }
     if (isAgentStatusWaiting(status) ||
-      status === AgentStatusKey.ACTIVITY ||
       status === AgentStatusKey.DONE ||
       status === AgentStatusKey.ISSUES ||
       status === AgentStatusKey.FAILED ||
@@ -2855,6 +2894,7 @@ export struct MessageBubble {
         isActive: this.isTimelineBarGroupActive(block),
         animateIcon: this.shouldAnimateTimelineBarGroupIcon(block),
         playOutcomeAnimation: this.hasObservedGenerating && !this.message.isGenerating,
+        playOnceOnAppear: this.hasObservedGenerating,
         statusKey: this.resolveTimelineBarGroupStatus(block),
         label: resolveAgentStatusLabel(this.resolveTimelineBarGroupStatus(block)),
         detailText: this.getTimelineBarGroupDetailText(block),
@@ -2892,6 +2932,19 @@ export struct MessageBubble {
     })
   }
 
+  private shouldPlayTimelineBarIntroAnimation(block: TimelineBlock, bar: TimelineBar): boolean {
+    if (!this.hasObservedGenerating || !this.message.isGenerating) {
+      return false
+    }
+    if (this.suppressedTimelineBarIntroKeys.has(bar.contentKey)) {
+      return false
+    }
+    if (this.shouldMergeTimelineBarGroup(block)) {
+      return this.isTimelineBarGroupActive(block)
+    }
+    return true
+  }
+
   // 一个条目块：三条及以上默认合并为单栏，一到两条直接展示。
   @Builder
   private TimelineBarGroupContent(block: TimelineBlock) {
@@ -2910,7 +2963,7 @@ export struct MessageBubble {
                 this.TimelineBarSeparator()
               }
               ForEach(this.getTimelineBarRenderStates(bar), (state: TimelineBar) => {
-                this.TimelineBarBody(state)
+                this.TimelineBarBody(state, this.shouldPlayTimelineBarIntroAnimation(block, state))
               }, (state: TimelineBar) => state.contentKey)
             }
             .width('100%')
@@ -2959,7 +3012,7 @@ export struct MessageBubble {
   }
 
   @Builder
-  private TimelineBarBody(bar: TimelineBar) {
+  private TimelineBarBody(bar: TimelineBar, allowIntroAnimation: boolean) {
     if (bar.kind === TimelineBarKind.REASONING) {
       this.TimelineReasoningBarBody(bar.segment)
     } else if (bar.kind === TimelineBarKind.LEGACY_REASONING) {
@@ -2983,6 +3036,7 @@ export struct MessageBubble {
       WorkspaceFileDiffCard({
         payload: bar.workspaceChanges,
         embedded: true,
+        playIntroAnimation: allowIntroAnimation,
         onOpenWorkspaceFile: (path: string): void => {
           this.onOpenWorkspace(path, 'files')
         },
@@ -2995,7 +3049,8 @@ export struct MessageBubble {
         query: this.extractSearchQuery(),
         searchEngine: this.message.searchEngine || 'Web',
         references: this.message.searchReferences,
-        embedded: true
+        embedded: true,
+        playIntroAnimation: allowIntroAnimation
       })
     } else {
       ToolCallCard({
@@ -3021,6 +3076,7 @@ export struct MessageBubble {
       } else if (block.kind === TimelineBlockKind.WORKSPACE_CHANGES) {
         WorkspaceFileDiffCard({
           payload: block.workspaceChanges,
+          playIntroAnimation: this.hasObservedGenerating && this.message.isGenerating,
           onOpenWorkspaceFile: (path: string): void => {
             this.onOpenWorkspace(path, 'files')
           },
@@ -3161,6 +3217,7 @@ export struct MessageBubble {
             if (this.turnWorkspaceChangesSummary !== null) {
               WorkspaceTurnSummaryCard({
                 payload: this.turnWorkspaceChangesSummary,
+                playIntroAnimation: this.hasObservedGenerating,
                 onOpenWorkspaceFile: (path: string): void => {
                   this.onOpenWorkspace(path, 'files')
                 },

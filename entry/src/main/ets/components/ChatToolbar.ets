@@ -9,7 +9,7 @@ import { ReasoningLevel } from '../models/ChatModels'
 import { ReasoningControlMode } from '../services/ProviderCompatibilityRegistry'
 import { getAppUiState } from '../state/AppUiState'
 import { canInvertCardMaterialColors } from '../utils/AppMaterial'
-import { FrameCallback, LengthMetrics, RectShape } from '@kit.ArkUI'
+import { FrameCallback, LengthMetrics } from '@kit.ArkUI'
 import { accessibility } from '@kit.AccessibilityKit'
 import { vibrator } from '@kit.SensorServiceKit'
 import { ChatReasoningPicker } from './chat/ChatReasoningPicker'
@@ -18,6 +18,7 @@ import { ReasoningEffortIcon } from './chat/ReasoningEffortIcon'
 import { VisualEffectsMode } from '../models/ThemeColors'
 import { MANUSCRIPT_BODY_FONT, MANUSCRIPT_COMPOSER_TOOLBAR_HEIGHT } from '../utils/ManuscriptVisualUtils'
 import { isChineseAppLanguage, pickLocalizedText } from '../utils/LocalizedTextUtils'
+import { IMMERSIVE_MATERIAL_SHADOW_OUTSET } from './ImmersiveMaterialBackdrop'
 import { InteractiveMaterialButton } from './InteractiveMaterialButton'
 import { InteractiveMaterialRow } from './InteractiveMaterialRow'
 import { getLocalizedBuiltinToolName } from '../utils/ToolDisplayTextUtils'
@@ -179,6 +180,16 @@ export struct ChatToolbar {
     return this.isManuscriptMode ? 0 : Math.max(0, this.horizontalViewportOutsetVp)
   }
 
+  private get toolRowVerticalOutsetVp(): number {
+    return this.isManuscriptMode ? 0 : IMMERSIVE_MATERIAL_SHADOW_OUTSET - 4
+  }
+
+  private get toolRowScrollHeight(): number {
+    return this.isManuscriptMode
+      ? MANUSCRIPT_COMPOSER_TOOLBAR_HEIGHT
+      : this.getToolbarChipBarHeight() + IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2
+  }
+
   private getToolChipWidth(): number {
     return isChineseAppLanguage() ? 68 : 76
   }
@@ -249,7 +260,7 @@ export struct ChatToolbar {
   }
 
   build() {
-    Stack() {
+    Stack({ alignContent: Alignment.TopStart }) {
       this.ToolRow()
       if (this.pickerRequested || this.switchingRows) {
         this.ReasoningRow()
@@ -269,75 +280,87 @@ export struct ChatToolbar {
 
   @Builder
   private ToolRow() {
-    Scroll() {
-      Row({ space: this.isManuscriptMode ? 8 : 6 }) {
-        if (this.toolSelectionAvailable) {
-          this.ToolImmersiveChip()
+    Stack({ alignContent: Alignment.TopStart }) {
+      Scroll() {
+        Row({ space: this.isManuscriptMode ? 8 : 6 }) {
+          if (this.toolSelectionAvailable) {
+            this.ToolImmersiveChip()
+          }
+
+          if (this.reasoningAvailable) {
+            this.ReasoningImmersiveChip()
+          }
+
+          this.KnowledgeImmersiveChip()
+
+          this.PageChip(ToolbarPage.WORKSPACE, (): void => this.onOpenWorkspace())
+          this.PageChip(ToolbarPage.BROWSER, (): void => this.onOpenBrowser())
+
+          if (!this.isManuscriptMode) {
+            if (this.showScrollTopAction) {
+              this.QuickActionImmersiveButton({
+                icon: $r('sys.symbol.arrow_up_to_line'), state: 'idle',
+                onActivate: () => this.onScrollTopAction()
+              })
+            }
+            if (this.showScrollBottomAction) {
+              this.QuickActionImmersiveButton({
+                icon: $r('sys.symbol.arrow_down_to_line'), state: this.scrollBottomActionLoading ? 'loading' : 'idle',
+                onActivate: () => this.onScrollBottomAction()
+              })
+            }
+            if (this.showHistoryAction) {
+              this.QuickActionImmersiveButton({
+                icon: $r('sys.symbol.ellipsis_message'), state: this.historyPreviewExpanded ? 'active' : 'idle',
+                onActivate: () => this.onHistoryAction()
+              })
+            }
+            if (this.showCanvasAction) {
+              this.QuickActionImmersiveButton({
+                icon: $r('sys.symbol.paintbrush_pointed_waveform'), state: this.canvasPanelOpen ? 'active' : 'idle',
+                onActivate: () => this.onCanvasAction()
+              })
+            }
+            if (this.showPlanAction) {
+              this.QuickActionImmersiveButton({
+                icon: $r('sys.symbol.list_checkmark'),
+                state: this.planRunning ? 'loading' : (this.planPanelOpen ? 'active' : 'idle'),
+                onActivate: () => this.onPlanAction()
+              })
+            }
+          }
         }
-
-        if (this.reasoningAvailable) {
-          this.ReasoningImmersiveChip()
-        }
-
-        this.KnowledgeImmersiveChip()
-
-        this.PageChip(ToolbarPage.WORKSPACE, (): void => this.onOpenWorkspace())
-        this.PageChip(ToolbarPage.BROWSER, (): void => this.onOpenBrowser())
-
-        if (!this.isManuscriptMode) {
-          if (this.showScrollTopAction) {
-            this.QuickActionImmersiveButton({
-              icon: $r('sys.symbol.arrow_up_to_line'), state: 'idle',
-              onActivate: () => this.onScrollTopAction()
-            })
-          }
-          if (this.showScrollBottomAction) {
-            this.QuickActionImmersiveButton({
-              icon: $r('sys.symbol.chevron_down'), state: this.scrollBottomActionLoading ? 'loading' : 'idle',
-              onActivate: () => this.onScrollBottomAction()
-            })
-          }
-          if (this.showHistoryAction) {
-            this.QuickActionImmersiveButton({
-              icon: $r('sys.symbol.ellipsis_message'), state: this.historyPreviewExpanded ? 'active' : 'idle',
-              onActivate: () => this.onHistoryAction()
-            })
-          }
-          if (this.showCanvasAction) {
-            this.QuickActionImmersiveButton({
-              icon: $r('sys.symbol.paintbrush_pointed_waveform'), state: this.canvasPanelOpen ? 'active' : 'idle',
-              onActivate: () => this.onCanvasAction()
-            })
-          }
-          if (this.showPlanAction) {
-            this.QuickActionImmersiveButton({
-              icon: $r('sys.symbol.list_checkmark'),
-              state: this.planRunning ? 'loading' : (this.planPanelOpen ? 'active' : 'idle'),
-              onActivate: () => this.onPlanAction()
-            })
-          }
-        }
+        .height(this.toolRowScrollHeight)
+        .alignItems(VerticalAlign.Center)
+        .padding(this.isManuscriptMode ? 0 : {
+          // 左侧只补回输入区内边距，使首个按钮与输入栏左边缘对齐；上下留出完整材质阴影外扩空间。
+          left: this.viewportOutsetVp,
+          right: 18 + this.viewportOutsetVp,
+          top: IMMERSIVE_MATERIAL_SHADOW_OUTSET,
+          bottom: IMMERSIVE_MATERIAL_SHADOW_OUTSET
+        })
+        .clip(false)
       }
-      .height(this.isManuscriptMode ? MANUSCRIPT_COMPOSER_TOOLBAR_HEIGHT : 44)
-      .padding(this.isManuscriptMode ? 0 : {
-        // 左侧只补回输入区内边距，使首个按钮与输入栏左边缘对齐。
-        left: this.viewportOutsetVp, right: 18 + this.viewportOutsetVp, top: 4, bottom: 4
-      })
+      .width('100%')
+      .height('100%')
+      .align(Alignment.TopStart)
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .fadingEdge(!this.isManuscriptMode, { fadingEdgeLength: LengthMetrics.vp(18) })
+      .clipContent(ContentClipMode.BOUNDARY)
       .clip(false)
     }
+    // 独立外扩 Stack 为 Scroll 提供完整高度约束，避免直接挂在 44vp Stack 下被截断为 44vp。
     .width(this.viewportOutsetVp > 0 ? `calc(100% + ${this.viewportOutsetVp * 2}vp)` : '100%')
-    .height(this.isManuscriptMode ? MANUSCRIPT_COMPOSER_TOOLBAR_HEIGHT : 44)
-    .scrollable(ScrollDirection.Horizontal)
-    .scrollBar(BarState.Off)
-    .fadingEdge(!this.isManuscriptMode, { fadingEdgeLength: LengthMetrics.vp(18) })
-    .clipContent(new RectShape({
+    .height(this.toolRowScrollHeight)
+    .position({ x: -this.viewportOutsetVp, y: -this.toolRowVerticalOutsetVp })
+    .responseRegion({
+      x: 0,
+      y: this.toolRowVerticalOutsetVp,
       width: '100%',
-      height: this.isManuscriptMode ? MANUSCRIPT_COMPOSER_TOOLBAR_HEIGHT : 68
-    }).offset({ x: 0, y: this.isManuscriptMode ? 0 : -12 }))
-    .clip(false)
-    .margin({
-      left: -this.viewportOutsetVp, right: -this.viewportOutsetVp
+      height: this.isManuscriptMode ? MANUSCRIPT_COMPOSER_TOOLBAR_HEIGHT : 44
     })
+    .clip(false)
     .id('chat-tool-row')
     .opacity(1 - this.pickerProgress)
     .visibility(this.pickerRequested && !this.switchingRows ? Visibility.Hidden : Visibility.Visible)
@@ -358,7 +381,7 @@ export struct ChatToolbar {
         buttonType: ButtonType.Circle,
         activeState: $$.state !== 'idle',
         colorInvert: this.invertToolbarColors,
-        applyShadow: false,
+        applyShadow: true,
         onActivate: (): void => {
           this.triggerToolbarHaptic()
           $$.onActivate()
@@ -426,7 +449,7 @@ export struct ChatToolbar {
         surfaceHeight: this.getToolbarChipBarHeight(),
         activeState: this.hasSelectedTools,
         colorInvert: this.invertToolbarColors,
-        applyShadow: false,
+        applyShadow: true,
         onActivate: () => {
           this.triggerToolbarHaptic()
           this.onOpenTools()
@@ -484,7 +507,7 @@ export struct ChatToolbar {
           surfaceHeight: this.getToolbarChipBarHeight(),
           activeState: this.isReasoningEnabled(),
           colorInvert: this.invertToolbarColors,
-          applyShadow: false,
+          applyShadow: true,
           onActivate: () => {
             this.triggerToolbarHaptic()
             this.onReasoningPickerChange(true)
@@ -582,7 +605,7 @@ export struct ChatToolbar {
           colorInvert: this.invertToolbarColors,
           isEnabled: this.knowledgeAvailable,
           accessibilityLabel: this.knowledgeAccessibilityLabel,
-          applyShadow: false,
+          applyShadow: true,
           onActivate: () => {
             if (this.knowledgeAvailable) {
               this.triggerToolbarHaptic()
@@ -655,7 +678,7 @@ export struct ChatToolbar {
         surfaceHeight: this.getToolbarChipBarHeight(),
         activeState: this.isPageChipActive(page),
         colorInvert: this.invertToolbarColors,
-        applyShadow: false,
+        applyShadow: true,
         onActivate: (): void => {
           this.triggerToolbarHaptic()
           onOpen()
@@ -753,7 +776,7 @@ export struct ChatToolbar {
             surfaceHeight: this.getToolbarChipBarHeight(),
             buttonType: ButtonType.Circle,
             colorInvert: this.invertToolbarColors,
-            applyShadow: false,
+            applyShadow: true,
             accessibilityLabel: $r('app.string.action_back'),
             onActivate: (): void => {
               this.triggerToolbarHaptic()
@@ -801,7 +824,7 @@ export struct ChatToolbar {
           InteractiveMaterialRow({
             surfaceWidth: this.currentReasoningBarWidth, surfaceHeight: this.getToolbarChipBarHeight(),
             horizontalPadding: 0, spacing: 0,
-            colorInvert: this.invertToolbarColors, applyShadow: false
+            colorInvert: this.invertToolbarColors, applyShadow: true
           }) {
             ChatReasoningPicker({
               options: this.reasoningOptions, value: this.reasoningLevel,
@@ -825,6 +848,7 @@ export struct ChatToolbar {
     .id('chat-reasoning-row')
     .width('100%')
     .height(this.getToolbarChipBarHeight())
+    .margin({ top: this.isManuscriptMode ? 0 : 4 })
     .clip(false)
     .opacity(this.pickerProgress)
     .hitTestBehavior(this.pickerRequested ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)

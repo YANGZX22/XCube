@@ -19,6 +19,7 @@ export struct SearchReferenceCard {
   @Param references: SearchReference[] = []
   // 合并进条目块时由外层统一提供边框、材质与投影，卡片自身只出内容
   @Param embedded: boolean = false
+  @Param playIntroAnimation: boolean = false
   @Local isExpanded: boolean = false
   @Local showWebSheet: boolean = false
   @Local sheetUrl: string = ''
@@ -75,6 +76,7 @@ export struct SearchReferenceCard {
         AgentStatusIcon({
           status: AgentStatusKey.SEARCHING,
           animated: false,
+          playOnceOnAppear: this.playIntroAnimation,
           iconSize: 16
         })
 

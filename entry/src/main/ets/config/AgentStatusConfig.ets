@@ -318,3 +318,62 @@ export function resolveAgentStatusIconResource(status: AgentStatusKey, animated:
       return animated ? $r('app.media.status_activity_active') : $r('app.media.status_activity')
   }
 }
+
+export function resolveAgentStatusCycleDurationMs(status: AgentStatusKey): number {
+  switch (status) {
+    case AgentStatusKey.THINKING:
+      return 2400
+    case AgentStatusKey.PLANNING:
+      return 3000
+    case AgentStatusKey.COMPACTING:
+      return 2400
+    case AgentStatusKey.SEARCHING:
+      return 2400
+    case AgentStatusKey.BROWSING:
+      return 2400
+    case AgentStatusKey.RETRIEVING:
+      return 2400
+    case AgentStatusKey.SCANNING:
+      return 2800
+    case AgentStatusKey.PARSING:
+      return 2400
+    case AgentStatusKey.RUNNING:
+      return 2400
+    case AgentStatusKey.EXECUTING:
+      return 600
+    case AgentStatusKey.INVOKING:
+      return 2200
+    case AgentStatusKey.ROUTING:
+      return 3200
+    case AgentStatusKey.DELEGATING:
+      return 2800
+    case AgentStatusKey.DRAFTING:
+      return 2600
+    case AgentStatusKey.EDITING:
+      return 2600
+    case AgentStatusKey.CHARTING:
+      return 2600
+    case AgentStatusKey.MAILING:
+      return 2800
+    case AgentStatusKey.SCHEDULING:
+      return 2800
+    case AgentStatusKey.AWAITING:
+      return 3200
+    case AgentStatusKey.APPROVAL:
+      return 2400
+    case AgentStatusKey.ACTIVITY:
+      return 2400
+    case AgentStatusKey.DONE:
+      return 500
+    case AgentStatusKey.ISSUES:
+      return 820
+    case AgentStatusKey.FAILED:
+      return 840
+    case AgentStatusKey.DECLINED:
+      return 680
+    case AgentStatusKey.STOPPED:
+      return 480
+    default:
+      return 2400
+  }
+}
