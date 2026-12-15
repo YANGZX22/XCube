@@ -690,7 +690,7 @@ export struct ChatPage {
     this.syncPendingAskUserCalls()
     const releaseApproval = ServiceRegistry.toolExecution().setApprovalCallback(async (toolCall, tool, sessionId) => {
       if (tool.id === PYTHON_SANDBOX_TOOL_ID && sessionId !== this.sessionId) {
-        return ToolApprovalResult.unavailable('请在申请完全权限的对话中确认')
+        return ToolApprovalResult.unavailable('请在申请联网权限的对话中确认')
       }
       const decision = await this.requestToolExecutionApproval(
         toolCall,
@@ -699,7 +699,7 @@ export struct ChatPage {
         tool.config.sourceLabel
       )
       return tool.id === PYTHON_SANDBOX_TOOL_ID && sessionId !== this.sessionId ?
-        ToolApprovalResult.unavailable('请在申请完全权限的对话中确认') : decision
+        ToolApprovalResult.unavailable('请在申请联网权限的对话中确认') : decision
     })
     this.releaseToolCallbacks = (): void => {
       releaseAskUser()
@@ -7222,8 +7222,8 @@ export struct ChatPage {
             'Opening a page after the browser is closed or returns to a blank tab requires confirmation again.'
         )
       ) : toolId === PYTHON_SANDBOX_TOOL_ID ? pickLocalizedText(
-        '允许模型在本对话的工作区下载任意文件，并运行下载的 Python 代码和兼容包。你可以随时在工作区顶部关闭完全权限。',
-        'Allow the model to download any file and run downloaded Python code and compatible packages in this workspace. You can turn off Full Access in the workspace at any time.'
+        '允许模型在本对话的工作区访问外部网络、下载文件，并运行下载的 Python 代码和兼容包。你可以随时在工作区顶部关闭联网权限。',
+        'Allow the model to access the network, download files, and run downloaded Python code and compatible packages in this workspace. You can turn off Network Access in the workspace at any time.'
       ) : ''
       this.showReadScheduleRangeUi = toolId === READ_SCHEDULE_TOOL_ID
       if (this.showReadScheduleRangeUi) {
@@ -7324,7 +7324,7 @@ export struct ChatPage {
 
   private resolveToolExecutionApprovalTitle(toolId: string, isBrowserClose: boolean = false): string {
     if (toolId === PYTHON_SANDBOX_TOOL_ID) {
-      return pickLocalizedText('允许工作区完全权限？', 'Allow Full Access to This Workspace?')
+      return pickLocalizedText('允许工作区联网权限？', 'Allow Network Access for This Workspace?')
     }
     if (toolId === BUILTIN_BROWSER_TOOL_ID) {
       return isBrowserClose

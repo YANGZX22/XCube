@@ -3,6 +3,12 @@ import { describe, expect, it } from '@ohos/hypium'
 import { AttachmentType, MessageAttachment } from '../main/ets/models/ChatModels'
 import { getDocumentAttachmentRegistryService } from '../main/ets/services/DocumentAttachmentRegistryService'
 import {
+  getSystemFontRegistryService,
+  SandboxFontEntry,
+  VIRTUAL_NATIVE_SYSTEM_FONTS_DIR,
+  VIRTUAL_SYSTEM_FONTS_DIR
+} from '../main/ets/services/SystemFontRegistryService'
+import {
   getWorkspaceTerminalService,
   looksLikeRawPythonScript,
   parseVirtualShellScript,
@@ -207,6 +213,281 @@ export default function workspaceTerminalTest() {
       expect(roRes.stderr.includes('只读')).assertTrue()
 
       registry.clearSession(sessionId)
+      terminal.resetSessionEnvironment(sessionId)
+    })
+
+    it('persists_stateful_cwd_env_aliases_chmod_shebang_and_virtual_linux_fs', 0, async () => {
+      const terminal = getWorkspaceTerminalService()
+      const sessionId = 'test_session_stateful_linux_env'
+      terminal.resetSessionEnvironment(sessionId)
+
+      const run = async (cmd: string) => {
+        const opts = new WorkspaceTerminalExecutionOptions()
+        opts.sessionId = sessionId
+        opts.command = cmd
+        return await terminal.executeCommand(opts)
+      }
+
+      const step1 = await run('mkdir -p src/utils && cd src/utils && export STAGE_ENV=staging && alias greet="echo hello_xcube"')
+      expect(step1.ok).assertTrue()
+      expect(terminal.getSessionCwd(sessionId)).assertEqual('/workspace/src/utils')
+
+      const step2 = await run('pwd && echo "env=$STAGE_ENV" && greet')
+      expect(step2.ok).assertTrue()
+      expect(step2.stdout.includes('/workspace/src/utils')).assertTrue()
+      expect(step2.stdout.includes('env=staging')).assertTrue()
+      expect(step2.stdout.includes('hello_xcube')).assertTrue()
+
+      const step3 = await run('cd /tmp && echo "temp_payload" > scratch.txt && cd - > /dev/null && pwd && cat /tmp/scratch.txt')
+      expect(step3.ok).assertTrue()
+      expect(step3.stdout.includes('/workspace/src/utils')).assertTrue()
+      expect(step3.stdout.includes('temp_payload')).assertTrue()
+
+      const step4 = await run([
+        'cat << \'EOF\' > /workspace/run_task.sh',
+        '#!/bin/bash',
+        'echo "deployed:$1:$STAGE_ENV"',
+        'EOF',
+        'chmod +x /workspace/run_task.sh',
+        '/workspace/run_task.sh v2.1',
+        'uname -s && grep -q "ID=" /etc/os-release && head -n 1 /proc/cpuinfo'
+      ].join('\n'))
+      expect(step4.ok).assertTrue()
+      expect(step4.stdout.includes('deployed:v2.1:staging')).assertTrue()
+      expect(step4.stdout.includes('Linux')).assertTrue()
+
+      terminal.resetSessionEnvironment(sessionId)
+      expect(terminal.getSessionCwd(sessionId)).assertEqual('/workspace')
+    })
+
+    it('executes_full_posix_bash_control_flow_functions_arrays_subshells_and_expansions', 0, async () => {
+      const terminal = getWorkspaceTerminalService()
+      const sessionId = 'test_session_bash_language'
+      terminal.resetSessionEnvironment(sessionId)
+
+      const script = [
+        'set -e',
+        'calc_bonus() {',
+        '  local base=$1',
+        '  local mult=${2:-2}',
+        '  echo $((base * mult + 5))',
+        '}',
+        'total=0',
+        'for ((i=1; i<=3; i++)); do',
+        '  total=$((total + $(calc_bonus $i 3)))',
+        'done',
+        'items=(alpha beta gamma)',
+        'tag="release-2.4.1"',
+        'ver=""',
+        'if [[ "$tag" =~ ^release-([0-9]+)\\.([0-9]+) ]]; then',
+        '  ver="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"',
+        'fi',
+        '(cd /tmp && export SUB_ONLY=1)',
+        'label="${UNSET_VAR:-fallback}"',
+        'replaced="${tag/release/v}"',
+        'sum_csv=0',
+        'while IFS=, read -r name val; do',
+        '  case "$name" in',
+        '    a|b) sum_csv=$((sum_csv + val)) ;;',
+        '    *) ;;',
+        '  esac',
+        'done << \'CSV\'',
+        'a,10',
+        'b,25',
+        'c,99',
+        'CSV',
+        'echo "total=$total count=${#items[@]} second=${items[1]} ver=$ver pwd=$(pwd) sub=${SUB_ONLY:-none} label=$label rep=$replaced csv=$sum_csv"'
+      ].join('\n')
+
+      const opts = new WorkspaceTerminalExecutionOptions()
+      opts.sessionId = sessionId
+      opts.command = script
+      const res = await terminal.executeCommand(opts)
+      expect(res.ok).assertTrue()
+      expect(res.stdout.trim()).assertEqual(
+        'total=33 count=3 second=beta ver=2.4 pwd=/workspace sub=none label=fallback rep=v-2.4.1 csv=35'
+      )
+
+      terminal.resetSessionEnvironment(sessionId)
+    })
+
+    it('runs_structured_data_and_stream_tools_awk_jq_yq_patch_find_xargs_bc_crypto', 0, async () => {
+      const terminal = getWorkspaceTerminalService()
+      const sessionId = 'test_session_cli_suite'
+      terminal.resetSessionEnvironment(sessionId)
+
+      const script = [
+        'cat << \'EOF\' > metrics.csv',
+        'service,latency',
+        'auth,12.5',
+        'gateway,27.5',
+        'EOF',
+        'awk_out=$(awk -F, \'NR>1 {sum+=$2} END {printf "%.1f", sum}\' metrics.csv)',
+        'jq_out=$(echo \'{"items":[{"name":"a","score":85},{"name":"b","score":96}]}\' | jq -r \'.items[] | select(.score >= 90) | "\\(.name)=\\(.score)"\')',
+        'cat << \'EOF\' > config.yaml',
+        'server:',
+        '  host: 127.0.0.1',
+        '  port: 8080',
+        'EOF',
+        'yq -i \'.server.port = 9090\' config.yaml',
+        'yq_port=$(yq -r \'.server.port\' config.yaml)',
+        'printf "alpha\\nbeta\\ngamma\\n" > v1.txt',
+        'printf "alpha\\nbeta_patched\\ngamma\\n" > v2.txt',
+        'diff -u v1.txt v2.txt > update.patch || true',
+        'patch -s v1.txt < update.patch',
+        'patched_line=$(sed -n \'2p\' v1.txt)',
+        'xargs_out=$(seq 1 3 | xargs echo)',
+        'bc_out=$(bc <<< "scale=2; 7/2")',
+        'b64_out=$(printf "xcube-linux" | base64 | base64 -d)',
+        'hex_out=$(printf "OK" | xxd -p | xxd -r -p)',
+        'sha256sum v1.txt > v1.sha256',
+        'sha256sum -c v1.sha256 > /dev/null',
+        'find_cnt=$(find . -maxdepth 1 -name "*.txt" | wc -l | tr -d " ")',
+        'echo "awk=$awk_out jq=$jq_out yq=$yq_port patch=$patched_line xargs=$xargs_out bc=$bc_out b64=$b64_out hex=$hex_out txt=$find_cnt"'
+      ].join('\n')
+
+      const opts = new WorkspaceTerminalExecutionOptions()
+      opts.sessionId = sessionId
+      opts.command = script
+      const res = await terminal.executeCommand(opts)
+      expect(res.ok).assertTrue()
+      expect(res.stdout.trim()).assertEqual(
+        'awk=40.0 jq=b=96 yq=9090 patch=beta_patched xargs=1 2 3 bc=3.50 b64=xcube-linux hex=OK txt=2'
+      )
+
+      terminal.resetSessionEnvironment(sessionId)
+    })
+
+    it('packs_and_extracts_tar_gz_and_zip_archives_and_manages_git_workflow', 0, async () => {
+      const terminal = getWorkspaceTerminalService()
+      const sessionId = 'test_session_archive_and_git'
+      terminal.resetSessionEnvironment(sessionId)
+
+      const archiveScript = [
+        'set -e',
+        'mkdir -p pkg/nested',
+        'echo "root_doc" > pkg/readme.txt',
+        'echo "nested_payload" > pkg/nested/data.txt',
+        'tar -czf release.tar.gz pkg',
+        'mkdir -p out_tar out_zip',
+        'tar -xzf release.tar.gz -C out_tar',
+        'zip -rq release.zip pkg',
+        'unzip -q release.zip -d out_zip',
+        'echo "tar=$(cat out_tar/pkg/nested/data.txt) zip=$(cat out_zip/pkg/readme.txt)"'
+      ].join('\n')
+
+      const archOpts = new WorkspaceTerminalExecutionOptions()
+      archOpts.sessionId = sessionId
+      archOpts.command = archiveScript
+      const archRes = await terminal.executeCommand(archOpts)
+      expect(archRes.ok).assertTrue()
+      expect(archRes.stdout.trim()).assertEqual('tar=nested_payload zip=root_doc')
+
+      const gitScript = [
+        'set -e',
+        'mkdir -p repo && cd repo',
+        'git init -b main > /dev/null',
+        'git config user.name "XCube Dev"',
+        'git config user.email "dev@xcube.local"',
+        'echo "v1" > app.txt',
+        'git add app.txt',
+        'git commit -m "initial commit" > /dev/null',
+        'git checkout -b feature > /dev/null 2>&1',
+        'echo "v2_feature" > app.txt',
+        'echo "extra" > extra.txt',
+        'git add .',
+        'git commit -m "feature work" > /dev/null',
+        'git checkout main > /dev/null 2>&1',
+        'git merge feature > /dev/null',
+        'echo "dirty_wip" >> app.txt',
+        'git stash push -m "wip" > /dev/null',
+        'clean_val=$(cat app.txt)',
+        'git stash pop > /dev/null',
+        'popped_lines=$(wc -l < app.txt | tr -d " ")',
+        'commits=$(git log --oneline | wc -l | tr -d " ")',
+        'echo "clean=$clean_val extra=$(cat extra.txt) lines=$popped_lines commits=$commits"'
+      ].join('\n')
+
+      const gitOpts = new WorkspaceTerminalExecutionOptions()
+      gitOpts.sessionId = sessionId
+      gitOpts.command = gitScript
+      const gitRes = await terminal.executeCommand(gitOpts)
+      expect(gitRes.ok).assertTrue()
+      expect(gitRes.stdout.trim()).assertEqual('clean=v2_feature extra=extra lines=2 commits=2')
+
+      terminal.resetSessionEnvironment(sessionId)
+    })
+
+    it('exposes_native_system_fonts_under_usr_share_fonts_and_supports_fc_list_and_fc_match', 0, async () => {
+      const fontRegistry = getSystemFontRegistryService()
+      const terminal = getWorkspaceTerminalService()
+      const sessionId = 'test_session_native_system_fonts'
+      terminal.resetSessionEnvironment(sessionId)
+
+      const makeMockFont = (name: string, family: string, subfamily: string, weight: number): SandboxFontEntry => {
+        const f = new SandboxFontEntry()
+        f.fileName = name
+        f.sourceKind = 'system'
+        f.hostPath = ''
+        f.virtualPath = `${VIRTUAL_SYSTEM_FONTS_DIR}/${name}`
+        f.nativeAliasPath = `${VIRTUAL_NATIVE_SYSTEM_FONTS_DIR}/${name}`
+        f.url = `https://python-fonts.xcube.invalid/system/${name}`
+        f.family = family
+        f.subfamily = subfamily
+        f.fullName = `${family} ${subfamily}`
+        f.postScriptName = name.replace(/\.ttf$/, '')
+        f.weight = weight
+        f.isCjk = true
+        f.size = 1024
+        return f
+      }
+
+      fontRegistry.registerTestSystemFonts([
+        makeMockFont('HarmonyOS_Sans_SC.ttf', 'HarmonyOS Sans SC', 'Regular', 400),
+        makeMockFont('HarmonyOS_Sans_SC_Medium.ttf', 'HarmonyOS Sans SC', 'Medium', 500),
+        makeMockFont('HarmonyOS_Sans_SC_Bold.ttf', 'HarmonyOS Sans SC', 'Bold', 700)
+      ])
+
+      try {
+        const manifest = fontRegistry.buildManifestPayload()
+        expect(manifest.defaultSansRegular).assertEqual('/usr/share/fonts/system/HarmonyOS_Sans_SC.ttf')
+        expect(manifest.defaultSansMedium).assertEqual('/usr/share/fonts/system/HarmonyOS_Sans_SC_Medium.ttf')
+        expect(manifest.defaultSansBold).assertEqual('/usr/share/fonts/system/HarmonyOS_Sans_SC_Bold.ttf')
+
+        const cmdOpts = new WorkspaceTerminalExecutionOptions()
+        cmdOpts.sessionId = sessionId
+        cmdOpts.command = [
+          'set -e',
+          'ls /usr/share/fonts/system | grep -q "HarmonyOS_Sans_SC.ttf"',
+          'ls /system/fonts | grep -q "HarmonyOS_Sans_SC_Medium.ttf"',
+          'ls /usr/share/fonts/xcube | grep -q "JetBrainsMono-Regular.ttf"',
+          'm_sans=$(fc-match --format="%{file}" "HarmonyOS Sans SC")',
+          'm_med=$(fc-match --format="%{file}" "HarmonyOS Sans SC:weight=medium")',
+          'm_mono=$(fc-match --format="%{family}" monospace)',
+          'zh_cnt=$(fc-list :lang=zh | grep -c "HarmonyOS Sans SC")',
+          'cp /usr/share/fonts/system/HarmonyOS_Sans_SC.ttf /workspace/copied_hmos.ttf',
+          'copied=$(cat /workspace/copied_hmos.ttf)',
+          'echo "sans=$m_sans med=$m_med mono=$m_mono zh=$zh_cnt copied=$copied"'
+        ].join('\n')
+
+        const res = await terminal.executeCommand(cmdOpts)
+        expect(res.ok).assertTrue()
+        expect(res.stdout.trim()).assertEqual(
+          'sans=/usr/share/fonts/system/HarmonyOS_Sans_SC.ttf ' +
+          'med=/usr/share/fonts/system/HarmonyOS_Sans_SC_Medium.ttf ' +
+          'mono=JetBrains Mono zh=3 copied=MOCK_FONT:HarmonyOS_Sans_SC.ttf'
+        )
+
+        const roOpts = new WorkspaceTerminalExecutionOptions()
+        roOpts.sessionId = sessionId
+        roOpts.command = 'rm /usr/share/fonts/system/HarmonyOS_Sans_SC.ttf'
+        const roRes = await terminal.executeCommand(roOpts)
+        expect(roRes.ok).assertFalse()
+        expect(roRes.stderr.includes('只读')).assertTrue()
+      } finally {
+        fontRegistry.clearTestSystemFonts()
+        terminal.resetSessionEnvironment(sessionId)
+      }
     })
   })
 }

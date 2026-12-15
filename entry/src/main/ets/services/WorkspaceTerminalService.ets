@@ -1,8 +1,6 @@
 import { util } from '@kit.ArkTS'
 import { AttachmentType, MessageAttachment } from '../models/ChatModels'
-import { getAttachmentStorageService } from './AttachmentStorageService'
 import {
-  getDocumentAttachmentRegistryService,
   RegisteredDocumentAttachment
 } from './DocumentAttachmentRegistryService'
 import { getImageTextRecognitionService } from './ImageTextRecognitionService'
@@ -15,6 +13,7 @@ import { getOfficeDocumentTextExtractionService } from './OfficeDocumentTextExtr
 import { getPdfTextExtractionService } from './PdfTextExtractionService'
 import {
   getPyodideRuntimeService,
+  NodeSandboxRequestPayload,
   PyodideOutputArtifact,
   PyodideRunResult,
   PyodideWorkspaceRequest
@@ -35,8 +34,10 @@ import {
   getPythonWorkspaceService,
   normalizePythonWorkspacePath,
   PythonWorkspaceFileInfo,
-  PythonWorkspaceService
+  PythonWorkspaceService,
+  WorkspaceHttpRequestOptions
 } from './PythonWorkspaceService'
+import { getSystemFontRegistryService, SandboxFontEntry } from './SystemFontRegistryService'
 import { ToolExecutionContext } from './ToolRegistry'
 import {
   computeUnifiedTextDiff,
@@ -49,21 +50,92 @@ import {
   encodeWorkspaceBytes,
   getWorkspaceMimeType
 } from '../utils/WorkspaceFileCodec'
+import {
+  clearVirtualSessionMemory,
+  formatPosixMode,
+  globPatternToRegExp,
+  listSessionVirtualAttachments,
+  ResolvedVirtualPath,
+  resolveSessionVirtualAttachment,
+  sanitizeVirtualAttachmentFileName,
+  SUPPORTED_VIRTUAL_BINARIES,
+  TerminalVirtualFs,
+  VIRTUAL_ATTACHMENTS_ROOT,
+  VIRTUAL_OUTPUT_ROOT,
+  VIRTUAL_TMP_ROOT,
+  VIRTUAL_WORKSPACE_ROOT,
+  VirtualAttachmentItem,
+  VirtualFileEntry
+} from './terminal/TerminalVirtualFs'
+import {
+  decodeShellAnsiC,
+  ExternalCommandDispatcher,
+  PosixShellEngine,
+  PosixShellState,
+  ShellCommandOutput
+} from './terminal/PosixShellEngine'
+import { executeAwkCommand } from './terminal/TerminalAwkEngine'
+import { executeJqCommand, executeYqCommand } from './terminal/TerminalJqYamlEngine'
+import {
+  executeGzipCommand,
+  executeTarCommand,
+  executeUnzipCommand,
+  executeZipCommand
+} from './terminal/TerminalArchiveEngine'
+import {
+  executeBaseEncodingCommand,
+  executeBcCommand,
+  executeColumnCommand,
+  executeCommCommand,
+  executeDdCommand,
+  executeExprCommand,
+  executeHashCommand,
+  executeHexdumpCommand,
+  executeJoinCommand,
+  executePasteCommand,
+  executePatchCommand,
+  executePathUtilityCommand,
+  executeSeqCommand,
+  executeShufCommand,
+  executeSimpleLineFilterCommand,
+  executeSplitCommand,
+  executeStringsCommand,
+  executeSystemInspectionCommand,
+  executeTrCommand,
+  executeXargsCommand,
+  executeXxdCommand,
+  executeYesCommand,
+  generateUuidV4,
+  SubcommandInvoker
+} from './terminal/TerminalDevToolsEngine'
+import { executeGitCommand } from './terminal/TerminalGitEngine'
 
-const VIRTUAL_WORKSPACE_ROOT: string = '/workspace'
-const VIRTUAL_OUTPUT_ROOT: string = '/output'
-const VIRTUAL_ATTACHMENTS_ROOT: string = '/attachments'
+export {
+  VIRTUAL_WORKSPACE_ROOT,
+  VIRTUAL_TMP_ROOT,
+  VIRTUAL_OUTPUT_ROOT,
+  VIRTUAL_ATTACHMENTS_ROOT
+}
+
 const MAX_STDOUT_CHARACTERS: number = 48000
 const MAX_PERSISTED_TERMINAL_RECORDS: number = 50
 const MAX_PERSISTED_RECORD_OUTPUT_CHARS: number = 6000
 const MAX_PERSISTED_DIFF_CHARS: number = 2400
+const MAX_PERSISTED_HISTORY_ITEMS: number = 120
 
-const UNSUPPORTED_NATIVE_BINARIES: string[] = [
-  'bash', 'sh', 'zsh', 'fish', 'git', 'node', 'npm', 'npx', 'pnpm', 'yarn', 'bun', 'deno',
-  'gcc', 'g++', 'clang', 'make', 'cmake', 'cargo', 'rustc', 'go', 'java', 'javac', 'mvn', 'gradle',
-  'apt', 'apt-get', 'yum', 'dnf', 'apk', 'brew', 'conda', 'poetry', 'uv',
-  'docker', 'kubectl', 'ssh', 'scp', 'rsync', ' ping', 'ping', 'nc', 'netstat', 'lsof', 'ps', 'top', 'kill', 'sudo', 'su',
-  'tar', 'unzip', 'zip', 'gzip', 'gunzip', 'jq', 'awk'
+const UNSUPPORTED_HOST_DAEMONS: string[] = [
+  'sudo', 'su', 'apt', 'apt-get', 'yum', 'dnf', 'apk', 'pacman', 'brew',
+  'systemctl', 'service', 'journalctl', 'mount', 'umount', 'chroot',
+  'docker', 'podman', 'kubectl',
+  'ssh', 'scp', 'sftp', 'rsync', 'ping', 'nc', 'netcat', 'nmap', 'tcpdump', 'ifconfig', 'ip',
+  'gcc', 'g++', 'clang', 'clang++', 'make', 'cmake', 'cargo', 'rustc', 'go', 'java', 'javac', 'mvn', 'gradle',
+  'npm', 'npx', 'pnpm', 'yarn', 'bun', 'deno', 'conda', 'poetry', 'uv',
+  'vim', 'vi', 'nvim', 'nano', 'emacs', 'less', 'more', 'man', 'tmux', 'screen'
+]
+
+const PROTECTED_ENV_KEYS: string[] = [
+  'HOME', 'PYTHON_WORKSPACE_DIR', 'PYTHON_OUTPUT_DIR', 'XCUBE_PYTHON_OUTPUT_DIR',
+  'ATTACHMENTS_DIR', 'XCUBE_ATTACHMENTS_DIR', 'TMPDIR'
 ]
 
 export class WorkspaceTerminalRecord {
@@ -85,6 +157,12 @@ export class WorkspaceTerminalRecord {
 class PersistedTerminalState {
   installedPackages: string[] = []
   records: WorkspaceTerminalRecord[] = []
+  cwd: string = VIRTUAL_WORKSPACE_ROOT
+  oldPwd: string = VIRTUAL_WORKSPACE_ROOT
+  exportedEnv: Record<string, string> = {}
+  aliases: Record<string, string> = {}
+  fileModes: Record<string, number> = {}
+  commandHistory: string[] = []
 }
 
 export class WorkspaceTerminalExecutionOptions {
@@ -118,7 +196,26 @@ export class WorkspaceTerminalExecutionResult {
   durationMs: number = 0
 }
 
-// ---- Virtual Shell AST ----
+class ShellExecutionContext {
+  sessionId: string = ''
+  extraPackages: string[] = []
+  stagedArtifacts: PyodideOutputArtifact[] = []
+  warnings: string[] = []
+  nativeInputAttached: boolean = false
+  toolContext?: ToolExecutionContext
+}
+
+class WorkspaceRichViewOptions {
+  forceText: boolean = false
+  forceOcr: boolean = false
+  asImages: boolean = false
+  pageSpec: string = ''
+  maxPages: number = 4
+  maxChars: number = 12000
+  prompt: string = ''
+}
+
+// ---- Compatibility Lightweight Chain Parser (Preserved for Existing Unit Tests) ----
 
 class HeredocSpec {
   id: string = ''
@@ -140,18 +237,6 @@ class WordPiece {
 
 class ShellWord {
   pieces: WordPiece[] = []
-
-  hasUnquotedGlob(): boolean {
-    for (let i = 0; i < this.pieces.length; i++) {
-      if (this.pieces[i].quoteMode === 'none') {
-        const text = this.pieces[i].text
-        if (text.includes('*') || text.includes('?')) {
-          return true
-        }
-      }
-    }
-    return false
-  }
 }
 
 class ShellRedirection {
@@ -182,39 +267,6 @@ export class VirtualShellChainNode {
   pipeline: VirtualShellStage[] = []
 }
 
-class StageOutput {
-  exitCode: number = 0
-  stdout: string = ''
-  stderr: string = ''
-
-  constructor(exitCode: number = 0, stdout: string = '', stderr: string = '') {
-    this.exitCode = exitCode
-    this.stdout = stdout
-    this.stderr = stderr
-  }
-}
-
-class ShellRuntimeContext {
-  sessionId: string = ''
-  cwd: string = ''
-  env: Map<string, string> = new Map()
-  extraPackages: string[] = []
-  stagedArtifacts: PyodideOutputArtifact[] = []
-  warnings: string[] = []
-  nativeInputAttached: boolean = false
-  toolContext?: ToolExecutionContext
-}
-
-class WorkspaceRichViewOptions {
-  forceText: boolean = false
-  forceOcr: boolean = false
-  asImages: boolean = false
-  pageSpec: string = ''
-  maxPages: number = 4
-  maxChars: number = 12000
-  prompt: string = ''
-}
-
 class LogicalLineItem {
   line: string = ''
   heredocs: Map<string, HeredocSpec> = new Map()
@@ -226,8 +278,6 @@ class RawToken {
   word: ShellWord = new ShellWord()
   heredoc?: HeredocSpec
 }
-
-// ---- Pure Shell Parser ----
 
 class HeredocHeaderMatch {
   nextIndex: number = 0
@@ -269,30 +319,14 @@ function matchHeredocHeader(line: string, index: number): HeredocHeaderMatch | n
       cursor++
     }
   } else {
+    if (first === '\\') {
+      quoted = true
+      cursor++
+    }
     while (cursor < line.length) {
       const ch = line.charAt(cursor)
-      if (ch === ' ' || ch === '\t' || ch === ';' || ch === '&' || ch === '|' || ch === '>' || ch === '<') {
+      if (ch === ' ' || ch === '\t' || ch === ';' || ch === '&' || ch === '|' || ch === '<' || ch === '>') {
         break
-      }
-      if (ch === '\\' && cursor + 1 < line.length) {
-        quoted = true
-        cursor++
-        delimiter += line.charAt(cursor)
-        cursor++
-        continue
-      }
-      if (ch === '\'' || ch === '"') {
-        quoted = true
-        const q = ch
-        cursor++
-        while (cursor < line.length && line.charAt(cursor) !== q) {
-          delimiter += line.charAt(cursor)
-          cursor++
-        }
-        if (cursor < line.length) {
-          cursor++
-        }
-        continue
       }
       delimiter += ch
       cursor++
@@ -308,462 +342,313 @@ function matchHeredocHeader(line: string, index: number): HeredocHeaderMatch | n
   return new HeredocHeaderMatch(cursor, spec)
 }
 
-function splitScriptIntoLogicalLines(script: string): LogicalLineItem[] {
-  const normalized = script.replace(/\r\n/g, '\n')
+function splitLogicalLinesWithHeredocs(script: string): LogicalLineItem[] {
+  const normalized = script.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
   const rawLines = normalized.split('\n')
   const items: LogicalLineItem[] = []
-  let lineIdx = 0
+  let idx = 0
   let heredocCounter = 0
 
-  while (lineIdx < rawLines.length) {
-    let buffer = ''
-    let inSingle = false
-    let inDouble = false
-    let pendingContinuation = true
-
-    while (lineIdx < rawLines.length && pendingContinuation) {
-      const physical = rawLines[lineIdx]
-      lineIdx++
-      let i = 0
-      let escapedAtEnd = false
-      while (i < physical.length) {
-        const ch = physical.charAt(i)
-        if (inSingle) {
-          if (ch === '\'') {
-            inSingle = false
-          }
-          i++
-          continue
-        }
-        if (inDouble) {
-          if (ch === '\\' && i + 1 < physical.length) {
-            i += 2
-            continue
-          }
-          if (ch === '"') {
-            inDouble = false
-          }
-          i++
-          continue
-        }
-        if (ch === '\\') {
-          if (i === physical.length - 1) {
-            escapedAtEnd = true
-            break
-          }
-          i += 2
-          continue
-        }
-        if (ch === '\'') {
-          inSingle = true
-          i++
-          continue
-        }
-        if (ch === '"') {
-          inDouble = true
-          i++
-          continue
-        }
-        if (ch === '#' && (i === 0 || physical.charAt(i - 1) === ' ' || physical.charAt(i - 1) === '\t')) {
-          break
-        }
-        i++
-      }
-
-      if (escapedAtEnd && !inSingle && !inDouble) {
-        buffer += physical.substring(0, physical.length - 1)
-        pendingContinuation = true
-        continue
-      }
-
-      buffer += (buffer !== '' ? '\n' : '') + physical
-      if (inSingle || inDouble) {
-        pendingContinuation = true
-        continue
-      }
-      const trimmedRight = buffer.trimEnd()
-      if (trimmedRight.endsWith('&&') || trimmedRight.endsWith('||') ||
-        (trimmedRight.endsWith('|') && !trimmedRight.endsWith('||'))) {
-        pendingContinuation = true
-        continue
-      }
-      pendingContinuation = false
+  while (idx < rawLines.length) {
+    let commandLine = rawLines[idx]
+    idx++
+    while (commandLine.endsWith('\\') && !commandLine.endsWith('\\\\') && idx < rawLines.length) {
+      commandLine = commandLine.substring(0, commandLine.length - 1) + rawLines[idx]
+      idx++
     }
 
-    if (buffer.trim() === '') {
-      continue
-    }
-
-    // Scan buffer for heredoc operators outside quotes & comments, and consume their bodies immediately.
     const item = new LogicalLineItem()
+    const pending: HeredocSpec[] = []
     let rewritten = ''
-    let sSingle = false
-    let sDouble = false
-    const queuedSpecs: HeredocSpec[] = []
-    let pos = 0
-    while (pos < buffer.length) {
-      const ch = buffer.charAt(pos)
-      if (sSingle) {
+    let c = 0
+    let quote: '' | '\'' | '"' = ''
+
+    while (c < commandLine.length) {
+      const ch = commandLine.charAt(c)
+      if (quote === '\'') {
+        if (ch === '\'') quote = ''
         rewritten += ch
-        if (ch === '\'') {
-          sSingle = false
-        }
-        pos++
+        c++
         continue
       }
-      if (sDouble) {
-        rewritten += ch
-        if (ch === '\\' && pos + 1 < buffer.length) {
-          rewritten += buffer.charAt(pos + 1)
-          pos += 2
+      if (quote === '"') {
+        if (ch === '\\' && c + 1 < commandLine.length) {
+          rewritten += commandLine.substring(c, c + 2)
+          c += 2
           continue
         }
-        if (ch === '"') {
-          sDouble = false
-        }
-        pos++
-        continue
-      }
-      if (ch === '\\' && pos + 1 < buffer.length) {
-        rewritten += ch + buffer.charAt(pos + 1)
-        pos += 2
-        continue
-      }
-      if (ch === '\'') {
-        sSingle = true
+        if (ch === '"') quote = ''
         rewritten += ch
-        pos++
+        c++
         continue
       }
-      if (ch === '"') {
-        sDouble = true
+      if (ch === '#' && (c === 0 || commandLine.charAt(c - 1) === ' ' || commandLine.charAt(c - 1) === '\t')) {
+        break
+      }
+      if (ch === '\'' || ch === '"') {
+        quote = ch
         rewritten += ch
-        pos++
+        c++
         continue
       }
-      if (ch === '#' && (pos === 0 || buffer.charAt(pos - 1) === ' ' || buffer.charAt(pos - 1) === '\t' ||
-        buffer.charAt(pos - 1) === '\n')) {
-        while (pos < buffer.length && buffer.charAt(pos) !== '\n') {
-          pos++
+      if (ch === '\\' && c + 1 < commandLine.length) {
+        rewritten += commandLine.substring(c, c + 2)
+        c += 2
+        continue
+      }
+      if (ch === '<' && commandLine.charAt(c + 1) === '<') {
+        const match = matchHeredocHeader(commandLine, c)
+        if (match !== null) {
+          heredocCounter++
+          const id = `__XCUBE_HD_${heredocCounter}__`
+          match.spec.id = id
+          pending.push(match.spec)
+          item.heredocs.set(id, match.spec)
+          rewritten += ` ${id} `
+          c = match.nextIndex
+          continue
         }
-        continue
-      }
-      const matched = matchHeredocHeader(buffer, pos)
-      if (matched !== null) {
-        const id = `__XCUBE_HD_${heredocCounter++}__`
-        matched.spec.id = id
-        queuedSpecs.push(matched.spec)
-        item.heredocs.set(id, matched.spec)
-        rewritten += ` << ${id} `
-        pos = matched.nextIndex
-        continue
       }
       rewritten += ch
-      pos++
+      c++
     }
 
-    for (let q = 0; q < queuedSpecs.length; q++) {
-      const spec = queuedSpecs[q]
+    for (let h = 0; h < pending.length; h++) {
+      const spec = pending[h]
       const bodyLines: string[] = []
-      while (lineIdx < rawLines.length) {
-        const candidate = rawLines[lineIdx]
-        lineIdx++
-        const checkLine = spec.stripTabs ? candidate.replace(/^\t+/, '') : candidate
+      while (idx < rawLines.length) {
+        let bodyLine = rawLines[idx]
+        idx++
+        const checkLine = spec.stripTabs ? bodyLine.replace(/^\t+/, '') : bodyLine
         if (checkLine === spec.delimiter) {
           break
         }
-        bodyLines.push(spec.stripTabs ? candidate.replace(/^\t+/, '') : candidate)
+        if (spec.stripTabs) {
+          bodyLine = bodyLine.replace(/^\t+/, '')
+        }
+        bodyLines.push(bodyLine)
       }
       spec.body = bodyLines.length > 0 ? `${bodyLines.join('\n')}\n` : ''
     }
 
-    item.line = rewritten
-    if (item.line.trim() !== '') {
+    if (rewritten.trim() !== '') {
+      item.line = rewritten
       items.push(item)
     }
   }
-
   return items
-}
-
-function decodeAnsiCQuote(raw: string): string {
-  let out = ''
-  let i = 0
-  while (i < raw.length) {
-    const ch = raw.charAt(i)
-    if (ch !== '\\' || i + 1 >= raw.length) {
-      out += ch
-      i++
-      continue
-    }
-    const next = raw.charAt(i + 1)
-    if (next === 'n') {
-      out += '\n'
-    } else if (next === 't') {
-      out += '\t'
-    } else if (next === 'r') {
-      out += '\r'
-    } else if (next === '\\') {
-      out += '\\'
-    } else if (next === '\'') {
-      out += '\''
-    } else if (next === '"') {
-      out += '"'
-    } else {
-      out += next
-    }
-    i += 2
-  }
-  return out
 }
 
 function tokenizeLogicalLine(line: string, heredocs: Map<string, HeredocSpec>): RawToken[] {
   const tokens: RawToken[] = []
   let i = 0
-  let currentWord: ShellWord | null = null
+  const n = line.length
 
-  const flushWord = (): void => {
-    if (currentWord !== null && currentWord.pieces.length > 0) {
-      const tok = new RawToken()
-      tok.isOp = false
-      tok.word = currentWord
-      tokens.push(tok)
-    }
-    currentWord = null
-  }
-
-  const pushOp = (op: string, hd?: HeredocSpec): void => {
-    flushWord()
-    const tok = new RawToken()
-    tok.isOp = true
-    tok.op = op
-    tok.heredoc = hd
-    tokens.push(tok)
-  }
-
-  while (i < line.length) {
-    const ch = line.charAt(i)
-    if (ch === ' ' || ch === '\t') {
-      flushWord()
+  while (i < n) {
+    while (i < n && (line.charAt(i) === ' ' || line.charAt(i) === '\t')) {
       i++
-      continue
     }
-    if (ch === '\n' || ch === ';') {
-      pushOp(';')
-      i++
-      continue
-    }
-    if (ch === '#' && currentWord === null) {
-      while (i < line.length && line.charAt(i) !== '\n') {
-        i++
-      }
-      continue
-    }
-    if (line.substring(i, i + 4) === '2>&1' && currentWord === null) {
-      pushOp('2>&1')
+    if (i >= n) break
+
+    const rem = line.substring(i)
+    if (rem.startsWith('2>&1')) {
+      const t = new RawToken()
+      t.isOp = true
+      t.op = '2>&1'
+      tokens.push(t)
       i += 4
       continue
     }
-    if (line.substring(i, i + 3) === '2>>' && currentWord === null) {
-      pushOp('2>>')
+    if (rem.startsWith('2>>')) {
+      const t = new RawToken()
+      t.isOp = true
+      t.op = '2>>'
+      tokens.push(t)
       i += 3
       continue
     }
-    if (line.substring(i, i + 2) === '2>' && currentWord === null) {
-      pushOp('2>')
+    const two = line.substring(i, i + 2)
+    if (two === '&&' || two === '||' || two === '>>' || two === '2>' || two === '&>') {
+      const t = new RawToken()
+      t.isOp = true
+      t.op = two
+      tokens.push(t)
       i += 2
       continue
     }
-    if (line.substring(i, i + 2) === '&>' && currentWord === null) {
-      pushOp('&>')
-      i += 2
-      continue
-    }
-    if (line.substring(i, i + 2) === '&&') {
-      pushOp('&&')
-      i += 2
-      continue
-    }
-    if (line.substring(i, i + 2) === '||') {
-      pushOp('||')
-      i += 2
-      continue
-    }
-    if (ch === '|') {
-      pushOp('|')
+    const one = line.charAt(i)
+    if (one === '|' || one === ';' || one === '>' || one === '<') {
+      const t = new RawToken()
+      t.isOp = true
+      t.op = one
+      tokens.push(t)
       i++
       continue
     }
-    if (line.substring(i, i + 2) === '>>') {
-      pushOp('>>')
-      i += 2
-      continue
-    }
-    if (line.substring(i, i + 2) === '<<') {
-      i += 2
-      while (i < line.length && (line.charAt(i) === ' ' || line.charAt(i) === '\t')) {
-        i++
+    if (one === '1' && line.charAt(i + 1) === '>') {
+      const t = new RawToken()
+      t.isOp = true
+      if (line.charAt(i + 2) === '>') {
+        t.op = '>>'
+        i += 3
+      } else {
+        t.op = '>'
+        i += 2
       }
-      let id = ''
-      while (i < line.length && line.charAt(i) !== ' ' && line.charAt(i) !== '\t' && line.charAt(i) !== '\n') {
-        id += line.charAt(i)
-        i++
-      }
-      pushOp('<<', heredocs.get(id))
-      continue
-    }
-    if (ch === '>') {
-      pushOp('>')
-      i++
-      continue
-    }
-    if (ch === '<') {
-      pushOp('<')
-      i++
+      tokens.push(t)
       continue
     }
 
-    if (currentWord === null) {
-      currentWord = new ShellWord()
-    }
-
-    // ANSI-C quoting $'...'
-    if (ch === '$' && i + 1 < line.length && line.charAt(i + 1) === '\'') {
-      i += 2
-      let raw = ''
-      while (i < line.length && line.charAt(i) !== '\'') {
-        if (line.charAt(i) === '\\' && i + 1 < line.length) {
-          raw += line.charAt(i) + line.charAt(i + 1)
-          i += 2
-          continue
+    const word = new ShellWord()
+    let buf = ''
+    let plainText = ''
+    while (i < n) {
+      const ch = line.charAt(i)
+      if (ch === ' ' || ch === '\t' || ch === '|' || ch === ';' || ch === '>' || ch === '<') break
+      if (ch === '&' && (line.charAt(i + 1) === '&' || line.charAt(i + 1) === '>')) break
+      if ((ch === '1' || ch === '2') && buf === '' && word.pieces.length === 0 && line.charAt(i + 1) === '>') break
+      if (ch === '$' && line.charAt(i + 1) === '\'') {
+        if (buf !== '') {
+          word.pieces.push(new WordPiece(buf, 'none'))
+          plainText += buf
+          buf = ''
         }
-        raw += line.charAt(i)
-        i++
-      }
-      if (i < line.length && line.charAt(i) === '\'') {
-        i++
-      }
-      currentWord.pieces.push(new WordPiece(decodeAnsiCQuote(raw), 'single'))
-      continue
-    }
-
-    if (ch === '\'') {
-      i++
-      let lit = ''
-      while (i < line.length && line.charAt(i) !== '\'') {
-        lit += line.charAt(i)
-        i++
-      }
-      if (i < line.length && line.charAt(i) === '\'') {
-        i++
-      }
-      currentWord.pieces.push(new WordPiece(lit, 'single'))
-      continue
-    }
-
-    if (ch === '"') {
-      i++
-      let dbl = ''
-      while (i < line.length && line.charAt(i) !== '"') {
-        if (line.charAt(i) === '\\' && i + 1 < line.length) {
-          const nxt = line.charAt(i + 1)
-          if (nxt === '"' || nxt === '\\' || nxt === '$' || nxt === '`') {
-            dbl += nxt
+        i += 2
+        let ansi = ''
+        while (i < n && line.charAt(i) !== '\'') {
+          if (line.charAt(i) === '\\' && i + 1 < n) {
+            ansi += line.substring(i, i + 2)
             i += 2
             continue
           }
+          ansi += line.charAt(i)
+          i++
         }
-        dbl += line.charAt(i)
-        i++
+        if (i < n && line.charAt(i) === '\'') i++
+        const decoded = decodeShellAnsiC(ansi)
+        word.pieces.push(new WordPiece(decoded, 'single'))
+        plainText += decoded
+        continue
       }
-      if (i < line.length && line.charAt(i) === '"') {
-        i++
-      }
-      currentWord.pieces.push(new WordPiece(dbl, 'double'))
-      continue
-    }
-
-    let plain = ''
-    while (i < line.length) {
-      const c = line.charAt(i)
-      if (c === ' ' || c === '\t' || c === '\n' || c === ';' || c === '|' || c === '&' ||
-        c === '>' || c === '<' || c === '\'' || c === '"') {
-        break
-      }
-      if (c === '$' && i + 1 < line.length && line.charAt(i + 1) === '\'') {
-        break
-      }
-      if (c === '\\' && i + 1 < line.length) {
-        // Quoted character shouldn't trigger globbing
-        if (plain !== '') {
-          currentWord.pieces.push(new WordPiece(plain, 'none'))
-          plain = ''
+      if (ch === '\'') {
+        if (buf !== '') {
+          word.pieces.push(new WordPiece(buf, 'none'))
+          plainText += buf
+          buf = ''
         }
-        currentWord.pieces.push(new WordPiece(line.charAt(i + 1), 'single'))
+        i++
+        let sq = ''
+        while (i < n && line.charAt(i) !== '\'') {
+          sq += line.charAt(i)
+          i++
+        }
+        if (i < n && line.charAt(i) === '\'') i++
+        word.pieces.push(new WordPiece(sq, 'single'))
+        plainText += sq
+        continue
+      }
+      if (ch === '"') {
+        if (buf !== '') {
+          word.pieces.push(new WordPiece(buf, 'none'))
+          plainText += buf
+          buf = ''
+        }
+        i++
+        let dq = ''
+        while (i < n && line.charAt(i) !== '"') {
+          if (line.charAt(i) === '\\' && i + 1 < n) {
+            const nxt = line.charAt(i + 1)
+            if (nxt === '"' || nxt === '\\' || nxt === '$' || nxt === '`') {
+              dq += nxt
+              i += 2
+              continue
+            }
+          }
+          dq += line.charAt(i)
+          i++
+        }
+        if (i < n && line.charAt(i) === '"') i++
+        word.pieces.push(new WordPiece(dq, 'double'))
+        plainText += dq
+        continue
+      }
+      if (ch === '\\' && i + 1 < n) {
+        buf += line.charAt(i + 1)
         i += 2
         continue
       }
-      plain += c
+      buf += ch
       i++
     }
-    if (plain !== '') {
-      currentWord.pieces.push(new WordPiece(plain, 'none'))
+    if (buf !== '') {
+      word.pieces.push(new WordPiece(buf, 'none'))
+      plainText += buf
+    }
+    if (word.pieces.length === 1 && word.pieces[0].quoteMode === 'none' && heredocs.has(plainText)) {
+      const hdToken = new RawToken()
+      hdToken.isOp = true
+      hdToken.op = '<<'
+      hdToken.heredoc = heredocs.get(plainText)
+      tokens.push(hdToken)
+    } else if (word.pieces.length > 0) {
+      const wToken = new RawToken()
+      wToken.isOp = false
+      wToken.word = word
+      tokens.push(wToken)
     }
   }
-
-  flushWord()
   return tokens
 }
 
-function trySplitAssignment(word: ShellWord): ShellAssignment | null {
-  if (word.pieces.length === 0 || word.pieces[0].quoteMode !== 'none') {
-    return null
-  }
+function trySplitAssignmentWord(word: ShellWord): ShellAssignment | null {
+  if (word.pieces.length === 0 || word.pieces[0].quoteMode !== 'none') return null
   const firstText = word.pieces[0].text
   const eqIndex = firstText.indexOf('=')
-  if (eqIndex <= 0) {
-    return null
-  }
-  const name = firstText.substring(0, eqIndex)
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-    return null
-  }
-  const valueWord = new ShellWord()
-  const afterEq = firstText.substring(eqIndex + 1)
-  if (afterEq !== '' || word.pieces.length === 1) {
-    valueWord.pieces.push(new WordPiece(afterEq, 'none'))
+  if (eqIndex <= 0) return null
+  const varName = firstText.substring(0, eqIndex)
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(varName)) return null
+  const valWord = new ShellWord()
+  const restFirst = firstText.substring(eqIndex + 1)
+  if (restFirst !== '' || word.pieces.length === 1) {
+    valWord.pieces.push(new WordPiece(restFirst, 'none'))
   }
   for (let i = 1; i < word.pieces.length; i++) {
-    valueWord.pieces.push(word.pieces[i])
+    valWord.pieces.push(word.pieces[i])
   }
-  return new ShellAssignment(name, valueWord)
+  return new ShellAssignment(varName, valWord)
 }
 
 export function parseVirtualShellScript(script: string): VirtualShellChainNode[] {
-  const logicalLines = splitScriptIntoLogicalLines(script)
+  const items = splitLogicalLinesWithHeredocs(script)
   const nodes: VirtualShellChainNode[] = []
 
-  for (let l = 0; l < logicalLines.length; l++) {
-    const tokens = tokenizeLogicalLine(logicalLines[l].line, logicalLines[l].heredocs)
-    let condition: '' | ';' | '&&' | '||' = nodes.length === 0 ? '' : ';'
+  for (let li = 0; li < items.length; li++) {
+    const item = items[li]
+    const tokens = tokenizeLogicalLine(item.line, item.heredocs)
+    if (tokens.length === 0) continue
+
+    let pendingCond: '' | ';' | '&&' | '||' = nodes.length === 0 ? '' : ';'
     let currentPipeline: VirtualShellStage[] = []
     let currentStage = new VirtualShellStage()
 
-    const stageHasContent = (st: VirtualShellStage): boolean => {
-      return st.words.length > 0 || st.assignments.length > 0 || st.redirections.length > 0
-    }
-
-    const flushPipeline = (): void => {
-      if (stageHasContent(currentStage)) {
+    const flushStage = (): void => {
+      if (currentStage.words.length > 0 ||
+        currentStage.assignments.length > 0 ||
+        currentStage.redirections.length > 0) {
         currentPipeline.push(currentStage)
         currentStage = new VirtualShellStage()
       }
+    }
+
+    const flushPipeline = (): void => {
+      flushStage()
       if (currentPipeline.length > 0) {
         const node = new VirtualShellChainNode()
-        node.condition = condition
+        node.condition = pendingCond
         node.pipeline = currentPipeline
         nodes.push(node)
         currentPipeline = []
+        pendingCond = ';'
       }
     }
 
@@ -772,7 +657,7 @@ export function parseVirtualShellScript(script: string): VirtualShellChainNode[]
       const tok = tokens[t]
       if (!tok.isOp) {
         if (currentStage.words.length === 0) {
-          const assign = trySplitAssignment(tok.word)
+          const assign = trySplitAssignmentWord(tok.word)
           if (assign !== null) {
             currentStage.assignments.push(assign)
             t++
@@ -785,17 +670,20 @@ export function parseVirtualShellScript(script: string): VirtualShellChainNode[]
       }
 
       const op = tok.op
-      if (op === ';' || op === '&&' || op === '||') {
+      if (op === ';') {
         flushPipeline()
-        condition = op as ';' | '&&' | '||'
+        pendingCond = ';'
+        t++
+        continue
+      }
+      if (op === '&&' || op === '||') {
+        flushPipeline()
+        pendingCond = op
         t++
         continue
       }
       if (op === '|') {
-        if (stageHasContent(currentStage)) {
-          currentPipeline.push(currentStage)
-        }
-        currentStage = new VirtualShellStage()
+        flushStage()
         t++
         continue
       }
@@ -833,10 +721,8 @@ export function parseVirtualShellScript(script: string): VirtualShellChainNode[]
       }
       t++
     }
-
     flushPipeline()
   }
-
   return nodes
 }
 
@@ -844,7 +730,13 @@ export function looksLikeRawPythonScript(command: string): boolean {
   const lines = command.replace(/\r\n/g, '\n').split('\n')
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i].trim()
-    if (trimmed === '' || trimmed.startsWith('#')) {
+    if (trimmed === '') {
+      continue
+    }
+    if (trimmed.startsWith('#!')) {
+      return trimmed.includes('python')
+    }
+    if (trimmed.startsWith('#')) {
       continue
     }
     if (/^(import\s+[A-Za-z0-9_.,\s]+|from\s+[A-Za-z0-9_.]+\s+import\s+.+|def\s+[A-Za-z_][A-Za-z0-9_]*\s*\(|class\s+[A-Za-z_][A-Za-z0-9_]*[\s(:]|print\s*\(|async\s+def\s+)/.test(trimmed)) {
@@ -852,343 +744,24 @@ export function looksLikeRawPythonScript(command: string): boolean {
     }
     if (/^[A-Za-z_][A-Za-z0-9_]*\s*=\s*(?:open|pd\.|np\.|plt\.|FPDF|Image\.|\[|\{|f?["']|[0-9])/.test(trimmed) &&
       lines.length > 1) {
-      return true
+      // Exclude obvious bash scripts (`x="hello"\necho $x`)
+      let hasShellFollowup = false
+      for (let k = i + 1; k < lines.length; k++) {
+        const sub = lines[k].trim()
+        if (/^(echo|printf|ls|cd|cat|grep|awk|sed|jq|git|tar|zip|curl|fi|done|esac|export)\b/.test(sub)) {
+          hasShellFollowup = true
+          break
+        }
+      }
+      return !hasShellFollowup
     }
     return false
   }
   return false
 }
 
-// ---- Environment & Globbing ----
-
-function expandEnvVariablesInText(text: string, env: Map<string, string>): string {
-  return text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g,
-    (_full: string, braced?: string, plain?: string): string => {
-      const key = braced !== undefined && braced !== '' ? braced : (plain ?? '')
-      return env.get(key) ?? ''
-    })
-}
-
-function expandShellWordToString(word: ShellWord, env: Map<string, string>): string {
-  let out = ''
-  for (let i = 0; i < word.pieces.length; i++) {
-    const piece = word.pieces[i]
-    if (piece.quoteMode === 'single') {
-      out += piece.text
-    } else {
-      out += expandEnvVariablesInText(piece.text, env)
-    }
-  }
-  return out
-}
-
-function globToRegExp(pattern: string): RegExp {
-  let regex = '^'
-  let i = 0
-  while (i < pattern.length) {
-    const ch = pattern.charAt(i)
-    if (ch === '*') {
-      if (i + 1 < pattern.length && pattern.charAt(i + 1) === '*') {
-        regex += '.*'
-        i += 2
-        if (i < pattern.length && pattern.charAt(i) === '/') {
-          i++
-        }
-        continue
-      }
-      regex += '[^/]*'
-      i++
-      continue
-    }
-    if (ch === '?') {
-      regex += '[^/]'
-      i++
-      continue
-    }
-    if ('\\^$.|+()[]{}'.includes(ch)) {
-      regex += `\\${ch}`
-    } else {
-      regex += ch
-    }
-    i++
-  }
-  regex += '$'
-  return new RegExp(regex)
-}
-
-class ResolvedVirtualTarget {
-  space: 'workspace' | 'output' | 'attachments' | 'devnull' = 'workspace'
-  relativePath: string = ''
-}
-
-class VirtualAttachmentEntry {
-  virtualName: string = ''
-  sanitizedWorkspaceName: string = ''
-  attachment: RegisteredDocumentAttachment
-
-  constructor(virtualName: string, sanitizedWorkspaceName: string, attachment: RegisteredDocumentAttachment) {
-    this.virtualName = virtualName
-    this.sanitizedWorkspaceName = sanitizedWorkspaceName
-    this.attachment = attachment
-  }
-}
-
 export function sanitizeAttachmentWorkspaceFileName(rawName: string, fallbackId: string): string {
-  const trimmedName = rawName.trim()
-  const baseSource = trimmedName !== '' ? trimmedName : (fallbackId.trim() !== '' ? fallbackId.trim() : 'attachment')
-  const slashIdx = Math.max(baseSource.lastIndexOf('/'), baseSource.lastIndexOf('\\'))
-  let fileName = slashIdx >= 0 ? baseSource.substring(slashIdx + 1) : baseSource
-  fileName = fileName.replace(/[\u0000-\u001F\u007F\\/:*?"<>|]/g, '_').trim()
-  while (fileName.startsWith('.') && fileName.length > 1 && fileName.charAt(1) === '.') {
-    fileName = fileName.substring(1)
-  }
-  if (fileName === '' || fileName === '.' || fileName === '..') {
-    fileName = fallbackId.trim() !== ''
-      ? fallbackId.trim().replace(/[\u0000-\u001F\u007F\\/:*?"<>|]/g, '_')
-      : 'attachment'
-  }
-  if (fileName.length > 180) {
-    const dotIdx = fileName.lastIndexOf('.')
-    const ext = dotIdx > 0 && fileName.length - dotIdx <= 16 ? fileName.substring(dotIdx) : ''
-    fileName = `${fileName.substring(0, 180 - ext.length)}${ext}`
-  }
-  return fileName
-}
-
-function listSessionVirtualAttachments(sessionId: string): VirtualAttachmentEntry[] {
-  if (sessionId.trim() === '') {
-    return []
-  }
-  const inputList = getDocumentAttachmentRegistryService().listInputAttachments(sessionId)
-  const entries: VirtualAttachmentEntry[] = []
-  const usedVirtualNames = new Set<string>()
-  // 倒序分配优先名，让最新上传的同名附件直接使用原文件名，旧同名附件加上 id 前缀消歧
-  const assignedNames: string[] = new Array<string>(inputList.length)
-  for (let i = inputList.length - 1; i >= 0; i--) {
-    const att = inputList[i]
-    const clean = sanitizeAttachmentWorkspaceFileName(att.name, att.attachmentId)
-    let candidate = clean
-    if (usedVirtualNames.has(candidate)) {
-      const safeId = sanitizeAttachmentWorkspaceFileName(att.attachmentId, `att_${i}`)
-      candidate = `${safeId}__${clean}`
-    }
-    usedVirtualNames.add(candidate)
-    assignedNames[i] = candidate
-  }
-  for (let i = 0; i < inputList.length; i++) {
-    const att = inputList[i]
-    const clean = sanitizeAttachmentWorkspaceFileName(att.name, att.attachmentId)
-    entries.push(new VirtualAttachmentEntry(assignedNames[i], clean, att))
-  }
-  return entries
-}
-
-function resolveSessionVirtualAttachment(sessionId: string, rawSelector: string): VirtualAttachmentEntry | null {
-  const selector = rawSelector.trim().replace(/^\/+|\/+$/g, '')
-  if (sessionId.trim() === '' || selector === '') {
-    return null
-  }
-  const entries = listSessionVirtualAttachments(sessionId)
-  for (let i = 0; i < entries.length; i++) {
-    if (entries[i].attachment.attachmentId === selector || entries[i].virtualName === selector) {
-      return entries[i]
-    }
-  }
-  for (let i = entries.length - 1; i >= 0; i--) {
-    if (entries[i].attachment.name === selector || entries[i].sanitizedWorkspaceName === selector) {
-      return entries[i]
-    }
-  }
-  const lower = selector.toLowerCase()
-  for (let i = entries.length - 1; i >= 0; i--) {
-    if (entries[i].virtualName.toLowerCase() === lower ||
-      entries[i].attachment.name.toLowerCase() === lower ||
-      entries[i].sanitizedWorkspaceName.toLowerCase() === lower) {
-      return entries[i]
-    }
-  }
-  const direct = getDocumentAttachmentRegistryService().getAttachment(sessionId, selector)
-  if (direct !== null) {
-    const clean = sanitizeAttachmentWorkspaceFileName(direct.name, direct.attachmentId)
-    return new VirtualAttachmentEntry(clean, clean, direct)
-  }
-  return null
-}
-
-function resolveVirtualPath(rawInput: string, currentCwdRelative: string): ResolvedVirtualTarget {
-  const result = new ResolvedVirtualTarget()
-  const trimmed = rawInput.trim().replace(/\\/g, '/')
-  if (trimmed === '/dev/null') {
-    result.space = 'devnull'
-    return result
-  }
-  if (trimmed === VIRTUAL_OUTPUT_ROOT || trimmed.startsWith(`${VIRTUAL_OUTPUT_ROOT}/`)) {
-    result.space = 'output'
-    const sub = trimmed === VIRTUAL_OUTPUT_ROOT ? '' : trimmed.substring(VIRTUAL_OUTPUT_ROOT.length + 1)
-    result.relativePath = sub === '' ? '' : normalizePythonWorkspacePath(sub)
-    return result
-  }
-  if (trimmed === VIRTUAL_ATTACHMENTS_ROOT || trimmed.startsWith(`${VIRTUAL_ATTACHMENTS_ROOT}/`)) {
-    result.space = 'attachments'
-    const sub = trimmed === VIRTUAL_ATTACHMENTS_ROOT
-      ? ''
-      : trimmed.substring(VIRTUAL_ATTACHMENTS_ROOT.length + 1).replace(/^\/+|\/+$/g, '')
-    if (sub !== '') {
-      const parts = sub.split('/')
-      for (let i = 0; i < parts.length; i++) {
-        if (parts[i] === '..') {
-          throw new Error(`权限拒绝: 路径不能越过附件挂载目录 ${VIRTUAL_ATTACHMENTS_ROOT}`)
-        }
-      }
-    }
-    result.relativePath = sub
-    return result
-  }
-
-  let candidate = trimmed
-  if (candidate === '' || candidate === '~' || candidate === VIRTUAL_WORKSPACE_ROOT) {
-    result.space = 'workspace'
-    result.relativePath = ''
-    return result
-  }
-  if (candidate.startsWith('~/')) {
-    candidate = candidate.substring(2)
-  } else if (candidate.startsWith(`${VIRTUAL_WORKSPACE_ROOT}/`)) {
-    candidate = candidate.substring(VIRTUAL_WORKSPACE_ROOT.length + 1)
-  } else if (candidate.startsWith('/tmp/xcube-python-workspace')) {
-    candidate = candidate.substring('/tmp/xcube-python-workspace'.length).replace(/^\/+/, '')
-  } else if (candidate.startsWith('/tmp/xcube-python-output')) {
-    result.space = 'output'
-    const sub = candidate.substring('/tmp/xcube-python-output'.length).replace(/^\/+/, '')
-    result.relativePath = sub === '' ? '' : normalizePythonWorkspacePath(sub)
-    return result
-  } else if (candidate.startsWith('/')) {
-    throw new Error(`权限拒绝: 沙箱不支持访问外部绝对路径 ${trimmed}（工作区根目录为 ${VIRTUAL_WORKSPACE_ROOT}，输入附件目录为 ${VIRTUAL_ATTACHMENTS_ROOT}）`)
-  } else if (currentCwdRelative !== '') {
-    candidate = `${currentCwdRelative}/${candidate}`
-  }
-
-  const rawSegments = candidate.split('/')
-  const resolved: string[] = []
-  for (let i = 0; i < rawSegments.length; i++) {
-    const seg = rawSegments[i]
-    if (seg === '' || seg === '.') {
-      continue
-    }
-    if (seg === '..') {
-      if (resolved.length === 0) {
-        throw new Error(`权限拒绝: 路径不能越过工作区根目录 ${VIRTUAL_WORKSPACE_ROOT}`)
-      }
-      resolved.pop()
-      continue
-    }
-    resolved.push(seg)
-  }
-
-  result.space = 'workspace'
-  result.relativePath = resolved.length === 0 ? '' : normalizePythonWorkspacePath(resolved.join('/'))
-  return result
-}
-
-function formatVirtualCwd(relativeCwd: string): string {
-  return relativeCwd === '' ? VIRTUAL_WORKSPACE_ROOT : `${VIRTUAL_WORKSPACE_ROOT}/${relativeCwd}`
-}
-
-function expandShellWords(
-  words: ShellWord[],
-  ctx: ShellRuntimeContext,
-  workspace: PythonWorkspaceService
-): string[] {
-  if (words.length === 0) {
-    return []
-  }
-  const expanded: string[] = []
-  let cachedEntries: string[] | null = null
-
-  const getAllEntries = (): string[] => {
-    if (cachedEntries !== null) {
-      return cachedEntries
-    }
-    const entries: string[] = []
-    const files = workspace.listFiles(ctx.sessionId)
-    const dirs = workspace.listDirectories(ctx.sessionId)
-    for (let i = 0; i < dirs.length; i++) {
-      entries.push(dirs[i])
-    }
-    for (let i = 0; i < files.length; i++) {
-      entries.push(files[i].path)
-    }
-    entries.sort((a: string, b: string): number => a.localeCompare(b))
-    cachedEntries = entries
-    return entries
-  }
-
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i]
-    const value = expandShellWordToString(word, ctx.env)
-    if (i === 0 || !word.hasUnquotedGlob()) {
-      expanded.push(value)
-      continue
-    }
-    let patternRel = value.replace(/\\/g, '/')
-    if (patternRel.startsWith(`${VIRTUAL_ATTACHMENTS_ROOT}/`)) {
-      const subPattern = patternRel.substring(VIRTUAL_ATTACHMENTS_ROOT.length + 1)
-      const attRegex = globToRegExp(subPattern)
-      const attEntries = listSessionVirtualAttachments(ctx.sessionId)
-      const attMatches: string[] = []
-      for (let a = 0; a < attEntries.length; a++) {
-        if (attRegex.test(attEntries[a].virtualName)) {
-          attMatches.push(`${VIRTUAL_ATTACHMENTS_ROOT}/${attEntries[a].virtualName}`)
-        }
-      }
-      if (attMatches.length > 0) {
-        for (let m = 0; m < attMatches.length; m++) {
-          expanded.push(attMatches[m])
-        }
-      } else {
-        expanded.push(value)
-      }
-      continue
-    }
-    let stripPrefix = ''
-    if (patternRel.startsWith(`${VIRTUAL_WORKSPACE_ROOT}/`)) {
-      patternRel = patternRel.substring(VIRTUAL_WORKSPACE_ROOT.length + 1)
-      stripPrefix = `${VIRTUAL_WORKSPACE_ROOT}/`
-    } else if (!patternRel.startsWith('/') && ctx.cwd !== '') {
-      while (patternRel.startsWith('./')) {
-        patternRel = patternRel.substring(2)
-      }
-      patternRel = `${ctx.cwd}/${patternRel}`
-      stripPrefix = ''
-    } else {
-      while (patternRel.startsWith('./')) {
-        patternRel = patternRel.substring(2)
-      }
-    }
-    const regex = globToRegExp(patternRel)
-    const entries = getAllEntries()
-    const matches: string[] = []
-    for (let e = 0; e < entries.length; e++) {
-      const candidate = entries[e]
-      if (regex.test(candidate)) {
-        if (stripPrefix !== '') {
-          matches.push(`${stripPrefix}${candidate}`)
-        } else if (ctx.cwd !== '' && candidate.startsWith(`${ctx.cwd}/`)) {
-          matches.push(candidate.substring(ctx.cwd.length + 1))
-        } else {
-          matches.push(candidate)
-        }
-      }
-    }
-    if (matches.length > 0) {
-      for (let m = 0; m < matches.length; m++) {
-        expanded.push(matches[m])
-      }
-    } else {
-      expanded.push(value)
-    }
-  }
-  return expanded
+  return sanitizeVirtualAttachmentFileName(rawName, fallbackId)
 }
 
 function detectArtifactKind(bytes: Uint8Array): string {
@@ -1218,6 +791,16 @@ function formatHumanBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)}M`
 }
 
+function formatLsTimestamp(ms: number): string {
+  const d = new Date(ms > 0 ? ms : Date.now())
+  const months: string[] = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+  const mon = months[d.getMonth()] ?? 'Jan'
+  const day = `${d.getDate()}`.padStart(2, ' ')
+  const hh = `${d.getHours()}`.padStart(2, '0')
+  const mm = `${d.getMinutes()}`.padStart(2, '0')
+  return `${mon} ${day} ${hh}:${mm}`
+}
+
 function boundTerminalText(text: string, maxChars: number = MAX_STDOUT_CHARACTERS): string {
   if (text.length <= maxChars) {
     return text
@@ -1226,6 +809,36 @@ function boundTerminalText(text: string, maxChars: number = MAX_STDOUT_CHARACTER
   const tailChars = maxChars - headChars
   const omitted = text.length - maxChars
   return `${text.substring(0, headChars)}\n... [终端输出过长，已省略中间 ${omitted} 个字符] ...\n${text.substring(text.length - tailChars)}`
+}
+
+function parseHumanNumber(raw: string): number {
+  const m = /^([+-]?[0-9]+(?:\.[0-9]+)?)([KMGTPEkmgtpe]?)/.exec(raw.trim())
+  if (m === null) return 0
+  const base = Number.parseFloat(m[1]) || 0
+  const unit = (m[2] ?? '').toUpperCase()
+  if (unit === 'K') return base * 1024
+  if (unit === 'M') return base * 1024 * 1024
+  if (unit === 'G') return base * 1024 * 1024 * 1024
+  if (unit === 'T') return base * 1024 * 1024 * 1024 * 1024
+  return base
+}
+
+function compareNaturalVersion(a: string, b: string): number {
+  const re = /(\d+|\D+)/g
+  const pa = a.match(re) ?? []
+  const pb = b.match(re) ?? []
+  const len = Math.min(pa.length, pb.length)
+  for (let i = 0; i < len; i++) {
+    if (pa[i] === pb[i]) continue
+    const na = /^\d+$/.test(pa[i])
+    const nb = /^\d+$/.test(pb[i])
+    if (na && nb) {
+      const diff = Number.parseInt(pa[i], 10) - Number.parseInt(pb[i], 10)
+      if (diff !== 0) return diff
+    }
+    return pa[i].localeCompare(pb[i])
+  }
+  return pa.length - pb.length
 }
 
 // ---- WorkspaceTerminalService ----
@@ -1256,6 +869,21 @@ export class WorkspaceTerminalService {
     return this.loadSessionState(sessionId).records.slice()
   }
 
+  getSessionCwd(sessionId: string): string {
+    if (sessionId.trim() === '') {
+      return VIRTUAL_WORKSPACE_ROOT
+    }
+    const cwd = this.loadSessionState(sessionId).cwd.trim()
+    return cwd !== '' ? cwd : VIRTUAL_WORKSPACE_ROOT
+  }
+
+  getCommandHistory(sessionId: string): string[] {
+    if (sessionId.trim() === '') {
+      return []
+    }
+    return this.loadSessionState(sessionId).commandHistory.slice()
+  }
+
   clearSessionRecords(sessionId: string): void {
     if (sessionId.trim() === '') {
       return
@@ -1263,6 +891,22 @@ export class WorkspaceTerminalService {
     const state = this.loadSessionState(sessionId)
     state.records = []
     this.saveSessionState(sessionId, state)
+  }
+
+  resetSessionEnvironment(sessionId: string): void {
+    const key = sessionId.trim()
+    if (key === '') {
+      return
+    }
+    clearVirtualSessionMemory(key)
+    const state = this.loadSessionState(key)
+    state.cwd = VIRTUAL_WORKSPACE_ROOT
+    state.oldPwd = VIRTUAL_WORKSPACE_ROOT
+    state.exportedEnv = {}
+    state.aliases = {}
+    state.fileModes = {}
+    state.commandHistory = []
+    this.saveSessionState(key, state)
   }
 
   recordExternalMutation(
@@ -1284,7 +928,7 @@ export class WorkspaceTerminalService {
     record.id = `term_${Date.now()}_${++this.recordSeq}`
     record.actor = actor
     record.command = commandDisplay
-    record.cwd = VIRTUAL_WORKSPACE_ROOT
+    record.cwd = this.getSessionCwd(sessionId)
     record.exitCode = exitCode
     record.stdout = boundTerminalText(stdoutText, MAX_PERSISTED_RECORD_OUTPUT_CHARS)
     record.stderr = boundTerminalText(stderrText, MAX_PERSISTED_RECORD_OUTPUT_CHARS)
@@ -1311,17 +955,109 @@ export class WorkspaceTerminalService {
     }
 
     const workspace = getPythonWorkspaceService()
-    const beforeSnapshots = sessionId !== '' && workspace.isReady()
-      ? workspace.captureFileSnapshots(sessionId)
-      : []
+    const persisted = this.loadSessionState(sessionId)
 
-    let initialRelCwd = ''
+    const fileModesMap = new Map<string, number>()
+    const modeKeys = Object.keys(persisted.fileModes)
+    for (let i = 0; i < modeKeys.length; i++) {
+      const k = modeKeys[i]
+      const v = persisted.fileModes[k]
+      if (typeof v === 'number') {
+        fileModesMap.set(k, v)
+      }
+    }
+
+    const execCtx = new ShellExecutionContext()
+    execCtx.sessionId = sessionId
+    execCtx.extraPackages = options.packages.slice()
+    execCtx.toolContext = options.context
+
+    let activeShellState: PosixShellState | null = null
+
+    const vfs = new TerminalVirtualFs(
+      sessionId,
+      workspace,
+      fileModesMap,
+      (relPath: string, bytes: Uint8Array): void => {
+        this.stageArtifactBytes(relPath, bytes, execCtx)
+      },
+      (): Map<string, string> => {
+        return activeShellState !== null ? activeShellState.buildExportedEnv() : new Map<string, string>()
+      },
+      (): string => {
+        return activeShellState !== null ? activeShellState.cwd : VIRTUAL_WORKSPACE_ROOT
+      }
+    )
+
+    const beforeSnapshots = vfs.captureWorkspaceSnapshots()
+    const isCancelled = (): boolean => options.context !== undefined ? options.context.isCancelled() : false
+
+    const dispatcher: ExternalCommandDispatcher = async (
+      argv: string[],
+      stdinData: string,
+      state: PosixShellState,
+      effectiveEnv: Map<string, string>
+    ): Promise<ShellCommandOutput> => {
+      return await this.dispatchExternalCommand(argv, stdinData, state, effectiveEnv, vfs, execCtx, workspace)
+    }
+
+    const shellState = new PosixShellState(vfs, dispatcher, isCancelled)
+    activeShellState = shellState
+
+    // Hydrate persisted session environment, aliases, cwd, and history
+    const savedEnvKeys = Object.keys(persisted.exportedEnv)
+    for (let i = 0; i < savedEnvKeys.length; i++) {
+      const k = savedEnvKeys[i]
+      if (!PROTECTED_ENV_KEYS.includes(k) && typeof persisted.exportedEnv[k] === 'string') {
+        shellState.setExportedVar(k, persisted.exportedEnv[k])
+      }
+    }
+    const aliasKeys = Object.keys(persisted.aliases)
+    for (let i = 0; i < aliasKeys.length; i++) {
+      const k = aliasKeys[i]
+      if (typeof persisted.aliases[k] === 'string') {
+        shellState.aliases.set(k, persisted.aliases[k])
+      }
+    }
+
+    let startCwd = persisted.cwd.trim() !== '' ? persisted.cwd.trim() : VIRTUAL_WORKSPACE_ROOT
+    if (!vfs.isDirectory(startCwd, VIRTUAL_WORKSPACE_ROOT)) {
+      startCwd = VIRTUAL_WORKSPACE_ROOT
+    }
+    let startOldPwd = persisted.oldPwd.trim() !== '' ? persisted.oldPwd.trim() : VIRTUAL_WORKSPACE_ROOT
+    if (!vfs.isDirectory(startOldPwd, VIRTUAL_WORKSPACE_ROOT)) {
+      startOldPwd = VIRTUAL_WORKSPACE_ROOT
+    }
+    shellState.cwd = startCwd
+    shellState.oldPwd = startOldPwd
+    shellState.setExportedVar('PWD', startCwd)
+    shellState.setExportedVar('OLDPWD', startOldPwd)
+
+    shellState.history = persisted.commandHistory.slice()
+    const trimmedHistCmd = rawCommand.trim()
+    if (trimmedHistCmd !== '' &&
+      (shellState.history.length === 0 || shellState.history[shellState.history.length - 1] !== trimmedHistCmd)) {
+      shellState.history.push(trimmedHistCmd)
+      if (shellState.history.length > MAX_PERSISTED_HISTORY_ITEMS) {
+        shellState.history = shellState.history.slice(shellState.history.length - MAX_PERSISTED_HISTORY_ITEMS)
+      }
+    }
+
+    // Explicit per-call cwd override if provided
     if (options.cwd.trim() !== '') {
       try {
-        const resolved = resolveVirtualPath(options.cwd, '')
-        if (resolved.space === 'workspace') {
-          initialRelCwd = resolved.relativePath
+        const resolved = vfs.resolve(options.cwd, shellState.cwd)
+        if (!vfs.isDirectory(resolved.virtualPath, VIRTUAL_WORKSPACE_ROOT)) {
+          result.ok = false
+          result.exitCode = 1
+          result.stderr = `cd: ${options.cwd}: 没有那个目录\n`
+          result.error = result.stderr.trim()
+          return result
         }
+        shellState.oldPwd = shellState.cwd
+        shellState.cwd = resolved.virtualPath
+        shellState.setExportedVar('OLDPWD', shellState.oldPwd)
+        shellState.setExportedVar('PWD', shellState.cwd)
       } catch (err) {
         result.ok = false
         result.exitCode = 1
@@ -1331,94 +1067,86 @@ export class WorkspaceTerminalService {
       }
     }
 
-    const ctx = new ShellRuntimeContext()
-    ctx.sessionId = sessionId
-    ctx.cwd = initialRelCwd
-    ctx.extraPackages = options.packages.slice()
-    ctx.toolContext = options.context
-    ctx.env.set('HOME', VIRTUAL_WORKSPACE_ROOT)
-    ctx.env.set('PWD', formatVirtualCwd(initialRelCwd))
-    ctx.env.set('PYTHON_WORKSPACE_DIR', VIRTUAL_WORKSPACE_ROOT)
-    ctx.env.set('PYTHON_OUTPUT_DIR', VIRTUAL_OUTPUT_ROOT)
-    ctx.env.set('XCUBE_PYTHON_OUTPUT_DIR', VIRTUAL_OUTPUT_ROOT)
-    ctx.env.set('ATTACHMENTS_DIR', VIRTUAL_ATTACHMENTS_ROOT)
-    ctx.env.set('XCUBE_ATTACHMENTS_DIR', VIRTUAL_ATTACHMENTS_ROOT)
-
     const effectiveScript = looksLikeRawPythonScript(rawCommand)
       ? `python3 - << '__XCUBE_AUTO_PY__'\n${rawCommand}\n__XCUBE_AUTO_PY__`
       : rawCommand
 
-    const stdoutChunks: string[] = []
-    const stderrChunks: string[] = []
-    let lastExitCode = 0
+    const engine = new PosixShellEngine()
+    const shellOut = await engine.executeScript(effectiveScript, shellState)
 
-    try {
-      const chainNodes = parseVirtualShellScript(effectiveScript)
-      for (let n = 0; n < chainNodes.length; n++) {
-        if (options.context !== undefined && options.context.isCancelled()) {
-          throw new Error('命令执行已取消')
+    // Persist updated stateful shell environment back to session state
+    if (sessionId !== '') {
+      const latestState = this.loadSessionState(sessionId)
+      latestState.cwd = shellState.cwd
+      latestState.oldPwd = shellState.oldPwd
+
+      const nextExported: Record<string, string> = {}
+      const exportedMap = shellState.buildExportedEnv()
+      exportedMap.forEach((val: string, key: string) => {
+        if (!PROTECTED_ENV_KEYS.includes(key) && key !== 'PWD' && key !== 'OLDPWD') {
+          nextExported[key] = val
         }
-        const node = chainNodes[n]
-        if (node.condition === '&&' && lastExitCode !== 0) {
-          continue
-        }
-        if (node.condition === '||' && lastExitCode === 0) {
-          continue
-        }
-        const pipeOut = await this.executePipeline(node.pipeline, ctx, workspace)
-        lastExitCode = pipeOut.exitCode
-        if (pipeOut.stdout !== '') {
-          stdoutChunks.push(pipeOut.stdout)
-        }
-        if (pipeOut.stderr !== '') {
-          stderrChunks.push(pipeOut.stderr)
-        }
-      }
-    } catch (err) {
-      lastExitCode = lastExitCode !== 0 ? lastExitCode : 1
-      stderrChunks.push(err instanceof Error ? err.message : `${err}`)
+      })
+      latestState.exportedEnv = nextExported
+
+      const nextAliases: Record<string, string> = {}
+      shellState.aliases.forEach((val: string, key: string) => {
+        nextAliases[key] = val
+      })
+      latestState.aliases = nextAliases
+
+      const nextModes: Record<string, number> = {}
+      vfs.fileModes.forEach((modeVal: number, vPath: string) => {
+        nextModes[vPath] = modeVal
+      })
+      latestState.fileModes = nextModes
+
+      latestState.commandHistory = shellState.history.slice(-MAX_PERSISTED_HISTORY_ITEMS)
+      this.saveSessionState(sessionId, latestState)
     }
 
-    const joinedOut = boundTerminalText(stdoutChunks.join(''))
-    const joinedErr = boundTerminalText(stderrChunks.join(''))
-    const afterSnapshots = sessionId !== '' && workspace.isReady()
-      ? workspace.captureFileSnapshots(sessionId)
-      : []
+    const joinedOut = boundTerminalText(shellOut.stdout)
+    const joinedErr = boundTerminalText(shellOut.stderr)
+    const afterSnapshots = vfs.captureWorkspaceSnapshots()
     const diffSummary = computeWorkspaceDiff(beforeSnapshots, afterSnapshots)
 
-    if (ctx.stagedArtifacts.length > 0) {
-      const saved = await getPythonSandboxArtifactService().saveForSession(sessionId, ctx.stagedArtifacts)
-      for (let w = 0; w < saved.warnings.length; w++) {
-        ctx.warnings.push(saved.warnings[w])
-      }
-      result.images = saved.images
-      result.files = saved.files
-      if (result.images.length > 0) {
-        result.imageAccess = '图片已保存到当前会话附件沙箱。要向用户展示图片，必须在最终回复的目标位置原样输出 ' +
-          'images 里的 markdown 字段（Markdown 图片语法 ![说明](xcube-image://attachmentId)），不要只描述文件名，' +
-          '也不要臆造 attachmentId 或内部链接；图片不会在气泡顶部自动展示。需要自检或查看图片内容时，请将图片保存在 ' +
-          '/workspace 下并直接在本终端执行 view <相对路径>（或在同一命令中 python3 script.py && view out.png），无需调用外部视觉或图片工具。'
-      }
-      if (result.files.length > 0) {
-        result.fileAccess = '普通文件已保存到当前会话附件沙箱。请在最终回复中原样输出 files 里的 markdown 字段；' +
-          '用户点击链接后可选择保存到本地的位置。需要自检 PDF 版面或内容时，可在 /workspace 下执行 view --pages 1-4 <file.pdf> 或 pdftotext <file.pdf>。'
+    if (execCtx.stagedArtifacts.length > 0 && sessionId !== '') {
+      try {
+        const saved = await getPythonSandboxArtifactService().saveForSession(sessionId, execCtx.stagedArtifacts)
+        for (let w = 0; w < saved.warnings.length; w++) {
+          execCtx.warnings.push(saved.warnings[w])
+        }
+        result.images = saved.images
+        result.files = saved.files
+        if (result.images.length > 0) {
+          result.imageAccess = '图片已保存到当前会话附件沙箱。要向用户展示图片，必须在最终回复的目标位置原样输出 ' +
+            'images 里的 markdown 字段（Markdown 图片语法 ![说明](xcube-image://attachmentId)），不要只描述文件名，' +
+            '也不要臆造 attachmentId 或内部链接；图片不会在气泡顶部自动展示。需要自检或查看图片内容时，请将图片保存在 ' +
+            '/workspace 下并直接在本终端执行 view <相对路径>（或在同一命令中 python3 script.py && view out.png），无需调用外部视觉或图片工具。'
+        }
+        if (result.files.length > 0) {
+          result.fileAccess = '普通文件已保存到当前会话附件沙箱。请在最终回复中原样输出 files 里的 markdown 字段；' +
+            '用户点击链接后可选择保存到本地的位置。需要自检 PDF 版面或内容时，可在 /workspace 下执行 view --pages 1-4 <file.pdf> 或 pdftotext <file.pdf>。'
+        }
+      } catch (artErr) {
+        execCtx.warnings.push(`交付产物保存失败: ${artErr instanceof Error ? artErr.message : `${artErr}`}`)
       }
     }
 
     result.durationMs = Date.now() - startTime
-    result.cwd = formatVirtualCwd(ctx.cwd)
-    result.exitCode = lastExitCode
-    result.ok = lastExitCode === 0
+    result.cwd = shellState.cwd
+    result.exitCode = shellOut.exitCode
+    result.ok = shellOut.exitCode === 0
     result.stdout = joinedOut
     result.stderr = joinedErr
-    result.warnings = ctx.warnings
+    result.warnings = execCtx.warnings
     result.installedPackages = this.getInstalledPackages(sessionId)
     result.changeSummary = diffSummary
     result.fileChanges = diffSummary.changes
-    result.workspaceFiles = sessionId !== '' && workspace.isReady() ? workspace.listFiles(sessionId) : []
-    result.nativeInputAttached = ctx.nativeInputAttached
+    result.workspaceFiles = vfs.listWorkspaceFiles()
+    result.nativeInputAttached = execCtx.nativeInputAttached
     if (!result.ok) {
-      result.error = joinedErr.trim() !== '' ? joinedErr.trim() : `命令退出码 ${lastExitCode}`
+      result.error = joinedErr.trim() !== '' ? joinedErr.trim() : `命令退出码 ${shellOut.exitCode}`
     }
 
     if (sessionId !== '' && workspace.isReady()) {
@@ -1442,183 +1170,7 @@ export class WorkspaceTerminalService {
     return result
   }
 
-  // ---- Pipeline & Redirection Execution ----
-
-  private async executePipeline(
-    stages: VirtualShellStage[],
-    ctx: ShellRuntimeContext,
-    workspace: PythonWorkspaceService
-  ): Promise<StageOutput> {
-    let upstreamStdin = ''
-    let lastOut = new StageOutput(0, '', '')
-    const collectedStderr: string[] = []
-
-    for (let s = 0; s < stages.length; s++) {
-      const stage = stages[s]
-      const isSingleStage = stages.length === 1
-      const stageOut = await this.executeSingleStage(stage, upstreamStdin, isSingleStage, ctx, workspace)
-      upstreamStdin = stageOut.stdout
-      if (stageOut.stderr !== '') {
-        collectedStderr.push(stageOut.stderr)
-      }
-      lastOut = stageOut
-    }
-
-    return new StageOutput(lastOut.exitCode, lastOut.stdout, collectedStderr.join(''))
-  }
-
-  private async executeSingleStage(
-    stage: VirtualShellStage,
-    pipedStdin: string,
-    persistEnvAndCwd: boolean,
-    ctx: ShellRuntimeContext,
-    workspace: PythonWorkspaceService
-  ): Promise<StageOutput> {
-    const argv = expandShellWords(stage.words, ctx, workspace)
-
-    // Standalone variable assignment
-    if (argv.length === 0 && stage.assignments.length > 0 && stage.redirections.length === 0) {
-      if (persistEnvAndCwd) {
-        for (let i = 0; i < stage.assignments.length; i++) {
-          const val = expandShellWordToString(stage.assignments[i].value, ctx.env)
-          ctx.env.set(stage.assignments[i].name, val)
-        }
-      }
-      return new StageOutput(0, '', '')
-    }
-
-    const savedEnv = new Map<string, string>()
-    ctx.env.forEach((value: string, key: string) => {
-      savedEnv.set(key, value)
-    })
-    for (let i = 0; i < stage.assignments.length; i++) {
-      const val = expandShellWordToString(stage.assignments[i].value, ctx.env)
-      ctx.env.set(stage.assignments[i].name, val)
-    }
-
-    let stdinData = pipedStdin
-    let errToOut = false
-
-    // Input redirections & heredocs
-    try {
-      for (let r = 0; r < stage.redirections.length; r++) {
-        const redir = stage.redirections[r]
-        if (redir.kind === 'err_to_out') {
-          errToOut = true
-        } else if (redir.kind === 'heredoc') {
-          stdinData = redir.heredocQuoted ? redir.heredocBody : expandEnvVariablesInText(redir.heredocBody, ctx.env)
-        } else if (redir.kind === 'read') {
-          const targetPathStr = expandShellWordToString(redir.target, ctx.env)
-          const resolved = resolveVirtualPath(targetPathStr, ctx.cwd)
-          if (resolved.space === 'devnull') {
-            stdinData = ''
-          } else if (resolved.space === 'workspace' && resolved.relativePath !== '') {
-            const bytes = workspace.readBytes(ctx.sessionId, resolved.relativePath)
-            const text = decodeWorkspaceText(bytes, resolved.relativePath)
-            if (text === undefined) {
-              throw new Error(`${targetPathStr}: 二进制文件无法作为文本标准输入重定向`)
-            }
-            stdinData = text
-          } else {
-            throw new Error(`${targetPathStr}: 无法读取输入重定向目标`)
-          }
-        }
-      }
-    } catch (redirErr) {
-      if (!persistEnvAndCwd) {
-        ctx.env = savedEnv
-      }
-      const msg = redirErr instanceof Error ? redirErr.message : `${redirErr}`
-      return new StageOutput(1, '', `${msg}\n`)
-    }
-
-    let rawResult: StageOutput
-    if (argv.length === 0) {
-      // Bare redirection like `> empty.txt` or `<< 'EOF' > file.txt`
-      rawResult = new StageOutput(0, stdinData, '')
-    } else {
-      const savedCwd = ctx.cwd
-      rawResult = await this.dispatchCommand(argv, stdinData, ctx, workspace)
-      if (!persistEnvAndCwd) {
-        ctx.cwd = savedCwd
-      }
-    }
-
-    if (!persistEnvAndCwd || argv.length > 0) {
-      // Command-prefixed `FOO=1 cmd` should not leak into subsequent commands unless `export` ran.
-      if (argv.length > 0 && argv[0] !== 'export') {
-        ctx.env = savedEnv
-        ctx.env.set('PWD', formatVirtualCwd(ctx.cwd))
-      }
-    }
-
-    let finalOut = rawResult.stdout
-    let finalErr = rawResult.stderr
-    if (errToOut && finalErr !== '') {
-      finalOut = finalOut + finalErr
-      finalErr = ''
-    }
-
-    // Apply output redirections
-    try {
-      for (let r = 0; r < stage.redirections.length; r++) {
-        const redir = stage.redirections[r]
-        if (redir.kind === 'write' || redir.kind === 'append') {
-          const targetStr = expandShellWordToString(redir.target, ctx.env)
-          this.writeRedirectionTarget(targetStr, finalOut, redir.kind === 'append', ctx, workspace)
-          finalOut = ''
-        } else if (redir.kind === 'err_write' || redir.kind === 'err_append') {
-          const targetStr = expandShellWordToString(redir.target, ctx.env)
-          this.writeRedirectionTarget(targetStr, finalErr, redir.kind === 'err_append', ctx, workspace)
-          finalErr = ''
-        } else if (redir.kind === 'all_write') {
-          const targetStr = expandShellWordToString(redir.target, ctx.env)
-          this.writeRedirectionTarget(targetStr, finalOut + finalErr, false, ctx, workspace)
-          finalOut = ''
-          finalErr = ''
-        }
-      }
-    } catch (outErr) {
-      const msg = outErr instanceof Error ? outErr.message : `${outErr}`
-      return new StageOutput(1, finalOut, `${finalErr}${msg}\n`)
-    }
-
-    return new StageOutput(rawResult.exitCode, finalOut, finalErr)
-  }
-
-  private writeRedirectionTarget(
-    rawTarget: string,
-    content: string,
-    append: boolean,
-    ctx: ShellRuntimeContext,
-    workspace: PythonWorkspaceService
-  ): void {
-    const resolved = resolveVirtualPath(rawTarget, ctx.cwd)
-    if (resolved.space === 'devnull') {
-      return
-    }
-    if (resolved.space === 'attachments') {
-      throw new Error(`只读目录: ${VIRTUAL_ATTACHMENTS_ROOT} 为对话输入附件目录，请先用 cp ${VIRTUAL_ATTACHMENTS_ROOT}/<文件> ${VIRTUAL_WORKSPACE_ROOT}/ 导入工作区后再修改`)
-    }
-    if (resolved.relativePath === '') {
-      throw new Error(`重定向失败: ${rawTarget} 是目录路径`)
-    }
-    if (resolved.space === 'output') {
-      const bytes = new util.TextEncoder().encodeInto(content)
-      this.stageArtifactBytes(resolved.relativePath, bytes, ctx)
-      return
-    }
-    if (ctx.sessionId === '' || !workspace.isReady()) {
-      throw new Error('当前没有活动会话工作区，无法写入文件')
-    }
-    if (append) {
-      workspace.appendFile(ctx.sessionId, resolved.relativePath, content)
-    } else {
-      workspace.writeFile(ctx.sessionId, resolved.relativePath, content)
-    }
-  }
-
-  private stageArtifactBytes(relativeName: string, bytes: Uint8Array, ctx: ShellRuntimeContext): void {
+  private stageArtifactBytes(relativeName: string, bytes: Uint8Array, ctx: ShellExecutionContext): void {
     if (bytes.byteLength <= 0) {
       return
     }
@@ -1649,203 +1201,592 @@ export class WorkspaceTerminalService {
     ctx.stagedArtifacts.push(artifact)
   }
 
-  // ---- Built-in Command Dispatcher ----
+  // ---- Comprehensive Linux / POSIX External Command Dispatcher ----
 
-  private async dispatchCommand(
+  private async dispatchExternalCommand(
     argv: string[],
     stdinData: string,
-    ctx: ShellRuntimeContext,
+    state: PosixShellState,
+    effectiveEnv: Map<string, string>,
+    vfs: TerminalVirtualFs,
+    execCtx: ShellExecutionContext,
     workspace: PythonWorkspaceService
-  ): Promise<StageOutput> {
+  ): Promise<ShellCommandOutput> {
+    if (argv.length === 0) {
+      return new ShellCommandOutput(0, '', '')
+    }
     const cmd = argv[0]
     const args = argv.slice(1)
 
+    const subInvoker: SubcommandInvoker = async (
+      subArgv: string[],
+      subStdin: string
+    ): Promise<ShellCommandOutput> => {
+      if (subArgv.length === 0) {
+        return new ShellCommandOutput(0, '', '')
+      }
+      if (subArgv[0].includes('/') || subArgv[0] === 'sh' || subArgv[0] === 'bash' ||
+        subArgv[0] === 'test' || subArgv[0] === '[') {
+        const quoted = subArgv.map((w: string): string => `'${w.replace(/'/g, `'\\''`)}'`).join(' ')
+        return await new PosixShellEngine().executeScript(quoted, state, subStdin)
+      }
+      return await this.dispatchExternalCommand(subArgv, subStdin, state, effectiveEnv, vfs, execCtx, workspace)
+    }
+
     switch (cmd) {
-      case 'true':
-      case ':':
-      case 'chmod':
-      case 'chown':
-        return new StageOutput(0, '', '')
-      case 'false':
-        return new StageOutput(1, '', '')
-      case 'pwd':
-        return new StageOutput(0, `${formatVirtualCwd(ctx.cwd)}\n`, '')
-      case 'whoami':
-        return new StageOutput(0, 'sandbox\n', '')
-      case 'uname':
-        return new StageOutput(0, 'XCube-VirtualTerminal Pyodide-WASM HarmonyOS\n', '')
-      case 'date':
-        return new StageOutput(0, `${new Date().toISOString()}\n`, '')
-      case 'which':
-        return this.cmdWhich(args)
-      case 'help':
-        return new StageOutput(0, this.buildHelpText(), '')
-      case 'clear':
-        return new StageOutput(0, '', '')
-      case 'env':
-        return this.cmdEnv(ctx)
-      case 'export':
-        return this.cmdExport(args, ctx)
+      // Basic shell & environment utilities
       case 'echo':
         return this.cmdEcho(args)
       case 'printf':
         return this.cmdPrintf(args)
-      case 'cd':
-        return this.cmdCd(args, ctx, workspace)
+      case 'env':
+      case 'printenv':
+        return await this.cmdEnv(cmd, args, effectiveEnv, state, vfs, execCtx, workspace)
+      case 'whoami':
+        return new ShellCommandOutput(0, `${effectiveEnv.get('USER') ?? 'sandbox'}\n`, '')
+      case 'which':
+        return this.cmdWhich(args, effectiveEnv, vfs, state.cwd)
+      case 'clear':
+        return new ShellCommandOutput(0, '', '')
+      case 'help':
+        return new ShellCommandOutput(0, this.buildHelpText(), '')
+
+      // Virtual filesystem coreutils
       case 'ls':
-        return this.cmdLs(args, ctx, workspace)
+        return this.cmdLs(args, vfs, state.cwd)
       case 'tree':
-        return this.cmdTree(args, ctx, workspace)
+        return this.cmdTree(args, vfs, state.cwd)
       case 'mkdir':
-        return this.cmdMkdir(args, ctx, workspace)
+        return this.cmdMkdir(args, vfs, state.cwd)
       case 'touch':
-        return this.cmdTouch(args, ctx, workspace)
+        return this.cmdTouch(args, vfs, state.cwd)
       case 'rm':
-        return this.cmdRm(args, ctx, workspace)
+        return this.cmdRm(args, vfs, state.cwd)
       case 'cp':
-        return this.cmdCp(args, ctx, workspace)
+        return this.cmdCp(args, vfs, state.cwd)
       case 'mv':
-        return this.cmdMv(args, ctx, workspace)
-      case 'attachments':
-      case 'import-attachment':
-        return this.cmdAttachments(cmd, args, ctx, workspace)
-      case 'cat':
-        return await this.cmdCat(args, stdinData, ctx, workspace)
-      case 'nl':
-        return await this.cmdCat(['-n'].concat(args), stdinData, ctx, workspace)
-      case 'view':
-      case 'inspect':
-        return await this.cmdView(args, ctx, workspace)
-      case 'pdftotext':
-        return await this.cmdPdfToText(args, ctx, workspace)
-      case 'ocr':
-        return await this.cmdView(['--ocr'].concat(args), ctx, workspace)
-      case 'tee':
-        return this.cmdTee(args, stdinData, ctx, workspace)
-      case 'head':
-        return this.cmdHeadTail(args, stdinData, true, ctx, workspace)
-      case 'tail':
-        return this.cmdHeadTail(args, stdinData, false, ctx, workspace)
-      case 'wc':
-        return this.cmdWc(args, stdinData, ctx, workspace)
-      case 'grep':
-      case 'rg':
-        return this.cmdGrep(cmd, args, stdinData, ctx, workspace)
-      case 'find':
-        return this.cmdFind(args, ctx, workspace)
-      case 'sed':
-        return this.cmdSed(args, stdinData, ctx, workspace)
-      case 'sort':
-        return this.cmdSort(args, stdinData, ctx, workspace)
-      case 'uniq':
-        return this.cmdUniq(args, stdinData, ctx, workspace)
-      case 'cut':
-        return this.cmdCut(args, stdinData, ctx, workspace)
+        return this.cmdMv(args, vfs, state.cwd)
+      case 'basename':
+      case 'dirname':
+      case 'realpath':
+      case 'readlink':
+      case 'mktemp':
+      case 'rmdir':
+      case 'chmod':
+      case 'chown':
+      case 'ln':
+        return executePathUtilityCommand(cmd, args, vfs, state.cwd)
       case 'stat':
       case 'file':
-        return this.cmdStatFile(cmd, args, ctx, workspace)
+        return this.cmdStatFile(cmd, args, vfs, state.cwd, execCtx, workspace)
       case 'diff':
-        return this.cmdDiff(args, ctx, workspace)
-      case 'pip':
-      case 'pip3':
-        return await this.cmdPip(args, ctx, workspace)
-      case 'curl':
-        return await this.cmdCurl(args, ctx, workspace)
-      case 'wget':
-        return await this.cmdWget(args, ctx, workspace)
+        return this.cmdDiff(args, vfs, state.cwd)
+
+      // System inspection & process/timer utilities
+      case 'uname':
+      case 'hostname':
+      case 'arch':
+      case 'nproc':
+      case 'id':
+      case 'groups':
+      case 'uptime':
+      case 'lscpu':
+      case 'free':
+      case 'df':
+      case 'du':
+      case 'date':
+      case 'sleep':
+      case 'time':
+      case 'timeout':
+      case 'ps':
+      case 'top':
+      case 'jobs':
+      case 'kill':
+        return await executeSystemInspectionCommand(cmd, args, vfs, state, subInvoker)
+
+      // Text reading, filtering & Unix stream processing
+      case 'cat':
+        return await this.cmdCat(args, stdinData, vfs, state.cwd, execCtx, workspace)
+      case 'nl':
+        return await this.cmdCat(['-n'].concat(args), stdinData, vfs, state.cwd, execCtx, workspace)
+      case 'tee':
+        return this.cmdTee(args, stdinData, vfs, state.cwd)
+      case 'head':
+        return this.cmdHeadTail(args, stdinData, true, vfs, state.cwd)
+      case 'tail':
+        return this.cmdHeadTail(args, stdinData, false, vfs, state.cwd)
+      case 'wc':
+        return this.cmdWc(args, stdinData, vfs, state.cwd)
+      case 'grep':
+      case 'egrep':
+      case 'fgrep':
+      case 'rg':
+        return this.cmdGrep(cmd, args, stdinData, vfs, state.cwd)
+      case 'find':
+        return await this.cmdFind(args, vfs, state.cwd, subInvoker)
+      case 'sed':
+        return this.cmdSed(args, stdinData, vfs, state.cwd)
+      case 'awk':
+      case 'gawk':
+        return executeAwkCommand(args, stdinData, state.cwd, effectiveEnv, vfs)
+      case 'jq':
+        return executeJqCommand(args, stdinData, state.cwd, effectiveEnv, vfs)
+      case 'yq':
+        return executeYqCommand(args, stdinData, state.cwd, effectiveEnv, vfs)
+      case 'sort':
+        return this.cmdSort(args, stdinData, vfs, state.cwd)
+      case 'uniq':
+        return this.cmdUniq(args, stdinData, vfs, state.cwd)
+      case 'cut':
+        return this.cmdCut(args, stdinData, vfs, state.cwd)
+      case 'tr':
+        return executeTrCommand(args, stdinData)
+      case 'paste':
+        return executePasteCommand(args, stdinData, vfs, state.cwd)
+      case 'column':
+        return executeColumnCommand(args, stdinData, vfs, state.cwd)
+      case 'comm':
+        return executeCommCommand(args, stdinData, vfs, state.cwd)
+      case 'join':
+        return executeJoinCommand(args, stdinData, vfs, state.cwd)
+      case 'tac':
+      case 'rev':
+      case 'fold':
+      case 'expand':
+      case 'unexpand':
+      case 'fmt':
+        return executeSimpleLineFilterCommand(cmd, args, stdinData, vfs, state.cwd)
+      case 'split':
+        return executeSplitCommand(args, stdinData, vfs, state.cwd)
+      case 'patch':
+        return executePatchCommand(args, stdinData, vfs, state.cwd)
+      case 'xargs':
+        return await executeXargsCommand(args, stdinData, subInvoker)
+
+      // Archives & compression
+      case 'tar':
+        return executeTarCommand(args, stdinData, vfs, state.cwd)
+      case 'gzip':
+      case 'gunzip':
+      case 'zcat':
+        return executeGzipCommand(cmd, args, stdinData, vfs, state.cwd)
+      case 'zip':
+        return executeZipCommand(args, vfs, state.cwd)
+      case 'unzip':
+        return executeUnzipCommand(args, vfs, state.cwd)
+
+      // Hashing, binary inspection, encoding, math & sequence generators
+      case 'md5sum':
+      case 'sha1sum':
+      case 'sha256sum':
+      case 'sha512sum':
+      case 'cksum':
+        return executeHashCommand(cmd, args, stdinData, vfs, state.cwd)
+      case 'base64':
+      case 'base32':
+        return executeBaseEncodingCommand(cmd, args, stdinData, vfs, state.cwd)
+      case 'xxd':
+        return executeXxdCommand(args, stdinData, vfs, state.cwd)
+      case 'hexdump':
+      case 'od':
+        return executeHexdumpCommand(cmd, args, stdinData, vfs, state.cwd)
+      case 'strings':
+        return executeStringsCommand(args, stdinData, vfs, state.cwd)
+      case 'dd':
+        return executeDdCommand(args, stdinData, vfs, state.cwd)
+      case 'uuidgen':
+        return new ShellCommandOutput(0, `${generateUuidV4()}\n`, '')
+      case 'bc':
+        return executeBcCommand(args, stdinData, vfs, state.cwd)
+      case 'expr':
+        return executeExprCommand(args)
+      case 'seq':
+        return executeSeqCommand(args)
+      case 'shuf':
+        return executeShufCommand(args, stdinData, vfs, state.cwd)
+      case 'yes':
+        return executeYesCommand(args)
+
+      // Version control, runtimes, databases & HTTP clients
+      case 'git':
+        return executeGitCommand(args, vfs, state.cwd)
       case 'python':
       case 'python3':
-        return await this.cmdPython(args, stdinData, ctx, workspace)
+        return await this.cmdPython(args, stdinData, state.cwd, effectiveEnv, vfs, execCtx, workspace)
       case 'pytest':
-        return await this.cmdPython(['-m', 'pytest'].concat(args), stdinData, ctx, workspace, ['pytest'])
+        return await this.cmdPython(
+          ['-m', 'pytest'].concat(args),
+          stdinData,
+          state.cwd,
+          effectiveEnv,
+          vfs,
+          execCtx,
+          workspace,
+          ['pytest']
+        )
+      case 'pip':
+      case 'pip3':
+        return await this.cmdPip(args, state.cwd, vfs, execCtx, workspace)
+      case 'node':
+        return await this.cmdNode(args, stdinData, state.cwd, effectiveEnv, vfs, execCtx)
+      case 'sqlite3':
+        return await this.cmdSqlite3(args, stdinData, state.cwd, effectiveEnv, vfs, execCtx, workspace)
+      case 'curl':
+        return await this.cmdCurl(args, stdinData, state.cwd, vfs, execCtx, workspace)
+      case 'wget':
+        return await this.cmdWget(args, state.cwd, vfs, execCtx, workspace)
+
+      // XCube Multimodal, System Font & Session Attachment Commands
+      case 'fc-list':
+        return this.cmdFcList(args)
+      case 'fc-match':
+        return this.cmdFcMatch(args)
+      case 'attachments':
+      case 'import-attachment':
+        return this.cmdAttachments(cmd, args, vfs, state.cwd)
+      case 'view':
+      case 'inspect':
+        return await this.cmdView(args, vfs, state.cwd, execCtx, workspace)
+      case 'pdftotext':
+        return await this.cmdPdfToText(args, vfs, state.cwd, execCtx, workspace)
+      case 'ocr':
+        return await this.cmdView(['--ocr'].concat(args), vfs, state.cwd, execCtx, workspace)
       default:
         break
     }
 
-    // Support `./script.py` direct execution if it ends with .py
-    if (cmd.endsWith('.py')) {
-      return await this.cmdPython([cmd].concat(args), stdinData, ctx, workspace)
+    // Check executable script in PATH (e.g. `/workspace/bin/<cmd>`)
+    const pathVar = effectiveEnv.get('PATH') ?? '/usr/local/bin:/usr/bin:/bin:/workspace/bin'
+    const pathDirs = pathVar.split(':')
+    for (let i = 0; i < pathDirs.length; i++) {
+      const dir = pathDirs[i].trim()
+      if (dir === '' || dir === '/bin' || dir === '/usr/bin' || dir === '/usr/local/bin') continue
+      const candidate = `${dir.replace(/\/+$/, '')}/${cmd}`
+      if (vfs.isFile(candidate, state.cwd)) {
+        const quoted = [candidate].concat(args).map((w: string): string => `'${w.replace(/'/g, `'\\''`)}'`).join(' ')
+        return await new PosixShellEngine().executeScript(quoted, state, stdinData)
+      }
     }
 
-    if (UNSUPPORTED_NATIVE_BINARIES.includes(cmd)) {
-      return new StageOutput(
+    if (cmd.endsWith('.py') && vfs.isFile(cmd, state.cwd)) {
+      return await this.cmdPython([cmd].concat(args), stdinData, state.cwd, effectiveEnv, vfs, execCtx, workspace)
+    }
+    if ((cmd.endsWith('.js') || cmd.endsWith('.cjs')) && vfs.isFile(cmd, state.cwd)) {
+      return await this.cmdNode([cmd].concat(args), stdinData, state.cwd, effectiveEnv, vfs, execCtx)
+    }
+
+    if (UNSUPPORTED_HOST_DAEMONS.includes(cmd)) {
+      return new ShellCommandOutput(
         127,
         '',
-        `xcube-sh: ${cmd}: 受移动设备沙箱限制，虚拟终端无法运行原生系统进程 '${cmd}'。` +
-          `可使用内置文件与多模态查看命令（ls/tree/cat/view/pdftotext/ocr/head/tail/sed/grep/find/wc/diff/mkdir/cp/mv/rm/curl/pip）与 Python 3（python3 script.py / python3 -c / python3 -m unittest）。\n`
+        `bash: ${cmd}: 受 HarmonyOS 应用沙箱隔离保护，不支持宿主系统级守护进程或原生编译器 '${cmd}'。` +
+          `当前终端已内置完整 Bash 脚本引擎、Git、Python 3 (Pyodide)、Node.js (V8)、SQLite3、jq/yq、awk/sed/grep/rg/find/xargs/patch、tar/gzip/zip/unzip、哈希编解码及多模态 view 工具（输入 help 查看完整清单）。\n`
       )
     }
 
-    return new StageOutput(
+    return new ShellCommandOutput(
       127,
       '',
-      `xcube-sh: ${cmd}: 未找到命令（输入 'help' 查看虚拟终端支持的内置命令与 Python 3 用法）\n`
+      `bash: ${cmd}: 未找到命令（输入 'help' 查看沙箱 Linux 终端支持的全部命令）\n`
     )
   }
 
   private buildHelpText(): string {
     return [
-      'XCube 虚拟终端 (受设备沙箱保护，内置 POSIX 常用文件命令 + 多模态查看 + Pyodide CPython 3)',
-      '  浏览与检索: pwd, cd, ls [-laR], tree [-L N], find, stat, file, grep/rg [-rniC], wc, diff [-u]',
-      '  读取与编辑: cat [-n], head [-n N], tail [-n N], sed [-n/-i], sort, uniq, cut, tee [-a], echo, printf',
-      '  图片与文档: view [--pages 1-4|--images|--text|--ocr] <img|pdf|docx|xlsx>, pdftotext <pdf> [out|-], ocr <img|pdf>',
-      '  写入长文件: cat << \'EOF\' > path/to/file.py ... EOF  (支持 > 覆盖、>> 追加与管道 |)',
-      '  文件与目录: mkdir [-p], touch, cp [-r], mv, rm [-rf]',
-      '  输入附件  : ls -la /attachments, cp "/attachments/<文件或attachmentId>" /workspace/, attachments [list|import <名称|id|--all> [目标路径]]',
-      '  Python 运行: python3 script.py [args], python3 -m unittest, python3 -c "code", python3 - << \'PY\'',
-      '  依赖与网络: pip install <pkg>, pip list; 开启完全权限后可用 curl [-o path] <url> / wget [-O path] <url>',
-      '  交付文件  : 写入 $PYTHON_OUTPUT_DIR（如 cp report.pdf $PYTHON_OUTPUT_DIR/ 或在 Python 中写 PYTHON_OUTPUT_DIR）',
+      'XCube Linux 沙箱终端 (有状态 Bash 5.2 兼容 Shell + 虚拟 Linux 文件系统 + 多语言运行时)',
+      '  文件系统挂载: /workspace (持久化工作区, ~), /tmp (会话高速暂存), /attachments (只读输入附件),',
+      '                /output ($PYTHON_OUTPUT_DIR 交付产物), /usr/share/fonts/{system,xcube} (鸿蒙原生与内置字体, 同 /system/fonts),',
+      '                /etc, /proc, /dev/{null,zero,urandom}, /bin',
+      '  Bash 语法   : if/elif/else/fi, for/while/until, case/esac, 函数与 local, $(...) 命令替换, $((...)) 算术,',
+      '                ${var:-def}/${var#pat}/${var/a/b}/数组, {a,b}/{1..10}, [[ =~ ]], 管道 |, <<EOF, <<<, 2>&1, &>, #! 脚本',
+      '  浏览与权限  : pwd, cd [-], pushd/popd, ls [-lahtrRS], tree [-aL], find [-exec/-delete], stat, file, du, df,',
+      '                mkdir [-p], rmdir, touch, cp [-r], mv, rm [-rf], ln [-s], chmod [+x/755], mktemp, realpath',
+      '  文本与流处理: cat [-ns], head, tail [-n +K/-c], grep/egrep/fgrep/rg [-EFiwovclABC], sed [-E/-n/-i],',
+      '                awk/gawk, tr, cut, paste, column [-t], sort [-k/-t/-n/-h/-V/-u], uniq [-cdu], comm, join,',
+      '                tac, rev, fold, expand/unexpand, fmt, split, wc [-lwcL], tee [-a], diff [-uqr], patch, xargs',
+      '  JSON / YAML : jq [-r/-c/-s/-e/-n/--arg] <filter> [file], yq [-i/-o=json/-P] <filter> [file.yaml]',
+      '  归档与压缩  : tar [-c/-x/-t/-z/-f/-C/--exclude], gzip/gunzip/zcat, zip [-rq], unzip [-l/-d/-o]',
+      '  编码与校验  : base64/base32 [-d], md5sum/sha1sum/sha256sum/sha512sum [-c], cksum, xxd [-r/-p], hexdump/od,',
+      '                strings, dd, uuidgen, bc [-l], expr, seq, shuf, yes',
+      '  Git 版本控制: git init/status/add/commit/log/diff/show/branch/checkout/switch/restore/reset/merge/tag/stash/blame',
+      '  编程与数据库: python3 (CPython 3.12 + 科学计算栈), pytest, pip, node (V8 CommonJS + fs/path/crypto), sqlite3',
+      '  系统与字体  : fc-list [:lang=zh|family], fc-match [-a|-s|-v] <family>, uname, lscpu, free, ps, date, timeout',
+      '  网络与多模态: curl [-X/-H/-d/-i/-I/-o/-O] / wget (需开启工作区联网权限);',
+      '                view [--pages 1-4|--images|--text|--ocr] <img|pdf|docx|xlsx>, pdftotext, ocr, attachments [list|import]',
       ''
     ].join('\n')
   }
 
-  private cmdWhich(args: string[]): StageOutput {
-    const supported: string[] = [
-      'pwd', 'cd', 'ls', 'tree', 'mkdir', 'touch', 'rm', 'cp', 'mv', 'attachments', 'import-attachment',
-      'cat', 'nl', 'view', 'inspect',
-      'pdftotext', 'ocr', 'tee', 'head', 'tail',
-      'wc', 'grep', 'rg', 'find', 'sed', 'sort', 'uniq', 'cut', 'stat', 'file', 'diff', 'echo', 'printf',
-      'env', 'export', 'pip', 'pip3', 'curl', 'wget', 'python', 'python3', 'pytest', 'help'
-    ]
-    const lines: string[] = []
-    let code = 0
-    for (let i = 0; i < args.length; i++) {
-      if (supported.includes(args[i])) {
-        lines.push(`/usr/bin/${args[i]}`)
+  private formatFontConfigTemplate(fmt: string, font: SandboxFontEntry): string {
+    let out = fmt
+      .replace(/\\n/g, '\n')
+      .replace(/\\t/g, '\t')
+    out = out.replace(/%\{file\}/g, font.virtualPath)
+    out = out.replace(/%\{family\}/g, font.family)
+    out = out.replace(/%\{style\}/g, font.subfamily)
+    out = out.replace(/%\{fullname\}/g, font.fullName)
+    out = out.replace(/%\{postscriptname\}/g, font.postScriptName)
+    out = out.replace(/%\{weight\}/g, `${font.weight}`)
+    out = out.replace(/%\{slant\}/g, font.italic ? '100' : '0')
+    return out
+  }
+
+  private cmdFcList(args: string[]): ShellCommandOutput {
+    let quiet = false
+    let briefFamilyOnly = false
+    let customFmt = ''
+    const patterns: string[] = []
+
+    let i = 0
+    while (i < args.length) {
+      const a = args[i]
+      if (a === '-q' || a === '--quiet') {
+        quiet = true
+        i++
+      } else if ((a === '-f' || a === '--format') && i + 1 < args.length) {
+        customFmt = args[i + 1]
+        i += 2
+      } else if (a.startsWith('--format=')) {
+        customFmt = a.substring('--format='.length)
+        i++
+      } else if (a === '-b' || a === '--brief' || a === '-v' || a === '--verbose') {
+        i++
+      } else if (a === ':' || a.toLowerCase() === 'family') {
+        if (a.toLowerCase() === 'family') briefFamilyOnly = true
+        i++
+      } else if (!a.startsWith('-')) {
+        patterns.push(a)
+        i++
       } else {
-        code = 1
+        i++
       }
     }
-    return new StageOutput(code, lines.length > 0 ? `${lines.join('\n')}\n` : '', '')
-  }
 
-  private cmdEnv(ctx: ShellRuntimeContext): StageOutput {
-    const lines: string[] = []
-    ctx.env.forEach((value: string, key: string) => {
-      lines.push(`${key}=${value}`)
-    })
-    lines.sort()
-    return new StageOutput(0, `${lines.join('\n')}\n`, '')
-  }
-
-  private cmdExport(args: string[], ctx: ShellRuntimeContext): StageOutput {
-    if (args.length === 0) {
-      return this.cmdEnv(ctx)
+    let fonts = getSystemFontRegistryService().listAllFonts()
+    for (let p = 0; p < patterns.length; p++) {
+      const pat = patterns[p].trim()
+      if (pat === '' || pat === ':') continue
+      const lower = pat.toLowerCase()
+      if (lower === ':family' || lower === 'family') {
+        briefFamilyOnly = true
+        continue
+      }
+      if (lower.includes('lang=zh')) {
+        fonts = fonts.filter((f: SandboxFontEntry): boolean => f.isCjk)
+        const colon = pat.indexOf(':')
+        const famPart = colon > 0 ? pat.substring(0, colon).trim().toLowerCase() : ''
+        if (famPart !== '') {
+          fonts = fonts.filter((f: SandboxFontEntry): boolean =>
+            f.family.toLowerCase().includes(famPart) || f.fileName.toLowerCase().includes(famPart))
+        }
+        continue
+      }
+      const cleanQ = lower.replace(/^:+/, '').replace(/^family=/, '').replace(/["']/g, '')
+      if (cleanQ !== '') {
+        fonts = fonts.filter((f: SandboxFontEntry): boolean =>
+          f.family.toLowerCase().includes(cleanQ) ||
+          f.fullName.toLowerCase().includes(cleanQ) ||
+          f.fileName.toLowerCase().includes(cleanQ.replace(/\s+/g, '_'))
+        )
+      }
     }
+
+    if (quiet) {
+      return new ShellCommandOutput(fonts.length > 0 ? 0 : 1, '', '')
+    }
+    if (briefFamilyOnly && customFmt === '') {
+      const fams = Array.from(new Set<string>(fonts.map((f: SandboxFontEntry): string => f.family))).sort()
+      return new ShellCommandOutput(0, fams.length > 0 ? `${fams.join('\n')}\n` : '', '')
+    }
+
+    const lines: string[] = []
+    for (let k = 0; k < fonts.length; k++) {
+      const f = fonts[k]
+      if (customFmt !== '') {
+        lines.push(this.formatFontConfigTemplate(customFmt, f))
+      } else {
+        lines.push(`${f.virtualPath}: ${f.family}:style=${f.subfamily}`)
+      }
+    }
+    const body = customFmt !== '' ? lines.join('') : (lines.length > 0 ? `${lines.join('\n')}\n` : '')
+    return new ShellCommandOutput(0, body, '')
+  }
+
+  private cmdFcMatch(args: string[]): ShellCommandOutput {
+    let showAll = false
+    let verbose = false
+    let customFmt = ''
+    let query = ''
+
+    let i = 0
+    while (i < args.length) {
+      const a = args[i]
+      if (a === '-a' || a === '--all' || a === '-s' || a === '--sort') {
+        showAll = true
+        i++
+      } else if (a === '-v' || a === '--verbose') {
+        verbose = true
+        i++
+      } else if ((a === '-f' || a === '--format') && i + 1 < args.length) {
+        customFmt = args[i + 1]
+        i += 2
+      } else if (a.startsWith('--format=')) {
+        customFmt = a.substring('--format='.length)
+        i++
+      } else if (!a.startsWith('-') && query === '') {
+        query = a
+        i++
+      } else {
+        i++
+      }
+    }
+
+    const ranked = getSystemFontRegistryService().matchFontQuery(query)
+    if (ranked.length === 0) {
+      return new ShellCommandOutput(1, '', 'fc-match: 未找到可用字体\n')
+    }
+    const selected = showAll ? ranked : [ranked[0]]
+    const out: string[] = []
+    for (let k = 0; k < selected.length; k++) {
+      const f = selected[k]
+      if (customFmt !== '') {
+        out.push(this.formatFontConfigTemplate(customFmt, f))
+      } else if (verbose) {
+        out.push(
+          `Pattern has 7 elts:\n` +
+          `\tfamily: "${f.family}"(s)\n` +
+          `\tstyle: "${f.subfamily}"(s)\n` +
+          `\tfullname: "${f.fullName}"(s)\n` +
+          `\tfile: "${f.virtualPath}"(s)\n` +
+          `\tweight: ${f.weight}(i)\n` +
+          `\tslant: ${f.italic ? 100 : 0}(i)\n` +
+          `\tmonospace: ${f.monoSpace ? 'True' : 'False'}(w)\n`
+        )
+      } else {
+        out.push(`${f.fileName}: "${f.family}" "${f.subfamily}"`)
+      }
+    }
+    const textOut = customFmt !== '' ? out.join('') : `${out.join('\n')}\n`
+    return new ShellCommandOutput(0, textOut, '')
+  }
+
+  private cmdWhich(
+    args: string[],
+    env: Map<string, string>,
+    vfs: TerminalVirtualFs,
+    cwd: string
+  ): ShellCommandOutput {
+    let showAll = false
+    const names: string[] = []
     for (let i = 0; i < args.length; i++) {
-      const eq = args[i].indexOf('=')
-      if (eq > 0) {
-        const key = args[i].substring(0, eq)
-        const val = args[i].substring(eq + 1)
-        if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
-          ctx.env.set(key, val)
+      if (args[i] === '-a') showAll = true
+      else if (!args[i].startsWith('-')) names.push(args[i])
+    }
+    if (names.length === 0) {
+      return new ShellCommandOutput(1, '', '')
+    }
+    const pathDirs = (env.get('PATH') ?? '/usr/local/bin:/usr/bin:/bin:/workspace/bin').split(':')
+    const lines: string[] = []
+    let allFound = true
+    for (let n = 0; n < names.length; n++) {
+      const target = names[n]
+      let foundThis = false
+      if (target.includes('/')) {
+        const st = vfs.stat(target, cwd)
+        if (st !== null && !st.isDirectory) {
+          lines.push(st.virtualPath)
+          foundThis = true
+        }
+      } else {
+        for (let d = 0; d < pathDirs.length; d++) {
+          const dir = pathDirs[d].trim().replace(/\/+$/, '')
+          if (dir === '') continue
+          if ((dir === '/bin' || dir === '/usr/bin') && SUPPORTED_VIRTUAL_BINARIES.includes(target)) {
+            lines.push(`${dir}/${target}`)
+            foundThis = true
+            if (!showAll) break
+          } else if (dir !== '/bin' && dir !== '/usr/bin' && dir !== '/usr/local/bin') {
+            const cand = `${dir}/${target}`
+            if (vfs.isFile(cand, cwd)) {
+              lines.push(vfs.resolve(cand, cwd).virtualPath)
+              foundThis = true
+              if (!showAll) break
+            }
+          }
         }
       }
+      if (!foundThis) {
+        allFound = false
+      }
     }
-    return new StageOutput(0, '', '')
+    return new ShellCommandOutput(allFound ? 0 : 1, lines.length > 0 ? `${lines.join('\n')}\n` : '', '')
   }
 
-  private cmdEcho(args: string[]): StageOutput {
+  private async cmdEnv(
+    cmd: string,
+    args: string[],
+    effectiveEnv: Map<string, string>,
+    state: PosixShellState,
+    vfs: TerminalVirtualFs,
+    execCtx: ShellExecutionContext,
+    workspace: PythonWorkspaceService
+  ): Promise<ShellCommandOutput> {
+    if (cmd === 'printenv') {
+      if (args.length === 0) {
+        const lines: string[] = []
+        effectiveEnv.forEach((val: string, key: string) => lines.push(`${key}=${val}`))
+        lines.sort()
+        return new ShellCommandOutput(0, `${lines.join('\n')}\n`, '')
+      }
+      const out: string[] = []
+      let code = 0
+      for (let i = 0; i < args.length; i++) {
+        if (effectiveEnv.has(args[i])) {
+          out.push(effectiveEnv.get(args[i]) ?? '')
+        } else {
+          code = 1
+        }
+      }
+      return new ShellCommandOutput(code, out.length > 0 ? `${out.join('\n')}\n` : '', '')
+    }
+
+    const modified = new Map<string, string>()
+    effectiveEnv.forEach((v: string, k: string) => modified.set(k, v))
+    let i = 0
+    while (i < args.length) {
+      const a = args[i]
+      if (a === '-i' || a === '--ignore-environment') {
+        modified.clear()
+        i++
+        continue
+      }
+      if ((a === '-u' || a === '--unset') && i + 1 < args.length) {
+        modified.delete(args[i + 1])
+        i += 2
+        continue
+      }
+      if (a === '--') {
+        i++
+        break
+      }
+      const eq = a.indexOf('=')
+      if (eq > 0 && /^[A-Za-z_][A-Za-z0-9_]*$/.test(a.substring(0, eq))) {
+        modified.set(a.substring(0, eq), a.substring(eq + 1))
+        i++
+        continue
+      }
+      break
+    }
+    if (i < args.length) {
+      return await this.dispatchExternalCommand(args.slice(i), '', state, modified, vfs, execCtx, workspace)
+    }
+    const lines: string[] = []
+    modified.forEach((value: string, key: string) => lines.push(`${key}=${value}`))
+    lines.sort()
+    return new ShellCommandOutput(0, lines.length > 0 ? `${lines.join('\n')}\n` : '', '')
+  }
+
+  private cmdEcho(args: string[]): ShellCommandOutput {
     let newline = true
     let interpretEscapes = false
     let start = 0
@@ -1862,81 +1803,135 @@ export class WorkspaceTerminalService {
     }
     let body = args.slice(start).join(' ')
     if (interpretEscapes) {
-      body = decodeAnsiCQuote(body)
+      const cIdx = body.indexOf('\\c')
+      if (cIdx >= 0) {
+        body = body.substring(0, cIdx)
+        newline = false
+      }
+      body = decodeShellAnsiC(body)
     }
-    return new StageOutput(0, newline ? `${body}\n` : body, '')
+    return new ShellCommandOutput(0, newline ? `${body}\n` : body, '')
   }
 
-  private cmdPrintf(args: string[]): StageOutput {
+  private cmdPrintf(args: string[]): ShellCommandOutput {
     if (args.length === 0) {
-      return new StageOutput(0, '', '')
+      return new ShellCommandOutput(0, '', '')
     }
-    const format = decodeAnsiCQuote(args[0])
-    let argIdx = 1
-    const rendered = format.replace(/%[sdif%]/g, (spec: string): string => {
-      if (spec === '%%') {
-        return '%'
-      }
-      const val = argIdx < args.length ? args[argIdx++] : ''
-      return val
-    })
-    return new StageOutput(0, rendered, '')
-  }
+    let startIdx = 0
+    if (args[0] === '--') startIdx = 1
+    if (startIdx >= args.length) return new ShellCommandOutput(0, '', '')
+    const fmt = decodeShellAnsiC(args[startIdx])
+    const values = args.slice(startIdx + 1)
+    let valIdx = 0
+    let out = ''
 
-  private cmdCd(args: string[], ctx: ShellRuntimeContext, workspace: PythonWorkspaceService): StageOutput {
-    const target = args.length === 0 ? '' : args[0]
-    try {
-      const resolved = resolveVirtualPath(target, ctx.cwd)
-      if (resolved.space !== 'workspace') {
-        return new StageOutput(1, '', `cd: ${target}: 不能切换到工作区之外的目录\n`)
-      }
-      if (resolved.relativePath !== '') {
-        const dirs = this.collectAllWorkspaceDirectories(ctx.sessionId, workspace)
-        const files = workspace.listFiles(ctx.sessionId)
-        for (let i = 0; i < files.length; i++) {
-          if (files[i].path === resolved.relativePath) {
-            return new StageOutput(1, '', `cd: ${target}: 不是目录\n`)
+    const renderOnce = (): number => {
+      let consumedSpecs = 0
+      let p = 0
+      while (p < fmt.length) {
+        if (fmt.charAt(p) !== '%') {
+          out += fmt.charAt(p)
+          p++
+          continue
+        }
+        if (p + 1 < fmt.length && fmt.charAt(p + 1) === '%') {
+          out += '%'
+          p += 2
+          continue
+        }
+        p++
+        let leftAlign = false
+        let zeroPad = false
+        let plusSign = false
+        while (p < fmt.length && '-+0 #'.includes(fmt.charAt(p))) {
+          if (fmt.charAt(p) === '-') leftAlign = true
+          if (fmt.charAt(p) === '0') zeroPad = true
+          if (fmt.charAt(p) === '+') plusSign = true
+          p++
+        }
+        let widthStr = ''
+        while (p < fmt.length && fmt.charAt(p) >= '0' && fmt.charAt(p) <= '9') {
+          widthStr += fmt.charAt(p)
+          p++
+        }
+        let prec = -1
+        if (p < fmt.length && fmt.charAt(p) === '.') {
+          p++
+          let precStr = ''
+          while (p < fmt.length && fmt.charAt(p) >= '0' && fmt.charAt(p) <= '9') {
+            precStr += fmt.charAt(p)
+            p++
+          }
+          prec = precStr !== '' ? Number.parseInt(precStr, 10) : 0
+        }
+        const spec = p < fmt.length ? fmt.charAt(p++) : 's'
+        consumedSpecs++
+        const rawArg = valIdx < values.length ? values[valIdx++] : ''
+        let piece = ''
+        if (spec === 's' || spec === 'b' || spec === 'q') {
+          piece = spec === 'b' ? decodeShellAnsiC(rawArg) :
+            (spec === 'q' ? `'${rawArg.replace(/'/g, `'\\''`)}'` : rawArg)
+          if (prec >= 0 && piece.length > prec) {
+            piece = piece.substring(0, prec)
+          }
+        } else if (spec === 'c') {
+          piece = rawArg.length > 0 ? rawArg.charAt(0) : ''
+        } else if ('diouxX'.includes(spec)) {
+          const n = Math.trunc(Number(rawArg) || 0)
+          if (spec === 'o') piece = Math.abs(n).toString(8)
+          else if (spec === 'x') piece = Math.abs(n).toString(16)
+          else if (spec === 'X') piece = Math.abs(n).toString(16).toUpperCase()
+          else if (spec === 'u') piece = `${n >>> 0}`
+          else piece = n >= 0 && plusSign ? `+${n}` : `${n}`
+        } else if ('feEgG'.includes(spec)) {
+          const f = Number.parseFloat(rawArg) || 0
+          const digits = prec >= 0 ? prec : 6
+          if (spec === 'e' || spec === 'E') {
+            piece = f.toExponential(digits)
+            if (spec === 'E') piece = piece.toUpperCase()
+          } else if (spec === 'g' || spec === 'G') {
+            piece = f.toPrecision(Math.max(1, digits))
+            if (spec === 'G') piece = piece.toUpperCase()
+          } else {
+            piece = f.toFixed(digits)
+          }
+          if (f >= 0 && plusSign && !piece.startsWith('+')) piece = `+${piece}`
+        } else {
+          piece = rawArg
+        }
+        const width = widthStr !== '' ? Number.parseInt(widthStr, 10) : 0
+        if (width > piece.length) {
+          const padChar = zeroPad && !leftAlign && 'diouxXfeEgG'.includes(spec) ? '0' : ' '
+          if (leftAlign) {
+            piece = piece.padEnd(width, ' ')
+          } else if (padChar === '0' && (piece.startsWith('-') || piece.startsWith('+'))) {
+            piece = piece.charAt(0) + piece.substring(1).padStart(width - 1, '0')
+          } else {
+            piece = piece.padStart(width, padChar)
           }
         }
-        if (!dirs.includes(resolved.relativePath)) {
-          return new StageOutput(1, '', `cd: ${target}: 没有那个文件或目录\n`)
-        }
+        out += piece
       }
-      ctx.cwd = resolved.relativePath
-      ctx.env.set('PWD', formatVirtualCwd(ctx.cwd))
-      return new StageOutput(0, '', '')
-    } catch (err) {
-      return new StageOutput(1, '', `cd: ${err instanceof Error ? err.message : `${err}`}\n`)
+      return consumedSpecs
     }
+
+    const firstSpecs = renderOnce()
+    while (firstSpecs > 0 && valIdx < values.length) {
+      renderOnce()
+    }
+    return new ShellCommandOutput(0, out, '')
   }
 
-  private collectAllWorkspaceDirectories(sessionId: string, workspace: PythonWorkspaceService): string[] {
-    if (sessionId === '' || !workspace.isReady()) {
-      return []
-    }
-    const set = new Set<string>()
-    const explicit = workspace.listDirectories(sessionId)
-    for (let i = 0; i < explicit.length; i++) {
-      set.add(explicit[i])
-    }
-    const files = workspace.listFiles(sessionId)
-    for (let i = 0; i < files.length; i++) {
-      const parts = files[i].path.split('/')
-      let acc = ''
-      for (let p = 0; p < parts.length - 1; p++) {
-        acc = acc === '' ? parts[p] : `${acc}/${parts[p]}`
-        set.add(acc)
-      }
-    }
-    const list = Array.from(set)
-    list.sort((a: string, b: string): number => a.localeCompare(b))
-    return list
-  }
-
-  private cmdLs(args: string[], ctx: ShellRuntimeContext, workspace: PythonWorkspaceService): StageOutput {
+  private cmdLs(args: string[], vfs: TerminalVirtualFs, cwd: string): ShellCommandOutput {
     let longFmt = false
     let human = false
     let recursive = false
+    let showAll = false
+    let showAlmostAll = false
+    let dirItself = false
+    let sortBySize = false
+    let sortByTime = false
+    let reverseSort = false
     const targets: string[] = []
 
     for (let i = 0; i < args.length; i++) {
@@ -1945,6 +1940,12 @@ export class WorkspaceTerminalService {
         if (a.includes('l')) longFmt = true
         if (a.includes('h')) human = true
         if (a.includes('R')) recursive = true
+        if (a.includes('a')) showAll = true
+        if (a.includes('A')) showAlmostAll = true
+        if (a.includes('d')) dirItself = true
+        if (a.includes('S')) sortBySize = true
+        if (a.includes('t')) sortByTime = true
+        if (a.includes('r')) reverseSort = true
       } else if (a !== '--') {
         targets.push(a)
       }
@@ -1953,393 +1954,423 @@ export class WorkspaceTerminalService {
       targets.push('.')
     }
 
-    if (ctx.sessionId === '' || !workspace.isReady()) {
-      return new StageOutput(0, '', '')
-    }
-
-    const files = workspace.listFiles(ctx.sessionId)
-    const dirs = this.collectAllWorkspaceDirectories(ctx.sessionId, workspace)
-    const fileMap = new Map<string, PythonWorkspaceFileInfo>()
-    for (let i = 0; i < files.length; i++) {
-      fileMap.set(files[i].path, files[i])
-    }
-    const dirSet = new Set<string>(dirs)
-
     const outLines: string[] = []
+    const errLines: string[] = []
     let exitCode = 0
 
-    const renderDirectory = (dirRel: string, header: string): void => {
-      if (header !== '') {
-        if (outLines.length > 0) {
-          outLines.push('')
+    const formatSingleEntry = (entry: VirtualFileEntry, displayName: string): string => {
+      const suffix = entry.isDirectory && !displayName.endsWith('/') && displayName !== '.' && displayName !== '..'
+        ? '/'
+        : ''
+      if (!longFmt) {
+        return `${displayName}${suffix}`
+      }
+      const modeStr = formatPosixMode(entry.mode, entry.isDirectory)
+      const sz = entry.isDirectory
+        ? '-'.padStart(9, ' ')
+        : (human ? formatHumanBytes(entry.size) : `${entry.size}`).padStart(9, ' ')
+      const timeStr = formatLsTimestamp(entry.modifiedAt)
+      const note = entry.extraNote !== '' ? `  ${entry.extraNote}` : ''
+      return `${modeStr} 1 sandbox sandbox ${sz} ${timeStr} ${displayName}${suffix}${note}`
+    }
+
+    const sortEntries = (items: VirtualFileEntry[]): VirtualFileEntry[] => {
+      const sorted = items.slice()
+      sorted.sort((a: VirtualFileEntry, b: VirtualFileEntry): number => {
+        let cmp = 0
+        if (sortBySize) {
+          cmp = b.size - a.size
+        } else if (sortByTime) {
+          cmp = b.modifiedAt - a.modifiedAt
         }
+        if (cmp === 0) {
+          if (a.isDirectory !== b.isDirectory && !sortBySize && !sortByTime) {
+            cmp = a.isDirectory ? -1 : 1
+          } else {
+            cmp = a.name.localeCompare(b.name)
+          }
+        }
+        return reverseSort ? -cmp : cmp
+      })
+      return sorted
+    }
+
+    const renderDirectory = (dirPath: string, header: string): void => {
+      if (header !== '') {
+        if (outLines.length > 0) outLines.push('')
         outLines.push(`${header}:`)
       }
-      const prefix = dirRel === '' ? '' : `${dirRel}/`
-      const childDirs: string[] = []
-      const childFiles: PythonWorkspaceFileInfo[] = []
-
-      for (let i = 0; i < dirs.length; i++) {
-        const d = dirs[i]
-        if (prefix === '' ? !d.includes('/') : (d.startsWith(prefix) && !d.substring(prefix.length).includes('/'))) {
-          childDirs.push(d)
+      const rawChildren = vfs.listDirectory(dirPath, cwd)
+      const visible: VirtualFileEntry[] = []
+      if (showAll) {
+        const selfSt = vfs.stat(dirPath, cwd)
+        if (selfSt !== null) {
+          const dot = new VirtualFileEntry()
+          dot.name = '.'
+          dot.isDirectory = true
+          dot.mode = selfSt.mode
+          dot.modifiedAt = selfSt.modifiedAt
+          visible.push(dot)
+          const dotDot = new VirtualFileEntry()
+          dotDot.name = '..'
+          dotDot.isDirectory = true
+          dotDot.mode = 0o755
+          dotDot.modifiedAt = selfSt.modifiedAt
+          visible.push(dotDot)
         }
       }
-      for (let i = 0; i < files.length; i++) {
-        const f = files[i]
-        if (prefix === '' ? !f.path.includes('/') :
-          (f.path.startsWith(prefix) && !f.path.substring(prefix.length).includes('/'))) {
-          childFiles.push(f)
+      const sorted = sortEntries(rawChildren)
+      for (let i = 0; i < sorted.length; i++) {
+        if (!showAll && !showAlmostAll && sorted[i].name.startsWith('.')) {
+          continue
         }
+        visible.push(sorted[i])
       }
-
-      if (longFmt) {
-        for (let i = 0; i < childDirs.length; i++) {
-          const name = prefix === '' ? childDirs[i] : childDirs[i].substring(prefix.length)
-          outLines.push(`drwxr-xr-x         -  ${name}/`)
-        }
-        for (let i = 0; i < childFiles.length; i++) {
-          const cf = childFiles[i]
-          const name = prefix === '' ? cf.path : cf.path.substring(prefix.length)
-          const sizeText = (human ? formatHumanBytes(cf.size) : `${cf.size}`).padStart(9, ' ')
-          outLines.push(`-rw-r--r-- ${sizeText}  ${name}`)
-        }
-      } else {
-        const names: string[] = []
-        for (let i = 0; i < childDirs.length; i++) {
-          const name = prefix === '' ? childDirs[i] : childDirs[i].substring(prefix.length)
-          names.push(`${name}/`)
-        }
-        for (let i = 0; i < childFiles.length; i++) {
-          const name = prefix === '' ? childFiles[i].path : childFiles[i].path.substring(prefix.length)
-          names.push(name)
-        }
-        if (names.length > 0) {
-          outLines.push(names.join('\n'))
-        }
+      for (let i = 0; i < visible.length; i++) {
+        outLines.push(formatSingleEntry(visible[i], visible[i].name))
       }
-
       if (recursive) {
-        for (let i = 0; i < childDirs.length; i++) {
-          renderDirectory(childDirs[i], formatVirtualCwd(childDirs[i]))
+        for (let i = 0; i < sorted.length; i++) {
+          if (sorted[i].isDirectory && sorted[i].name !== '.' && sorted[i].name !== '..') {
+            if (!showAll && !showAlmostAll && sorted[i].name.startsWith('.')) continue
+            renderDirectory(sorted[i].virtualPath, sorted[i].virtualPath)
+          }
         }
       }
     }
 
     for (let t = 0; t < targets.length; t++) {
-      try {
-        const resolved = resolveVirtualPath(targets[t], ctx.cwd)
-        if (resolved.space === 'attachments') {
-          const attEntries = listSessionVirtualAttachments(ctx.sessionId)
-          if (resolved.relativePath === '') {
-            if (targets.length > 1) {
-              if (outLines.length > 0) outLines.push('')
-              outLines.push(`${targets[t]}:`)
-            }
-            if (longFmt) {
-              for (let a = 0; a < attEntries.length; a++) {
-                const entry = attEntries[a]
-                const sz = (human ? formatHumanBytes(entry.attachment.size) : `${entry.attachment.size}`).padStart(9, ' ')
-                outLines.push(`-r--r--r-- ${sz}  ${entry.virtualName}  [id=${entry.attachment.attachmentId}]`)
-              }
-            } else if (attEntries.length > 0) {
-              const names: string[] = []
-              for (let a = 0; a < attEntries.length; a++) {
-                names.push(attEntries[a].virtualName)
-              }
-              outLines.push(names.join('\n'))
-            }
-            continue
-          }
-          const matchedEntry = resolveSessionVirtualAttachment(ctx.sessionId, resolved.relativePath)
-          if (matchedEntry === null) {
-            exitCode = 1
-            return new StageOutput(1, outLines.length > 0 ? `${outLines.join('\n')}\n` : '',
-              `ls: 无法访问 '${targets[t]}': 未找到该输入附件\n`)
-          }
-          if (longFmt) {
-            const sz = (human ? formatHumanBytes(matchedEntry.attachment.size) : `${matchedEntry.attachment.size}`).padStart(9, ' ')
-            outLines.push(`-r--r--r-- ${sz}  ${matchedEntry.virtualName}  [id=${matchedEntry.attachment.attachmentId}]`)
-          } else {
-            outLines.push(matchedEntry.virtualName)
-          }
-          continue
-        }
-        if (resolved.space !== 'workspace') {
-          continue
-        }
-        const rel = resolved.relativePath
-        if (rel === '' || dirSet.has(rel)) {
-          const showHeader = targets.length > 1 || recursive
-          renderDirectory(rel, showHeader ? targets[t] : '')
-        } else if (fileMap.has(rel)) {
-          const info = fileMap.get(rel)!
-          if (longFmt) {
-            const sizeText = (human ? formatHumanBytes(info.size) : `${info.size}`).padStart(9, ' ')
-            outLines.push(`-rw-r--r-- ${sizeText}  ${targets[t]}`)
-          } else {
-            outLines.push(targets[t])
-          }
-        } else {
-          exitCode = 1
-          return new StageOutput(1, outLines.length > 0 ? `${outLines.join('\n')}\n` : '',
-            `ls: 无法访问 '${targets[t]}': 没有那个文件或目录\n`)
-        }
-      } catch (err) {
+      const target = targets[t]
+      const st = vfs.stat(target, cwd)
+      if (st === null) {
         exitCode = 1
-        return new StageOutput(1, '', `ls: ${err instanceof Error ? err.message : `${err}`}\n`)
+        errLines.push(`ls: 无法访问 '${target}': 没有那个文件或目录`)
+        continue
+      }
+      if (st.isDirectory && !dirItself) {
+        const showHeader = targets.length > 1 || recursive
+        renderDirectory(st.virtualPath, showHeader ? target : '')
+      } else {
+        const disp = st.space === 'attachments' && st.relativePath !== '' ? st.name : target
+        outLines.push(formatSingleEntry(st, disp))
       }
     }
 
-    return new StageOutput(exitCode, outLines.length > 0 ? `${outLines.join('\n')}\n` : '', '')
+    return new ShellCommandOutput(
+      exitCode,
+      outLines.length > 0 ? `${outLines.join('\n')}\n` : '',
+      errLines.length > 0 ? `${errLines.join('\n')}\n` : ''
+    )
   }
 
-  private cmdTree(args: string[], ctx: ShellRuntimeContext, workspace: PythonWorkspaceService): StageOutput {
+  private cmdTree(args: string[], vfs: TerminalVirtualFs, cwd: string): ShellCommandOutput {
     let maxDepth = 8
+    let showHidden = false
+    let dirsOnly = false
     let targetRaw = '.'
     let i = 0
     while (i < args.length) {
-      if (args[i] === '-L' && i + 1 < args.length) {
+      const a = args[i]
+      if (a === '-L' && i + 1 < args.length) {
         const parsed = Number.parseInt(args[i + 1], 10)
-        if (!Number.isNaN(parsed) && parsed > 0) {
-          maxDepth = parsed
-        }
+        if (!Number.isNaN(parsed) && parsed > 0) maxDepth = parsed
         i += 2
         continue
       }
-      if (!args[i].startsWith('-')) {
-        targetRaw = args[i]
+      if (a === '-a') {
+        showHidden = true
+        i++
+        continue
+      }
+      if (a === '-d') {
+        dirsOnly = true
+        i++
+        continue
+      }
+      if (!a.startsWith('-')) {
+        targetRaw = a
       }
       i++
     }
 
-    try {
-      const resolved = resolveVirtualPath(targetRaw, ctx.cwd)
-      const rootRel = resolved.relativePath
-      const files = workspace.listFiles(ctx.sessionId)
-      const dirs = this.collectAllWorkspaceDirectories(ctx.sessionId, workspace)
-      const lines: string[] = [rootRel === '' ? '.' : rootRel]
-      let dirCount = 0
-      let fileCount = 0
+    const st = vfs.stat(targetRaw, cwd)
+    if (st === null) {
+      return new ShellCommandOutput(1, '', `tree: '${targetRaw}': 没有那个文件或目录\n`)
+    }
+    if (!st.isDirectory) {
+      return new ShellCommandOutput(0, `${targetRaw}\n\n0 directories, 1 file\n`, '')
+    }
 
-      const walk = (parentRel: string, indent: string, depth: number): void => {
-        if (depth > maxDepth) {
-          return
-        }
-        const prefix = parentRel === '' ? '' : `${parentRel}/`
-        const childDirs: string[] = []
-        for (let d = 0; d < dirs.length; d++) {
-          const path = dirs[d]
-          if (prefix === '' ? !path.includes('/') :
-            (path.startsWith(prefix) && !path.substring(prefix.length).includes('/'))) {
-            childDirs.push(path)
-          }
-        }
-        const childFiles: PythonWorkspaceFileInfo[] = []
-        for (let f = 0; f < files.length; f++) {
-          const info = files[f]
-          if (prefix === '' ? !info.path.includes('/') :
-            (info.path.startsWith(prefix) && !info.path.substring(prefix.length).includes('/'))) {
-            childFiles.push(info)
-          }
-        }
-        const total = childDirs.length + childFiles.length
-        let idx = 0
-        for (let d = 0; d < childDirs.length; d++) {
-          idx++
-          const isLast = idx === total
-          const name = prefix === '' ? childDirs[d] : childDirs[d].substring(prefix.length)
-          lines.push(`${indent}${isLast ? '└── ' : '├── '}${name}/`)
+    const lines: string[] = [targetRaw]
+    let dirCount = 0
+    let fileCount = 0
+
+    const walk = (dirVPath: string, indent: string, depth: number): void => {
+      if (depth > maxDepth) return
+      const children = vfs.listDirectory(dirVPath, cwd).filter((item: VirtualFileEntry): boolean => {
+        if (!showHidden && item.name.startsWith('.')) return false
+        if (dirsOnly && !item.isDirectory) return false
+        return true
+      })
+      for (let idx = 0; idx < children.length; idx++) {
+        const child = children[idx]
+        const isLast = idx === children.length - 1
+        if (child.isDirectory) {
+          lines.push(`${indent}${isLast ? '└── ' : '├── '}${child.name}/`)
           dirCount++
-          walk(childDirs[d], `${indent}${isLast ? '    ' : '│   '}`, depth + 1)
-        }
-        for (let f = 0; f < childFiles.length; f++) {
-          idx++
-          const isLast = idx === total
-          const cf = childFiles[f]
-          const name = prefix === '' ? cf.path : cf.path.substring(prefix.length)
-          lines.push(`${indent}${isLast ? '└── ' : '├── '}${name} (${formatHumanBytes(cf.size)})`)
+          walk(child.virtualPath, `${indent}${isLast ? '    ' : '│   '}`, depth + 1)
+        } else {
+          lines.push(`${indent}${isLast ? '└── ' : '├── '}${child.name} (${formatHumanBytes(child.size)})`)
           fileCount++
         }
       }
-
-      walk(rootRel, '', 1)
-      lines.push(`\n${dirCount} directories, ${fileCount} files`)
-      return new StageOutput(0, `${lines.join('\n')}\n`, '')
-    } catch (err) {
-      return new StageOutput(1, '', `tree: ${err instanceof Error ? err.message : `${err}`}\n`)
     }
+
+    walk(st.virtualPath, '', 1)
+    lines.push(dirsOnly ? `\n${dirCount} directories` : `\n${dirCount} directories, ${fileCount} files`)
+    return new ShellCommandOutput(0, `${lines.join('\n')}\n`, '')
   }
 
-  private cmdMkdir(args: string[], ctx: ShellRuntimeContext, workspace: PythonWorkspaceService): StageOutput {
+  private cmdMkdir(args: string[], vfs: TerminalVirtualFs, cwd: string): ShellCommandOutput {
     let parents = false
+    let modeSpec = ''
     const targets: string[] = []
-    for (let i = 0; i < args.length; i++) {
-      if (args[i] === '-p' || args[i] === '--parents') {
+    let i = 0
+    while (i < args.length) {
+      const a = args[i]
+      if (a === '-p' || a === '--parents') {
         parents = true
-      } else if (!args[i].startsWith('-')) {
-        targets.push(args[i])
+        i++
+        continue
       }
+      if ((a === '-m' || a === '--mode') && i + 1 < args.length) {
+        modeSpec = args[i + 1]
+        i += 2
+        continue
+      }
+      if (a.startsWith('-') && a.length > 1 && a !== '--') {
+        if (a.includes('p')) parents = true
+        i++
+        continue
+      }
+      if (a !== '--') targets.push(a)
+      i++
     }
     if (targets.length === 0) {
-      return new StageOutput(1, '', 'mkdir: 缺少目录操作数\n')
+      return new ShellCommandOutput(1, '', 'mkdir: 缺少目录操作数\n')
     }
-    const existingDirs = new Set<string>(this.collectAllWorkspaceDirectories(ctx.sessionId, workspace))
-    for (let i = 0; i < targets.length; i++) {
+    for (let t = 0; t < targets.length; t++) {
       try {
-        const resolved = resolveVirtualPath(targets[i], ctx.cwd)
-        if (resolved.space === 'attachments') {
-          return new StageOutput(1, '', `rm: 不能删除只读输入附件 '${targets[i]}'（/attachments 为只读目录）\n`)
+        vfs.mkdir(targets[t], cwd, parents)
+        if (modeSpec !== '') {
+          vfs.chmod(targets[t], cwd, modeSpec, false)
         }
-        if (resolved.space !== 'workspace' || resolved.relativePath === '') {
-          if (parents && resolved.space === 'workspace') {
-            continue
-          }
-          return new StageOutput(1, '', `mkdir: 无法创建目录 '${targets[i]}'\n`)
-        }
-        if (existingDirs.has(resolved.relativePath)) {
-          if (parents) {
-            continue
-          }
-          return new StageOutput(1, '', `mkdir: 无法创建目录 '${targets[i]}': 文件已存在\n`)
-        }
-        workspace.createDirectory(ctx.sessionId, resolved.relativePath)
-        existingDirs.add(resolved.relativePath)
       } catch (err) {
-        if (parents && `${err}`.includes('已存在')) {
-          continue
-        }
-        return new StageOutput(1, '', `mkdir: ${err instanceof Error ? err.message : `${err}`}\n`)
+        return new ShellCommandOutput(1, '', `mkdir: ${err instanceof Error ? err.message : `${err}`}\n`)
       }
     }
-    return new StageOutput(0, '', '')
+    return new ShellCommandOutput(0, '', '')
   }
 
-  private cmdTouch(args: string[], ctx: ShellRuntimeContext, workspace: PythonWorkspaceService): StageOutput {
-    const targets = args.filter((a: string): boolean => !a.startsWith('-'))
+  private cmdTouch(args: string[], vfs: TerminalVirtualFs, cwd: string): ShellCommandOutput {
+    let noCreate = false
+    const targets: string[] = []
+    let i = 0
+    while (i < args.length) {
+      const a = args[i]
+      if ((a === '-t' || a === '-d' || a === '-r') && i + 1 < args.length) {
+        i += 2
+        continue
+      }
+      if (a.startsWith('-') && a !== '--') {
+        if (a.includes('c')) noCreate = true
+        i++
+        continue
+      }
+      if (a !== '--') targets.push(a)
+      i++
+    }
     if (targets.length === 0) {
-      return new StageOutput(1, '', 'touch: 缺少文件操作数\n')
+      return new ShellCommandOutput(1, '', 'touch: 缺少文件操作数\n')
     }
-    const existing = new Map<string, PythonWorkspaceFileInfo>()
-    const files = workspace.listFiles(ctx.sessionId)
-    for (let i = 0; i < files.length; i++) {
-      existing.set(files[i].path, files[i])
-    }
-    for (let i = 0; i < targets.length; i++) {
+    for (let t = 0; t < targets.length; t++) {
       try {
-        const resolved = resolveVirtualPath(targets[i], ctx.cwd)
-        if (resolved.space === 'attachments') {
-          return new StageOutput(1, '', `rm: 不能删除只读输入附件 '${targets[i]}'（/attachments 为只读目录）\n`)
-        }
-        if (resolved.space !== 'workspace' || resolved.relativePath === '') {
-          return new StageOutput(1, '', `touch: 无效文件路径 '${targets[i]}'\n`)
-        }
-        if (existing.has(resolved.relativePath)) {
-          const bytes = workspace.readBytes(ctx.sessionId, resolved.relativePath)
-          workspace.writeBytes(ctx.sessionId, resolved.relativePath, bytes)
-        } else {
-          workspace.writeFile(ctx.sessionId, resolved.relativePath, '')
+        const st = vfs.stat(targets[t], cwd)
+        if (st !== null) {
+          if (!st.isDirectory) {
+            const bytes = vfs.readBytes(targets[t], cwd)
+            vfs.writeBytes(targets[t], cwd, bytes)
+          }
+        } else if (!noCreate) {
+          vfs.writeText(targets[t], cwd, '', false)
         }
       } catch (err) {
-        return new StageOutput(1, '', `touch: ${err instanceof Error ? err.message : `${err}`}\n`)
+        return new ShellCommandOutput(1, '', `touch: ${err instanceof Error ? err.message : `${err}`}\n`)
       }
     }
-    return new StageOutput(0, '', '')
+    return new ShellCommandOutput(0, '', '')
   }
 
-  private cmdRm(args: string[], ctx: ShellRuntimeContext, workspace: PythonWorkspaceService): StageOutput {
+  private cmdRm(args: string[], vfs: TerminalVirtualFs, cwd: string): ShellCommandOutput {
     let recursive = false
     let force = false
     const targets: string[] = []
     for (let i = 0; i < args.length; i++) {
       const a = args[i]
-      if (a.startsWith('-') && a.length > 1) {
+      if (a.startsWith('-') && a.length > 1 && a !== '--') {
         if (a.includes('r') || a.includes('R') || a.includes('d')) recursive = true
         if (a.includes('f')) force = true
-      } else {
+      } else if (a !== '--') {
         targets.push(a)
       }
     }
     if (targets.length === 0) {
-      return force ? new StageOutput(0, '', '') : new StageOutput(1, '', 'rm: 缺少操作数\n')
+      return force ? new ShellCommandOutput(0, '', '') : new ShellCommandOutput(1, '', 'rm: 缺少操作数\n')
     }
-    const dirs = new Set<string>(this.collectAllWorkspaceDirectories(ctx.sessionId, workspace))
     for (let i = 0; i < targets.length; i++) {
       try {
-        const resolved = resolveVirtualPath(targets[i], ctx.cwd)
-        if (resolved.space === 'attachments') {
-          return new StageOutput(1, '', `rm: 不能删除只读输入附件 '${targets[i]}'（/attachments 为只读目录）\n`)
+        vfs.remove(targets[i], cwd, recursive, force)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : `${err}`
+        if (!force || msg.includes('只读')) {
+          return new ShellCommandOutput(1, '', `rm: ${msg}\n`)
         }
-        if (resolved.space !== 'workspace' || resolved.relativePath === '') {
-          return new StageOutput(1, '', `rm: 不能删除工作区根目录 '${targets[i]}'\n`)
+      }
+    }
+    return new ShellCommandOutput(0, '', '')
+  }
+
+  private cmdCp(args: string[], vfs: TerminalVirtualFs, cwd: string): ShellCommandOutput {
+    let recursive = false
+    const positional: string[] = []
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i]
+      if (a.startsWith('-') && a.length > 1 && a !== '--') {
+        if (a.includes('r') || a.includes('R') || a.includes('a')) recursive = true
+      } else if (a !== '--') {
+        positional.push(a)
+      }
+    }
+    if (positional.length < 2) {
+      return new ShellCommandOutput(1, '', 'cp: 需要源路径与目标路径\n')
+    }
+    const dstRaw = positional[positional.length - 1]
+    const sources = positional.slice(0, positional.length - 1)
+
+    try {
+      const dstResolved = vfs.resolve(dstRaw, cwd)
+      if (dstResolved.space === 'attachments') {
+        return new ShellCommandOutput(1, '', `cp: 目标 '${dstRaw}' 位于只读目录 ${VIRTUAL_ATTACHMENTS_ROOT}\n`)
+      }
+      const dstStat = vfs.stat(dstRaw, cwd)
+      const dstIsDir = (dstStat !== null && dstStat.isDirectory) || dstRaw.endsWith('/') || dstRaw === '.' || dstRaw === '..'
+      if (sources.length > 1 && !dstIsDir) {
+        return new ShellCommandOutput(1, '', `cp: 目标 '${dstRaw}' 不是目录\n`)
+      }
+
+      const copyTree = (srcVPath: string, dstVPath: string): void => {
+        const st = vfs.stat(srcVPath, cwd)
+        if (st === null) {
+          throw new Error(`无法获取 '${srcVPath}' 的状态: 没有那个文件或目录`)
         }
-        const rel = resolved.relativePath
-        if (dirs.has(rel)) {
-          if (!recursive) {
-            return new StageOutput(1, '', `rm: 无法删除 '${targets[i]}': 是一个目录（请加 -r）\n`)
-          }
-          // Delete all files under directory + directory itself
-          const currentFiles = workspace.listFiles(ctx.sessionId)
-          for (let f = 0; f < currentFiles.length; f++) {
-            if (currentFiles[f].path.startsWith(`${rel}/`)) {
-              workspace.deleteFile(ctx.sessionId, currentFiles[f].path)
+        if (!st.isDirectory) {
+          const bytes = vfs.readBytes(srcVPath, cwd)
+          vfs.writeBytes(dstVPath, cwd, bytes)
+          if (vfs.fileModes.has(st.virtualPath)) {
+            const dstRes = vfs.resolve(dstVPath, cwd)
+            if (dstRes.space === 'workspace' || dstRes.space === 'tmp') {
+              vfs.fileModes.set(dstRes.virtualPath, st.mode)
             }
           }
-          workspace.deleteDirectory(ctx.sessionId, rel)
+          return
+        }
+        if (!recursive) {
+          throw new Error(`略过目录 '${srcVPath}'（需使用 -r）`)
+        }
+        const dstCheck = vfs.resolve(dstVPath, cwd)
+        if (dstCheck.space === 'workspace' || dstCheck.space === 'tmp') {
+          vfs.mkdir(dstVPath, cwd, true)
+        }
+        const children = vfs.listDirectory(srcVPath, cwd)
+        for (let c = 0; c < children.length; c++) {
+          const child = children[c]
+          copyTree(child.virtualPath, `${dstVPath.replace(/\/+$/, '')}/${child.name}`)
+        }
+      }
+
+      for (let s = 0; s < sources.length; s++) {
+        const srcRaw = sources[s]
+        const srcResolved = vfs.resolve(srcRaw, cwd)
+        if (srcResolved.space === 'attachments' && srcResolved.relativePath !== '') {
+          const att = resolveSessionVirtualAttachment(vfs.sessionId, srcResolved.relativePath)
+          if (att === null) {
+            return new ShellCommandOutput(
+              1,
+              '',
+              `cp: 未找到输入附件 '${srcRaw}'（可执行 ls -la ${VIRTUAL_ATTACHMENTS_ROOT} 查看可用附件）\n`
+            )
+          }
+          const bytes = vfs.readAttachmentBytes(att)
+          const baseName = sources.length > 1 ? att.virtualName : att.sanitizedWorkspaceName
+          const targetPath = dstIsDir ? `${dstResolved.virtualPath.replace(/\/+$/, '')}/${baseName}` : dstResolved.virtualPath
+          vfs.writeBytes(targetPath, cwd, bytes)
           continue
         }
-        const deleted = workspace.deleteFile(ctx.sessionId, rel)
-        if (!deleted && !force) {
-          return new StageOutput(1, '', `rm: 无法删除 '${targets[i]}': 没有那个文件或目录\n`)
+        const srcStat = vfs.stat(srcRaw, cwd)
+        if (srcStat === null) {
+          return new ShellCommandOutput(1, '', `cp: 无法访问 '${srcRaw}': 没有那个文件或目录\n`)
         }
-      } catch (err) {
-        if (!force) {
-          return new StageOutput(1, '', `rm: ${err instanceof Error ? err.message : `${err}`}\n`)
-        }
+        const baseName = srcStat.name === '/' ? 'root' : srcStat.name
+        const finalDst = dstIsDir
+          ? (srcStat.space === 'attachments' && srcStat.relativePath === ''
+            ? dstResolved.virtualPath
+            : `${dstResolved.virtualPath.replace(/\/+$/, '')}/${baseName}`)
+          : dstResolved.virtualPath
+        copyTree(srcStat.virtualPath, finalDst)
       }
+      return new ShellCommandOutput(0, '', '')
+    } catch (err) {
+      return new ShellCommandOutput(1, '', `cp: ${err instanceof Error ? err.message : `${err}`}\n`)
     }
-    return new StageOutput(0, '', '')
   }
 
-  private readRegisteredAttachmentBytes(att: RegisteredDocumentAttachment): Uint8Array {
-    if (att.filePath.trim() !== '') {
-      return getAttachmentStorageService().readBytesSync(att.filePath)
-    }
-    if (att.base64Data.trim() !== '') {
-      const helper = new util.Base64Helper()
-      return helper.decodeSync(att.base64Data)
-    }
-    throw new Error(`附件 '${att.name !== '' ? att.name : att.attachmentId}' 缺少可读取的本地文件数据`)
-  }
-
-  private readVirtualFileBytes(
-    resolved: ResolvedVirtualTarget,
-    rawLabel: string,
-    ctx: ShellRuntimeContext,
-    workspace: PythonWorkspaceService
-  ): Uint8Array {
-    if (resolved.space === 'attachments') {
-      if (resolved.relativePath === '') {
-        throw new Error(`'${rawLabel}' 是输入附件挂载目录`)
+  private cmdMv(args: string[], vfs: TerminalVirtualFs, cwd: string): ShellCommandOutput {
+    const positional: string[] = []
+    for (let i = 0; i < args.length; i++) {
+      if (!args[i].startsWith('-') || args[i] === '--') {
+        if (args[i] !== '--') positional.push(args[i])
       }
-      const entry = resolveSessionVirtualAttachment(ctx.sessionId, resolved.relativePath)
-      if (entry === null) {
-        throw new Error(`未找到输入附件 '${rawLabel}'（可执行 ls -la ${VIRTUAL_ATTACHMENTS_ROOT} 查看可用附件）`)
+    }
+    if (positional.length < 2) {
+      return new ShellCommandOutput(1, '', 'mv: 需要源路径与目标路径\n')
+    }
+    for (let i = 0; i < positional.length - 1; i++) {
+      try {
+        const src = vfs.resolve(positional[i], cwd)
+        if (src.space === 'attachments') {
+          return new ShellCommandOutput(
+            1,
+            '',
+            `mv: '${positional[i]}' 位于只读输入附件目录 ${VIRTUAL_ATTACHMENTS_ROOT}，请改用 cp 导入工作区\n`
+          )
+        }
+      } catch (_err) {
       }
-      return this.readRegisteredAttachmentBytes(entry.attachment)
     }
-    if (resolved.space !== 'workspace' || resolved.relativePath === '') {
-      throw new Error(`无效文件路径 '${rawLabel}'`)
+    const copyRes = this.cmdCp(['-r'].concat(positional), vfs, cwd)
+    if (copyRes.exitCode !== 0) {
+      return new ShellCommandOutput(copyRes.exitCode, copyRes.stdout, copyRes.stderr.replace(/^cp:/, 'mv:'))
     }
-    return workspace.readBytes(ctx.sessionId, resolved.relativePath)
+    const sources = positional.slice(0, positional.length - 1)
+    return this.cmdRm(['-rf'].concat(sources), vfs, cwd)
   }
 
   private cmdAttachments(
     invokedAs: string,
     args: string[],
-    ctx: ShellRuntimeContext,
-    workspace: PythonWorkspaceService
-  ): StageOutput {
+    vfs: TerminalVirtualFs,
+    cwd: string
+  ): ShellCommandOutput {
     const sub = invokedAs === 'import-attachment'
       ? 'import'
       : (args.length > 0 && !args[0].startsWith('-') ? args[0].toLowerCase() : 'list')
@@ -2347,10 +2378,10 @@ export class WorkspaceTerminalService {
       ? args
       : (args.length > 0 && !args[0].startsWith('-') ? args.slice(1) : args)
 
-    const entries = listSessionVirtualAttachments(ctx.sessionId)
+    const entries = listSessionVirtualAttachments(vfs.sessionId)
     if (sub === 'list' || sub === 'ls') {
       if (entries.length === 0) {
-        return new StageOutput(0, '当前会话没有已登记的输入附件。\n', '')
+        return new ShellCommandOutput(0, '当前会话没有已登记的输入附件。\n', '')
       }
       const lines: string[] = [`当前会话输入附件（共 ${entries.length} 个，挂载于 ${VIRTUAL_ATTACHMENTS_ROOT}）：`]
       for (let i = 0; i < entries.length; i++) {
@@ -2359,226 +2390,88 @@ export class WorkspaceTerminalService {
         lines.push(`  - ${VIRTUAL_ATTACHMENTS_ROOT}/${e.virtualName}  (attachmentId: ${e.attachment.attachmentId}, ${mime}, ${formatHumanBytes(e.attachment.size)})`)
       }
       lines.push(`提示: 执行 cp "${VIRTUAL_ATTACHMENTS_ROOT}/<文件名>" ${VIRTUAL_WORKSPACE_ROOT}/ 或 attachments import <文件名|attachmentId|--all> [目标路径] 即可导入工作区。`)
-      return new StageOutput(0, `${lines.join('\n')}\n`, '')
+      return new ShellCommandOutput(0, `${lines.join('\n')}\n`, '')
     }
 
     if (sub === 'import' || sub === 'cp' || sub === 'add') {
-      if (ctx.sessionId === '' || !workspace.isReady()) {
-        return new StageOutput(1, '', 'attachments import: 当前没有活动会话工作区\n')
+      if (vfs.sessionId === '') {
+        return new ShellCommandOutput(1, '', 'attachments import: 当前没有活动会话工作区\n')
       }
       let importAll = false
       const positional: string[] = []
       for (let i = 0; i < rest.length; i++) {
-        if (rest[i] === '--all' || rest[i] === '-a') {
-          importAll = true
-        } else if (!rest[i].startsWith('-')) {
-          positional.push(rest[i])
-        }
+        if (rest[i] === '--all' || rest[i] === '-a') importAll = true
+        else if (!rest[i].startsWith('-')) positional.push(rest[i])
       }
       if (importAll) {
         if (entries.length === 0) {
-          return new StageOutput(1, '', 'attachments import: 当前会话没有可导入的输入附件\n')
+          return new ShellCommandOutput(1, '', 'attachments import: 当前会话没有可导入的输入附件\n')
         }
-        const dstRaw = positional.length > 0 ? positional[0] : '.'
+        const dstRaw = positional.length > 0 ? positional[0] : VIRTUAL_WORKSPACE_ROOT
         try {
-          const dst = resolveVirtualPath(dstRaw, ctx.cwd)
-          if (dst.space !== 'workspace') {
-            return new StageOutput(1, '', `attachments import: 目标路径必须位于 ${VIRTUAL_WORKSPACE_ROOT}\n`)
+          const dst = vfs.resolve(dstRaw, cwd)
+          if (dst.space !== 'workspace' && dst.space !== 'tmp') {
+            return new ShellCommandOutput(1, '', `attachments import: 目标路径必须位于 ${VIRTUAL_WORKSPACE_ROOT} 或 ${VIRTUAL_TMP_ROOT}\n`)
           }
           const importedLines: string[] = []
           for (let i = 0; i < entries.length; i++) {
             const entry = entries[i]
-            const bytes = this.readRegisteredAttachmentBytes(entry.attachment)
-            const targetRel = dst.relativePath === ''
-              ? entry.virtualName
-              : `${dst.relativePath}/${entry.virtualName}`
-            const normalizedTarget = normalizePythonWorkspacePath(targetRel)
-            workspace.writeBytes(ctx.sessionId, normalizedTarget, bytes)
-            importedLines.push(`[attachments] 已导入 ${VIRTUAL_ATTACHMENTS_ROOT}/${entry.virtualName} -> ${VIRTUAL_WORKSPACE_ROOT}/${normalizedTarget} (${formatHumanBytes(bytes.byteLength)})`)
+            const bytes = vfs.readAttachmentBytes(entry)
+            const targetVPath = `${dst.virtualPath.replace(/\/+$/, '')}/${entry.virtualName}`
+            vfs.writeBytes(targetVPath, cwd, bytes)
+            importedLines.push(`[attachments] 已导入 ${VIRTUAL_ATTACHMENTS_ROOT}/${entry.virtualName} -> ${targetVPath} (${formatHumanBytes(bytes.byteLength)})`)
           }
-          return new StageOutput(0, `${importedLines.join('\n')}\n`, '')
+          return new ShellCommandOutput(0, `${importedLines.join('\n')}\n`, '')
         } catch (err) {
-          return new StageOutput(1, '', `attachments import: ${err instanceof Error ? err.message : `${err}`}\n`)
+          return new ShellCommandOutput(1, '', `attachments import: ${err instanceof Error ? err.message : `${err}`}\n`)
         }
       }
 
       if (positional.length === 0) {
-        return new StageOutput(1, '', '用法: attachments [list | import <文件名|attachmentId|--all> [目标路径]]\n')
+        return new ShellCommandOutput(1, '', '用法: attachments [list | import <文件名|attachmentId|--all> [目标路径]]\n')
       }
       let selector = positional[0]
       if (selector.startsWith(`${VIRTUAL_ATTACHMENTS_ROOT}/`)) {
         selector = selector.substring(VIRTUAL_ATTACHMENTS_ROOT.length + 1)
       }
-      const entry = resolveSessionVirtualAttachment(ctx.sessionId, selector)
+      const entry = resolveSessionVirtualAttachment(vfs.sessionId, selector)
       if (entry === null) {
-        return new StageOutput(1, '', `attachments import: 未找到输入附件 '${positional[0]}'（执行 attachments list 查看可用附件）\n`)
+        return new ShellCommandOutput(1, '', `attachments import: 未找到输入附件 '${positional[0]}'（执行 attachments list 查看可用附件）\n`)
       }
       try {
-        const bytes = this.readRegisteredAttachmentBytes(entry.attachment)
-        const dstRaw = positional.length >= 2 ? positional[1] : '.'
-        const dst = resolveVirtualPath(dstRaw, ctx.cwd)
-        if (dst.space !== 'workspace') {
-          return new StageOutput(1, '', `attachments import: 目标路径必须位于 ${VIRTUAL_WORKSPACE_ROOT}\n`)
+        const bytes = vfs.readAttachmentBytes(entry)
+        const dstRaw = positional.length >= 2 ? positional[1] : (cwd.startsWith(VIRTUAL_WORKSPACE_ROOT) ? '.' : VIRTUAL_WORKSPACE_ROOT)
+        const dst = vfs.resolve(dstRaw, cwd)
+        if (dst.space !== 'workspace' && dst.space !== 'tmp') {
+          return new ShellCommandOutput(1, '', `attachments import: 目标路径必须位于 ${VIRTUAL_WORKSPACE_ROOT} 或 ${VIRTUAL_TMP_ROOT}\n`)
         }
-        const dirs = new Set<string>(this.collectAllWorkspaceDirectories(ctx.sessionId, workspace))
-        const dstIsDir = dst.relativePath === '' || dirs.has(dst.relativePath) || dstRaw.endsWith('/') || dstRaw === '.'
-        const targetRel = dstIsDir
-          ? (dst.relativePath === '' ? entry.sanitizedWorkspaceName : `${dst.relativePath}/${entry.sanitizedWorkspaceName}`)
-          : dst.relativePath
-        const normalizedTarget = normalizePythonWorkspacePath(targetRel)
-        workspace.writeBytes(ctx.sessionId, normalizedTarget, bytes)
-        return new StageOutput(
+        const dstIsDir = vfs.isDirectory(dstRaw, cwd) || dstRaw.endsWith('/') || dstRaw === '.'
+        const targetVPath = dstIsDir
+          ? `${dst.virtualPath.replace(/\/+$/, '')}/${entry.sanitizedWorkspaceName}`
+          : dst.virtualPath
+        vfs.writeBytes(targetVPath, cwd, bytes)
+        return new ShellCommandOutput(
           0,
-          `[attachments] 已导入 ${VIRTUAL_ATTACHMENTS_ROOT}/${entry.virtualName} -> ${VIRTUAL_WORKSPACE_ROOT}/${normalizedTarget} (${formatHumanBytes(bytes.byteLength)})\n`,
+          `[attachments] 已导入 ${VIRTUAL_ATTACHMENTS_ROOT}/${entry.virtualName} -> ${targetVPath} (${formatHumanBytes(bytes.byteLength)})\n`,
           ''
         )
       } catch (err) {
-        return new StageOutput(1, '', `attachments import: ${err instanceof Error ? err.message : `${err}`}\n`)
+        return new ShellCommandOutput(1, '', `attachments import: ${err instanceof Error ? err.message : `${err}`}\n`)
       }
     }
 
-    return new StageOutput(1, '', `attachments: 未知子命令 '${sub}'（支持: list, import）\n`)
+    return new ShellCommandOutput(1, '', `attachments: 未知子命令 '${sub}'（支持: list, import）\n`)
   }
 
-  private cmdCp(args: string[], ctx: ShellRuntimeContext, workspace: PythonWorkspaceService): StageOutput {
-    let recursive = false
-    const positional: string[] = []
-    for (let i = 0; i < args.length; i++) {
-      const a = args[i]
-      if (a.startsWith('-') && a.length > 1) {
-        if (a.includes('r') || a.includes('R') || a.includes('a')) recursive = true
-      } else {
-        positional.push(a)
-      }
-    }
-    if (positional.length < 2) {
-      return new StageOutput(1, '', 'cp: 需要源路径与目标路径\n')
-    }
-    const dstRaw = positional[positional.length - 1]
-    const sources = positional.slice(0, positional.length - 1)
-    try {
-      const dst = resolveVirtualPath(dstRaw, ctx.cwd)
-      if (dst.space === 'attachments') {
-        return new StageOutput(1, '', `cp: 目标 '${dstRaw}' 位于只读目录 ${VIRTUAL_ATTACHMENTS_ROOT}\n`)
-      }
-      const dirs = new Set<string>(this.collectAllWorkspaceDirectories(ctx.sessionId, workspace))
-      const dstIsDir = dst.space === 'output'
-        ? (dst.relativePath === '' || dstRaw.endsWith('/'))
-        : (dst.relativePath === '' || dirs.has(dst.relativePath) || dstRaw.endsWith('/') || dstRaw === '.')
-
-      if (sources.length > 1 && !dstIsDir) {
-        return new StageOutput(1, '', `cp: 目标 '${dstRaw}' 不是目录\n`)
-      }
-
-      for (let s = 0; s < sources.length; s++) {
-        const src = resolveVirtualPath(sources[s], ctx.cwd)
-        if (src.space === 'attachments') {
-          if (src.relativePath === '') {
-            if (!recursive) {
-              return new StageOutput(1, '', `cp: 略过目录 '${sources[s]}'（需使用 -r 或 attachments import --all）\n`)
-            }
-            const attEntries = listSessionVirtualAttachments(ctx.sessionId)
-            for (let a = 0; a < attEntries.length; a++) {
-              const entry = attEntries[a]
-              const bytes = this.readRegisteredAttachmentBytes(entry.attachment)
-              const destRel = dstIsDir
-                ? (dst.relativePath === '' ? entry.virtualName : `${dst.relativePath}/${entry.virtualName}`)
-                : `${dst.relativePath}/${entry.virtualName}`
-              const normalizedDest = normalizePythonWorkspacePath(destRel)
-              if (dst.space === 'output') {
-                this.stageArtifactBytes(normalizedDest, bytes, ctx)
-              } else {
-                workspace.writeBytes(ctx.sessionId, normalizedDest, bytes)
-              }
-            }
-            continue
-          }
-          const entry = resolveSessionVirtualAttachment(ctx.sessionId, src.relativePath)
-          if (entry === null) {
-            return new StageOutput(1, '', `cp: 未找到输入附件 '${sources[s]}'（可执行 ls -la ${VIRTUAL_ATTACHMENTS_ROOT} 查看可用附件）\n`)
-          }
-          const bytes = this.readRegisteredAttachmentBytes(entry.attachment)
-          const baseName = sources.length > 1 ? entry.virtualName : entry.sanitizedWorkspaceName
-          const targetRel = dstIsDir
-            ? (dst.relativePath === '' ? baseName : `${dst.relativePath}/${baseName}`)
-            : dst.relativePath
-          const normalizedTarget = normalizePythonWorkspacePath(targetRel)
-          if (dst.space === 'output') {
-            this.stageArtifactBytes(normalizedTarget, bytes, ctx)
-          } else {
-            workspace.writeBytes(ctx.sessionId, normalizedTarget, bytes)
-          }
-          continue
-        }
-        if (src.space !== 'workspace' || src.relativePath === '') {
-          return new StageOutput(1, '', `cp: 无效源路径 '${sources[s]}'\n`)
-        }
-        if (dirs.has(src.relativePath)) {
-          if (!recursive) {
-            return new StageOutput(1, '', `cp: 略过目录 '${sources[s]}'（需使用 -r）\n`)
-          }
-          const srcBase = src.relativePath.substring(src.relativePath.lastIndexOf('/') + 1)
-          const allFiles = workspace.listFiles(ctx.sessionId)
-          for (let f = 0; f < allFiles.length; f++) {
-            if (allFiles[f].path.startsWith(`${src.relativePath}/`)) {
-              const tail = allFiles[f].path.substring(src.relativePath.length + 1)
-              const destRel = dstIsDir
-                ? (dst.relativePath === '' ? `${srcBase}/${tail}` : `${dst.relativePath}/${srcBase}/${tail}`)
-                : `${dst.relativePath}/${tail}`
-              const bytes = workspace.readBytes(ctx.sessionId, allFiles[f].path)
-              if (dst.space === 'output') {
-                this.stageArtifactBytes(destRel, bytes, ctx)
-              } else {
-                workspace.writeBytes(ctx.sessionId, destRel, bytes)
-              }
-            }
-          }
-          continue
-        }
-        const bytes = workspace.readBytes(ctx.sessionId, src.relativePath)
-        const baseName = src.relativePath.substring(src.relativePath.lastIndexOf('/') + 1)
-        const targetRel = dstIsDir
-          ? (dst.relativePath === '' ? baseName : `${dst.relativePath}/${baseName}`)
-          : dst.relativePath
-        if (dst.space === 'output') {
-          this.stageArtifactBytes(targetRel, bytes, ctx)
-        } else {
-          workspace.writeBytes(ctx.sessionId, targetRel, bytes)
-        }
-      }
-      return new StageOutput(0, '', '')
-    } catch (err) {
-      return new StageOutput(1, '', `cp: ${err instanceof Error ? err.message : `${err}`}\n`)
-    }
-  }
-
-  private cmdMv(args: string[], ctx: ShellRuntimeContext, workspace: PythonWorkspaceService): StageOutput {
-    const positional = args.filter((a: string): boolean => !a.startsWith('-'))
-    if (positional.length < 2) {
-      return new StageOutput(1, '', 'mv: 需要源路径与目标路径\n')
-    }
-    for (let i = 0; i < positional.length - 1; i++) {
-      try {
-        const src = resolveVirtualPath(positional[i], ctx.cwd)
-        if (src.space === 'attachments') {
-          return new StageOutput(1, '', `mv: '${positional[i]}' 位于只读输入附件目录 ${VIRTUAL_ATTACHMENTS_ROOT}，请改用 cp 导入工作区\n`)
-        }
-      } catch (_err) {}
-    }
-    const copyRes = this.cmdCp(['-r'].concat(positional), ctx, workspace)
-    if (copyRes.exitCode !== 0) {
-      return new StageOutput(copyRes.exitCode, copyRes.stdout, copyRes.stderr.replace(/^cp:/, 'mv:'))
-    }
-    const sources = positional.slice(0, positional.length - 1)
-    return this.cmdRm(['-rf'].concat(sources), ctx, workspace)
-  }
+  // ---- Multimodal View / OCR / PDF Inspection ----
 
   private maybeAttachNativeMultimodal(
     relPath: string,
     bytes: Uint8Array,
-    ctx: ShellRuntimeContext,
+    ctx: ShellExecutionContext,
     workspace: PythonWorkspaceService,
-    overrideRegistered?: RegisteredDocumentAttachment
+    overrideRegistered?: RegisteredDocumentAttachment,
+    isWorkspaceDiskFile: boolean = true
   ): string {
     const mime = overrideRegistered !== undefined && overrideRegistered.mimeType !== ''
       ? overrideRegistered.mimeType
@@ -2592,7 +2485,7 @@ export class WorkspaceTerminalService {
     if (overrideRegistered !== undefined) {
       id = overrideRegistered.attachmentId
       diskPath = overrideRegistered.filePath
-    } else {
+    } else if (isWorkspaceDiskFile && ctx.sessionId !== '' && workspace.isReady()) {
       let modifiedAt = 0
       const list = workspace.listFiles(ctx.sessionId)
       for (let i = 0; i < list.length; i++) {
@@ -2602,7 +2495,13 @@ export class WorkspaceTerminalService {
         }
       }
       id = `workspace:${relPath}:${modifiedAt}`
-      diskPath = workspace.getFilePath(ctx.sessionId, relPath)
+      try {
+        diskPath = workspace.getFilePath(ctx.sessionId, relPath)
+      } catch (_e) {
+        diskPath = ''
+      }
+    } else {
+      id = `tmp:${relPath}:${Date.now()}`
     }
     const accepted = pushNativeFileInput(
       ctx.toolContext,
@@ -2620,22 +2519,30 @@ export class WorkspaceTerminalService {
     return ''
   }
 
-  private buildRegisteredWorkspaceAttachment(
+  private buildRegisteredVirtualAttachment(
     relPath: string,
     bytes: Uint8Array,
-    ctx: ShellRuntimeContext,
-    workspace: PythonWorkspaceService
+    ctx: ShellExecutionContext,
+    workspace: PythonWorkspaceService,
+    isWorkspaceDiskFile: boolean
   ): RegisteredDocumentAttachment {
     const mime = getWorkspaceMimeType(relPath)
-    let modifiedAt = 0
-    const list = workspace.listFiles(ctx.sessionId)
-    for (let i = 0; i < list.length; i++) {
-      if (list[i].path === relPath) {
-        modifiedAt = list[i].modifiedAt
-        break
+    let modifiedAt = Date.now()
+    let filePath = ''
+    if (isWorkspaceDiskFile && ctx.sessionId !== '' && workspace.isReady()) {
+      const list = workspace.listFiles(ctx.sessionId)
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].path === relPath) {
+          modifiedAt = list[i].modifiedAt
+          break
+        }
+      }
+      try {
+        filePath = workspace.getFilePath(ctx.sessionId, relPath)
+      } catch (_e) {
+        filePath = ''
       }
     }
-    const filePath = workspace.getFilePath(ctx.sessionId, relPath)
     const attachment = new MessageAttachment(
       `workspace:${relPath}:${modifiedAt}`,
       mime.startsWith('image/') ? AttachmentType.IMAGE : AttachmentType.FILE,
@@ -2644,6 +2551,9 @@ export class WorkspaceTerminalService {
       mime,
       bytes.byteLength
     )
+    if (filePath === '') {
+      attachment.base64Data = encodeWorkspaceBytes(bytes)
+    }
     return new RegisteredDocumentAttachment(ctx.sessionId, attachment)
   }
 
@@ -2663,10 +2573,11 @@ export class WorkspaceTerminalService {
     displayLabel: string,
     bytes: Uint8Array,
     opts: WorkspaceRichViewOptions,
-    ctx: ShellRuntimeContext,
+    ctx: ShellExecutionContext,
     workspace: PythonWorkspaceService,
-    overrideRegistered?: RegisteredDocumentAttachment
-  ): Promise<StageOutput> {
+    overrideRegistered?: RegisteredDocumentAttachment,
+    isWorkspaceDiskFile: boolean = true
+  ): Promise<ShellCommandOutput> {
     const mime = overrideRegistered !== undefined &&
       overrideRegistered.mimeType.trim() !== '' &&
       overrideRegistered.mimeType.trim().toLowerCase() !== 'application/octet-stream'
@@ -2676,15 +2587,21 @@ export class WorkspaceTerminalService {
     const resolveRegistered = (): RegisteredDocumentAttachment => {
       return overrideRegistered !== undefined
         ? overrideRegistered
-        : this.buildRegisteredWorkspaceAttachment(relPath, bytes, ctx, workspace)
+        : this.buildRegisteredVirtualAttachment(relPath, bytes, ctx, workspace, isWorkspaceDiskFile)
     }
 
-    // 1. Images: native vision -> ModLens gateway -> local CoreVisionKit OCR
     if (mime.startsWith('image/') && mime !== 'image/svg+xml') {
       if (!opts.forceText && !opts.forceOcr) {
-        const mmHint = this.maybeAttachNativeMultimodal(relPath, bytes, ctx, workspace, overrideRegistered)
+        const mmHint = this.maybeAttachNativeMultimodal(
+          relPath,
+          bytes,
+          ctx,
+          workspace,
+          overrideRegistered,
+          isWorkspaceDiskFile
+        )
         if (mmHint !== '') {
-          return new StageOutput(
+          return new ShellCommandOutput(
             0,
             `[view] ${displayLabel} (${mime}, ${formatHumanBytes(bytes.byteLength)}): 原始图片已随本轮结果作为原生视觉输入附上 (nativeInput=true)，请直接查看图片内容作答，无需再调用外部视觉或图片工具。\n`,
             ''
@@ -2696,7 +2613,7 @@ export class WorkspaceTerminalService {
           try {
             const parsed = JSON.parse(modLensJson) as Record<string, Object>
             if (parsed['ok'] === true) {
-              return new StageOutput(0, `[view · 视觉分析] ${displayLabel}:\n${modLensJson}\n`, '')
+              return new ShellCommandOutput(0, `[view · 视觉分析] ${displayLabel}:\n${modLensJson}\n`, '')
             }
           } catch (_err) {
           }
@@ -2704,29 +2621,27 @@ export class WorkspaceTerminalService {
         const ocrRes = await getImageTextRecognitionService().recognizeAttachment(registered, opts.maxChars)
         if (ocrRes.ok && ocrRes.text.trim() !== '') {
           const truncNote = ocrRes.truncated ? `\n... [OCR 文本已截断至 ${opts.maxChars} 字符]` : ''
-          return new StageOutput(
+          return new ShellCommandOutput(
             0,
             `[view · 本地 OCR] ${displayLabel} (${mime}, ${formatHumanBytes(bytes.byteLength)}):\n${ocrRes.text}${truncNote}\n`,
             ''
           )
         }
-        return new StageOutput(
+        return new ShellCommandOutput(
           0,
           `[view] ${displayLabel} (${mime}, ${formatHumanBytes(bytes.byteLength)}): ${ocrRes.message}\n`,
           ''
         )
       }
-
       const registered = resolveRegistered()
       const ocrRes = await getImageTextRecognitionService().recognizeAttachment(registered, opts.maxChars)
       if (ocrRes.ok && ocrRes.text.trim() !== '') {
         const truncNote = ocrRes.truncated ? `\n... [OCR 文本已截断至 ${opts.maxChars} 字符]` : ''
-        return new StageOutput(0, `${ocrRes.text}${truncNote}\n`, '')
+        return new ShellCommandOutput(0, `${ocrRes.text}${truncNote}\n`, '')
       }
-      return new StageOutput(0, `[${displayLabel}: ${ocrRes.message}]\n`, '')
+      return new ShellCommandOutput(0, `[${displayLabel}: ${ocrRes.message}]\n`, '')
     }
 
-    // 2. PDF: page-image rendering (`--pages` / `--images`) OR native PDF / text-layer + auto-OCR
     if (mime === 'application/pdf') {
       const registered = resolveRegistered()
       const wantPageImages = opts.asImages || opts.pageSpec !== ''
@@ -2737,7 +2652,7 @@ export class WorkspaceTerminalService {
         const render = await getPdfTextExtractionService()
           .renderPages(registered, opts.pageSpec, clampedMaxPages, !useNativeVision)
         if (!render.ok) {
-          return new StageOutput(1, '', `view: ${displayLabel}: ${render.message}\n`)
+          return new ShellCommandOutput(1, '', `view: ${displayLabel}: ${render.message}\n`)
         }
         const renderedNums: number[] = []
         const pageTexts: string[] = []
@@ -2766,14 +2681,14 @@ export class WorkspaceTerminalService {
           }
         }
         if (attachedAny) {
-          return new StageOutput(
+          return new ShellCommandOutput(
             0,
             `[view · PDF 页面图] ${displayLabel}: 共 ${render.pageCount} 页，已渲染第 [${renderedNums.join(', ')}] 页并作为本轮原生图片输入附上 (nativeInput=true)，可直接查看版面、图表、表格与公式，无需调用外部 PDF 或视觉工具。\n`,
             ''
           )
         }
         const body = pageTexts.length > 0 ? pageTexts.join('\n\n') : '[未识别到页面文字]'
-        return new StageOutput(
+        return new ShellCommandOutput(
           0,
           `[view · PDF 页面 OCR] ${displayLabel} (共 ${render.pageCount} 页，第 [${renderedNums.join(', ')}] 页):\n${body}\n`,
           ''
@@ -2781,9 +2696,16 @@ export class WorkspaceTerminalService {
       }
 
       if (!opts.forceText && !opts.forceOcr) {
-        const mmHint = this.maybeAttachNativeMultimodal(relPath, bytes, ctx, workspace, overrideRegistered)
+        const mmHint = this.maybeAttachNativeMultimodal(
+          relPath,
+          bytes,
+          ctx,
+          workspace,
+          overrideRegistered,
+          isWorkspaceDiskFile
+        )
         if (mmHint !== '') {
-          return new StageOutput(
+          return new ShellCommandOutput(
             0,
             `[view] ${displayLabel} (application/pdf, ${formatHumanBytes(bytes.byteLength)}): 原始 PDF 已随本轮结果作为原生文档输入附上 (nativeInput=true)，可直接阅读作答；如需逐页查看版面或图表细节，可执行 view --pages 1-4 ${displayLabel}。\n`,
             ''
@@ -2802,18 +2724,24 @@ export class WorkspaceTerminalService {
         : ''
       if (pdfRes.ok && pdfRes.text.trim() !== '') {
         const truncNote = pdfRes.truncated ? `\n... [PDF 文本已截断至 ${opts.maxChars} 字符]` : ''
-        return new StageOutput(0, `${pdfRes.text}${truncNote}${visionTip}\n`, '')
+        return new ShellCommandOutput(0, `${pdfRes.text}${truncNote}${visionTip}\n`, '')
       }
-      return new StageOutput(1, '', `view: ${displayLabel}: ${pdfRes.message}${visionTip}\n`)
+      return new ShellCommandOutput(1, '', `view: ${displayLabel}: ${pdfRes.message}${visionTip}\n`)
     }
 
-    // 3. Office documents (.docx / .xlsx): native document input -> local OOXML structured extraction
     if (lower.endsWith('.docx') || lower.endsWith('.xlsx')) {
       const ext = lower.endsWith('.xlsx') ? '.xlsx' : '.docx'
       if (!opts.forceText && !opts.forceOcr) {
-        const mmHint = this.maybeAttachNativeMultimodal(relPath, bytes, ctx, workspace, overrideRegistered)
+        const mmHint = this.maybeAttachNativeMultimodal(
+          relPath,
+          bytes,
+          ctx,
+          workspace,
+          overrideRegistered,
+          isWorkspaceDiskFile
+        )
         if (mmHint !== '') {
-          return new StageOutput(
+          return new ShellCommandOutput(
             0,
             `[view] ${displayLabel} (${mime}, ${formatHumanBytes(bytes.byteLength)}): 原始文档已随本轮结果作为原生文档输入附上 (nativeInput=true)，可直接阅读。\n`,
             ''
@@ -2825,25 +2753,33 @@ export class WorkspaceTerminalService {
         .extractAttachment(registered, ext, opts.maxChars)
       if (officeRes.ok) {
         const truncNote = officeRes.truncated ? `\n... [文档文本已截断至 ${opts.maxChars} 字符]` : ''
-        return new StageOutput(0, `${officeRes.text}${truncNote}\n`, '')
+        return new ShellCommandOutput(0, `${officeRes.text}${truncNote}\n`, '')
       }
-      return new StageOutput(1, '', `view: ${displayLabel}: ${officeRes.message}\n`)
+      return new ShellCommandOutput(1, '', `view: ${displayLabel}: ${officeRes.message}\n`)
     }
 
-    // 4. Plain UTF-8 text or generic binary fallback
     const text = decodeWorkspaceText(bytes, relPath)
     if (text !== undefined) {
-      return new StageOutput(0, text === '' || text.endsWith('\n') ? text : `${text}\n`, '')
+      return new ShellCommandOutput(0, text === '' || text.endsWith('\n') ? text : `${text}\n`, '')
     }
-    const mmHint = this.maybeAttachNativeMultimodal(relPath, bytes, ctx, workspace, overrideRegistered)
-    return new StageOutput(0, `[二进制文件: ${relPath} | ${mime} | ${bytes.byteLength} 字节${mmHint}]\n`, '')
+    const mmHint = this.maybeAttachNativeMultimodal(
+      relPath,
+      bytes,
+      ctx,
+      workspace,
+      overrideRegistered,
+      isWorkspaceDiskFile
+    )
+    return new ShellCommandOutput(0, `[二进制文件: ${relPath} | ${mime} | ${bytes.byteLength} 字节${mmHint}]\n`, '')
   }
 
   private async cmdView(
     args: string[],
-    ctx: ShellRuntimeContext,
+    vfs: TerminalVirtualFs,
+    cwd: string,
+    ctx: ShellExecutionContext,
     workspace: PythonWorkspaceService
-  ): Promise<StageOutput> {
+  ): Promise<ShellCommandOutput> {
     const opts = new WorkspaceRichViewOptions()
     const targets: string[] = []
     let i = 0
@@ -2868,17 +2804,13 @@ export class WorkspaceTerminalService {
       }
       if (a === '--max-pages' && i + 1 < args.length) {
         const parsed = Number.parseInt(args[i + 1], 10)
-        if (!Number.isNaN(parsed) && parsed > 0) {
-          opts.maxPages = parsed
-        }
+        if (!Number.isNaN(parsed) && parsed > 0) opts.maxPages = parsed
         i += 2
         continue
       }
       if (a.startsWith('--max-pages=')) {
         const parsed = Number.parseInt(a.substring('--max-pages='.length), 10)
-        if (!Number.isNaN(parsed) && parsed > 0) {
-          opts.maxPages = parsed
-        }
+        if (!Number.isNaN(parsed) && parsed > 0) opts.maxPages = parsed
         i++
         continue
       }
@@ -2894,9 +2826,7 @@ export class WorkspaceTerminalService {
       }
       if ((a === '--max-chars' || a === '-c') && i + 1 < args.length) {
         const parsed = Number.parseInt(args[i + 1], 10)
-        if (!Number.isNaN(parsed) && parsed > 0) {
-          opts.maxChars = parsed
-        }
+        if (!Number.isNaN(parsed) && parsed > 0) opts.maxChars = parsed
         i += 2
         continue
       }
@@ -2905,21 +2835,16 @@ export class WorkspaceTerminalService {
         i += 2
         continue
       }
-      if (!a.startsWith('-')) {
-        targets.push(a)
-      }
+      if (!a.startsWith('-')) targets.push(a)
       i++
     }
 
     if (targets.length === 0) {
-      return new StageOutput(
+      return new ShellCommandOutput(
         1,
         '',
         '用法: view [--pages 1-4] [--images] [--text] [--ocr] [--prompt "关注点"] <文件...>\n'
       )
-    }
-    if (ctx.sessionId === '' || !workspace.isReady()) {
-      return new StageOutput(1, '', 'view: 当前没有活动会话工作区\n')
     }
 
     const outChunks: string[] = []
@@ -2927,31 +2852,28 @@ export class WorkspaceTerminalService {
     let exitCode = 0
     for (let t = 0; t < targets.length; t++) {
       try {
-        const resolved = resolveVirtualPath(targets[t], ctx.cwd)
+        const resolved = vfs.resolve(targets[t], cwd)
         let bytes: Uint8Array
-        let effectiveRel = resolved.relativePath
+        let effectiveRel = resolved.relativePath !== '' ? resolved.relativePath : targets[t]
         let overrideReg: RegisteredDocumentAttachment | undefined = undefined
+        const isWsDisk = resolved.space === 'workspace'
         if (resolved.space === 'attachments') {
           if (resolved.relativePath === '') {
             exitCode = 1
             errChunks.push(`view: ${targets[t]}: 请指定具体的输入附件文件名或 attachmentId\n`)
             continue
           }
-          const entry = resolveSessionVirtualAttachment(ctx.sessionId, resolved.relativePath)
+          const entry: VirtualAttachmentItem | null = resolveSessionVirtualAttachment(vfs.sessionId, resolved.relativePath)
           if (entry === null) {
             exitCode = 1
             errChunks.push(`view: ${targets[t]}: 未找到该输入附件\n`)
             continue
           }
-          bytes = this.readRegisteredAttachmentBytes(entry.attachment)
+          bytes = vfs.readAttachmentBytes(entry)
           effectiveRel = entry.sanitizedWorkspaceName
           overrideReg = entry.attachment
-        } else if (resolved.space === 'workspace' && resolved.relativePath !== '') {
-          bytes = workspace.readBytes(ctx.sessionId, resolved.relativePath)
         } else {
-          exitCode = 1
-          errChunks.push(`view: ${targets[t]}: 请提供有效的文件路径\n`)
-          continue
+          bytes = vfs.readBytes(targets[t], cwd)
         }
         if (targets.length > 1) {
           outChunks.push(`${t > 0 ? '\n' : ''}==> ${targets[t]} <==\n`)
@@ -2963,30 +2885,27 @@ export class WorkspaceTerminalService {
           opts,
           ctx,
           workspace,
-          overrideReg
+          overrideReg,
+          isWsDisk
         )
-        if (sub.exitCode !== 0) {
-          exitCode = sub.exitCode
-        }
-        if (sub.stdout !== '') {
-          outChunks.push(sub.stdout)
-        }
-        if (sub.stderr !== '') {
-          errChunks.push(sub.stderr)
-        }
+        if (sub.exitCode !== 0) exitCode = sub.exitCode
+        if (sub.stdout !== '') outChunks.push(sub.stdout)
+        if (sub.stderr !== '') errChunks.push(sub.stderr)
       } catch (err) {
         exitCode = 1
         errChunks.push(`view: ${targets[t]}: ${err instanceof Error ? err.message : `${err}`}\n`)
       }
     }
-    return new StageOutput(exitCode, outChunks.join(''), errChunks.join(''))
+    return new ShellCommandOutput(exitCode, outChunks.join(''), errChunks.join(''))
   }
 
   private async cmdPdfToText(
     args: string[],
-    ctx: ShellRuntimeContext,
+    vfs: TerminalVirtualFs,
+    cwd: string,
+    ctx: ShellExecutionContext,
     workspace: PythonWorkspaceService
-  ): Promise<StageOutput> {
+  ): Promise<ShellCommandOutput> {
     const opts = new WorkspaceRichViewOptions()
     opts.forceText = true
     const positional: string[] = []
@@ -3000,40 +2919,31 @@ export class WorkspaceTerminalService {
       }
       if ((a === '--max-chars' || a === '-l') && i + 1 < args.length) {
         const parsed = Number.parseInt(args[i + 1], 10)
-        if (!Number.isNaN(parsed) && parsed > 0) {
-          opts.maxChars = parsed
-        }
+        if (!Number.isNaN(parsed) && parsed > 0) opts.maxChars = parsed
         i += 2
         continue
       }
-      if (!a.startsWith('-') || a === '-') {
-        positional.push(a)
-      }
+      if (!a.startsWith('-') || a === '-') positional.push(a)
       i++
     }
     if (positional.length === 0 || positional[0] === '-') {
-      return new StageOutput(1, '', '用法: pdftotext [--ocr] <input.pdf> [output.txt|-]\n')
-    }
-    if (ctx.sessionId === '' || !workspace.isReady()) {
-      return new StageOutput(1, '', 'pdftotext: 当前没有活动会话工作区\n')
+      return new ShellCommandOutput(1, '', '用法: pdftotext [--ocr] <input.pdf> [output.txt|-]\n')
     }
     try {
-      const src = resolveVirtualPath(positional[0], ctx.cwd)
+      const src = vfs.resolve(positional[0], cwd)
       let bytes: Uint8Array
       let effectiveRel = src.relativePath
       let overrideReg: RegisteredDocumentAttachment | undefined = undefined
       if (src.space === 'attachments' && src.relativePath !== '') {
-        const entry = resolveSessionVirtualAttachment(ctx.sessionId, src.relativePath)
+        const entry = resolveSessionVirtualAttachment(vfs.sessionId, src.relativePath)
         if (entry === null) {
-          return new StageOutput(1, '', `pdftotext: ${positional[0]}: 未找到该输入附件\n`)
+          return new ShellCommandOutput(1, '', `pdftotext: ${positional[0]}: 未找到该输入附件\n`)
         }
-        bytes = this.readRegisteredAttachmentBytes(entry.attachment)
+        bytes = vfs.readAttachmentBytes(entry)
         effectiveRel = entry.sanitizedWorkspaceName
         overrideReg = entry.attachment
-      } else if (src.space === 'workspace' && src.relativePath !== '') {
-        bytes = workspace.readBytes(ctx.sessionId, src.relativePath)
       } else {
-        return new StageOutput(1, '', `pdftotext: ${positional[0]}: 无效的 PDF 路径\n`)
+        bytes = vfs.readBytes(positional[0], cwd)
       }
       const extracted = await this.inspectWorkspaceRichFile(
         effectiveRel,
@@ -3042,82 +2952,109 @@ export class WorkspaceTerminalService {
         opts,
         ctx,
         workspace,
-        overrideReg
+        overrideReg,
+        src.space === 'workspace'
       )
       if (extracted.exitCode !== 0) {
-        return new StageOutput(extracted.exitCode, extracted.stdout, extracted.stderr.replace(/^view:/, 'pdftotext:'))
+        return new ShellCommandOutput(extracted.exitCode, extracted.stdout, extracted.stderr.replace(/^view:/, 'pdftotext:'))
       }
       if (positional.length >= 2 && positional[1] !== '-') {
-        this.writeRedirectionTarget(positional[1], extracted.stdout, false, ctx, workspace)
-        return new StageOutput(0, '', '')
+        vfs.writeText(positional[1], cwd, extracted.stdout, false)
+        return new ShellCommandOutput(0, '', '')
       }
       return extracted
     } catch (err) {
-      return new StageOutput(1, '', `pdftotext: ${err instanceof Error ? err.message : `${err}`}\n`)
+      return new ShellCommandOutput(1, '', `pdftotext: ${err instanceof Error ? err.message : `${err}`}\n`)
     }
   }
+
+  // ---- Upgraded VFS Text & Stream Coreutils ----
 
   private async cmdCat(
     args: string[],
     stdinData: string,
-    ctx: ShellRuntimeContext,
+    vfs: TerminalVirtualFs,
+    cwd: string,
+    ctx: ShellExecutionContext,
     workspace: PythonWorkspaceService
-  ): Promise<StageOutput> {
-    let numberLines = false
+  ): Promise<ShellCommandOutput> {
+    let numberAll = false
+    let numberNonBlank = false
+    let squeezeBlank = false
+    let showEnds = false
     const files: string[] = []
+
     for (let i = 0; i < args.length; i++) {
-      if (args[i] === '-n' || args[i] === '-b') {
-        numberLines = true
-      } else if (!args[i].startsWith('-') || args[i] === '-') {
-        files.push(args[i])
+      const a = args[i]
+      if (a.startsWith('-') && a.length > 1 && a !== '--') {
+        if (a.includes('n')) numberAll = true
+        if (a.includes('b')) numberNonBlank = true
+        if (a.includes('s')) squeezeBlank = true
+        if (a.includes('E') || a.includes('A')) showEnds = true
+      } else if (a !== '--') {
+        files.push(a)
       }
     }
+    if (numberNonBlank) numberAll = false
 
     let currentLineNum = 1
-
-    const applyNumbering = (content: string): string => {
-      if (!numberLines || content === '') {
+    const formatText = (content: string): string => {
+      if (!numberAll && !numberNonBlank && !squeezeBlank && !showEnds) {
         return content
       }
-      const hasTrailingNewline = content.endsWith('\n')
-      const raw = hasTrailingNewline ? content.substring(0, content.length - 1) : content
+      if (content === '') return ''
+      const hasTrail = content.endsWith('\n')
+      const raw = hasTrail ? content.substring(0, content.length - 1) : content
       const lines = raw.split('\n')
-      const numbered: string[] = []
+      const out: string[] = []
+      let prevBlank = false
       for (let i = 0; i < lines.length; i++) {
-        const num = `${currentLineNum++}`.padStart(6, ' ')
-        numbered.push(`${num}\t${lines[i]}`)
+        const line = lines[i]
+        const isBlank = line === ''
+        if (squeezeBlank && isBlank && prevBlank) {
+          continue
+        }
+        prevBlank = isBlank
+        let rendered = showEnds ? `${line}$` : line
+        if (numberAll || (numberNonBlank && !isBlank)) {
+          rendered = `${`${currentLineNum++}`.padStart(6, ' ')}\t${rendered}`
+        }
+        out.push(rendered)
       }
-      return numbered.join('\n') + (hasTrailingNewline ? '\n' : '')
+      return out.join('\n') + (hasTrail ? '\n' : '')
     }
 
     if (files.length === 0) {
-      return new StageOutput(0, applyNumbering(stdinData), '')
+      return new ShellCommandOutput(0, formatText(stdinData), '')
     }
 
     const chunks: string[] = []
     for (let i = 0; i < files.length; i++) {
       if (files[i] === '-') {
-        chunks.push(applyNumbering(stdinData))
+        chunks.push(formatText(stdinData))
         continue
       }
       try {
-        const resolved = resolveVirtualPath(files[i], ctx.cwd)
-        if ((resolved.space !== 'workspace' && resolved.space !== 'attachments') || resolved.relativePath === '') {
-          return new StageOutput(1, chunks.join(''), `cat: ${files[i]}: 是一个目录\n`)
+        const st = vfs.stat(files[i], cwd)
+        if (st === null) {
+          return new ShellCommandOutput(1, chunks.join(''), `cat: ${files[i]}: 没有那个文件或目录\n`)
         }
-        let bytes: Uint8Array
-        let effectiveRel = resolved.relativePath
+        if (st.isDirectory) {
+          return new ShellCommandOutput(1, chunks.join(''), `cat: ${files[i]}: 是一个目录\n`)
+        }
         let overrideReg: RegisteredDocumentAttachment | undefined = undefined
-        if (resolved.space === 'attachments') {
-          const entry = resolveSessionVirtualAttachment(ctx.sessionId, resolved.relativePath)
+        let effectiveRel = st.relativePath !== '' ? st.relativePath : st.name
+        let bytes: Uint8Array
+        if (st.space === 'attachments') {
+          const entry = resolveSessionVirtualAttachment(vfs.sessionId, st.relativePath)
           if (entry === null) {
-            return new StageOutput(1, chunks.join(''), `cat: ${files[i]}: 未找到该输入附件\n`)
+            return new ShellCommandOutput(1, chunks.join(''), `cat: ${files[i]}: 未找到该输入附件\n`)
           }
-          bytes = this.readRegisteredAttachmentBytes(entry.attachment)
+          bytes = vfs.readAttachmentBytes(entry)
           effectiveRel = entry.sanitizedWorkspaceName
           overrideReg = entry.attachment
         } else {
-          bytes = workspace.readBytes(ctx.sessionId, resolved.relativePath)
+          bytes = vfs.readBytes(files[i], cwd)
         }
         const text = decodeWorkspaceText(bytes, effectiveRel)
         if (text === undefined) {
@@ -3130,50 +3067,49 @@ export class WorkspaceTerminalService {
               new WorkspaceRichViewOptions(),
               ctx,
               workspace,
-              overrideReg
+              overrideReg,
+              st.space === 'workspace'
             )
-            if (richOut.stdout !== '') {
-              chunks.push(richOut.stdout)
-            }
+            if (richOut.stdout !== '') chunks.push(richOut.stdout)
             if (richOut.exitCode !== 0 && richOut.stderr !== '') {
-              return new StageOutput(richOut.exitCode, chunks.join(''), richOut.stderr)
+              return new ShellCommandOutput(richOut.exitCode, chunks.join(''), richOut.stderr)
             }
           } else {
-            const mmHint = this.maybeAttachNativeMultimodal(effectiveRel, bytes, ctx, workspace, overrideReg)
+            const mmHint = this.maybeAttachNativeMultimodal(
+              effectiveRel,
+              bytes,
+              ctx,
+              workspace,
+              overrideReg,
+              st.space === 'workspace'
+            )
             chunks.push(`[二进制文件: ${effectiveRel} | ${mime} | ${bytes.byteLength} 字节${mmHint}]\n`)
           }
         } else {
-          chunks.push(applyNumbering(text))
+          chunks.push(formatText(text))
         }
       } catch (err) {
-        return new StageOutput(1, chunks.join(''), `cat: ${files[i]}: ${err instanceof Error ? err.message : `${err}`}\n`)
+        return new ShellCommandOutput(1, chunks.join(''), `cat: ${files[i]}: ${err instanceof Error ? err.message : `${err}`}\n`)
       }
     }
-    return new StageOutput(0, chunks.join(''), '')
+    return new ShellCommandOutput(0, chunks.join(''), '')
   }
 
-  private cmdTee(
-    args: string[],
-    stdinData: string,
-    ctx: ShellRuntimeContext,
-    workspace: PythonWorkspaceService
-  ): StageOutput {
+  private cmdTee(args: string[], stdinData: string, vfs: TerminalVirtualFs, cwd: string): ShellCommandOutput {
     let append = false
     const targets: string[] = []
     for (let i = 0; i < args.length; i++) {
-      if (args[i] === '-a' || args[i] === '--append') {
-        append = true
-      } else if (!args[i].startsWith('-')) {
-        targets.push(args[i])
-      }
+      if (args[i] === '-a' || args[i] === '--append') append = true
+      else if (args[i] === '-i') continue
+      else if (!args[i].startsWith('-')) targets.push(args[i])
     }
     try {
       for (let i = 0; i < targets.length; i++) {
-        this.writeRedirectionTarget(targets[i], stdinData, append, ctx, workspace)
+        vfs.writeText(targets[i], cwd, stdinData, append)
       }
-      return new StageOutput(0, stdinData, '')
+      return new ShellCommandOutput(0, stdinData, '')
     } catch (err) {
-      return new StageOutput(1, stdinData, `tee: ${err instanceof Error ? err.message : `${err}`}\n`)
+      return new ShellCommandOutput(1, stdinData, `tee: ${err instanceof Error ? err.message : `${err}`}\n`)
     }
   }
 
@@ -3181,17 +3117,36 @@ export class WorkspaceTerminalService {
     args: string[],
     stdinData: string,
     isHead: boolean,
-    ctx: ShellRuntimeContext,
-    workspace: PythonWorkspaceService
-  ): StageOutput {
+    vfs: TerminalVirtualFs,
+    cwd: string
+  ): ShellCommandOutput {
     let count = 10
+    let fromStartPlus = false
+    let excludeLastMinus = false
+    let byteMode = false
+    let quietHeaders = false
+    let verboseHeaders = false
     const files: string[] = []
     let i = 0
     while (i < args.length) {
       const a = args[i]
-      if (a === '-n' && i + 1 < args.length) {
-        const parsed = Number.parseInt(args[i + 1], 10)
-        if (!Number.isNaN(parsed) && parsed >= 0) count = parsed
+      if ((a === '-n' || a === '--lines') && i + 1 < args.length) {
+        const spec = args[i + 1]
+        if (!isHead && spec.startsWith('+')) {
+          fromStartPlus = true
+          count = Math.max(1, Number.parseInt(spec.substring(1), 10) || 1)
+        } else if (isHead && spec.startsWith('-')) {
+          excludeLastMinus = true
+          count = Math.max(0, Number.parseInt(spec.substring(1), 10) || 0)
+        } else {
+          count = Math.max(0, Math.abs(Number.parseInt(spec, 10) || 0))
+        }
+        i += 2
+        continue
+      }
+      if ((a === '-c' || a === '--bytes') && i + 1 < args.length) {
+        byteMode = true
+        count = Math.max(0, Math.abs(Number.parseInt(args[i + 1], 10) || 0))
         i += 2
         continue
       }
@@ -3200,198 +3155,325 @@ export class WorkspaceTerminalService {
         i++
         continue
       }
-      if (!a.startsWith('-')) {
+      if (a === '-q' || a === '--quiet' || a === '--silent') {
+        quietHeaders = true
+        i++
+        continue
+      }
+      if (a === '-v' || a === '--verbose') {
+        verboseHeaders = true
+        i++
+        continue
+      }
+      if (!a.startsWith('-') || a === '-') {
         files.push(a)
       }
       i++
     }
 
-    const sliceLines = (content: string): string => {
-      if (content === '' || count === 0) return ''
+    const sliceContent = (content: string): string => {
+      if (content === '' || (count === 0 && !fromStartPlus && !excludeLastMinus)) return ''
+      if (byteMode) {
+        return isHead ? content.substring(0, count) : content.substring(Math.max(0, content.length - count))
+      }
       const normalized = content.replace(/\r\n/g, '\n')
       const hasTrail = normalized.endsWith('\n')
       const lines = (hasTrail ? normalized.substring(0, normalized.length - 1) : normalized).split('\n')
-      const selected = isHead ? lines.slice(0, count) : lines.slice(Math.max(0, lines.length - count))
-      return `${selected.join('\n')}\n`
+      let selected: string[]
+      if (isHead) {
+        selected = excludeLastMinus ? lines.slice(0, Math.max(0, lines.length - count)) : lines.slice(0, count)
+      } else {
+        selected = fromStartPlus ? lines.slice(Math.max(0, count - 1)) : lines.slice(Math.max(0, lines.length - count))
+      }
+      return selected.length > 0 ? `${selected.join('\n')}\n` : ''
     }
 
     if (files.length === 0) {
-      return new StageOutput(0, sliceLines(stdinData), '')
+      return new ShellCommandOutput(0, sliceContent(stdinData), '')
     }
 
     const out: string[] = []
     const cmdName = isHead ? 'head' : 'tail'
+    const showHdr = verboseHeaders || (!quietHeaders && files.length > 1)
     for (let f = 0; f < files.length; f++) {
       try {
-        const resolved = resolveVirtualPath(files[f], ctx.cwd)
-        const bytes = this.readVirtualFileBytes(resolved, files[f], ctx, workspace)
-        const nameHint = resolved.space === 'attachments'
-          ? (resolveSessionVirtualAttachment(ctx.sessionId, resolved.relativePath)?.sanitizedWorkspaceName ?? resolved.relativePath)
-          : resolved.relativePath
-        const text = decodeWorkspaceText(bytes, nameHint)
-        if (text === undefined) {
-          return new StageOutput(1, out.join(''), `${cmdName}: ${files[f]}: 二进制文件无法按行截取\n`)
+        let text: string
+        if (files[f] === '-') {
+          text = stdinData
+        } else if (byteMode) {
+          const rawBytes = vfs.readBytes(files[f], cwd, Math.max(4096, count))
+          const sliced = isHead
+            ? rawBytes.slice(0, count)
+            : rawBytes.slice(Math.max(0, rawBytes.byteLength - count))
+          const decoded = decodeWorkspaceText(sliced, files[f])
+          if (decoded !== undefined) {
+            if (showHdr) out.push(`${f > 0 ? '\n' : ''}==> ${files[f]} <==\n`)
+            out.push(decoded)
+            continue
+          }
+          let latin = ''
+          for (let b = 0; b < sliced.byteLength; b++) latin += String.fromCharCode(sliced[b])
+          if (showHdr) out.push(`${f > 0 ? '\n' : ''}==> ${files[f]} <==\n`)
+          out.push(latin)
+          continue
+        } else {
+          const maybeText = vfs.tryReadText(files[f], cwd)
+          if (maybeText === undefined) {
+            return new ShellCommandOutput(1, out.join(''), `${cmdName}: ${files[f]}: 二进制文件无法按行截取\n`)
+          }
+          text = maybeText
         }
-        if (files.length > 1) {
+        if (showHdr) {
           out.push(`${f > 0 ? '\n' : ''}==> ${files[f]} <==\n`)
         }
-        out.push(sliceLines(text))
+        out.push(sliceContent(text))
       } catch (err) {
-        return new StageOutput(1, out.join(''), `${cmdName}: ${err instanceof Error ? err.message : `${err}`}\n`)
+        return new ShellCommandOutput(1, out.join(''), `${cmdName}: ${err instanceof Error ? err.message : `${err}`}\n`)
       }
     }
-    return new StageOutput(0, out.join(''), '')
+    return new ShellCommandOutput(0, out.join(''), '')
   }
 
-  private cmdWc(
-    args: string[],
-    stdinData: string,
-    ctx: ShellRuntimeContext,
-    workspace: PythonWorkspaceService
-  ): StageOutput {
+  private cmdWc(args: string[], stdinData: string, vfs: TerminalVirtualFs, cwd: string): ShellCommandOutput {
     let showLines = false
     let showWords = false
     let showBytes = false
+    let showChars = false
+    let showMaxLine = false
     const files: string[] = []
+
     for (let i = 0; i < args.length; i++) {
       const a = args[i]
-      if (a.startsWith('-') && a.length > 1) {
+      if (a.startsWith('-') && a.length > 1 && a !== '--') {
         if (a.includes('l')) showLines = true
         if (a.includes('w')) showWords = true
-        if (a.includes('c') || a.includes('m')) showBytes = true
-      } else {
+        if (a.includes('c')) showBytes = true
+        if (a.includes('m')) showChars = true
+        if (a.includes('L')) showMaxLine = true
+      } else if (a !== '--') {
         files.push(a)
       }
     }
-    if (!showLines && !showWords && !showBytes) {
+    if (!showLines && !showWords && !showBytes && !showChars && !showMaxLine) {
       showLines = true
       showWords = true
       showBytes = true
     }
 
-    const formatStats = (lines: number, words: number, bytes: number, label: string): string => {
+    const activeFlagCount =
+      (showLines ? 1 : 0) + (showWords ? 1 : 0) + (showBytes ? 1 : 0) + (showChars ? 1 : 0) + (showMaxLine ? 1 : 0)
+
+    const formatStats = (l: number, w: number, b: number, c: number, maxL: number, label: string): string => {
       const cols: string[] = []
-      if (showLines) cols.push(`${lines}`.padStart(7, ' '))
-      if (showWords) cols.push(`${words}`.padStart(7, ' '))
-      if (showBytes) cols.push(`${bytes}`.padStart(7, ' '))
+      const pad = (n: number): string => activeFlagCount === 1 && label === '' ? `${n}` : `${n}`.padStart(7, ' ')
+      if (showLines) cols.push(pad(l))
+      if (showWords) cols.push(pad(w))
+      if (showChars) cols.push(pad(c))
+      if (showBytes) cols.push(pad(b))
+      if (showMaxLine) cols.push(pad(maxL))
       return label !== '' ? `${cols.join(' ')} ${label}` : cols.join(' ').trim()
     }
 
-    const countText = (text: string, byteLen: number, label: string): string => {
-      let lineCount = 0
+    const measure = (text: string, byteLen: number): number[] => {
+      let lc = 0
       for (let i = 0; i < text.length; i++) {
-        if (text.charCodeAt(i) === 10) lineCount++
+        if (text.charCodeAt(i) === 10) lc++
       }
       const trimmed = text.trim()
-      const wordCount = trimmed === '' ? 0 : trimmed.split(/\s+/).length
-      return formatStats(lineCount, wordCount, byteLen, label)
+      const wc = trimmed === '' ? 0 : trimmed.split(/\s+/).length
+      let maxL = 0
+      const splitLines = text.replace(/\r\n/g, '\n').split('\n')
+      for (let i = 0; i < splitLines.length; i++) {
+        if (splitLines[i].length > maxL) maxL = splitLines[i].length
+      }
+      return [lc, wc, byteLen, text.length, maxL]
     }
 
     if (files.length === 0) {
-      const bytes = new util.TextEncoder().encodeInto(stdinData).byteLength
-      return new StageOutput(0, `${countText(stdinData, bytes, '')}\n`, '')
+      const bLen = new util.TextEncoder().encodeInto(stdinData).byteLength
+      const m = measure(stdinData, bLen)
+      return new ShellCommandOutput(0, `${formatStats(m[0], m[1], m[2], m[3], m[4], '')}\n`, '')
     }
 
     const outLines: string[] = []
-    let totalL = 0
-    let totalW = 0
-    let totalB = 0
+    let totL = 0
+    let totW = 0
+    let totB = 0
+    let totC = 0
+    let totMax = 0
     for (let i = 0; i < files.length; i++) {
       try {
-        const resolved = resolveVirtualPath(files[i], ctx.cwd)
-        const bytes = this.readVirtualFileBytes(resolved, files[i], ctx, workspace)
-        const nameHint = resolved.space === 'attachments'
-          ? (resolveSessionVirtualAttachment(ctx.sessionId, resolved.relativePath)?.sanitizedWorkspaceName ?? resolved.relativePath)
-          : resolved.relativePath
-        const text = decodeWorkspaceText(bytes, nameHint) ?? ''
-        let lc = 0
-        for (let c = 0; c < text.length; c++) {
-          if (text.charCodeAt(c) === 10) lc++
-        }
-        const wc = text.trim() === '' ? 0 : text.trim().split(/\s+/).length
-        totalL += lc
-        totalW += wc
-        totalB += bytes.byteLength
-        outLines.push(formatStats(lc, wc, bytes.byteLength, files[i]))
+        const bytes = files[i] === '-'
+          ? new util.TextEncoder().encodeInto(stdinData)
+          : vfs.readBytes(files[i], cwd)
+        const text = files[i] === '-' ? stdinData : (decodeWorkspaceText(bytes, files[i]) ?? '')
+        const m = measure(text, bytes.byteLength)
+        totL += m[0]
+        totW += m[1]
+        totB += m[2]
+        totC += m[3]
+        if (m[4] > totMax) totMax = m[4]
+        outLines.push(formatStats(m[0], m[1], m[2], m[3], m[4], files[i]))
       } catch (err) {
-        return new StageOutput(1, '', `wc: ${err instanceof Error ? err.message : `${err}`}\n`)
+        return new ShellCommandOutput(1, '', `wc: ${err instanceof Error ? err.message : `${err}`}\n`)
       }
     }
     if (files.length > 1) {
-      outLines.push(formatStats(totalL, totalW, totalB, 'total'))
+      outLines.push(formatStats(totL, totW, totB, totC, totMax, 'total'))
     }
-    return new StageOutput(0, `${outLines.join('\n')}\n`, '')
+    return new ShellCommandOutput(0, `${outLines.join('\n')}\n`, '')
   }
 
   private cmdGrep(
     cmd: string,
     args: string[],
     stdinData: string,
-    ctx: ShellRuntimeContext,
-    workspace: PythonWorkspaceService
-  ): StageOutput {
+    vfs: TerminalVirtualFs,
+    cwd: string
+  ): ShellCommandOutput {
     let ignoreCase = false
     let showLineNum = cmd === 'rg'
     let recursive = cmd === 'rg'
     let invert = false
     let countOnly = false
-    let filesOnly = false
-    let fixedStrings = false
+    let filesWithMatch = false
+    let filesWithoutMatch = false
+    let fixedStrings = cmd === 'fgrep'
+    let onlyMatching = false
+    let wordRegexp = false
+    let lineRegexp = false
+    let quiet = false
+    let forceNoFilename = false
+    let forceWithFilename = false
+    let maxCount = 0
     let beforeCtx = 0
     let afterCtx = 0
+    const includeGlobs: RegExp[] = []
+    const excludeGlobs: RegExp[] = []
+    const patterns: string[] = []
     const positional: string[] = []
 
     let i = 0
     while (i < args.length) {
       const a = args[i]
-      if ((a === '-C' || a === '-A' || a === '-B') && i + 1 < args.length) {
+      if ((a === '-C' || a === '-A' || a === '-B' || a === '-m') && i + 1 < args.length) {
         const n = Math.max(0, Number.parseInt(args[i + 1], 10) || 0)
         if (a === '-C') {
           beforeCtx = n
           afterCtx = n
-        } else if (a === '-A') {
-          afterCtx = n
-        } else {
-          beforeCtx = n
-        }
+        } else if (a === '-A') afterCtx = n
+        else if (a === '-B') beforeCtx = n
+        else maxCount = n
         i += 2
         continue
       }
       if (a === '-e' && i + 1 < args.length) {
-        positional.push(args[i + 1])
+        patterns.push(args[i + 1])
         i += 2
         continue
       }
-      if (a.startsWith('-') && a.length > 1 && a !== '--') {
-        if (a.includes('i')) ignoreCase = true
-        if (a.includes('n')) showLineNum = true
-        if (a.includes('r') || a.includes('R')) recursive = true
-        if (a.includes('v')) invert = true
-        if (a.includes('c')) countOnly = true
-        if (a.includes('l')) filesOnly = true
-        if (a.includes('F')) fixedStrings = true
+      if (a === '-f' && i + 1 < args.length) {
+        try {
+          const pText = vfs.readText(args[i + 1], cwd)
+          const pLines = pText.replace(/\r\n/g, '\n').split('\n')
+          for (let k = 0; k < pLines.length; k++) {
+            if (pLines[k] !== '') patterns.push(pLines[k])
+          }
+        } catch (err) {
+          return new ShellCommandOutput(2, '', `${cmd}: ${err instanceof Error ? err.message : `${err}`}\n`)
+        }
+        i += 2
+        continue
+      }
+      if (a.startsWith('--include=')) {
+        includeGlobs.push(globPatternToRegExp(a.substring('--include='.length)))
         i++
         continue
       }
-      if (a !== '--') {
-        positional.push(a)
+      if (a.startsWith('--exclude=')) {
+        excludeGlobs.push(globPatternToRegExp(a.substring('--exclude='.length)))
+        i++
+        continue
       }
+      if ((a === '-g' || a === '--glob') && i + 1 < args.length) {
+        const g = args[i + 1]
+        if (g.startsWith('!')) excludeGlobs.push(globPatternToRegExp(g.substring(1)))
+        else includeGlobs.push(globPatternToRegExp(g))
+        i += 2
+        continue
+      }
+      if (a === '--') {
+        for (let k = i + 1; k < args.length; k++) positional.push(args[k])
+        break
+      }
+      if (a.startsWith('--')) {
+        if (a === '--ignore-case') ignoreCase = true
+        else if (a === '--line-number') showLineNum = true
+        else if (a === '--recursive') recursive = true
+        else if (a === '--invert-match') invert = true
+        else if (a === '--count') countOnly = true
+        else if (a === '--files-with-matches') filesWithMatch = true
+        else if (a === '--files-without-match') filesWithoutMatch = true
+        else if (a === '--fixed-strings') fixedStrings = true
+        else if (a === '--only-matching') onlyMatching = true
+        else if (a === '--word-regexp') wordRegexp = true
+        else if (a === '--line-regexp') lineRegexp = true
+        else if (a === '--quiet' || a === '--silent') quiet = true
+        else if (a === '--no-filename') forceNoFilename = true
+        else if (a === '--with-filename') forceWithFilename = true
+        i++
+        continue
+      }
+      if (a.startsWith('-') && a.length > 1) {
+        for (let c = 1; c < a.length; c++) {
+          const ch = a.charAt(c)
+          if (ch === 'i') ignoreCase = true
+          else if (ch === 'n') showLineNum = true
+          else if (ch === 'r' || ch === 'R') recursive = true
+          else if (ch === 'v') invert = true
+          else if (ch === 'c') countOnly = true
+          else if (ch === 'l') filesWithMatch = true
+          else if (ch === 'L') filesWithoutMatch = true
+          else if (ch === 'F') fixedStrings = true
+          else if (ch === 'o') onlyMatching = true
+          else if (ch === 'w') wordRegexp = true
+          else if (ch === 'x') lineRegexp = true
+          else if (ch === 'q' || ch === 's') quiet = ch === 'q' ? true : quiet
+          else if (ch === 'h') forceNoFilename = true
+          else if (ch === 'H') forceWithFilename = true
+        }
+        i++
+        continue
+      }
+      positional.push(a)
       i++
     }
 
-    if (positional.length === 0) {
-      return new StageOutput(2, '', `${cmd}: 缺少匹配模式\n`)
+    if (patterns.length === 0) {
+      if (positional.length === 0) {
+        return new ShellCommandOutput(2, '', `${cmd}: 缺少匹配模式\n`)
+      }
+      patterns.push(positional[0])
+      positional.splice(0, 1)
     }
 
-    const patternRaw = positional[0]
-    const targetArgs = positional.slice(1)
-    const escapedPattern = fixedStrings ? patternRaw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : patternRaw
-    let regex: RegExp
+    const compiledParts: string[] = []
+    for (let p = 0; p < patterns.length; p++) {
+      let src = fixedStrings ? patterns[p].replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : patterns[p]
+      if (wordRegexp) src = `\\b(?:${src})\\b`
+      if (lineRegexp) src = `^(?:${src})$`
+      compiledParts.push(`(?:${src})`)
+    }
+    const unionSrc = compiledParts.join('|')
+    let lineRegex: RegExp
+    let globalRegex: RegExp
     try {
-      regex = new RegExp(escapedPattern, ignoreCase ? 'i' : '')
+      lineRegex = new RegExp(unionSrc, ignoreCase ? 'i' : '')
+      globalRegex = new RegExp(unionSrc, ignoreCase ? 'gi' : 'g')
     } catch (_err) {
-      const fallbackEsc = patternRaw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      regex = new RegExp(fallbackEsc, ignoreCase ? 'i' : '')
+      const safe = patterns[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      lineRegex = new RegExp(safe, ignoreCase ? 'i' : '')
+      globalRegex = new RegExp(safe, ignoreCase ? 'gi' : 'g')
     }
 
     const outLines: string[] = []
@@ -3399,26 +3481,49 @@ export class WorkspaceTerminalService {
 
     const scanContent = (content: string, displayLabel: string, showFilePrefix: boolean): void => {
       const raw = content.replace(/\r\n/g, '\n')
+      if (raw === '') {
+        if (filesWithoutMatch && displayLabel !== '') outLines.push(displayLabel)
+        if (countOnly) outLines.push(showFilePrefix ? `${displayLabel}:0` : '0')
+        return
+      }
       const lines = (raw.endsWith('\n') ? raw.substring(0, raw.length - 1) : raw).split('\n')
-      if (raw === '') return
       const hitIndices: number[] = []
       for (let idx = 0; idx < lines.length; idx++) {
-        const hit = regex.test(lines[idx])
+        const hit = lineRegex.test(lines[idx])
         if (invert ? !hit : hit) {
           hitIndices.push(idx)
+          if (maxCount > 0 && hitIndices.length >= maxCount) break
         }
       }
       if (hitIndices.length > 0) {
         matchedAny = true
+        if (quiet) return
       }
-      if (filesOnly) {
-        if (hitIndices.length > 0 && displayLabel !== '') {
-          outLines.push(displayLabel)
-        }
+      if (filesWithMatch) {
+        if (hitIndices.length > 0 && displayLabel !== '') outLines.push(displayLabel)
+        return
+      }
+      if (filesWithoutMatch) {
+        if (hitIndices.length === 0 && displayLabel !== '') outLines.push(displayLabel)
         return
       }
       if (countOnly) {
         outLines.push(showFilePrefix ? `${displayLabel}:${hitIndices.length}` : `${hitIndices.length}`)
+        return
+      }
+      if (onlyMatching && !invert) {
+        for (let h = 0; h < hitIndices.length; h++) {
+          const ln = hitIndices[h]
+          const matches = lines[ln].match(globalRegex)
+          if (matches !== null) {
+            for (let m = 0; m < matches.length; m++) {
+              let prefix = ''
+              if (showFilePrefix && displayLabel !== '') prefix += `${displayLabel}:`
+              if (showLineNum) prefix += `${ln + 1}:`
+              outLines.push(`${prefix}${matches[m]}`)
+            }
+          }
+        }
         return
       }
       const emitted = new Set<number>()
@@ -3430,98 +3535,164 @@ export class WorkspaceTerminalService {
           if (emitted.has(ln)) continue
           emitted.add(ln)
           let prefix = ''
-          if (showFilePrefix && displayLabel !== '') {
-            prefix += `${displayLabel}:`
-          }
-          if (showLineNum) {
-            prefix += `${ln + 1}:`
-          }
+          if (showFilePrefix && displayLabel !== '') prefix += `${displayLabel}:`
+          if (showLineNum) prefix += `${ln + 1}:`
           outLines.push(`${prefix}${lines[ln]}`)
         }
       }
     }
 
-    if (targetArgs.length === 0 && !recursive) {
+    if (positional.length === 0 && !recursive) {
       scanContent(stdinData, '', false)
-      return new StageOutput(matchedAny ? 0 : 1, outLines.length > 0 ? `${outLines.join('\n')}\n` : '', '')
+      if (quiet) return new ShellCommandOutput(matchedAny ? 0 : 1, '', '')
+      return new ShellCommandOutput(matchedAny ? 0 : 1, outLines.length > 0 ? `${outLines.join('\n')}\n` : '', '')
     }
 
-    const effectiveTargets = targetArgs.length > 0 ? targetArgs : ['.']
-    const allFiles = workspace.listFiles(ctx.sessionId)
-    const dirs = new Set<string>(this.collectAllWorkspaceDirectories(ctx.sessionId, workspace))
-
-    class SearchPair {
-      rel: string = ''
+    const targets = positional.length > 0 ? positional : ['.']
+    class SearchFileTarget {
+      vPath: string = ''
       label: string = ''
-      constructor(rel: string, label: string) {
-        this.rel = rel
+      constructor(vPath: string, label: string) {
+        this.vPath = vPath
         this.label = label
       }
     }
-    const pairs: SearchPair[] = []
+    const collected: SearchFileTarget[] = []
 
-    for (let t = 0; t < effectiveTargets.length; t++) {
-      try {
-        const resolved = resolveVirtualPath(effectiveTargets[t], ctx.cwd)
-        const rel = resolved.relativePath
-        if (rel === '' || dirs.has(rel)) {
-          if (!recursive) {
-            return new StageOutput(2, '', `${cmd}: ${effectiveTargets[t]}: 是一个目录\n`)
-          }
-          const pfx = rel === '' ? '' : `${rel}/`
-          for (let f = 0; f < allFiles.length; f++) {
-            if (pfx === '' || allFiles[f].path.startsWith(pfx)) {
-              const display = ctx.cwd !== '' && allFiles[f].path.startsWith(`${ctx.cwd}/`)
-                ? allFiles[f].path.substring(ctx.cwd.length + 1)
-                : allFiles[f].path
-              pairs.push(new SearchPair(allFiles[f].path, display))
-            }
-          }
-        } else {
-          pairs.push(new SearchPair(rel, effectiveTargets[t]))
+    const passesFileFilter = (fileName: string): boolean => {
+      for (let e = 0; e < excludeGlobs.length; e++) {
+        if (excludeGlobs[e].test(fileName)) return false
+      }
+      if (includeGlobs.length > 0) {
+        for (let inc = 0; inc < includeGlobs.length; inc++) {
+          if (includeGlobs[inc].test(fileName)) return true
         }
-      } catch (err) {
-        return new StageOutput(2, '', `${cmd}: ${err instanceof Error ? err.message : `${err}`}\n`)
+        return false
+      }
+      return true
+    }
+
+    const walkDir = (dirVPath: string, labelPrefix: string): void => {
+      const children = vfs.listDirectory(dirVPath, cwd)
+      for (let c = 0; c < children.length; c++) {
+        const child = children[c]
+        if (child.name === '.git') continue
+        const childLabel = labelPrefix === '' || labelPrefix === '.'
+          ? child.name
+          : `${labelPrefix.replace(/\/+$/, '')}/${child.name}`
+        if (child.isDirectory) {
+          walkDir(child.virtualPath, childLabel)
+        } else if (passesFileFilter(child.name)) {
+          collected.push(new SearchFileTarget(child.virtualPath, childLabel))
+        }
       }
     }
 
-    const showPrefix = pairs.length > 1 || recursive
-    for (let p = 0; p < pairs.length; p++) {
+    for (let t = 0; t < targets.length; t++) {
+      const target = targets[t]
+      if (target === '-') {
+        collected.push(new SearchFileTarget('-', '(standard input)'))
+        continue
+      }
+      const st = vfs.stat(target, cwd)
+      if (st === null) {
+        return new ShellCommandOutput(2, '', `${cmd}: ${target}: 没有那个文件或目录\n`)
+      }
+      if (st.isDirectory) {
+        if (!recursive) {
+          return new ShellCommandOutput(2, '', `${cmd}: ${target}: 是一个目录\n`)
+        }
+        walkDir(st.virtualPath, target)
+      } else {
+        collected.push(new SearchFileTarget(st.virtualPath, target))
+      }
+    }
+
+    const showFilePrefix = !forceNoFilename && (forceWithFilename || collected.length > 1 || recursive)
+    for (let f = 0; f < collected.length; f++) {
+      if (quiet && matchedAny) break
       try {
-        const bytes = workspace.readBytes(ctx.sessionId, pairs[p].rel)
-        const text = decodeWorkspaceText(bytes, pairs[p].rel)
+        const text = collected[f].vPath === '-' ? stdinData : vfs.tryReadText(collected[f].vPath, cwd)
         if (text !== undefined) {
-          scanContent(text, pairs[p].label, showPrefix)
+          scanContent(text, collected[f].label, showFilePrefix)
         }
       } catch (_err) {
       }
     }
 
-    return new StageOutput(matchedAny ? 0 : 1, outLines.length > 0 ? `${outLines.join('\n')}\n` : '', '')
+    if (quiet) {
+      return new ShellCommandOutput(matchedAny ? 0 : 1, '', '')
+    }
+    return new ShellCommandOutput(matchedAny ? 0 : 1, outLines.length > 0 ? `${outLines.join('\n')}\n` : '', '')
   }
 
-  private cmdFind(args: string[], ctx: ShellRuntimeContext, workspace: PythonWorkspaceService): StageOutput {
-    let startRaw = '.'
-    let nameGlob = ''
-    let ignoreCaseName = false
-    let filterType = ''
-    let maxDepth = 99
+  private async cmdFind(
+    args: string[],
+    vfs: TerminalVirtualFs,
+    cwd: string,
+    subInvoker: SubcommandInvoker
+  ): Promise<ShellCommandOutput> {
+    const startPaths: string[] = []
     let i = 0
-    if (args.length > 0 && !args[0].startsWith('-')) {
-      startRaw = args[0]
-      i = 1
-    }
     while (i < args.length) {
       const a = args[i]
-      if ((a === '-name' || a === '-iname') && i + 1 < args.length) {
-        nameGlob = args[i + 1]
-        ignoreCaseName = a === '-iname'
-        i += 2
+      if (a.startsWith('-') || a === '!' || a === '(') break
+      startPaths.push(a)
+      i++
+    }
+    if (startPaths.length === 0) {
+      startPaths.push('.')
+    }
+
+    class FindPredicate {
+      negate: boolean = false
+      orWithPrev: boolean = false
+      kind: 'name' | 'path' | 'regex' | 'type' | 'size' | 'empty' | 'perm' = 'name'
+      regex: RegExp | null = null
+      typeVal: string = ''
+      sizeOp: '=' | '+' | '-' = '='
+      sizeBytes: number = 0
+      permMask: number = 0
+    }
+
+    let minDepth = 0
+    let maxDepth = 64
+    let printZero = false
+    let deleteAction = false
+    let execTemplate: string[] = []
+    let execBatch = false
+    const preds: FindPredicate[] = []
+    let nextNegate = false
+    let nextOr = false
+
+    while (i < args.length) {
+      const a = args[i]
+      if (a === '(' || a === ')') {
+        i++
         continue
       }
-      if (a === '-type' && i + 1 < args.length) {
-        filterType = args[i + 1]
-        i += 2
+      if (a === '!' || a === '-not') {
+        nextNegate = !nextNegate
+        i++
+        continue
+      }
+      if (a === '-o' || a === '-or') {
+        nextOr = true
+        i++
+        continue
+      }
+      if (a === '-a' || a === '-and' || a === '-print') {
+        i++
+        continue
+      }
+      if (a === '-print0') {
+        printZero = true
+        i++
+        continue
+      }
+      if (a === '-delete') {
+        deleteAction = true
+        i++
         continue
       }
       if (a === '-maxdepth' && i + 1 < args.length) {
@@ -3529,67 +3700,241 @@ export class WorkspaceTerminalService {
         i += 2
         continue
       }
+      if (a === '-mindepth' && i + 1 < args.length) {
+        minDepth = Math.max(0, Number.parseInt(args[i + 1], 10) || 0)
+        i += 2
+        continue
+      }
+      if ((a === '-name' || a === '-iname' || a === '-path' || a === '-ipath' || a === '-regex') && i + 1 < args.length) {
+        const p = new FindPredicate()
+        p.negate = nextNegate
+        p.orWithPrev = nextOr
+        nextNegate = false
+        nextOr = false
+        const pat = args[i + 1]
+        if (a === '-regex') {
+          p.kind = 'regex'
+          p.regex = new RegExp(pat)
+        } else {
+          p.kind = (a === '-path' || a === '-ipath') ? 'path' : 'name'
+          const baseRe = globPatternToRegExp(pat)
+          p.regex = new RegExp(baseRe.source, (a === '-iname' || a === '-ipath') ? 'i' : '')
+        }
+        preds.push(p)
+        i += 2
+        continue
+      }
+      if (a === '-type' && i + 1 < args.length) {
+        const p = new FindPredicate()
+        p.negate = nextNegate
+        p.orWithPrev = nextOr
+        nextNegate = false
+        nextOr = false
+        p.kind = 'type'
+        p.typeVal = args[i + 1]
+        preds.push(p)
+        i += 2
+        continue
+      }
+      if (a === '-empty') {
+        const p = new FindPredicate()
+        p.negate = nextNegate
+        p.orWithPrev = nextOr
+        nextNegate = false
+        nextOr = false
+        p.kind = 'empty'
+        preds.push(p)
+        i++
+        continue
+      }
+      if (a === '-perm' && i + 1 < args.length) {
+        const p = new FindPredicate()
+        p.negate = nextNegate
+        p.orWithPrev = nextOr
+        nextNegate = false
+        nextOr = false
+        p.kind = 'perm'
+        const rawPerm = args[i + 1].replace(/^[-/]/, '')
+        p.permMask = Number.parseInt(rawPerm, 8) || 0
+        preds.push(p)
+        i += 2
+        continue
+      }
+      if (a === '-size' && i + 1 < args.length) {
+        const p = new FindPredicate()
+        p.negate = nextNegate
+        p.orWithPrev = nextOr
+        nextNegate = false
+        nextOr = false
+        p.kind = 'size'
+        let spec = args[i + 1]
+        if (spec.startsWith('+') || spec.startsWith('-')) {
+          p.sizeOp = spec.charAt(0) as '+' | '-'
+          spec = spec.substring(1)
+        }
+        const m = /^([0-9]+)([bcwkMG]?)$/.exec(spec)
+        if (m !== null) {
+          const num = Number.parseInt(m[1], 10) || 0
+          const u = m[2]
+          const mult = u === 'c' ? 1 : u === 'w' ? 2 : u === 'k' ? 1024 :
+            u === 'M' ? 1024 * 1024 : u === 'G' ? 1024 * 1024 * 1024 : 512
+          p.sizeBytes = num * mult
+        }
+        preds.push(p)
+        i += 2
+        continue
+      }
+      if (a === '-exec' && i + 1 < args.length) {
+        i++
+        const tpl: string[] = []
+        while (i < args.length && args[i] !== ';' && args[i] !== '\\;' && args[i] !== '+') {
+          tpl.push(args[i])
+          i++
+        }
+        if (i < args.length && args[i] === '+') {
+          execBatch = true
+        }
+        execTemplate = tpl
+        i++
+        continue
+      }
       i++
     }
 
-    try {
-      const resolved = resolveVirtualPath(startRaw, ctx.cwd)
-      const rootRel = resolved.relativePath
-      const prefix = rootRel === '' ? '' : `${rootRel}/`
-      const files = workspace.listFiles(ctx.sessionId)
-      const dirs = this.collectAllWorkspaceDirectories(ctx.sessionId, workspace)
-      const nameRegex = nameGlob !== ''
-        ? new RegExp(globToRegExp(nameGlob).source, ignoreCaseName ? 'i' : '')
-        : null
-
-      const out: string[] = []
-      const cleanStart = startRaw.endsWith('/') && startRaw.length > 1
-        ? startRaw.substring(0, startRaw.length - 1)
-        : startRaw
-
-      if (filterType !== 'f' && (nameRegex === null || nameRegex.test(cleanStart.split('/').pop() ?? '.'))) {
-        out.push(cleanStart)
+    const evalPredicates = (entry: VirtualFileEntry, displayPath: string): boolean => {
+      if (preds.length === 0) return true
+      let acc = true
+      for (let k = 0; k < preds.length; k++) {
+        const p = preds[k]
+        let ok = false
+        if (p.kind === 'name') {
+          const base = displayPath.split('/').pop() ?? entry.name
+          ok = p.regex !== null ? p.regex.test(base) : true
+        } else if (p.kind === 'path' || p.kind === 'regex') {
+          ok = p.regex !== null ? p.regex.test(displayPath) : true
+        } else if (p.kind === 'type') {
+          ok = (p.typeVal === 'd' && entry.isDirectory) || (p.typeVal === 'f' && !entry.isDirectory)
+        } else if (p.kind === 'empty') {
+          ok = entry.isDirectory
+            ? vfs.listDirectory(entry.virtualPath, cwd).length === 0
+            : entry.size === 0
+        } else if (p.kind === 'perm') {
+          ok = (entry.mode & p.permMask) === p.permMask
+        } else if (p.kind === 'size') {
+          if (p.sizeOp === '+') ok = entry.size > p.sizeBytes
+          else if (p.sizeOp === '-') ok = entry.size < p.sizeBytes
+          else ok = entry.size === p.sizeBytes
+        }
+        if (p.negate) ok = !ok
+        if (k === 0) acc = ok
+        else if (p.orWithPrev) acc = acc || ok
+        else acc = acc && ok
       }
-
-      for (let d = 0; d < dirs.length; d++) {
-        const path = dirs[d]
-        if (prefix !== '' && !path.startsWith(prefix)) continue
-        const sub = prefix === '' ? path : path.substring(prefix.length)
-        const depth = sub.split('/').length
-        if (depth > maxDepth || filterType === 'f') continue
-        const base = sub.substring(sub.lastIndexOf('/') + 1)
-        if (nameRegex !== null && !nameRegex.test(base)) continue
-        out.push(cleanStart === '.' ? `./${sub}` : `${cleanStart}/${sub}`)
-      }
-
-      for (let f = 0; f < files.length; f++) {
-        const path = files[f].path
-        if (prefix !== '' && !path.startsWith(prefix) && path !== rootRel) continue
-        const sub = path === rootRel ? '' : (prefix === '' ? path : path.substring(prefix.length))
-        const depth = sub === '' ? 0 : sub.split('/').length
-        if (depth > maxDepth || filterType === 'd') continue
-        const base = path.substring(path.lastIndexOf('/') + 1)
-        if (nameRegex !== null && !nameRegex.test(base)) continue
-        out.push(sub === '' ? cleanStart : (cleanStart === '.' ? `./${sub}` : `${cleanStart}/${sub}`))
-      }
-
-      out.sort()
-      return new StageOutput(0, out.length > 0 ? `${out.join('\n')}\n` : '', '')
-    } catch (err) {
-      return new StageOutput(1, '', `find: ${err instanceof Error ? err.message : `${err}`}\n`)
+      return acc
     }
+
+    class MatchedFindItem {
+      entry: VirtualFileEntry
+      display: string
+      constructor(entry: VirtualFileEntry, display: string) {
+        this.entry = entry
+        this.display = display
+      }
+    }
+    const matched: MatchedFindItem[] = []
+
+    const walk = (vPath: string, disp: string, depth: number): void => {
+      const st = vfs.stat(vPath, cwd)
+      if (st === null) return
+      if (depth >= minDepth && depth <= maxDepth) {
+        if (evalPredicates(st, disp)) {
+          matched.push(new MatchedFindItem(st, disp))
+        }
+      }
+      if (st.isDirectory && depth < maxDepth) {
+        const children = vfs.listDirectory(st.virtualPath, cwd)
+        for (let c = 0; c < children.length; c++) {
+          const child = children[c]
+          const nextDisp = disp === '.' ? `./${child.name}` :
+            (disp === '/' ? `/${child.name}` : `${disp.replace(/\/+$/, '')}/${child.name}`)
+          walk(child.virtualPath, nextDisp, depth + 1)
+        }
+      }
+    }
+
+    for (let s = 0; s < startPaths.length; s++) {
+      const sp = startPaths[s]
+      const st = vfs.stat(sp, cwd)
+      if (st === null) {
+        return new ShellCommandOutput(1, '', `find: '${sp}': 没有那个文件或目录\n`)
+      }
+      const cleanDisp = sp.length > 1 && sp.endsWith('/') ? sp.substring(0, sp.length - 1) : sp
+      walk(st.virtualPath, cleanDisp, 0)
+    }
+
+    if (deleteAction) {
+      // Delete deepest paths first so directories become empty before deletion
+      for (let m = matched.length - 1; m >= 0; m--) {
+        try {
+          vfs.remove(matched[m].entry.virtualPath, cwd, true, true)
+        } catch (err) {
+          return new ShellCommandOutput(1, '', `find: ${err instanceof Error ? err.message : `${err}`}\n`)
+        }
+      }
+      return new ShellCommandOutput(0, '', '')
+    }
+
+    if (execTemplate.length > 0) {
+      const outChunks: string[] = []
+      const errChunks: string[] = []
+      let code = 0
+      if (execBatch) {
+        if (matched.length > 0) {
+          const paths = matched.map((m: MatchedFindItem): string => m.display)
+          const built: string[] = []
+          let replaced = false
+          for (let t = 0; t < execTemplate.length; t++) {
+            if (execTemplate[t] === '{}') {
+              for (let p = 0; p < paths.length; p++) built.push(paths[p])
+              replaced = true
+            } else {
+              built.push(execTemplate[t])
+            }
+          }
+          if (!replaced) {
+            for (let p = 0; p < paths.length; p++) built.push(paths[p])
+          }
+          const sub = await subInvoker(built, '')
+          if (sub.exitCode !== 0) code = sub.exitCode
+          if (sub.stdout !== '') outChunks.push(sub.stdout)
+          if (sub.stderr !== '') errChunks.push(sub.stderr)
+        }
+      } else {
+        for (let m = 0; m < matched.length; m++) {
+          const disp = matched[m].display
+          const built = execTemplate.map((tok: string): string => tok.replace(/\{\}/g, disp))
+          const sub = await subInvoker(built, '')
+          if (sub.exitCode !== 0) code = sub.exitCode
+          if (sub.stdout !== '') outChunks.push(sub.stdout)
+          if (sub.stderr !== '') errChunks.push(sub.stderr)
+        }
+      }
+      return new ShellCommandOutput(code, outChunks.join(''), errChunks.join(''))
+    }
+
+    if (matched.length === 0) {
+      return new ShellCommandOutput(0, '', '')
+    }
+    const labels = matched.map((m: MatchedFindItem): string => m.display)
+    return new ShellCommandOutput(0, printZero ? labels.join('\0') : `${labels.join('\n')}\n`, '')
   }
 
-  private cmdSed(
-    args: string[],
-    stdinData: string,
-    ctx: ShellRuntimeContext,
-    workspace: PythonWorkspaceService
-  ): StageOutput {
+  private cmdSed(args: string[], stdinData: string, vfs: TerminalVirtualFs, cwd: string): ShellCommandOutput {
     let quiet = false
     let inPlace = false
-    let expr = ''
+    const scriptParts: string[] = []
     const files: string[] = []
+    let hasExplicitExpr = false
     let i = 0
     while (i < args.length) {
       const a = args[i]
@@ -3600,7 +3945,6 @@ export class WorkspaceTerminalService {
       }
       if (a === '-i' || a.startsWith('-i')) {
         inPlace = true
-        // Handle macOS style `sed -i '' 's/a/b/' file`
         if (a === '-i' && i + 1 < args.length && args[i + 1] === '') {
           i += 2
         } else {
@@ -3609,218 +3953,525 @@ export class WorkspaceTerminalService {
         continue
       }
       if (a === '-e' && i + 1 < args.length) {
-        expr = args[i + 1]
+        scriptParts.push(args[i + 1])
+        hasExplicitExpr = true
         i += 2
         continue
       }
-      if (a === '-E' || a === '-r') {
+      if (a === '-f' && i + 1 < args.length) {
+        try {
+          scriptParts.push(vfs.readText(args[i + 1], cwd))
+          hasExplicitExpr = true
+        } catch (err) {
+          return new ShellCommandOutput(1, '', `sed: ${err instanceof Error ? err.message : `${err}`}\n`)
+        }
+        i += 2
+        continue
+      }
+      if (a === '-E' || a === '-r' || a === '--regexp-extended') {
         i++
         continue
       }
-      if (expr === '') {
-        expr = a
+      if (!hasExplicitExpr && scriptParts.length === 0) {
+        scriptParts.push(a)
       } else {
         files.push(a)
       }
       i++
     }
 
-    if (expr === '') {
-      return new StageOutput(1, '', 'sed: 缺少脚本表达式\n')
+    if (scriptParts.length === 0) {
+      return new ShellCommandOutput(1, '', 'sed: 缺少脚本表达式\n')
     }
 
+    // Split multi-command sed program safely outside regex/s-delimiters
+    const commands: string[] = []
+    const fullScript = scriptParts.join('\n')
+    let cur = ''
+    let s = 0
+    while (s < fullScript.length) {
+      const ch = fullScript.charAt(s)
+      if (ch === '\\' && s + 1 < fullScript.length) {
+        cur += fullScript.substring(s, s + 2)
+        s += 2
+        continue
+      }
+      if ((ch === ';' || ch === '\n') && cur.trim() !== '') {
+        commands.push(cur.trim())
+        cur = ''
+        s++
+        continue
+      }
+      if (ch === 's' && (cur.trim() === '' || /[0-9$/\s]$/.test(cur)) && s + 1 < fullScript.length &&
+        !/[A-Za-z0-9\s]/.test(fullScript.charAt(s + 1))) {
+        const delim = fullScript.charAt(s + 1)
+        cur += 's' + delim
+        s += 2
+        let seenDelims = 0
+        while (s < fullScript.length && seenDelims < 2) {
+          if (fullScript.charAt(s) === '\\' && s + 1 < fullScript.length) {
+            cur += fullScript.substring(s, s + 2)
+            s += 2
+            continue
+          }
+          if (fullScript.charAt(s) === delim) seenDelims++
+          cur += fullScript.charAt(s)
+          s++
+        }
+        while (s < fullScript.length && /[A-Za-z0-9]/.test(fullScript.charAt(s))) {
+          cur += fullScript.charAt(s)
+          s++
+        }
+        continue
+      }
+      cur += ch
+      s++
+    }
+    if (cur.trim() !== '') commands.push(cur.trim())
+
     const applySed = (text: string): string => {
+      if (text === '') return ''
       const normalized = text.replace(/\r\n/g, '\n')
       const hasTrail = normalized.endsWith('\n')
-      const lines = normalized === '' ? [] :
-        (hasTrail ? normalized.substring(0, normalized.length - 1) : normalized).split('\n')
+      const lines = (hasTrail ? normalized.substring(0, normalized.length - 1) : normalized).split('\n')
+      const outLines: string[] = []
+      const inRangeState: boolean[] = new Array<boolean>(commands.length).fill(false)
 
-      // Range print: `10,30p` or `15p` or `10,$p`
-      const rangeMatch = /^([0-9]+)(?:,([0-9]+|\$))?p$/.exec(expr.trim())
-      if (rangeMatch !== null) {
-        const startLn = Math.max(1, Number.parseInt(rangeMatch[1], 10))
-        const endLn = rangeMatch[2] === undefined
-          ? startLn
-          : (rangeMatch[2] === '$' ? lines.length : Number.parseInt(rangeMatch[2], 10))
-        const picked: string[] = []
-        for (let idx = 0; idx < lines.length; idx++) {
-          const ln = idx + 1
-          if (!quiet) {
-            picked.push(lines[idx])
-          }
-          if (ln >= startLn && ln <= endLn) {
-            picked.push(lines[idx])
+      const matchAddr = (addr: string, ln: number, total: number, content: string): boolean => {
+        if (addr === '$') return ln === total
+        if (/^[0-9]+$/.test(addr)) return ln === Number.parseInt(addr, 10)
+        if (addr.startsWith('/') && addr.endsWith('/') && addr.length >= 2) {
+          try {
+            return new RegExp(addr.substring(1, addr.length - 1)).test(content)
+          } catch (_e) {
+            return false
           }
         }
-        return picked.length > 0 ? `${picked.join('\n')}\n` : ''
+        return false
       }
 
-      // Substitute: `s/pat/rep/flags` with arbitrary delimiter
-      if (expr.startsWith('s') && expr.length >= 4) {
-        const delim = expr.charAt(1)
-        const parts: string[] = []
-        let buf = ''
-        let p = 2
-        while (p < expr.length) {
-          if (expr.charAt(p) === '\\' && p + 1 < expr.length && expr.charAt(p + 1) === delim) {
-            buf += delim
-            p += 2
+      for (let idx = 0; idx < lines.length; idx++) {
+        const ln = idx + 1
+        let patternSpace = lines[idx]
+        let deleted = false
+        let quitNow = false
+        const appends: string[] = []
+
+        for (let c = 0; c < commands.length; c++) {
+          let rawCmd = commands[c]
+          let addr1 = ''
+          let addr2 = ''
+          let invertAddr = false
+
+          // Parse optional address or range
+          const parseSingleAddr = (str: string): string[] => {
+            const t = str.trimStart()
+            if (t.startsWith('$')) return ['$', t.substring(1).trimStart()]
+            const numM = /^([0-9]+)(.*)$/.exec(t)
+            if (numM !== null) return [numM[1], numM[2].trimStart()]
+            if (t.startsWith('/')) {
+              let k = 1
+              while (k < t.length) {
+                if (t.charAt(k) === '\\' && k + 1 < t.length) {
+                  k += 2
+                  continue
+                }
+                if (t.charAt(k) === '/') {
+                  return [t.substring(0, k + 1), t.substring(k + 1).trimStart()]
+                }
+                k++
+              }
+            }
+            return ['', t]
+          }
+
+          const a1 = parseSingleAddr(rawCmd)
+          if (a1[0] !== '') {
+            addr1 = a1[0]
+            rawCmd = a1[1]
+            if (rawCmd.startsWith(',')) {
+              const a2 = parseSingleAddr(rawCmd.substring(1))
+              addr2 = a2[0]
+              rawCmd = a2[1]
+            }
+          }
+          if (rawCmd.startsWith('!')) {
+            invertAddr = true
+            rawCmd = rawCmd.substring(1).trimStart()
+          }
+
+          let active = true
+          if (addr1 !== '' && addr2 === '') {
+            active = matchAddr(addr1, ln, lines.length, patternSpace)
+          } else if (addr1 !== '' && addr2 !== '') {
+            if (!inRangeState[c]) {
+              if (matchAddr(addr1, ln, lines.length, patternSpace)) {
+                active = true
+                if (!matchAddr(addr2, ln, lines.length, patternSpace)) {
+                  inRangeState[c] = true
+                }
+              } else {
+                active = false
+              }
+            } else {
+              active = true
+              if (matchAddr(addr2, ln, lines.length, patternSpace)) {
+                inRangeState[c] = false
+              }
+            }
+          }
+          if (invertAddr) active = !active
+          if (!active || rawCmd === '') continue
+
+          const op = rawCmd.charAt(0)
+          if (op === 'd') {
+            deleted = true
+            break
+          }
+          if (op === 'p') {
+            outLines.push(patternSpace)
             continue
           }
-          if (expr.charAt(p) === delim) {
+          if (op === 'q') {
+            quitNow = true
+            break
+          }
+          if (op === '=') {
+            outLines.push(`${ln}`)
+            continue
+          }
+          if (op === 'a' || op === 'i' || op === 'c') {
+            let payload = rawCmd.substring(1)
+            if (payload.startsWith('\\')) payload = payload.substring(1)
+            else if (payload.startsWith(' ')) payload = payload.substring(1)
+            const decoded = decodeShellAnsiC(payload)
+            if (op === 'i') outLines.push(decoded)
+            else if (op === 'a') appends.push(decoded)
+            else {
+              patternSpace = decoded
+            }
+            continue
+          }
+          if (op === 'y' && rawCmd.length >= 4) {
+            const delim = rawCmd.charAt(1)
+            const segs = rawCmd.substring(2).split(delim)
+            if (segs.length >= 2) {
+              const srcSet = segs[0]
+              const dstSet = segs[1]
+              let trLine = ''
+              for (let chIdx = 0; chIdx < patternSpace.length; chIdx++) {
+                const pos = srcSet.indexOf(patternSpace.charAt(chIdx))
+                trLine += pos >= 0 && pos < dstSet.length ? dstSet.charAt(pos) : patternSpace.charAt(chIdx)
+              }
+              patternSpace = trLine
+            }
+            continue
+          }
+          if (op === 's' && rawCmd.length >= 4) {
+            const delim = rawCmd.charAt(1)
+            const parts: string[] = []
+            let buf = ''
+            let p = 2
+            while (p < rawCmd.length) {
+              if (rawCmd.charAt(p) === '\\' && p + 1 < rawCmd.length && rawCmd.charAt(p + 1) === delim) {
+                buf += delim
+                p += 2
+                continue
+              }
+              if (rawCmd.charAt(p) === delim) {
+                parts.push(buf)
+                buf = ''
+                p++
+                continue
+              }
+              buf += rawCmd.charAt(p)
+              p++
+            }
             parts.push(buf)
-            buf = ''
-            p++
-            continue
+            if (parts.length >= 2) {
+              const pat = parts[0]
+              const rep = decodeShellAnsiC(parts[1])
+                .replace(/&/g, '$$&')
+                .replace(/\\([1-9])/g, '$$$1')
+              const flagsStr = parts.length >= 3 ? parts[2] : ''
+              let jsFlags = ''
+              if (flagsStr.includes('g')) jsFlags += 'g'
+              if (flagsStr.includes('i') || flagsStr.includes('I')) jsFlags += 'i'
+              try {
+                const re = new RegExp(pat, jsFlags)
+                const matched = re.test(patternSpace)
+                if (matched) {
+                  patternSpace = patternSpace.replace(new RegExp(pat, jsFlags), rep)
+                  if (flagsStr.includes('p')) {
+                    outLines.push(patternSpace)
+                  }
+                }
+              } catch (_e) {
+              }
+            }
           }
-          buf += expr.charAt(p)
-          p++
         }
-        parts.push(buf)
-        if (parts.length >= 2) {
-          const pat = parts[0]
-          const rep = decodeAnsiCQuote(parts[1]).replace(/\\([0-9])/g, '$$$1')
-          const flagsStr = parts.length >= 3 ? parts[2] : ''
-          let jsFlags = ''
-          if (flagsStr.includes('g')) jsFlags += 'g'
-          if (flagsStr.includes('i')) jsFlags += 'i'
-          const re = new RegExp(pat, jsFlags)
-          const transformed: string[] = []
-          for (let idx = 0; idx < lines.length; idx++) {
-            transformed.push(lines[idx].replace(re, rep))
-          }
-          return transformed.length > 0 ? `${transformed.join('\n')}${hasTrail ? '\n' : ''}` : ''
+
+        if (!deleted && !quiet) {
+          outLines.push(patternSpace)
         }
+        for (let ap = 0; ap < appends.length; ap++) {
+          outLines.push(appends[ap])
+        }
+        if (quitNow) break
       }
 
-      return quiet ? '' : text
+      if (outLines.length === 0) return ''
+      return `${outLines.join('\n')}${hasTrail || quiet ? '\n' : ''}`
     }
 
     if (files.length === 0) {
-      return new StageOutput(0, applySed(stdinData), '')
+      return new ShellCommandOutput(0, applySed(stdinData), '')
     }
 
     const out: string[] = []
     for (let f = 0; f < files.length; f++) {
       try {
-        const resolved = resolveVirtualPath(files[f], ctx.cwd)
-        const bytes = this.readVirtualFileBytes(resolved, files[f], ctx, workspace)
-        const nameHint = resolved.space === 'attachments'
-          ? (resolveSessionVirtualAttachment(ctx.sessionId, resolved.relativePath)?.sanitizedWorkspaceName ?? resolved.relativePath)
-          : resolved.relativePath
-        const text = decodeWorkspaceText(bytes, nameHint)
+        const text = files[f] === '-' ? stdinData : vfs.tryReadText(files[f], cwd)
         if (text === undefined) {
-          return new StageOutput(1, '', `sed: ${files[f]}: 不支持编辑二进制文件\n`)
+          return new ShellCommandOutput(1, '', `sed: ${files[f]}: 不支持编辑二进制文件\n`)
         }
         const updated = applySed(text)
-        if (inPlace) {
-          workspace.writeFile(ctx.sessionId, resolved.relativePath, updated)
+        if (inPlace && files[f] !== '-') {
+          vfs.writeText(files[f], cwd, updated, false)
         } else {
           out.push(updated)
         }
       } catch (err) {
-        return new StageOutput(1, '', `sed: ${err instanceof Error ? err.message : `${err}`}\n`)
+        return new ShellCommandOutput(1, '', `sed: ${err instanceof Error ? err.message : `${err}`}\n`)
       }
     }
-    return new StageOutput(0, out.join(''), '')
+    return new ShellCommandOutput(0, out.join(''), '')
   }
 
-  private cmdSort(
-    args: string[],
-    stdinData: string,
-    ctx: ShellRuntimeContext,
-    workspace: PythonWorkspaceService
-  ): StageOutput {
+  private cmdSort(args: string[], stdinData: string, vfs: TerminalVirtualFs, cwd: string): ShellCommandOutput {
     let reverse = false
     let unique = false
     let numeric = false
+    let humanNumeric = false
+    let versionSort = false
+    let ignoreCase = false
+    let ignoreLeadingBlanks = false
+    let checkOnly = false
+    let outFile = ''
+    let fieldSep = ''
+    let keyCol = 0
+    let keyNumeric = false
+    let keyReverse = false
     const files: string[] = []
-    for (let i = 0; i < args.length; i++) {
+
+    let i = 0
+    while (i < args.length) {
       const a = args[i]
-      if (a.startsWith('-') && a.length > 1) {
+      if ((a === '-t' || a === '--field-separator') && i + 1 < args.length) {
+        fieldSep = args[i + 1]
+        i += 2
+        continue
+      }
+      if (a.startsWith('-t') && a.length > 2) {
+        fieldSep = a.substring(2)
+        i++
+        continue
+      }
+      if ((a === '-o' || a === '--output') && i + 1 < args.length) {
+        outFile = args[i + 1]
+        i += 2
+        continue
+      }
+      if ((a === '-k' || a === '--key') && i + 1 < args.length) {
+        const spec = args[i + 1]
+        const m = /^([0-9]+)(?:,[0-9]+)?([nrhVfb]*)/.exec(spec)
+        if (m !== null) {
+          keyCol = Math.max(1, Number.parseInt(m[1], 10))
+          if ((m[2] ?? '').includes('n')) keyNumeric = true
+          if ((m[2] ?? '').includes('r')) keyReverse = true
+        }
+        i += 2
+        continue
+      }
+      if (a.startsWith('-k') && a.length > 2) {
+        const spec = a.substring(2)
+        const m = /^([0-9]+)(?:,[0-9]+)?([nrhVfb]*)/.exec(spec)
+        if (m !== null) {
+          keyCol = Math.max(1, Number.parseInt(m[1], 10))
+          if ((m[2] ?? '').includes('n')) keyNumeric = true
+          if ((m[2] ?? '').includes('r')) keyReverse = true
+        }
+        i++
+        continue
+      }
+      if (a.startsWith('-') && a.length > 1 && a !== '--') {
         if (a.includes('r')) reverse = true
         if (a.includes('u')) unique = true
         if (a.includes('n')) numeric = true
-      } else {
-        files.push(a)
+        if (a.includes('h')) humanNumeric = true
+        if (a.includes('V')) versionSort = true
+        if (a.includes('f')) ignoreCase = true
+        if (a.includes('b')) ignoreLeadingBlanks = true
+        if (a.includes('c')) checkOnly = true
+        i++
+        continue
       }
+      if (a !== '--') files.push(a)
+      i++
     }
+
     let source = stdinData
     if (files.length > 0) {
       const parts: string[] = []
-      for (let i = 0; i < files.length; i++) {
+      for (let f = 0; f < files.length; f++) {
         try {
-          const resolved = resolveVirtualPath(files[i], ctx.cwd)
-          parts.push(decodeWorkspaceText(workspace.readBytes(ctx.sessionId, resolved.relativePath), resolved.relativePath) ?? '')
+          const txt = files[f] === '-' ? stdinData : vfs.readText(files[f], cwd)
+          parts.push(txt.endsWith('\n') ? txt.substring(0, txt.length - 1) : txt)
         } catch (err) {
-          return new StageOutput(1, '', `sort: ${err instanceof Error ? err.message : `${err}`}\n`)
+          return new ShellCommandOutput(1, '', `sort: ${err instanceof Error ? err.message : `${err}`}\n`)
         }
       }
       source = parts.join('\n')
     }
+
     const norm = source.replace(/\r\n/g, '\n')
-    if (norm === '') return new StageOutput(0, '', '')
+    if (norm === '') {
+      if (outFile !== '') vfs.writeText(outFile, cwd, '', false)
+      return new ShellCommandOutput(0, '', '')
+    }
     let lines = (norm.endsWith('\n') ? norm.substring(0, norm.length - 1) : norm).split('\n')
-    lines.sort((a: string, b: string): number => {
-      const cmp = numeric ? ((Number.parseFloat(a) || 0) - (Number.parseFloat(b) || 0)) : a.localeCompare(b)
-      return reverse ? -cmp : cmp
-    })
+
+    const extractKey = (line: string): string => {
+      let val = line
+      if (keyCol > 0) {
+        const cols = fieldSep !== '' ? line.split(fieldSep) : line.trim().split(/\s+/)
+        val = keyCol - 1 < cols.length ? cols[keyCol - 1] : ''
+      }
+      if (ignoreLeadingBlanks) val = val.trimStart()
+      if (ignoreCase) val = val.toLowerCase()
+      return val
+    }
+
+    const cmpLines = (a: string, b: string): number => {
+      const ka = extractKey(a)
+      const kb = extractKey(b)
+      let cmp = 0
+      if (numeric || keyNumeric) {
+        cmp = (Number.parseFloat(ka) || 0) - (Number.parseFloat(kb) || 0)
+      } else if (humanNumeric) {
+        cmp = parseHumanNumber(ka) - parseHumanNumber(kb)
+      } else if (versionSort) {
+        cmp = compareNaturalVersion(ka, kb)
+      }
+      if (cmp === 0) {
+        cmp = ka < kb ? -1 : (ka > kb ? 1 : 0)
+      }
+      const effRev = keyCol > 0 && keyReverse ? !reverse : reverse
+      return effRev ? -cmp : cmp
+    }
+
+    if (checkOnly) {
+      for (let k = 1; k < lines.length; k++) {
+        if (cmpLines(lines[k - 1], lines[k]) > 0) {
+          return new ShellCommandOutput(1, '', `sort: 第 ${k + 1} 行顺序无序: ${lines[k]}\n`)
+        }
+      }
+      return new ShellCommandOutput(0, '', '')
+    }
+
+    lines.sort(cmpLines)
     if (unique) {
       const dedup: string[] = []
-      for (let i = 0; i < lines.length; i++) {
-        if (i === 0 || lines[i] !== lines[i - 1]) dedup.push(lines[i])
+      for (let k = 0; k < lines.length; k++) {
+        if (k === 0 || extractKey(lines[k]) !== extractKey(lines[k - 1])) {
+          dedup.push(lines[k])
+        }
       }
       lines = dedup
     }
-    return new StageOutput(0, `${lines.join('\n')}\n`, '')
+
+    const rendered = `${lines.join('\n')}\n`
+    if (outFile !== '') {
+      try {
+        vfs.writeText(outFile, cwd, rendered, false)
+        return new ShellCommandOutput(0, '', '')
+      } catch (err) {
+        return new ShellCommandOutput(1, '', `sort: ${err instanceof Error ? err.message : `${err}`}\n`)
+      }
+    }
+    return new ShellCommandOutput(0, rendered, '')
   }
 
-  private cmdUniq(
-    args: string[],
-    stdinData: string,
-    ctx: ShellRuntimeContext,
-    workspace: PythonWorkspaceService
-  ): StageOutput {
+  private cmdUniq(args: string[], stdinData: string, vfs: TerminalVirtualFs, cwd: string): ShellCommandOutput {
     let countPrefix = false
+    let onlyDuplicates = false
+    let onlyUnique = false
+    let ignoreCase = false
     const files: string[] = []
+
     for (let i = 0; i < args.length; i++) {
-      if (args[i] === '-c') countPrefix = true
-      else if (!args[i].startsWith('-')) files.push(args[i])
+      const a = args[i]
+      if (a.startsWith('-') && a.length > 1 && a !== '--') {
+        if (a.includes('c')) countPrefix = true
+        if (a.includes('d')) onlyDuplicates = true
+        if (a.includes('u')) onlyUnique = true
+        if (a.includes('i')) ignoreCase = true
+      } else if (a !== '--') {
+        files.push(a)
+      }
     }
+
     let source = stdinData
-    if (files.length > 0) {
+    if (files.length > 0 && files[0] !== '-') {
       try {
-        const resolved = resolveVirtualPath(files[0], ctx.cwd)
-        source = decodeWorkspaceText(workspace.readBytes(ctx.sessionId, resolved.relativePath), resolved.relativePath) ?? ''
+        source = vfs.readText(files[0], cwd)
       } catch (err) {
-        return new StageOutput(1, '', `uniq: ${err instanceof Error ? err.message : `${err}`}\n`)
+        return new ShellCommandOutput(1, '', `uniq: ${err instanceof Error ? err.message : `${err}`}\n`)
       }
     }
     const norm = source.replace(/\r\n/g, '\n')
-    if (norm === '') return new StageOutput(0, '', '')
+    if (norm === '') {
+      if (files.length >= 2) vfs.writeText(files[1], cwd, '', false)
+      return new ShellCommandOutput(0, '', '')
+    }
     const lines = (norm.endsWith('\n') ? norm.substring(0, norm.length - 1) : norm).split('\n')
     const out: string[] = []
+    const eq = (x: string, y: string): boolean => ignoreCase ? x.toLowerCase() === y.toLowerCase() : x === y
+
     let idx = 0
     while (idx < lines.length) {
       let run = 1
-      while (idx + run < lines.length && lines[idx + run] === lines[idx]) {
+      while (idx + run < lines.length && eq(lines[idx + run], lines[idx])) {
         run++
       }
-      out.push(countPrefix ? `${`${run}`.padStart(7, ' ')} ${lines[idx]}` : lines[idx])
+      const keep = onlyDuplicates ? run > 1 : (onlyUnique ? run === 1 : true)
+      if (keep) {
+        out.push(countPrefix ? `${`${run}`.padStart(7, ' ')} ${lines[idx]}` : lines[idx])
+      }
       idx += run
     }
-    return new StageOutput(0, `${out.join('\n')}\n`, '')
+
+    const rendered = out.length > 0 ? `${out.join('\n')}\n` : ''
+    if (files.length >= 2 && files[1] !== '-') {
+      try {
+        vfs.writeText(files[1], cwd, rendered, false)
+        return new ShellCommandOutput(0, '', '')
+      } catch (err) {
+        return new ShellCommandOutput(1, '', `uniq: ${err instanceof Error ? err.message : `${err}`}\n`)
+      }
+    }
+    return new ShellCommandOutput(0, rendered, '')
   }
 
-  private cmdCut(
-    args: string[],
-    stdinData: string,
-    ctx: ShellRuntimeContext,
-    workspace: PythonWorkspaceService
-  ): StageOutput {
+  private cmdCut(args: string[], stdinData: string, vfs: TerminalVirtualFs, cwd: string): ShellCommandOutput {
     let delim = '\t'
+    let outDelim = ''
     let fieldsSpec = ''
+    let charsSpec = ''
+    let suppressNonDelimited = false
     const files: string[] = []
+
     let i = 0
     while (i < args.length) {
       const a = args[i]
@@ -3844,129 +4495,622 @@ export class WorkspaceTerminalService {
         i++
         continue
       }
-      if (!a.startsWith('-')) files.push(a)
+      if ((a === '-c' || a === '-b') && i + 1 < args.length) {
+        charsSpec = args[i + 1]
+        i += 2
+        continue
+      }
+      if ((a.startsWith('-c') || a.startsWith('-b')) && a.length > 2) {
+        charsSpec = a.substring(2)
+        i++
+        continue
+      }
+      if (a === '-s' || a === '--only-delimited') {
+        suppressNonDelimited = true
+        i++
+        continue
+      }
+      if (a.startsWith('--output-delimiter=')) {
+        outDelim = a.substring('--output-delimiter='.length)
+        i++
+        continue
+      }
+      if (!a.startsWith('-') || a === '-') files.push(a)
       i++
     }
+
     let source = stdinData
     if (files.length > 0) {
-      try {
-        const resolved = resolveVirtualPath(files[0], ctx.cwd)
-        source = decodeWorkspaceText(workspace.readBytes(ctx.sessionId, resolved.relativePath), resolved.relativePath) ?? ''
-      } catch (err) {
-        return new StageOutput(1, '', `cut: ${err instanceof Error ? err.message : `${err}`}\n`)
+      const parts: string[] = []
+      for (let f = 0; f < files.length; f++) {
+        try {
+          const txt = files[f] === '-' ? stdinData : vfs.readText(files[f], cwd)
+          parts.push(txt.endsWith('\n') ? txt.substring(0, txt.length - 1) : txt)
+        } catch (err) {
+          return new ShellCommandOutput(1, '', `cut: ${err instanceof Error ? err.message : `${err}`}\n`)
+        }
       }
+      source = `${parts.join('\n')}\n`
     }
-    if (source === '' || fieldsSpec === '') {
-      return new StageOutput(0, source, '')
+
+    if (source === '' || (fieldsSpec === '' && charsSpec === '')) {
+      return new ShellCommandOutput(0, source, '')
     }
-    const indices: number[] = []
-    const segs = fieldsSpec.split(',')
-    for (let s = 0; s < segs.length; s++) {
-      if (segs[s].includes('-')) {
-        const pair = segs[s].split('-')
-        const start = Math.max(1, Number.parseInt(pair[0], 10) || 1)
-        const end = Math.min(64, Number.parseInt(pair[1], 10) || 64)
-        for (let k = start; k <= end; k++) indices.push(k - 1)
-      } else {
-        const k = Number.parseInt(segs[s], 10)
-        if (k >= 1) indices.push(k - 1)
+
+    const selectPositions = (spec: string, totalLen: number): number[] => {
+      const picked = new Set<number>()
+      const segs = spec.split(',')
+      for (let s = 0; s < segs.length; s++) {
+        const seg = segs[s].trim()
+        if (seg.includes('-')) {
+          const pair = seg.split('-')
+          const start = pair[0] === '' ? 1 : Math.max(1, Number.parseInt(pair[0], 10) || 1)
+          const end = pair[1] === '' ? totalLen : Math.min(totalLen, Number.parseInt(pair[1], 10) || totalLen)
+          for (let k = start; k <= end; k++) picked.add(k - 1)
+        } else {
+          const k = Number.parseInt(seg, 10)
+          if (k >= 1 && k <= totalLen) picked.add(k - 1)
+        }
       }
+      return Array.from(picked).sort((a: number, b: number): number => a - b)
     }
+
     const norm = source.replace(/\r\n/g, '\n')
     const lines = (norm.endsWith('\n') ? norm.substring(0, norm.length - 1) : norm).split('\n')
     const out: string[] = []
+    const joiner = outDelim !== '' ? outDelim : delim
+
     for (let l = 0; l < lines.length; l++) {
-      const cols = lines[l].split(delim)
-      const picked: string[] = []
-      for (let c = 0; c < indices.length; c++) {
-        if (indices[c] < cols.length) picked.push(cols[indices[c]])
+      const line = lines[l]
+      if (charsSpec !== '') {
+        const idxs = selectPositions(charsSpec, line.length)
+        let s = ''
+        for (let c = 0; c < idxs.length; c++) s += line.charAt(idxs[c])
+        out.push(s)
+      } else {
+        if (!line.includes(delim)) {
+          if (!suppressNonDelimited) out.push(line)
+          continue
+        }
+        const cols = line.split(delim)
+        const idxs = selectPositions(fieldsSpec, cols.length)
+        const picked: string[] = []
+        for (let c = 0; c < idxs.length; c++) picked.push(cols[idxs[c]])
+        out.push(picked.join(joiner))
       }
-      out.push(picked.join(delim))
     }
-    return new StageOutput(0, `${out.join('\n')}\n`, '')
+    return new ShellCommandOutput(0, out.length > 0 ? `${out.join('\n')}\n` : '', '')
   }
 
   private cmdStatFile(
     cmd: string,
     args: string[],
-    ctx: ShellRuntimeContext,
+    vfs: TerminalVirtualFs,
+    cwd: string,
+    ctx: ShellExecutionContext,
     workspace: PythonWorkspaceService
-  ): StageOutput {
-    const targets = args.filter((a: string): boolean => !a.startsWith('-'))
-    if (targets.length === 0) {
-      return new StageOutput(1, '', `${cmd}: 缺少文件操作数\n`)
+  ): ShellCommandOutput {
+    let formatSpec = ''
+    let mimeOnly = false
+    const targets: string[] = []
+    let i = 0
+    while (i < args.length) {
+      const a = args[i]
+      if ((a === '-c' || a === '--format') && i + 1 < args.length && cmd === 'stat') {
+        formatSpec = args[i + 1]
+        i += 2
+        continue
+      }
+      if ((a === '-i' || a === '--mime-type') && cmd === 'file') {
+        mimeOnly = true
+        i++
+        continue
+      }
+      if (!a.startsWith('-')) targets.push(a)
+      i++
     }
-    const dirs = new Set<string>(this.collectAllWorkspaceDirectories(ctx.sessionId, workspace))
+    if (targets.length === 0) {
+      return new ShellCommandOutput(1, '', `${cmd}: 缺少文件操作数\n`)
+    }
+
     const out: string[] = []
-    for (let i = 0; i < targets.length; i++) {
-      try {
-        const resolved = resolveVirtualPath(targets[i], ctx.cwd)
-        if (resolved.relativePath === '' || (resolved.space === 'workspace' && dirs.has(resolved.relativePath))) {
-          out.push(`${targets[i]}: directory`)
-          continue
+    for (let t = 0; t < targets.length; t++) {
+      const target = targets[t]
+      const st = vfs.stat(target, cwd)
+      if (st === null) {
+        return new ShellCommandOutput(1, '', `${cmd}: 无法访问 '${target}': 没有那个文件或目录\n`)
+      }
+      if (cmd === 'stat') {
+        const oct = st.mode.toString(8).padStart(4, '0')
+        const humanMode = formatPosixMode(st.mode, st.isDirectory)
+        const fType = st.isDirectory ? 'directory' : (st.size === 0 ? 'regular empty file' : 'regular file')
+        if (formatSpec !== '') {
+          const rendered = formatSpec
+            .replace(/%n/g, target)
+            .replace(/%s/g, `${st.size}`)
+            .replace(/%a/g, st.mode.toString(8))
+            .replace(/%A/g, humanMode)
+            .replace(/%F/g, fType)
+            .replace(/%U/g, 'sandbox')
+            .replace(/%G/g, 'sandbox')
+            .replace(/%Y/g, `${Math.floor(st.modifiedAt / 1000)}`)
+          out.push(rendered)
+        } else {
+          out.push(
+            `  File: ${target}\n` +
+              `  Size: ${st.size}\tType: ${fType}\n` +
+              `Access: (${oct}/${humanMode})  Uid: ( 1000/ sandbox)   Gid: ( 1000/ sandbox)\n` +
+              `Modify: ${new Date(st.modifiedAt || Date.now()).toISOString()}`
+          )
         }
-        let bytes: Uint8Array
-        let effectiveRel = resolved.relativePath
+        continue
+      }
+
+      // `file` command
+      if (st.isDirectory) {
+        out.push(mimeOnly ? `${target}: inode/directory` : `${target}: directory`)
+        continue
+      }
+      if (st.space === 'bin') {
+        out.push(mimeOnly ? `${target}: application/x-executable` : `${target}: XCube Virtual Linux builtin executable`)
+        continue
+      }
+      try {
         let overrideReg: RegisteredDocumentAttachment | undefined = undefined
-        if (resolved.space === 'attachments') {
-          const entry = resolveSessionVirtualAttachment(ctx.sessionId, resolved.relativePath)
+        let effectiveName = st.relativePath !== '' ? st.relativePath : st.name
+        let bytes: Uint8Array
+        if (st.space === 'attachments') {
+          const entry = resolveSessionVirtualAttachment(vfs.sessionId, st.relativePath)
           if (entry === null) {
-            return new StageOutput(1, '', `${cmd}: 无法访问 '${targets[i]}': 未找到该输入附件\n`)
+            return new ShellCommandOutput(1, '', `file: '${target}': 未找到该输入附件\n`)
           }
-          bytes = this.readRegisteredAttachmentBytes(entry.attachment)
-          effectiveRel = entry.sanitizedWorkspaceName
+          bytes = vfs.readAttachmentBytes(entry)
+          effectiveName = entry.sanitizedWorkspaceName
           overrideReg = entry.attachment
         } else {
-          bytes = workspace.readBytes(ctx.sessionId, resolved.relativePath)
+          bytes = vfs.readBytes(target, cwd, 512)
         }
-        const mime = getWorkspaceMimeType(effectiveRel)
-        const text = decodeWorkspaceText(bytes, effectiveRel)
+        const mime = getWorkspaceMimeType(effectiveName)
+        if (mimeOnly) {
+          out.push(`${target}: ${mime}`)
+          continue
+        }
+        const text = decodeWorkspaceText(bytes, effectiveName)
         const mmHint = text === undefined
-          ? this.maybeAttachNativeMultimodal(effectiveRel, bytes, ctx, workspace, overrideReg)
+          ? this.maybeAttachNativeMultimodal(effectiveName, bytes, ctx, workspace, overrideReg, st.space === 'workspace')
           : ''
-        if (cmd === 'file') {
-          const kindDesc = text !== undefined ? `UTF-8 text (${text.split('\n').length} lines)` : `binary (${mime})`
-          out.push(`${targets[i]}: ${kindDesc}, ${bytes.byteLength} bytes${mmHint}`)
+        if (bytes.byteLength >= 2 && bytes[0] === 0x1F && bytes[1] === 0x8B) {
+          out.push(`${target}: gzip compressed data, ${st.size} bytes`)
+        } else if (bytes.byteLength >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4B && bytes[2] === 0x03 && bytes[3] === 0x04) {
+          out.push(`${target}: Zip archive data (${mime}), ${st.size} bytes${mmHint}`)
+        } else if (bytes.byteLength >= 16 && decodeWorkspaceText(bytes.slice(0, 15), 'db.txt') === 'SQLite format 3') {
+          out.push(`${target}: SQLite 3.x database, ${st.size} bytes`)
+        } else if (text !== undefined) {
+          const firstLine = text.split('\n')[0] ?? ''
+          const shebang = firstLine.startsWith('#!') ? `, script (${firstLine})` : ''
+          out.push(`${target}: UTF-8 Unicode text${shebang}, ${st.size} bytes`)
         } else {
-          out.push(`  File: ${targets[i]}\n  Size: ${bytes.byteLength}  Type: ${mime}${text !== undefined ? ' (UTF-8)' : ' (binary)'}${mmHint}`)
+          out.push(`${target}: binary data (${mime}), ${st.size} bytes${mmHint}`)
         }
       } catch (err) {
-        return new StageOutput(1, '', `${cmd}: ${err instanceof Error ? err.message : `${err}`}\n`)
+        return new ShellCommandOutput(1, '', `file: ${err instanceof Error ? err.message : `${err}`}\n`)
       }
     }
-    return new StageOutput(0, `${out.join('\n')}\n`, '')
+    return new ShellCommandOutput(0, `${out.join('\n')}\n`, '')
   }
 
-  private cmdDiff(args: string[], ctx: ShellRuntimeContext, workspace: PythonWorkspaceService): StageOutput {
-    const files = args.filter((a: string): boolean => !a.startsWith('-'))
-    if (files.length < 2) {
-      return new StageOutput(2, '', 'diff: 需要两个待比较文件路径\n')
+  private cmdDiff(args: string[], vfs: TerminalVirtualFs, cwd: string): ShellCommandOutput {
+    let brief = false
+    let reportIdentical = false
+    let recursive = false
+    let ignoreCase = false
+    let ignoreSpace = false
+    let contextLines = 3
+    const files: string[] = []
+
+    let i = 0
+    while (i < args.length) {
+      const a = args[i]
+      if (a === '-U' && i + 1 < args.length) {
+        contextLines = Math.max(0, Number.parseInt(args[i + 1], 10) || 3)
+        i += 2
+        continue
+      }
+      if (a.startsWith('-') && a.length > 1 && a !== '--') {
+        if (a.includes('q')) brief = true
+        if (a.includes('s')) reportIdentical = true
+        if (a.includes('r')) recursive = true
+        if (a.includes('i')) ignoreCase = true
+        if (a.includes('w') || a.includes('b')) ignoreSpace = true
+        i++
+        continue
+      }
+      if (a !== '--') files.push(a)
+      i++
     }
+    if (files.length < 2) {
+      return new ShellCommandOutput(2, '', 'diff: 需要两个待比较路径\n')
+    }
+
+    const normalizeForCompare = (t: string): string => {
+      let res = t
+      if (ignoreSpace) {
+        res = res.split('\n').map((ln: string): string => ln.trim().replace(/\s+/g, ' ')).join('\n')
+      }
+      if (ignoreCase) res = res.toLowerCase()
+      return res
+    }
+
+    const outChunks: string[] = []
+    let hasDiff = false
+
+    const comparePair = (leftPath: string, rightPath: string, leftLabel: string, rightLabel: string): number => {
+      const stL = vfs.stat(leftPath, cwd)
+      const stR = vfs.stat(rightPath, cwd)
+      if (stL === null) {
+        outChunks.push(`diff: ${leftLabel}: 没有那个文件或目录\n`)
+        return 2
+      }
+      if (stR === null) {
+        outChunks.push(`diff: ${rightLabel}: 没有那个文件或目录\n`)
+        return 2
+      }
+      if (stL.isDirectory && stR.isDirectory) {
+        if (!recursive) {
+          outChunks.push(`Common subdirectories: ${leftLabel} and ${rightLabel}\n`)
+          return 0
+        }
+        const mapL = new Map<string, VirtualFileEntry>()
+        const mapR = new Map<string, VirtualFileEntry>()
+        const listL = vfs.listDirectory(stL.virtualPath, cwd)
+        const listR = vfs.listDirectory(stR.virtualPath, cwd)
+        const names = new Set<string>()
+        for (let k = 0; k < listL.length; k++) {
+          mapL.set(listL[k].name, listL[k])
+          names.add(listL[k].name)
+        }
+        for (let k = 0; k < listR.length; k++) {
+          mapR.set(listR[k].name, listR[k])
+          names.add(listR[k].name)
+        }
+        const sorted = Array.from(names).sort()
+        for (let k = 0; k < sorted.length; k++) {
+          const nm = sorted[k]
+          if (!mapR.has(nm)) {
+            hasDiff = true
+            outChunks.push(`Only in ${leftLabel}: ${nm}\n`)
+          } else if (!mapL.has(nm)) {
+            hasDiff = true
+            outChunks.push(`Only in ${rightLabel}: ${nm}\n`)
+          } else {
+            const subCode = comparePair(
+              mapL.get(nm)!.virtualPath,
+              mapR.get(nm)!.virtualPath,
+              `${leftLabel}/${nm}`,
+              `${rightLabel}/${nm}`
+            )
+            if (subCode === 2) return 2
+          }
+        }
+        return hasDiff ? 1 : 0
+      }
+
+      const bL = vfs.readBytes(leftPath, cwd)
+      const bR = vfs.readBytes(rightPath, cwd)
+      const tL = decodeWorkspaceText(bL, leftPath)
+      const tR = decodeWorkspaceText(bR, rightPath)
+      if (tL === undefined || tR === undefined) {
+        let sameBin = bL.byteLength === bR.byteLength
+        if (sameBin) {
+          for (let b = 0; b < bL.byteLength; b++) {
+            if (bL[b] !== bR[b]) {
+              sameBin = false
+              break
+            }
+          }
+        }
+        if (!sameBin) {
+          hasDiff = true
+          outChunks.push(`Binary files ${leftLabel} and ${rightLabel} differ\n`)
+        } else if (reportIdentical) {
+          outChunks.push(`Files ${leftLabel} and ${rightLabel} are identical\n`)
+        }
+        return hasDiff ? 1 : 0
+      }
+
+      const cL = ignoreCase || ignoreSpace ? normalizeForCompare(tL) : tL
+      const cR = ignoreCase || ignoreSpace ? normalizeForCompare(tR) : tR
+      if (cL === cR) {
+        if (reportIdentical) {
+          outChunks.push(`Files ${leftLabel} and ${rightLabel} are identical\n`)
+        }
+        return 0
+      }
+      hasDiff = true
+      if (brief) {
+        outChunks.push(`Files ${leftLabel} and ${rightLabel} differ\n`)
+        return 1
+      }
+      const unified = computeUnifiedTextDiff(tL, tR, contextLines, 250, 24000)
+      if (unified.diffPreview !== '') {
+        outChunks.push(`--- a/${leftLabel}\n+++ b/${rightLabel}\n${unified.diffPreview}\n`)
+      } else {
+        outChunks.push(`Files ${leftLabel} and ${rightLabel} differ\n`)
+      }
+      return 1
+    }
+
     try {
-      const left = resolveVirtualPath(files[0], ctx.cwd)
-      const right = resolveVirtualPath(files[1], ctx.cwd)
-      const leftText = decodeWorkspaceText(workspace.readBytes(ctx.sessionId, left.relativePath), left.relativePath)
-      const rightText = decodeWorkspaceText(workspace.readBytes(ctx.sessionId, right.relativePath), right.relativePath)
-      if (leftText === undefined || rightText === undefined) {
-        return new StageOutput(1, `Binary files ${files[0]} and ${files[1]} differ\n`, '')
+      const code = comparePair(files[0], files[1], files[0], files[1])
+      if (code === 2) {
+        return new ShellCommandOutput(2, '', outChunks.join(''))
       }
-      const diff = computeUnifiedTextDiff(leftText, rightText, 3, 200, 16000)
-      if (diff.diffPreview === '') {
-        return new StageOutput(0, '', '')
-      }
-      return new StageOutput(1, `--- a/${files[0]}\n+++ b/${files[1]}\n${diff.diffPreview}\n`, '')
+      return new ShellCommandOutput(hasDiff ? 1 : 0, outChunks.join(''), '')
     } catch (err) {
-      return new StageOutput(2, '', `diff: ${err instanceof Error ? err.message : `${err}`}\n`)
+      return new ShellCommandOutput(2, '', `diff: ${err instanceof Error ? err.message : `${err}`}\n`)
     }
   }
+
+  // ---- HTTP Clients (`curl` & `wget`) ----
+
+  private async cmdCurl(
+    args: string[],
+    stdinData: string,
+    cwd: string,
+    vfs: TerminalVirtualFs,
+    ctx: ShellExecutionContext,
+    workspace: PythonWorkspaceService
+  ): Promise<ShellCommandOutput> {
+    let method = ''
+    let outPath = ''
+    let remoteName = false
+    let includeHeaders = false
+    let headOnly = false
+    let failOnHttpError = false
+    let writeOutFmt = ''
+    let urlTarget = ''
+    const headers: Record<string, string> = {}
+    const dataParts: string[] = []
+
+    let i = 0
+    while (i < args.length) {
+      const a = args[i]
+      if (a === '-V' || a === '--version') {
+        return new ShellCommandOutput(0, 'curl 8.7.1 (harmonyos-xcube-sandbox) https\n', '')
+      }
+      if ((a === '-o' || a === '--output') && i + 1 < args.length) {
+        outPath = args[i + 1]
+        i += 2
+        continue
+      }
+      if (a === '-O' || a === '--remote-name') {
+        remoteName = true
+        i++
+        continue
+      }
+      if ((a === '-X' || a === '--request') && i + 1 < args.length) {
+        method = args[i + 1].trim().toUpperCase()
+        i += 2
+        continue
+      }
+      if ((a === '-H' || a === '--header') && i + 1 < args.length) {
+        const hdr = args[i + 1]
+        const colon = hdr.indexOf(':')
+        if (colon > 0) {
+          headers[hdr.substring(0, colon).trim()] = hdr.substring(colon + 1).trim()
+        }
+        i += 2
+        continue
+      }
+      if ((a === '-d' || a === '--data' || a === '--data-raw' || a === '--data-binary' || a === '--data-urlencode') &&
+        i + 1 < args.length) {
+        let payload = args[i + 1]
+        if (a !== '--data-raw' && payload.startsWith('@')) {
+          const srcFile = payload.substring(1)
+          payload = srcFile === '-' ? stdinData : vfs.readText(srcFile, cwd)
+        }
+        dataParts.push(payload)
+        i += 2
+        continue
+      }
+      if ((a === '-u' || a === '--user') && i + 1 < args.length) {
+        const b64 = new util.Base64Helper().encodeToStringSync(new util.TextEncoder().encodeInto(args[i + 1]))
+        headers['Authorization'] = `Basic ${b64}`
+        i += 2
+        continue
+      }
+      if ((a === '-A' || a === '--user-agent') && i + 1 < args.length) {
+        headers['User-Agent'] = args[i + 1]
+        i += 2
+        continue
+      }
+      if ((a === '-w' || a === '--write-out') && i + 1 < args.length) {
+        writeOutFmt = decodeShellAnsiC(args[i + 1])
+        i += 2
+        continue
+      }
+      if ((a === '--connect-timeout' || a === '-m' || a === '--max-time') && i + 1 < args.length) {
+        i += 2
+        continue
+      }
+      if (a.startsWith('-') && a.length > 1 && !a.startsWith('--')) {
+        if (a.includes('i')) includeHeaders = true
+        if (a.includes('I')) headOnly = true
+        if (a.includes('f')) failOnHttpError = true
+        if (a.includes('O')) remoteName = true
+        i++
+        continue
+      }
+      if (a === '--head') {
+        headOnly = true
+        i++
+        continue
+      }
+      if (a === '--include') {
+        includeHeaders = true
+        i++
+        continue
+      }
+      if (a === '--fail') {
+        failOnHttpError = true
+        i++
+        continue
+      }
+      if (!a.startsWith('-') && urlTarget === '') {
+        urlTarget = a
+      }
+      i++
+    }
+
+    if (urlTarget === '') {
+      return new ShellCommandOutput(2, '', 'curl: 缺少 HTTP(S) URL 参数\n')
+    }
+    if (!workspace.hasFullAccess(ctx.sessionId)) {
+      return new ShellCommandOutput(
+        1,
+        '',
+        'curl: 当前会话工作区尚未开启联网权限。请先调用本工具并传 request_full_access: true 与 reason 说明网络访问用途，待用户批准后再执行。\n'
+      )
+    }
+
+    const isCancelled = (): boolean => ctx.toolContext !== undefined ? ctx.toolContext.isCancelled() : false
+    try {
+      if (remoteName && outPath === '') {
+        const rawName = urlTarget.split('?')[0].split('#')[0].split('/').pop() ?? 'downloaded_file'
+        outPath = rawName !== '' ? rawName : 'downloaded_file'
+      }
+
+      const reqOpts = new WorkspaceHttpRequestOptions()
+      reqOpts.url = urlTarget
+      reqOpts.headers = headers
+      if (dataParts.length > 0) {
+        const joinedBody = dataParts.join('&')
+        reqOpts.bodyBytes = new util.TextEncoder().encodeInto(joinedBody)
+        if (headers['Content-Type'] === undefined && headers['content-type'] === undefined) {
+          const trimmedBody = joinedBody.trim()
+          headers['Content-Type'] = (trimmedBody.startsWith('{') || trimmedBody.startsWith('['))
+            ? 'application/json'
+            : 'application/x-www-form-urlencoded'
+        }
+      }
+      reqOpts.method = method !== '' ? method : (headOnly ? 'HEAD' : (dataParts.length > 0 ? 'POST' : 'GET'))
+
+      const resp = await workspace.executeHttpRequest(ctx.sessionId, reqOpts, isCancelled)
+      if (failOnHttpError && resp.statusCode >= 400) {
+        return new ShellCommandOutput(22, '', `curl: (22) The requested URL returned error: ${resp.statusCode}\n`)
+      }
+
+      let headerBlock = ''
+      if (includeHeaders || headOnly) {
+        const hLines: string[] = [`HTTP/1.1 ${resp.statusCode}`]
+        const hKeys = Object.keys(resp.headers)
+        for (let k = 0; k < hKeys.length; k++) {
+          hLines.push(`${hKeys[k]}: ${resp.headers[hKeys[k]]}`)
+        }
+        headerBlock = `${hLines.join('\r\n')}\r\n\r\n`
+      }
+
+      const formatWriteOut = (): string => {
+        if (writeOutFmt === '') return ''
+        const ct = resp.headers['content-type'] ?? resp.headers['Content-Type'] ?? ''
+        return writeOutFmt
+          .replace(/%\{http_code\}/g, `${resp.statusCode}`)
+          .replace(/%\{response_code\}/g, `${resp.statusCode}`)
+          .replace(/%\{size_download\}/g, `${resp.bodyBytes.byteLength}`)
+          .replace(/%\{content_type\}/g, ct)
+          .replace(/%\{url_effective\}/g, urlTarget)
+      }
+
+      if (outPath !== '' && outPath !== '-') {
+        if (headOnly) {
+          vfs.writeText(outPath, cwd, headerBlock, false)
+        } else if (includeHeaders) {
+          const hdrBytes = new util.TextEncoder().encodeInto(headerBlock)
+          const merged = new Uint8Array(hdrBytes.byteLength + resp.bodyBytes.byteLength)
+          merged.set(hdrBytes, 0)
+          merged.set(resp.bodyBytes, hdrBytes.byteLength)
+          vfs.writeBytes(outPath, cwd, merged)
+        } else {
+          vfs.writeBytes(outPath, cwd, resp.bodyBytes)
+        }
+        const wo = formatWriteOut()
+        return new ShellCommandOutput(0, wo, '')
+      }
+
+      if (headOnly) {
+        return new ShellCommandOutput(0, headerBlock + formatWriteOut(), '')
+      }
+      const text = decodeWorkspaceText(resp.bodyBytes, 'response.txt')
+      if (text === undefined) {
+        return new ShellCommandOutput(
+          1,
+          '',
+          `curl: 响应为二进制数据（${resp.bodyBytes.byteLength} 字节），请使用 -o <文件名> 保存到工作区或 /tmp\n`
+        )
+      }
+      return new ShellCommandOutput(0, headerBlock + text + formatWriteOut(), '')
+    } catch (err) {
+      return new ShellCommandOutput(1, '', `curl: ${err instanceof Error ? err.message : `${err}`}\n`)
+    }
+  }
+
+  private async cmdWget(
+    args: string[],
+    cwd: string,
+    vfs: TerminalVirtualFs,
+    ctx: ShellExecutionContext,
+    workspace: PythonWorkspaceService
+  ): Promise<ShellCommandOutput> {
+    let outPath = ''
+    let quiet = false
+    let urlTarget = ''
+    let i = 0
+    while (i < args.length) {
+      const a = args[i]
+      if ((a === '-O' || a === '--output-document') && i + 1 < args.length) {
+        outPath = args[i + 1]
+        i += 2
+        continue
+      }
+      if (a === '-q' || a === '--quiet') {
+        quiet = true
+        i++
+        continue
+      }
+      if (!a.startsWith('-') && urlTarget === '') {
+        urlTarget = a
+      }
+      i++
+    }
+    if (urlTarget === '') {
+      return new ShellCommandOutput(2, '', 'wget: 缺少 HTTP(S) URL 参数\n')
+    }
+    if (outPath === '-') {
+      return await this.cmdCurl([urlTarget], '', cwd, vfs, ctx, workspace)
+    }
+    if (outPath === '') {
+      const rawName = urlTarget.split('?')[0].split('#')[0].split('/').pop() ?? 'index.html'
+      outPath = rawName !== '' ? rawName : 'index.html'
+    }
+    const res = await this.cmdCurl(['-f', '-o', outPath, urlTarget], '', cwd, vfs, ctx, workspace)
+    if (res.exitCode === 0 && !quiet) {
+      const st = vfs.stat(outPath, cwd)
+      return new ShellCommandOutput(0, `Saved '${outPath}' (${st !== null ? st.size : 0} bytes)\n`, '')
+    }
+    return res
+  }
+
+  // ---- Developer Runtimes: `pip`, `python3`, `node`, `sqlite3` ----
 
   private async cmdPip(
     args: string[],
-    ctx: ShellRuntimeContext,
+    cwd: string,
+    vfs: TerminalVirtualFs,
+    ctx: ShellExecutionContext,
     workspace: PythonWorkspaceService
-  ): Promise<StageOutput> {
+  ): Promise<ShellCommandOutput> {
     if (args.length === 0 || args[0] === '--version' || args[0] === '-V') {
-      return new StageOutput(0, 'pip 24.0 (Pyodide micropip virtual environment)\n', '')
+      return new ShellCommandOutput(0, 'pip 24.0 from /usr/lib/python3.12/site-packages/pip (python 3.12, Pyodide micropip)\n', '')
     }
     const sub = args[0]
     const state = this.loadSessionState(ctx.sessionId)
@@ -3974,10 +5118,13 @@ export class WorkspaceTerminalService {
 
     if (sub === 'list' || sub === 'freeze') {
       if (state.installedPackages.length === 0) {
-        return new StageOutput(0,
-          sub === 'list' ? 'Package (Pyodide stdlib + auto-loaded scientific stack active)\n' : '', '')
+        return new ShellCommandOutput(
+          0,
+          sub === 'list' ? 'Package (Pyodide stdlib + auto-loaded scientific stack active)\n' : '',
+          ''
+        )
       }
-      return new StageOutput(0, `${state.installedPackages.join('\n')}\n`, '')
+      return new ShellCommandOutput(0, `${state.installedPackages.join('\n')}\n`, '')
     }
 
     if (sub === 'uninstall') {
@@ -3990,7 +5137,7 @@ export class WorkspaceTerminalService {
         return true
       })
       this.saveSessionState(ctx.sessionId, state)
-      return new StageOutput(0, `Successfully uninstalled ${targets.join(' ')}\n`, '')
+      return new ShellCommandOutput(0, `Successfully uninstalled ${targets.join(' ')}\n`, '')
     }
 
     if (sub === 'install') {
@@ -4000,37 +5147,31 @@ export class WorkspaceTerminalService {
         const a = args[i]
         if (a === '-r' && i + 1 < args.length) {
           try {
-            const reqPath = resolveVirtualPath(args[i + 1], ctx.cwd)
-            const reqText = decodeWorkspaceText(
-              workspace.readBytes(ctx.sessionId, reqPath.relativePath),
-              reqPath.relativePath
-            ) ?? ''
+            const reqText = vfs.readText(args[i + 1], cwd)
             const reqLines = reqText.split(/\r?\n/)
             for (let r = 0; r < reqLines.length; r++) {
               const clean = reqLines[r].split('#')[0].trim()
               if (clean !== '') specs.push(clean)
             }
           } catch (err) {
-            return new StageOutput(1, '', `pip install: 无法读取 ${args[i + 1]}: ${err instanceof Error ? err.message : `${err}`}\n`)
+            return new ShellCommandOutput(1, '', `pip install: 无法读取 ${args[i + 1]}: ${err instanceof Error ? err.message : `${err}`}\n`)
           }
           i += 2
           continue
         }
-        if (!a.startsWith('-')) {
-          specs.push(a)
-        }
+        if (!a.startsWith('-')) specs.push(a)
         i++
       }
       if (specs.length === 0) {
-        return new StageOutput(1, '', 'pip install: 请指定至少一个包名（如 pip install seaborn pypdf）\n')
+        return new ShellCommandOutput(1, '', 'pip install: 请指定至少一个包名（如 pip install seaborn pypdf）\n')
       }
       const normalized = normalizePythonPackageSpecs(specs, fullAccess)
       for (let s = 0; s < specs.length; s++) {
         if (!normalized.includes(specs[s].trim())) {
           const hint = !fullAccess && specs[s].startsWith('http')
-            ? '（外部 wheel 直链需先通过 request_full_access: true 申请工作区完全网络权限）'
+            ? '（外部 wheel 直链需先通过 request_full_access: true 申请工作区联网权限）'
             : ''
-          return new StageOutput(1, '', `pip install: 不支持的依赖规范 '${specs[s]}'${hint}\n`)
+          return new ShellCommandOutput(1, '', `pip install: 不支持的依赖规范 '${specs[s]}'${hint}\n`)
         }
       }
       for (let n = 0; n < normalized.length; n++) {
@@ -4045,117 +5186,22 @@ export class WorkspaceTerminalService {
         state.installedPackages = state.installedPackages.slice(state.installedPackages.length - 8)
       }
       this.saveSessionState(ctx.sessionId, state)
-      return new StageOutput(0, `Successfully registered for session Python runtime: ${normalized.join(', ')}\n`, '')
+      return new ShellCommandOutput(0, `Successfully registered for session Python runtime: ${normalized.join(', ')}\n`, '')
     }
 
-    return new StageOutput(1, '', `pip: 不支持的子命令 '${sub}'（支持 install / uninstall / list / freeze）\n`)
-  }
-
-  private async cmdCurl(
-    args: string[],
-    ctx: ShellRuntimeContext,
-    workspace: PythonWorkspaceService
-  ): Promise<StageOutput> {
-    let outPath = ''
-    let remoteName = false
-    let urlTarget = ''
-    let i = 0
-    while (i < args.length) {
-      const a = args[i]
-      if ((a === '-o' || a === '--output') && i + 1 < args.length) {
-        outPath = args[i + 1]
-        i += 2
-        continue
-      }
-      if (a === '-O' || a === '--remote-name') {
-        remoteName = true
-        i++
-        continue
-      }
-      if ((a === '-H' || a === '-X' || a === '-d' || a === '--data' || a === '-A') && i + 1 < args.length) {
-        i += 2
-        continue
-      }
-      if (!a.startsWith('-') && urlTarget === '') {
-        urlTarget = a
-      }
-      i++
-    }
-    if (urlTarget === '') {
-      return new StageOutput(2, '', 'curl: 缺少 HTTP(S) URL 参数\n')
-    }
-    if (!workspace.hasFullAccess(ctx.sessionId)) {
-      return new StageOutput(
-        1,
-        '',
-        'curl: 当前会话工作区尚未开启完全网络权限。请先调用本工具并传 request_full_access: true 与 reason 说明下载用途，待用户批准后再下载。\n'
-      )
-    }
-    const isCancelled = (): boolean => ctx.toolContext !== undefined ? ctx.toolContext.isCancelled() : false
-    try {
-      if (remoteName && outPath === '') {
-        const rawName = urlTarget.split('?')[0].split('#')[0].split('/').pop() ?? 'downloaded_file'
-        outPath = rawName !== '' ? rawName : 'downloaded_file'
-      }
-      if (outPath !== '') {
-        const resolved = resolveVirtualPath(outPath, ctx.cwd)
-        if (resolved.space !== 'workspace' || resolved.relativePath === '') {
-          return new StageOutput(1, '', `curl: 无效保存路径 '${outPath}'\n`)
-        }
-        const saved = await workspace.downloadFile(ctx.sessionId, resolved.relativePath, urlTarget, isCancelled)
-        return new StageOutput(0, `Saved ${saved.path} (${saved.size} bytes)\n`, '')
-      }
-      const bytes = await workspace.fetchExternalBytes(ctx.sessionId, urlTarget, isCancelled)
-      const text = decodeWorkspaceText(bytes, 'response.txt')
-      if (text === undefined) {
-        return new StageOutput(1, '', `curl: 响应为二进制数据（${bytes.byteLength} 字节），请使用 -o <文件名> 保存到工作区\n`)
-      }
-      return new StageOutput(0, text, '')
-    } catch (err) {
-      return new StageOutput(1, '', `curl: ${err instanceof Error ? err.message : `${err}`}\n`)
-    }
-  }
-
-  private async cmdWget(
-    args: string[],
-    ctx: ShellRuntimeContext,
-    workspace: PythonWorkspaceService
-  ): Promise<StageOutput> {
-    let outPath = ''
-    let urlTarget = ''
-    let i = 0
-    while (i < args.length) {
-      const a = args[i]
-      if ((a === '-O' || a === '--output-document') && i + 1 < args.length) {
-        outPath = args[i + 1]
-        i += 2
-        continue
-      }
-      if (!a.startsWith('-') && urlTarget === '') {
-        urlTarget = a
-      }
-      i++
-    }
-    if (urlTarget === '') {
-      return new StageOutput(2, '', 'wget: 缺少 HTTP(S) URL 参数\n')
-    }
-    if (outPath === '-') {
-      return await this.cmdCurl([urlTarget], ctx, workspace)
-    }
-    if (outPath === '') {
-      const rawName = urlTarget.split('?')[0].split('#')[0].split('/').pop() ?? 'index.html'
-      outPath = rawName !== '' ? rawName : 'index.html'
-    }
-    return await this.cmdCurl(['-o', outPath, urlTarget], ctx, workspace)
+    return new ShellCommandOutput(1, '', `pip: 不支持的子命令 '${sub}'（支持 install / uninstall / list / freeze）\n`)
   }
 
   private async cmdPython(
     args: string[],
     stdinData: string,
-    ctx: ShellRuntimeContext,
+    cwd: string,
+    effectiveEnv: Map<string, string>,
+    vfs: TerminalVirtualFs,
+    ctx: ShellExecutionContext,
     workspace: PythonWorkspaceService,
     forcedPackages: string[] = []
-  ): Promise<StageOutput> {
+  ): Promise<ShellCommandOutput> {
     let mode: 'version' | 'code' | 'module' | 'stdin' | 'script' = 'stdin'
     let targetPayload = ''
     let pyArgv: string[] = []
@@ -4177,7 +5223,7 @@ export class WorkspaceTerminalService {
       }
       if (a === '-c') {
         if (i + 1 >= args.length) {
-          return new StageOutput(2, '', 'python3: -c 需要代码字符串参数\n')
+          return new ShellCommandOutput(2, '', 'python3: -c 需要代码字符串参数\n')
         }
         mode = 'code'
         targetPayload = args[i + 1]
@@ -4186,12 +5232,12 @@ export class WorkspaceTerminalService {
       }
       if (a === '-m') {
         if (i + 1 >= args.length) {
-          return new StageOutput(2, '', 'python3: -m 需要模块名称参数\n')
+          return new ShellCommandOutput(2, '', 'python3: -m 需要模块名称参数\n')
         }
         const modName = args[i + 1]
         const modArgs = args.slice(i + 2)
         if (modName === 'pip') {
-          return await this.cmdPip(modArgs, ctx, workspace)
+          return await this.cmdPip(modArgs, cwd, vfs, ctx, workspace)
         }
         mode = 'module'
         targetPayload = modName
@@ -4214,24 +5260,32 @@ export class WorkspaceTerminalService {
     }
 
     if (mode === 'version') {
-      return new StageOutput(0, 'Python 3.12 (Pyodide WebAssembly Sandbox)\n', '')
+      return new ShellCommandOutput(0, 'Python 3.12 (Pyodide WebAssembly Sandbox)\n', '')
     }
 
-    let scriptRelativePath = ''
+    let scriptVirtualPath = ''
     if (mode === 'script') {
       try {
-        const resolved = resolveVirtualPath(targetPayload, ctx.cwd)
-        if (resolved.space !== 'workspace' || resolved.relativePath === '') {
-          return new StageOutput(2, '', `python3: 无法打开脚本 '${targetPayload}'\n`)
+        const resolved: ResolvedVirtualPath = vfs.resolve(targetPayload, cwd)
+        if (!vfs.isFile(targetPayload, cwd)) {
+          return new ShellCommandOutput(2, '', `python3: 无法打开文件 '${targetPayload}': 没有那个文件\n`)
         }
-        scriptRelativePath = resolved.relativePath
-        // Verify file exists before booting Pyodide
-        workspace.getFilePath(ctx.sessionId, scriptRelativePath)
+        if (resolved.space === 'workspace' || resolved.space === 'tmp') {
+          scriptVirtualPath = resolved.virtualPath
+        } else {
+          // Script resides in `/attachments` or `/etc` — read source and execute inline
+          targetPayload = vfs.readText(targetPayload, cwd)
+          mode = 'code'
+        }
       } catch (err) {
-        return new StageOutput(2, '', `python3: 无法打开文件 '${targetPayload}': ${err instanceof Error ? err.message : `${err}`}\n`)
+        return new ShellCommandOutput(2, '', `python3: 无法打开文件 '${targetPayload}': ${err instanceof Error ? err.message : `${err}`}\n`)
       }
     } else if (mode === 'stdin' && stdinData.trim() === '') {
-      return new StageOutput(0, 'Python 3.12 (非交互虚拟终端：请使用 python3 script.py、python3 -c "..." 或 python3 - << \'PY\')\n', '')
+      return new ShellCommandOutput(
+        0,
+        'Python 3.12 (非交互虚拟终端：请使用 python3 script.py、python3 -c "..." 或 python3 - << \'PY\')\n',
+        ''
+      )
     }
 
     const fullAccess = ctx.sessionId !== '' && workspace.isReady() && workspace.hasFullAccess(ctx.sessionId)
@@ -4246,7 +5300,7 @@ export class WorkspaceTerminalService {
     const packageSpecs = normalizePythonPackageSpecs(combinedPkgs, fullAccess)
 
     const envRecord: Record<string, string> = {}
-    ctx.env.forEach((val: string, key: string) => {
+    effectiveEnv.forEach((val: string, key: string) => {
       if (key !== 'PYTHON_OUTPUT_DIR' && key !== 'XCUBE_PYTHON_OUTPUT_DIR' && key !== 'PYTHON_WORKSPACE_DIR') {
         envRecord[key] = val
       }
@@ -4254,16 +5308,19 @@ export class WorkspaceTerminalService {
 
     const runnerCode = this.buildPythonCliBootstrapCode(
       mode,
-      mode === 'script' ? scriptRelativePath : (mode === 'stdin' ? stdinData : targetPayload),
-      ctx.cwd,
+      mode === 'script' ? scriptVirtualPath : (mode === 'stdin' ? stdinData : targetPayload),
+      cwd,
       pyArgv,
       mode === 'stdin' ? '' : stdinData,
       envRecord
     )
 
-    const mounted = ctx.sessionId !== '' && workspace.isReady()
-      ? new PyodideWorkspaceRequest(workspace.snapshot(ctx.sessionId), [])
-      : undefined
+    const mounted = new PyodideWorkspaceRequest(
+      vfs.snapshotWorkspaceData(),
+      [],
+      vfs.snapshotTmpData(),
+      cwd
+    )
 
     const pyResult: PyodideRunResult = await getPyodideRuntimeService().run(
       runnerCode,
@@ -4278,14 +5335,20 @@ export class WorkspaceTerminalService {
     }
 
     if (pyResult.fallback) {
-      return new StageOutput(1, '', `Python 运行时未就绪：${pyResult.error}\n`)
+      return new ShellCommandOutput(1, '', `Python 运行时未就绪：${pyResult.error}\n`)
     }
 
-    if (mounted !== undefined && pyResult.workspaceCaptured) {
+    if (pyResult.workspaceCaptured) {
       try {
-        workspace.syncSnapshot(ctx.sessionId, pyResult.workspaceFiles)
+        vfs.syncWorkspaceData(pyResult.workspaceFiles)
       } catch (syncErr) {
         ctx.warnings.push(`工作区文件同步失败: ${syncErr instanceof Error ? syncErr.message : `${syncErr}`}`)
+      }
+    }
+    if (pyResult.tmpCaptured) {
+      try {
+        vfs.syncTmpData(pyResult.tmpFiles)
+      } catch (_tmpErr) {
       }
     }
 
@@ -4304,26 +5367,21 @@ export class WorkspaceTerminalService {
       const parsed = Number.parseInt(codeStr, 10)
       exitCode = Number.isNaN(parsed) ? 1 : parsed
     } else if (mode === 'code' && pyResult.result !== '' && pyResult.result !== 'None' && outLines === '') {
-      // Helpful when someone runs `python -c "1 + 2"` expecting expression output
-      return new StageOutput(0, `${pyResult.result}\n`, '')
+      return new ShellCommandOutput(0, `${pyResult.result}\n`, '')
     }
 
-    return new StageOutput(exitCode, outLines, errText)
+    return new ShellCommandOutput(exitCode, outLines, errText)
   }
 
   private buildPythonCliBootstrapCode(
     mode: 'code' | 'module' | 'stdin' | 'script',
     payload: string,
-    relativeCwd: string,
+    virtualCwd: string,
     pyArgv: string[],
     stdinText: string,
     extraEnv: Record<string, string>
   ): string {
-    // Embed code/script source directly so Pyodide's `loadPackagesFromImports` also scans inline `-c` / stdin imports!
-    const preloadImportsComment = (mode === 'code' || mode === 'stdin')
-      ? payload
-      : ''
-
+    const preloadImportsComment = (mode === 'code' || mode === 'stdin') ? payload : ''
     const lines: string[] = []
     if (preloadImportsComment !== '') {
       lines.push('if False:')
@@ -4336,9 +5394,7 @@ export class WorkspaceTerminalService {
           addedAny = true
         }
       }
-      if (!addedAny) {
-        lines.push('    pass')
-      }
+      if (!addedAny) lines.push('    pass')
     }
 
     lines.push(
@@ -4347,29 +5403,30 @@ export class WorkspaceTerminalService {
       'import runpy as _xcube_runpy',
       'import sys as _xcube_sys',
       'import traceback as _xcube_tb',
-      `_xcube_ws_root = globals().get('PYTHON_WORKSPACE_DIR', _xcube_os.getcwd())`,
-      `_xcube_rel_cwd = ${JSON.stringify(relativeCwd)}`,
-      '_xcube_target_cwd = _xcube_os.path.join(_xcube_ws_root, _xcube_rel_cwd) if _xcube_rel_cwd else _xcube_ws_root',
+      `_xcube_ws_root = globals().get('PYTHON_WORKSPACE_DIR', '/workspace')`,
+      `_xcube_vcwd = ${JSON.stringify(virtualCwd)}`,
+      '_xcube_target_cwd = _xcube_vcwd if _xcube_os.path.isdir(_xcube_vcwd) else _xcube_ws_root',
       'if _xcube_os.path.isdir(_xcube_target_cwd):',
       '    _xcube_os.chdir(_xcube_target_cwd)',
-      'for _xcube_p in (_xcube_target_cwd, _xcube_ws_root):',
-      '    if _xcube_p not in _xcube_sys.path:',
+      'for _xcube_p in (_xcube_target_cwd, _xcube_ws_root, "/workspace"):',
+      '    if _xcube_os.path.isdir(_xcube_p) and _xcube_p not in _xcube_sys.path:',
       '        _xcube_sys.path.insert(0, _xcube_p)',
       `_xcube_extra_env = ${JSON.stringify(extraEnv)}`,
       'for _xcube_k, _xcube_v in _xcube_extra_env.items():',
       '    _xcube_os.environ[_xcube_k] = _xcube_v',
-      `_xcube_prev_argv = _xcube_sys.argv[:]`,
-      `_xcube_prev_stdin = _xcube_sys.stdin`,
+      '_xcube_prev_argv = _xcube_sys.argv[:]',
+      '_xcube_prev_stdin = _xcube_sys.stdin',
       `_xcube_sys.argv = ${JSON.stringify(pyArgv.length > 0 ? pyArgv : ['python3'])}`,
       `_xcube_sys.stdin = _xcube_io.StringIO(${JSON.stringify(stdinText)})`,
       '_xcube_exit_code = 0',
-      '_xcube_last_expr = None',
       'try:'
     )
 
     if (mode === 'script') {
       lines.push(
-        `    _xcube_script_full = _xcube_os.path.join(_xcube_ws_root, ${JSON.stringify(payload)})`,
+        `    _xcube_script_full = ${JSON.stringify(payload)}`,
+        '    if not _xcube_os.path.exists(_xcube_script_full) and _xcube_script_full.startswith("/workspace/"):',
+        '        _xcube_script_full = _xcube_os.path.join(_xcube_ws_root, _xcube_script_full[len("/workspace/"):])',
         '    _xcube_script_dir = _xcube_os.path.dirname(_xcube_script_full)',
         '    if _xcube_script_dir and _xcube_script_dir not in _xcube_sys.path:',
         '        _xcube_sys.path.insert(0, _xcube_script_dir)',
@@ -4406,8 +5463,504 @@ export class WorkspaceTerminalService {
       '    _xcube_sys.stdin = _xcube_prev_stdin',
       '"__XCUBE_EXIT__:" + str(_xcube_exit_code) if _xcube_exit_code != 0 else ""'
     )
-
     return lines.join('\n')
+  }
+
+  private async cmdNode(
+    args: string[],
+    stdinData: string,
+    cwd: string,
+    effectiveEnv: Map<string, string>,
+    vfs: TerminalVirtualFs,
+    ctx: ShellExecutionContext
+  ): Promise<ShellCommandOutput> {
+    let mode: 'version' | 'eval' | 'print' | 'check' | 'file' | 'stdin' = 'stdin'
+    let codePayload = ''
+    let entryFile = ''
+    let nodeArgv: string[] = ['node']
+
+    let i = 0
+    while (i < args.length) {
+      const a = args[i]
+      if (a === '-v' || a === '--version') {
+        mode = 'version'
+        break
+      }
+      if (a === '-e' || a === '--eval') {
+        if (i + 1 >= args.length) {
+          return new ShellCommandOutput(9, '', 'node: -e requires an argument\n')
+        }
+        mode = 'eval'
+        codePayload = args[i + 1]
+        nodeArgv = ['node'].concat(args.slice(i + 2))
+        break
+      }
+      if (a === '-p' || a === '--print' || a === '-pe') {
+        if (i + 1 >= args.length) {
+          return new ShellCommandOutput(9, '', 'node: -p requires an argument\n')
+        }
+        mode = 'print'
+        codePayload = args[i + 1]
+        nodeArgv = ['node'].concat(args.slice(i + 2))
+        break
+      }
+      if (a === '-c' || a === '--check') {
+        if (i + 1 >= args.length) {
+          return new ShellCommandOutput(9, '', 'node: -c requires a script path\n')
+        }
+        mode = 'check'
+        entryFile = args[i + 1]
+        break
+      }
+      if (a === '-') {
+        mode = 'stdin'
+        nodeArgv = ['node'].concat(args.slice(i + 1))
+        break
+      }
+      if (a === '--') {
+        if (i + 1 < args.length) {
+          mode = 'file'
+          entryFile = args[i + 1]
+          nodeArgv = ['node', entryFile].concat(args.slice(i + 2))
+        }
+        break
+      }
+      if (a.startsWith('-')) {
+        i++
+        continue
+      }
+      mode = 'file'
+      entryFile = a
+      nodeArgv = ['node', a].concat(args.slice(i + 1))
+      break
+    }
+
+    if (mode === 'version') {
+      return new ShellCommandOutput(0, 'v20.16.0\n', '')
+    }
+
+    const req = new NodeSandboxRequestPayload()
+    req.cwd = cwd
+    req.stdin = mode === 'stdin' ? '' : stdinData
+    req.argv = nodeArgv
+    const envObj: Record<string, string> = {}
+    effectiveEnv.forEach((v: string, k: string) => {
+      envObj[k] = v
+    })
+    req.env = envObj
+
+    if (mode === 'file' || mode === 'check') {
+      const st = vfs.stat(entryFile, cwd)
+      if (st === null || st.isDirectory) {
+        return new ShellCommandOutput(1, '', `node: Cannot find module '${entryFile}'\n`)
+      }
+      if (st.space === 'workspace' || st.space === 'tmp') {
+        req.mode = mode
+        req.entryFile = st.virtualPath
+        if (mode === 'check') {
+          req.code = vfs.readText(entryFile, cwd)
+        }
+      } else {
+        req.mode = mode === 'check' ? 'check' : 'eval'
+        req.code = vfs.readText(entryFile, cwd)
+      }
+    } else if (mode === 'stdin') {
+      if (stdinData.trim() === '') {
+        return new ShellCommandOutput(0, 'Welcome to Node.js v20.16.0 (XCube V8 Sandbox: use node script.js or node -e "...")\n', '')
+      }
+      req.mode = 'eval'
+      req.code = stdinData
+    } else {
+      req.mode = mode
+      req.code = codePayload
+    }
+
+    req.files = vfs.snapshotWorkspaceData()
+    req.tmpFiles = vfs.snapshotTmpData()
+
+    const nodeRes: PyodideRunResult = await getPyodideRuntimeService().runNodeJs(req, ctx.sessionId)
+    for (let w = 0; w < nodeRes.warnings.length; w++) {
+      ctx.warnings.push(nodeRes.warnings[w])
+    }
+    if (nodeRes.fallback) {
+      return new ShellCommandOutput(1, '', `Node.js 运行时未就绪：${nodeRes.error}\n`)
+    }
+    if (nodeRes.workspaceCaptured) {
+      try {
+        vfs.syncWorkspaceData(nodeRes.workspaceFiles)
+      } catch (e) {
+        ctx.warnings.push(`Node 工作区同步失败: ${e instanceof Error ? e.message : `${e}`}`)
+      }
+    }
+    if (nodeRes.tmpCaptured) {
+      try {
+        vfs.syncTmpData(nodeRes.tmpFiles)
+      } catch (_e) {
+      }
+    }
+    for (let a = 0; a < nodeRes.artifacts.length; a++) {
+      ctx.stagedArtifacts.push(nodeRes.artifacts[a])
+    }
+
+    const outStr = nodeRes.stdout.length > 0 ? `${nodeRes.stdout.join('\n')}\n` : ''
+    const errStr = nodeRes.error !== ''
+      ? (nodeRes.error.endsWith('\n') ? nodeRes.error : `${nodeRes.error}\n`)
+      : ''
+    let exitCode = nodeRes.ok ? 0 : 1
+    if (nodeRes.result.startsWith('__XCUBE_EXIT__:')) {
+      const parsed = Number.parseInt(nodeRes.result.substring('__XCUBE_EXIT__:'.length), 10)
+      if (!Number.isNaN(parsed)) exitCode = parsed
+    }
+    return new ShellCommandOutput(exitCode, outStr, errStr)
+  }
+
+  private async cmdSqlite3(
+    args: string[],
+    stdinData: string,
+    cwd: string,
+    effectiveEnv: Map<string, string>,
+    vfs: TerminalVirtualFs,
+    ctx: ShellExecutionContext,
+    workspace: PythonWorkspaceService
+  ): Promise<ShellCommandOutput> {
+    let outMode = 'list'
+    let showHeader = false
+    let separator = '|'
+    let nullValue = ''
+    let bailOnError = false
+    let echoSql = false
+    const preCmds: string[] = []
+    const positional: string[] = []
+
+    let i = 0
+    while (i < args.length) {
+      const a = args[i]
+      if (a === '-version' || a === '--version') {
+        return new ShellCommandOutput(0, '3.46.0 2024-05-23 (Pyodide C SQLite Engine)\n', '')
+      }
+      if (a === '-header' || a === '--header') {
+        showHeader = true
+        i++
+        continue
+      }
+      if (a === '-noheader' || a === '--noheader') {
+        showHeader = false
+        i++
+        continue
+      }
+      if (a === '-column' || a === '--column') {
+        outMode = 'column'
+        showHeader = true
+        i++
+        continue
+      }
+      if (a === '-box' || a === '--box' || a === '-table' || a === '--table') {
+        outMode = 'table'
+        showHeader = true
+        i++
+        continue
+      }
+      if (a === '-markdown' || a === '--markdown') {
+        outMode = 'markdown'
+        showHeader = true
+        i++
+        continue
+      }
+      if (a === '-csv' || a === '--csv') {
+        outMode = 'csv'
+        separator = ','
+        i++
+        continue
+      }
+      if (a === '-tabs' || a === '--tabs') {
+        outMode = 'tabs'
+        separator = '\t'
+        i++
+        continue
+      }
+      if (a === '-json' || a === '--json') {
+        outMode = 'json'
+        i++
+        continue
+      }
+      if (a === '-line' || a === '--line') {
+        outMode = 'line'
+        i++
+        continue
+      }
+      if (a === '-list' || a === '--list') {
+        outMode = 'list'
+        i++
+        continue
+      }
+      if ((a === '-separator' || a === '--separator') && i + 1 < args.length) {
+        separator = decodeShellAnsiC(args[i + 1])
+        i += 2
+        continue
+      }
+      if ((a === '-nullvalue' || a === '--nullvalue') && i + 1 < args.length) {
+        nullValue = args[i + 1]
+        i += 2
+        continue
+      }
+      if (a === '-bail' || a === '--bail') {
+        bailOnError = true
+        i++
+        continue
+      }
+      if (a === '-echo' || a === '--echo') {
+        echoSql = true
+        i++
+        continue
+      }
+      if ((a === '-cmd' || a === '--cmd') && i + 1 < args.length) {
+        preCmds.push(args[i + 1])
+        i += 2
+        continue
+      }
+      if (a === '-batch' || a === '-interactive' || a === '-readonly') {
+        i++
+        continue
+      }
+      if (!a.startsWith('-')) {
+        positional.push(a)
+      }
+      i++
+    }
+
+    let dbVirtualPath = ':memory:'
+    let sqlArgs: string[] = []
+    if (positional.length > 0) {
+      const dbArg = positional[0]
+      sqlArgs = positional.slice(1)
+      if (dbArg !== '' && dbArg !== ':memory:') {
+        try {
+          const resolved = vfs.resolve(dbArg, cwd)
+          if (resolved.space !== 'workspace' && resolved.space !== 'tmp') {
+            return new ShellCommandOutput(1, '', `sqlite3: 数据库文件必须位于 /workspace 或 /tmp: '${dbArg}'\n`)
+          }
+          dbVirtualPath = resolved.virtualPath
+        } catch (err) {
+          return new ShellCommandOutput(1, '', `sqlite3: ${err instanceof Error ? err.message : `${err}`}\n`)
+        }
+      }
+    }
+
+    if (preCmds.length === 0 && sqlArgs.length === 0 && stdinData.trim() === '') {
+      return new ShellCommandOutput(
+        0,
+        'SQLite version 3.46.0 (非交互模式: 请使用 sqlite3 app.db "SQL..." 或 sqlite3 app.db < query.sql)\n',
+        ''
+      )
+    }
+
+    const driverPy = [
+      'import csv, io, json, os, sqlite3, sys',
+      `_cfg = {`,
+      `  "db": ${JSON.stringify(dbVirtualPath)},`,
+      `  "mode": ${JSON.stringify(outMode)},`,
+      `  "header": ${showHeader ? 'True' : 'False'},`,
+      `  "sep": ${JSON.stringify(separator)},`,
+      `  "null": ${JSON.stringify(nullValue)},`,
+      `  "bail": ${bailOnError ? 'True' : 'False'},`,
+      `  "echo": ${echoSql ? 'True' : 'False'},`,
+      `  "cmds": ${JSON.stringify(preCmds.concat(sqlArgs))},`,
+      `  "stdin": ${JSON.stringify(stdinData)}`,
+      `}`,
+      'if _cfg["db"] != ":memory:":',
+      '    _db_dir = os.path.dirname(_cfg["db"])',
+      '    if _db_dir:',
+      '        os.makedirs(_db_dir, exist_ok=True)',
+      '_conn = sqlite3.connect(_cfg["db"])',
+      '_conn.isolation_level = None',
+      '_out_sink = sys.stdout',
+      '_once_sink = None',
+      '_exit_rc = 0',
+      'def _write_out(txt):',
+      '    global _once_sink, _out_sink',
+      '    target = _once_sink if _once_sink is not None else _out_sink',
+      '    target.write(txt)',
+      '    if _once_sink is not None:',
+      '        _once_sink.close()',
+      '        _once_sink = None',
+      'def _fmt_val(v):',
+      '    return _cfg["null"] if v is None else str(v)',
+      'def _render_rows(cols, rows):',
+      '    if not cols:',
+      '        return',
+      '    m = _cfg["mode"]',
+      '    if m == "json":',
+      '        objs = [{cols[i]: r[i] for i in range(len(cols))} for r in rows]',
+      '        _write_out(json.dumps(objs, ensure_ascii=False) + "\\n")',
+      '        return',
+      '    if not rows and not _cfg["header"]:',
+      '        return',
+      '    if m == "csv":',
+      '        buf = io.StringIO()',
+      '        w = csv.writer(buf, lineterminator="\\n")',
+      '        if _cfg["header"]:',
+      '            w.writerow(cols)',
+      '        for r in rows:',
+      '            w.writerow(["" if v is None else v for v in r])',
+      '        _write_out(buf.getvalue())',
+      '        return',
+      '    if m == "line":',
+      '        pad = max(len(c) for c in cols)',
+      '        blocks = []',
+      '        for r in rows:',
+      '            blocks.append("\\n".join(f"{cols[i].rjust(pad)} = {_fmt_val(r[i])}" for i in range(len(cols))))',
+      '        if blocks:',
+      '            _write_out("\\n\\n".join(blocks) + "\\n")',
+      '        return',
+      '    srows = [[_fmt_val(v) for v in r] for r in rows]',
+      '    if m in ("column", "table", "markdown"):',
+      '        widths = [max([len(cols[i])] + [len(sr[i]) for sr in srows]) for i in range(len(cols))]',
+      '        if m == "markdown":',
+      '            _write_out("| " + " | ".join(cols[i].ljust(widths[i]) for i in range(len(cols))) + " |\\n")',
+      '            _write_out("| " + " | ".join("-" * max(3, widths[i]) for i in range(len(cols))) + " |\\n")',
+      '            for sr in srows:',
+      '                _write_out("| " + " | ".join(sr[i].ljust(widths[i]) for i in range(len(cols))) + " |\\n")',
+      '        elif m == "table":',
+      '            border = "+-" + "-+-".join("-" * w for w in widths) + "-+\\n"',
+      '            _write_out(border)',
+      '            _write_out("| " + " | ".join(cols[i].ljust(widths[i]) for i in range(len(cols))) + " |\\n")',
+      '            _write_out(border)',
+      '            for sr in srows:',
+      '                _write_out("| " + " | ".join(sr[i].ljust(widths[i]) for i in range(len(cols))) + " |\\n")',
+      '            _write_out(border)',
+      '        else:',
+      '            if _cfg["header"]:',
+      '                _write_out("  ".join(cols[i].ljust(widths[i]) for i in range(len(cols))).rstrip() + "\\n")',
+      '                _write_out("  ".join("-" * widths[i] for i in range(len(cols))) + "\\n")',
+      '            for sr in srows:',
+      '                _write_out("  ".join(sr[i].ljust(widths[i]) for i in range(len(cols))).rstrip() + "\\n")',
+      '        return',
+      '    sep = "\\t" if m == "tabs" else _cfg["sep"]',
+      '    if _cfg["header"]:',
+      '        _write_out(sep.join(cols) + "\\n")',
+      '    for sr in srows:',
+      '        _write_out(sep.join(sr) + "\\n")',
+      'def _exec_sql(sql_stmt):',
+      '    global _exit_rc',
+      '    if not sql_stmt.strip():',
+      '        return True',
+      '    if _cfg["echo"]:',
+      '        _write_out(sql_stmt.strip() + "\\n")',
+      '    try:',
+      '        cur = _conn.execute(sql_stmt)',
+      '        if cur.description:',
+      '            cols = [d[0] for d in cur.description]',
+      '            _render_rows(cols, cur.fetchall())',
+      '        return True',
+      '    except Exception as e:',
+      '        print(f"Error: {e}", file=sys.stderr)',
+      '        _exit_rc = 1',
+      '        return not _cfg["bail"]',
+      'def _run_dot(line):',
+      '    global _out_sink, _once_sink, _exit_rc',
+      '    parts = line.strip().split()',
+      '    if not parts:',
+      '        return True',
+      '    cmd = parts[0].lower()',
+      '    if cmd in (".quit", ".exit"):',
+      '        return False',
+      '    if cmd == ".tables":',
+      '        q = "SELECT name FROM sqlite_master WHERE type IN (\'table\',\'view\') AND name NOT LIKE \'sqlite_%\'"',
+      '        params = ()',
+      '        if len(parts) > 1:',
+      '            q += " AND name LIKE ?"',
+      '            params = (parts[1],)',
+      '        names = [r[0] for r in _conn.execute(q + " ORDER BY name", params).fetchall()]',
+      '        if names:',
+      '            _write_out("  ".join(names) + "\\n")',
+      '    elif cmd == ".schema":',
+      '        q = "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE \'sqlite_%\'"',
+      '        params = ()',
+      '        if len(parts) > 1:',
+      '            q += " AND name LIKE ?"',
+      '            params = (parts[1],)',
+      '        for (sql_txt,) in _conn.execute(q, params).fetchall():',
+      '            _write_out(sql_txt.rstrip(";") + ";\\n")',
+      '    elif cmd == ".dump":',
+      '        for dline in _conn.iterdump():',
+      '            _write_out(dline + "\\n")',
+      '    elif cmd == ".headers" and len(parts) > 1:',
+      '        _cfg["header"] = parts[1].lower() in ("on", "1", "true", "yes")',
+      '    elif cmd == ".mode" and len(parts) > 1:',
+      '        _cfg["mode"] = "table" if parts[1].lower() == "box" else parts[1].lower()',
+      '        if _cfg["mode"] in ("column", "table", "markdown"):',
+      '            _cfg["header"] = True',
+      '    elif cmd == ".separator" and len(parts) > 1:',
+      '        _cfg["sep"] = parts[1]',
+      '    elif cmd == ".nullvalue" and len(parts) > 1:',
+      '        _cfg["null"] = parts[1]',
+      '    elif cmd == ".databases":',
+      '        for row in _conn.execute("PRAGMA database_list").fetchall():',
+      '            _write_out(f"{row[1]}: {row[2] or \':memory:\'}\\n")',
+      '    elif cmd == ".output":',
+      '        if _out_sink is not sys.stdout:',
+      '            _out_sink.close()',
+      '        if len(parts) > 1 and parts[1] != "stdout":',
+      '            _out_sink = open(parts[1], "w", encoding="utf-8")',
+      '        else:',
+      '            _out_sink = sys.stdout',
+      '    elif cmd == ".once" and len(parts) > 1:',
+      '        _once_sink = open(parts[1], "w", encoding="utf-8")',
+      '    elif cmd == ".read" and len(parts) > 1:',
+      '        with open(parts[1], "r", encoding="utf-8") as rf:',
+      '            _process_block(rf.read())',
+      '    elif cmd == ".import" and len(parts) >= 3:',
+      '        csv_path, tbl = parts[1], parts[2]',
+      '        delim = "," if _cfg["mode"] == "csv" else _cfg["sep"]',
+      '        with open(csv_path, "r", encoding="utf-8") as cf:',
+      '            rdr = list(csv.reader(cf, delimiter=delim))',
+      '        if rdr:',
+      '            exists = _conn.execute("SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=?", (tbl,)).fetchone()',
+      '            start_i = 0',
+      '            if not exists:',
+      '                cols_def = ", ".join(f\'"{h}" TEXT\' for h in rdr[0])',
+      '                _conn.execute(f\'CREATE TABLE "{tbl}" ({cols_def})\')',
+      '                start_i = 1',
+      '            if len(rdr) > start_i:',
+      '                ph = ", ".join("?" for _ in rdr[start_i])',
+      '                _conn.executemany(f\'INSERT INTO "{tbl}" VALUES ({ph})\', rdr[start_i:])',
+      '    return True',
+      'def _process_block(text):',
+      '    buf = ""',
+      '    for raw_ln in text.splitlines():',
+      '        stripped = raw_ln.strip()',
+      '        if not buf and stripped.startswith("."):',
+      '            if not _run_dot(stripped):',
+      '                return False',
+      '            continue',
+      '        if not buf and (not stripped or stripped.startswith("--")):',
+      '            continue',
+      '        buf += raw_ln + "\\n"',
+      '        if sqlite3.complete_statement(buf):',
+      '            stmt = buf',
+      '            buf = ""',
+      '            if not _exec_sql(stmt):',
+      '                return False',
+      '    if buf.strip():',
+      '        stmt = buf.strip()',
+      '        if not stmt.endswith(";"):',
+      '            stmt += ";"',
+      '        return _exec_sql(stmt)',
+      '    return True',
+      'for _item in _cfg["cmds"]:',
+      '    if not _process_block(_item):',
+      '        break',
+      'else:',
+      '    if _cfg["stdin"].strip():',
+      '        _process_block(_cfg["stdin"])',
+      'if _out_sink is not sys.stdout:',
+      '    _out_sink.close()',
+      '_conn.close()',
+      'if _exit_rc != 0:',
+      '    sys.exit(_exit_rc)'
+    ].join('\n')
+
+    return await this.cmdPython(['-c', driverPy], '', cwd, effectiveEnv, vfs, ctx, workspace)
   }
 
   // ---- Session State Persistence ----
@@ -4447,15 +6000,17 @@ export class WorkspaceTerminalService {
   }
 
   private loadSessionState(sessionId: string): PersistedTerminalState {
-    if (sessionId === '') {
+    const key = sessionId.trim()
+    if (key === '') {
       return new PersistedTerminalState()
     }
-    const cached = this.stateCache.get(sessionId)
+    const cached = this.stateCache.get(key)
     if (cached !== undefined) {
       return cached
     }
     const state = new PersistedTerminalState()
-    const raw = getPythonWorkspaceService().readTerminalStateJson(sessionId)
+    const ws = getPythonWorkspaceService()
+    const raw = ws.isReady() ? ws.readTerminalStateJson(key) : ''
     if (raw.trim() !== '') {
       try {
         const parsed = JSON.parse(raw) as PersistedTerminalState
@@ -4465,19 +6020,41 @@ export class WorkspaceTerminalService {
         if (Array.isArray(parsed.records)) {
           state.records = parsed.records
         }
+        if (typeof parsed.cwd === 'string' && parsed.cwd.trim() !== '') {
+          state.cwd = parsed.cwd.trim()
+        }
+        if (typeof parsed.oldPwd === 'string' && parsed.oldPwd.trim() !== '') {
+          state.oldPwd = parsed.oldPwd.trim()
+        }
+        if (parsed.exportedEnv !== undefined && parsed.exportedEnv !== null && typeof parsed.exportedEnv === 'object') {
+          state.exportedEnv = parsed.exportedEnv
+        }
+        if (parsed.aliases !== undefined && parsed.aliases !== null && typeof parsed.aliases === 'object') {
+          state.aliases = parsed.aliases
+        }
+        if (parsed.fileModes !== undefined && parsed.fileModes !== null && typeof parsed.fileModes === 'object') {
+          state.fileModes = parsed.fileModes
+        }
+        if (Array.isArray(parsed.commandHistory)) {
+          state.commandHistory = parsed.commandHistory.filter((item: string): boolean => typeof item === 'string')
+        }
       } catch (_err) {
       }
     }
-    this.stateCache.set(sessionId, state)
+    this.stateCache.set(key, state)
     return state
   }
 
   private saveSessionState(sessionId: string, state: PersistedTerminalState): void {
-    if (sessionId === '') {
+    const key = sessionId.trim()
+    if (key === '') {
       return
     }
-    this.stateCache.set(sessionId, state)
-    getPythonWorkspaceService().writeTerminalStateJson(sessionId, JSON.stringify(state))
+    this.stateCache.set(key, state)
+    const ws = getPythonWorkspaceService()
+    if (ws.isReady()) {
+      ws.writeTerminalStateJson(key, JSON.stringify(state))
+    }
   }
 }
 

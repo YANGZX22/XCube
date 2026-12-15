@@ -10,12 +10,28 @@ import { WorkspaceFileSnapshotItem } from '../utils/WorkspaceDiffUtils'
 import {
   PYTHON_MAX_WORKSPACE_FILES
 } from './PythonSandboxRuntimePolicy'
+import { getSystemFontRegistryService } from './SystemFontRegistryService'
 
 const PYTHON_WORKSPACES_DIRECTORY: string = 'python_workspaces'
 const PYTHON_WORKSPACE_DIRECTORY_PREFIX: string = 'session_'
 const FULL_ACCESS_PREFIX: string = 'grant_'
 const TERMINAL_STATE_PREFIX: string = 'terminal_'
+const GIT_STATE_PREFIX: string = 'git_'
 const WORKSPACE_HTTP_DOWNLOAD_MAX_LIMIT: number = 100 * 1024 * 1024
+
+export class WorkspaceHttpRequestOptions {
+  url: string = ''
+  method: string = 'GET'
+  headers: Record<string, string> = {}
+  bodyBytes?: Uint8Array
+  followRedirects: boolean = true
+}
+
+export class WorkspaceHttpResponseData {
+  statusCode: number = 0
+  headers: Record<string, string> = {}
+  bodyBytes: Uint8Array = new Uint8Array(0)
+}
 export const PYTHON_WORKSPACE_MAX_FILES: number = PYTHON_MAX_WORKSPACE_FILES
 export const PYTHON_WORKSPACE_MAX_READ_LINES: number = 400
 export const PYTHON_WORKSPACE_MAX_READ_CHARACTERS: number = 64 * 1024
@@ -162,6 +178,7 @@ export class PythonWorkspaceService {
   }
 
   initialize(context: Context): void {
+    getSystemFontRegistryService().initialize(context)
     if (this.initialized) {
       return
     }
@@ -215,19 +232,20 @@ export class PythonWorkspaceService {
     return `${this.rootDirectory}/${TERMINAL_STATE_PREFIX}${encodedId}`
   }
 
-  readTerminalStateJson(sessionId: string): string {
-    if (!this.isReady() || sessionId.trim() === '' || this.sessionCoordinator.isDeleted(sessionId)) {
-      return ''
-    }
+  private getGitStateFile(sessionId: string): string {
+    const encodedId = encodePythonWorkspaceSessionDirectory(sessionId).slice(PYTHON_WORKSPACE_DIRECTORY_PREFIX.length)
+    return `${this.rootDirectory}/${GIT_STATE_PREFIX}${encodedId}`
+  }
+
+  private readSidecarJsonFile(target: string, maxBytes: number): string {
     try {
-      const target = this.getTerminalStateFile(sessionId)
       if (!this.pathExists(target)) {
         return ''
       }
       const file = fileIo.openSync(target, fileIo.OpenMode.READ_ONLY)
       try {
         const size = fileIo.statSync(file.fd).size
-        if (size <= 0 || size > 2 * 1024 * 1024) {
+        if (size <= 0 || size > maxBytes) {
           return ''
         }
         const buffer = new ArrayBuffer(size)
@@ -244,12 +262,8 @@ export class PythonWorkspaceService {
     }
   }
 
-  writeTerminalStateJson(sessionId: string, json: string): void {
-    if (!this.isReady() || sessionId.trim() === '' || this.sessionCoordinator.isDeleted(sessionId)) {
-      return
-    }
+  private writeSidecarJsonFile(target: string, json: string): void {
     try {
-      const target = this.getTerminalStateFile(sessionId)
       const bytes = this.encodeContent(json)
       const file = fileIo.openSync(
         target,
@@ -262,6 +276,118 @@ export class PythonWorkspaceService {
       }
       this.notifyWorkspaceChanged()
     } catch (_error) {
+    }
+  }
+
+  readTerminalStateJson(sessionId: string): string {
+    if (!this.isReady() || sessionId.trim() === '' || this.sessionCoordinator.isDeleted(sessionId)) {
+      return ''
+    }
+    return this.readSidecarJsonFile(this.getTerminalStateFile(sessionId), 16 * 1024 * 1024)
+  }
+
+  writeTerminalStateJson(sessionId: string, json: string): void {
+    if (!this.isReady() || sessionId.trim() === '' || this.sessionCoordinator.isDeleted(sessionId)) {
+      return
+    }
+    this.writeSidecarJsonFile(this.getTerminalStateFile(sessionId), json)
+  }
+
+  readGitStateJson(sessionId: string): string {
+    if (!this.isReady() || sessionId.trim() === '' || this.sessionCoordinator.isDeleted(sessionId)) {
+      return ''
+    }
+    return this.readSidecarJsonFile(this.getGitStateFile(sessionId), 32 * 1024 * 1024)
+  }
+
+  writeGitStateJson(sessionId: string, json: string): void {
+    if (!this.isReady() || sessionId.trim() === '' || this.sessionCoordinator.isDeleted(sessionId)) {
+      return
+    }
+    this.writeSidecarJsonFile(this.getGitStateFile(sessionId), json)
+  }
+
+  clearGitState(sessionId: string): void {
+    if (!this.isReady() || sessionId.trim() === '') {
+      return
+    }
+    try {
+      const target = this.getGitStateFile(sessionId)
+      if (this.pathExists(target)) {
+        fileIo.unlinkSync(target)
+        this.notifyWorkspaceChanged()
+      }
+    } catch (_error) {
+    }
+  }
+
+  async executeHttpRequest(
+    sessionId: string,
+    options: WorkspaceHttpRequestOptions,
+    isCancelled: () => boolean
+  ): Promise<WorkspaceHttpResponseData> {
+    if (!this.hasFullAccess(sessionId)) {
+      throw new Error('网络访问需要工作区联网权限，请先申请 request_full_access')
+    }
+    const target = url.URL.parseURL(options.url.trim())
+    if ((target.protocol !== 'https:' && target.protocol !== 'http:') || !target.hostname ||
+      target.username || target.password) {
+      throw new Error('请求地址必须是 HTTP 或 HTTPS 网址')
+    }
+    if (isCancelled()) throw new Error('请求已取消')
+    if (this.downloads.has(sessionId)) throw new Error('当前工作区已有网络请求正在进行')
+    const request = http.createHttp()
+    this.downloads.set(sessionId, request)
+    try {
+      const upperMethod = options.method.trim().toUpperCase()
+      let reqMethod: http.RequestMethod = http.RequestMethod.GET
+      if (upperMethod === 'POST') reqMethod = http.RequestMethod.POST
+      else if (upperMethod === 'PUT') reqMethod = http.RequestMethod.PUT
+      else if (upperMethod === 'DELETE') reqMethod = http.RequestMethod.DELETE
+      else if (upperMethod === 'HEAD') reqMethod = http.RequestMethod.HEAD
+      else if (upperMethod === 'OPTIONS') reqMethod = http.RequestMethod.OPTIONS
+      else if (upperMethod === 'TRACE') reqMethod = http.RequestMethod.TRACE
+
+      let extraData: ArrayBuffer | undefined = undefined
+      if (options.bodyBytes !== undefined && options.bodyBytes.byteLength > 0) {
+        const rawBuf = new ArrayBuffer(options.bodyBytes.byteLength)
+        new Uint8Array(rawBuf).set(options.bodyBytes)
+        extraData = rawBuf
+      }
+
+      const response = await request.request(target.href, {
+        method: reqMethod,
+        header: options.headers,
+        extraData: extraData,
+        expectDataType: http.HttpDataType.ARRAY_BUFFER,
+        maxLimit: WORKSPACE_HTTP_DOWNLOAD_MAX_LIMIT,
+        usingCache: false,
+        connectTimeout: 15000,
+        readTimeout: 60000
+      })
+      if (this.downloads.get(sessionId) !== request || !this.hasFullAccess(sessionId) || isCancelled()) {
+        throw new Error('请求已取消')
+      }
+      const out = new WorkspaceHttpResponseData()
+      out.statusCode = response.responseCode
+      if (response.header !== undefined && response.header !== null && typeof response.header === 'object') {
+        const hdrObj = response.header as Record<string, Object>
+        const keys = Object.keys(hdrObj)
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i]
+          const v = hdrObj[k]
+          out.headers[k] = Array.isArray(v) ? v.join(', ') : `${v}`
+        }
+      }
+      if (response.result instanceof ArrayBuffer) {
+        out.bodyBytes = new Uint8Array(response.result)
+      }
+      return out
+    } finally {
+      if (this.downloads.get(sessionId) === request) {
+        this.downloads.delete(sessionId)
+        request.destroy()
+      }
     }
   }
 
@@ -281,7 +407,7 @@ export class PythonWorkspaceService {
 
   async fetchExternalBytes(sessionId: string, source: string, isCancelled: () => boolean): Promise<Uint8Array> {
     if (!this.hasFullAccess(sessionId)) {
-      throw new Error('网络访问需要工作区完全权限，请先申请 request_full_access')
+      throw new Error('网络访问需要工作区联网权限，请先申请 request_full_access')
     }
     const target = url.URL.parseURL(source.trim())
     if ((target.protocol !== 'https:' && target.protocol !== 'http:') || !target.hostname ||
@@ -321,7 +447,7 @@ export class PythonWorkspaceService {
 
   async downloadFile(sessionId: string, rawPath: string, source: string, isCancelled: () => boolean,
     expectedModifiedAt?: number): Promise<PythonWorkspaceFileInfo> {
-    if (!this.hasFullAccess(sessionId)) throw new Error('下载文件需要工作区完全权限，请先调用 request_full_access')
+    if (!this.hasFullAccess(sessionId)) throw new Error('下载文件需要工作区联网权限，请先调用 request_full_access')
     const path = normalizePythonWorkspacePath(rawPath)
     const target = url.URL.parseURL(source.trim())
     if ((target.protocol !== 'https:' && target.protocol !== 'http:') || !target.hostname ||
@@ -666,13 +792,16 @@ export class PythonWorkspaceService {
     this.stopFullAccess(sessionId)
     const marker = this.getFullAccessMarker(sessionId)
     const terminalState = this.getTerminalStateFile(sessionId)
+    const gitState = this.getGitStateFile(sessionId)
     const granted = this.pathExists(marker)
     const hasTerminalState = this.pathExists(terminalState)
+    const hasGitState = this.pathExists(gitState)
     const hasDirectory = this.pathExists(directory)
     if (granted) fileIo.unlinkSync(marker)
     if (hasTerminalState) fileIo.unlinkSync(terminalState)
+    if (hasGitState) fileIo.unlinkSync(gitState)
     if (hasDirectory) this.deleteRecursively(directory)
-    if (granted || hasTerminalState || hasDirectory) this.notifyWorkspaceChanged()
+    if (granted || hasTerminalState || hasGitState || hasDirectory) this.notifyWorkspaceChanged()
     return true
   }
 
@@ -698,7 +827,8 @@ export class PythonWorkspaceService {
       const stat = fileIo.statSync(entryPath)
       const isGrant = stat.isFile() && entries[i].startsWith(FULL_ACCESS_PREFIX)
       const isTerminalState = stat.isFile() && entries[i].startsWith(TERMINAL_STATE_PREFIX)
-      const isSidecarFile = isGrant || isTerminalState
+      const isGitState = stat.isFile() && entries[i].startsWith(GIT_STATE_PREFIX)
+      const isSidecarFile = isGrant || isTerminalState || isGitState
       if (!stat.isDirectory() && !isSidecarFile) {
         continue
       }
@@ -706,7 +836,9 @@ export class PythonWorkspaceService {
         ? PYTHON_WORKSPACE_DIRECTORY_PREFIX + entries[i].slice(FULL_ACCESS_PREFIX.length)
         : isTerminalState
           ? PYTHON_WORKSPACE_DIRECTORY_PREFIX + entries[i].slice(TERMINAL_STATE_PREFIX.length)
-          : entries[i]
+          : isGitState
+            ? PYTHON_WORKSPACE_DIRECTORY_PREFIX + entries[i].slice(GIT_STATE_PREFIX.length)
+            : entries[i]
       const fileCount = isSidecarFile ? 1 : this.countFiles(entryPath)
       result.scannedFiles += fileCount
       // fileIo.Stat.mtime is in seconds; cleanupStartedAt and the grace period are milliseconds.
@@ -754,7 +886,8 @@ export class PythonWorkspaceService {
           const stat = fileIo.statSync(entryPath)
           const isGrant = stat.isFile() && entries[i].startsWith(FULL_ACCESS_PREFIX)
           const isTerminalState = stat.isFile() && entries[i].startsWith(TERMINAL_STATE_PREFIX)
-          const isSidecarFile = isGrant || isTerminalState
+          const isGitState = stat.isFile() && entries[i].startsWith(GIT_STATE_PREFIX)
+          const isSidecarFile = isGrant || isTerminalState || isGitState
           if (!stat.isDirectory() && !isSidecarFile) {
             continue
           }
@@ -762,7 +895,9 @@ export class PythonWorkspaceService {
             ? PYTHON_WORKSPACE_DIRECTORY_PREFIX + entries[i].slice(FULL_ACCESS_PREFIX.length)
             : isTerminalState
               ? PYTHON_WORKSPACE_DIRECTORY_PREFIX + entries[i].slice(TERMINAL_STATE_PREFIX.length)
-              : entries[i]
+              : isGitState
+                ? PYTHON_WORKSPACE_DIRECTORY_PREFIX + entries[i].slice(GIT_STATE_PREFIX.length)
+                : entries[i]
           const modifiedAt = (isSidecarFile ? stat.mtime : this.getLatestModifiedAt(entryPath)) * 1000
           if (validDirectories.includes(owner) || activeDirectories.includes(owner) ||
             modifiedAt > asOfMs - PYTHON_WORKSPACE_CACHE_GRACE_PERIOD_MS) {

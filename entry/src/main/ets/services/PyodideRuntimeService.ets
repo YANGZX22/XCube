@@ -31,6 +31,8 @@ export class PyodideOutputArtifact {
 export class PyodideRunResult {
   ok: boolean = true
   stdout: string[] = []
+  stderr: string[] = []
+  exitCode: number = 0
   result: string = ''
   variables: Record<string, Object> = {}
   warnings: string[] = []
@@ -38,6 +40,8 @@ export class PyodideRunResult {
   artifacts: PyodideOutputArtifact[] = []
   workspaceFiles: PythonWorkspaceFileData[] = []
   workspaceCaptured: boolean = false
+  tmpFiles: PythonWorkspaceFileData[] = []
+  tmpCaptured: boolean = false
   // 仅内部使用：标记运行时不可用，需由调用方降级
   fallback: boolean = false
 
@@ -50,17 +54,39 @@ export class PyodideRunResult {
 export interface PyodideHost {
   runPython(requestId: string, codeB64: string, varsB64: string, packagesB64: string,
     workspaceB64: string): void
+  runNode?: (requestId: string, payloadB64: string) => void
   resetPython(fullAccess: boolean): boolean
 }
 
 export class PyodideWorkspaceRequest {
   files: PythonWorkspaceFileData[] = []
   runFiles: string[] = []
+  tmpFiles: PythonWorkspaceFileData[] = []
+  virtualCwd: string = ''
 
-  constructor(files: PythonWorkspaceFileData[], runFiles: string[]) {
+  constructor(
+    files: PythonWorkspaceFileData[],
+    runFiles: string[],
+    tmpFiles: PythonWorkspaceFileData[] = [],
+    virtualCwd: string = ''
+  ) {
     this.files = files
     this.runFiles = runFiles
+    this.tmpFiles = tmpFiles
+    this.virtualCwd = virtualCwd
   }
+}
+
+export class NodeSandboxRequestPayload {
+  mode: 'eval' | 'print' | 'check' | 'file' = 'eval'
+  code: string = ''
+  entryFile: string = ''
+  argv: string[] = []
+  stdin: string = ''
+  cwd: string = '/workspace'
+  env: Record<string, string> = {}
+  files: PythonWorkspaceFileData[] = []
+  tmpFiles: PythonWorkspaceFileData[] = []
 }
 
 enum PythonRunPhase {
@@ -93,6 +119,8 @@ export class PyodideRuntimeService {
   private lastError: string = ''
   // 等待 onReady 的解析器（host 已挂载但 Pyodide 仍在加载时排队）
   private readyWaiters: ((ready: boolean) => void)[] = []
+  private nodeHostReady: boolean = false
+  private nodeReadyWaiters: ((ready: boolean) => void)[] = []
   private readonly readyTimeoutMs: number = PYTHON_RUNTIME_READY_TIMEOUT_MS
 
   static getInstance(): PyodideRuntimeService {
@@ -117,6 +145,7 @@ export class PyodideRuntimeService {
     this.workerSessionId = null
     this.workerFullAccess = false
     this.state = PyodideState.LOADING
+    this.nodeHostReady = false
     this.lastError = ''
     hilog.info(DOMAIN, TAG, 'Pyodide host attached')
   }
@@ -125,8 +154,10 @@ export class PyodideRuntimeService {
     if (this.host === host) {
       this.host = null
       this.state = PyodideState.UNINITIALIZED
+      this.nodeHostReady = false
       this.lastError = 'Python 运行时宿主已分离'
       this.resolveReadyWaiters(false)
+      this.resolveNodeReadyWaiters(false)
       this.failPendingRequests(this.lastError)
       hilog.info(DOMAIN, TAG, 'Pyodide host detached')
     }
@@ -138,9 +169,16 @@ export class PyodideRuntimeService {
 
   // ---- 网页桥回调 ----
 
+  onNodeReady(): void {
+    this.nodeHostReady = true
+    this.resolveNodeReadyWaiters(true)
+  }
+
   onReady(): void {
     this.state = PyodideState.READY
+    this.nodeHostReady = true
     hilog.info(DOMAIN, TAG, 'Pyodide ready')
+    this.resolveNodeReadyWaiters(true)
     this.resolveReadyWaiters(true)
   }
 
@@ -184,11 +222,14 @@ export class PyodideRuntimeService {
       const raw = JSON.parse(json) as PyodideRunResult
       parsed = new PyodideRunResult(raw.ok !== false)
       parsed.stdout = raw.stdout ?? []
+      parsed.stderr = raw.stderr ?? []
+      parsed.exitCode = typeof raw.exitCode === 'number' ? raw.exitCode : (parsed.ok ? 0 : 1)
       parsed.result = raw.result ?? ''
       parsed.variables = raw.variables ?? {}
       parsed.warnings = raw.warnings ?? []
       parsed.error = raw.error ?? ''
       parsed.workspaceCaptured = raw.workspaceCaptured === true
+      parsed.tmpCaptured = raw.tmpCaptured === true
       const artifacts = raw.artifacts ?? []
       for (let i = 0; i < artifacts.length; i++) {
         const source = artifacts[i]
@@ -216,6 +257,17 @@ export class PyodideRuntimeService {
         }
         parsed.workspaceFiles.push(new PythonWorkspaceFileData(source.path, source.content, source.size,
           source.encoding === undefined ? 'utf8' : source.encoding))
+      }
+      const tmpFiles = raw.tmpFiles ?? []
+      if (Array.isArray(tmpFiles)) {
+        for (let i = 0; i < tmpFiles.length; i++) {
+          const source = tmpFiles[i]
+          if (typeof source.path === 'string' && typeof source.content === 'string' &&
+            typeof source.size === 'number') {
+            parsed.tmpFiles.push(new PythonWorkspaceFileData(source.path, source.content, source.size,
+              source.encoding === undefined ? 'utf8' : source.encoding))
+          }
+        }
       }
     } catch (e) {
       parsed = new PyodideRunResult(false)
@@ -263,7 +315,7 @@ export class PyodideRuntimeService {
     const ready = this.state === PyodideState.READY || await this.waitUntilReady()
     if (this.workerSessionId !== sessionId || this.workerFullAccess !== fullAccess ||
       fullAccess !== getPythonWorkspaceService().hasFullAccess(sessionId)) {
-      return this.failureResult('工作区或完全权限已变更，请重新运行')
+      return this.failureResult('工作区或联网权限已变更，请重新运行')
     }
     if (!ready) {
       const detail = this.lastError !== '' ? this.lastError :
@@ -333,9 +385,11 @@ export class PyodideRuntimeService {
     const host = this.host
     if (host === null) {
       this.state = PyodideState.UNINITIALIZED
+      this.nodeHostReady = false
       return
     }
     this.state = PyodideState.LOADING
+    this.nodeHostReady = false
     this.lastError = ''
     try {
       if (!host.resetPython(this.workerFullAccess)) {
@@ -353,7 +407,7 @@ export class PyodideRuntimeService {
     this.workerSessionId = null
     this.workerFullAccess = false
     this.resolveReadyWaiters(false)
-    this.failPendingRequests('工作区已关闭或完全权限已撤销，本次运行已停止', false)
+    this.failPendingRequests('工作区已关闭或联网权限已撤销，本次运行已停止', false)
     this.restartRuntime()
   }
 
@@ -400,6 +454,83 @@ export class PyodideRuntimeService {
         }
       }, this.readyTimeoutMs)
     })
+  }
+
+  async runNodeJs(payload: NodeSandboxRequestPayload, sessionId: string = ''): Promise<PyodideRunResult> {
+    if (this.runInProgress) {
+      return this.failureResult('沙箱运行时正忙，请等待当前请求完成后重试')
+    }
+    this.runInProgress = true
+    try {
+      const host = this.host
+      if (host === null || host.runNode === undefined) {
+        return this.fallbackResult('Node.js 运行时宿主未挂载')
+      }
+      const fullAccess = getPythonWorkspaceService().hasFullAccess(sessionId)
+      const needsReset = this.workerFullAccess !== fullAccess ||
+        (this.workerSessionId !== null && this.workerSessionId !== sessionId)
+      this.workerSessionId = sessionId
+      this.workerFullAccess = fullAccess
+      if (needsReset) {
+        this.restartRuntime()
+      }
+      const pageReady = this.nodeHostReady || await this.waitUntilNodeHostReady()
+      if (!pageReady || this.host === null || this.host.runNode === undefined) {
+        return this.fallbackResult('Node.js Web Worker 宿主未就绪')
+      }
+      this.requestSeq += 1
+      const requestId = `node-${this.requestSeq}`
+      const payloadB64 = this.encodeUtf8ToBase64(JSON.stringify(payload))
+      const activeHost = this.host
+      return await new Promise<PyodideRunResult>((resolve) => {
+        const entry = new PendingRequest(resolve)
+        this.pending.set(requestId, entry)
+        this.armTimeout(requestId, entry, PythonRunPhase.EXECUTING, PYTHON_EXECUTION_TIMEOUT_MS)
+        try {
+          activeHost.runNode!(requestId, payloadB64)
+        } catch (e) {
+          this.pending.delete(requestId)
+          if (entry.timerId !== -1) clearTimeout(entry.timerId)
+          resolve(this.fallbackResult(`触发 Node.js 执行失败: ${e instanceof Error ? e.message : JSON.stringify(e)}`))
+        }
+      })
+    } finally {
+      this.runInProgress = false
+    }
+  }
+
+  private waitUntilNodeHostReady(): Promise<boolean> {
+    if (this.nodeHostReady) {
+      return Promise.resolve(true)
+    }
+    return new Promise<boolean>((resolve) => {
+      let settled = false
+      let timerId = -1
+      const waiter = (ready: boolean): void => {
+        if (!settled) {
+          settled = true
+          if (timerId !== -1) clearTimeout(timerId)
+          resolve(ready)
+        }
+      }
+      this.nodeReadyWaiters.push(waiter)
+      timerId = setTimeout(() => {
+        if (!settled) {
+          settled = true
+          const index = this.nodeReadyWaiters.indexOf(waiter)
+          if (index >= 0) this.nodeReadyWaiters.splice(index, 1)
+          resolve(this.nodeHostReady)
+        }
+      }, 6000)
+    })
+  }
+
+  private resolveNodeReadyWaiters(ready: boolean): void {
+    const waiters = this.nodeReadyWaiters
+    this.nodeReadyWaiters = []
+    for (let i = 0; i < waiters.length; i++) {
+      waiters[i](ready)
+    }
   }
 
   private resolveReadyWaiters(ready: boolean): void {

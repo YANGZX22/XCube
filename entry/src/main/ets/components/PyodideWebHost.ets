@@ -7,11 +7,17 @@ import {
   PYTHON_CMU_SERIF_BOLD_ITALIC_FONT_URL,
   PYTHON_CMU_SERIF_ITALIC_FONT_URL,
   PYTHON_CMU_SERIF_REGULAR_FONT_URL,
+  PYTHON_JETBRAINS_MONO_FONT_URL,
   PYTHON_SOURCE_HAN_SERIF_BOLD_FONT_URL,
   PYTHON_SOURCE_HAN_SERIF_BOLD_ITALIC_FONT_URL,
   PYTHON_SOURCE_HAN_SERIF_ITALIC_FONT_URL,
   PYTHON_SOURCE_HAN_SERIF_REGULAR_FONT_URL
 } from '../services/PyodideHostHtml'
+import {
+  getSystemFontRegistryService,
+  SYSTEM_FONT_MANIFEST_URL,
+  SYSTEM_FONT_URL_PREFIX
+} from '../services/SystemFontRegistryService'
 
 const DOMAIN = 0x0002
 const TAG = 'PyodideWebHost'
@@ -22,6 +28,10 @@ class PyodideBridge {
 
   constructor(adapter: PyodideHostAdapter) {
     this.adapter = adapter
+  }
+
+  onNodeReady(generation: number): void {
+    if (this.adapter.isCurrent(generation)) getPyodideRuntimeService().onNodeReady()
   }
 
   onReady(generation: number): void {
@@ -87,6 +97,21 @@ class PyodideHostAdapter implements PyodideHost {
     }
   }
 
+  runNode(requestId: string, payloadB64: string): void {
+    const controller = this.controller
+    if (controller === null) {
+      getPyodideRuntimeService().onError('WebView 控制器未就绪')
+      return
+    }
+    const script = `window.__runNodeB64("${requestId}","${payloadB64}")`
+    try {
+      controller.runJavaScript(script)
+    } catch (e) {
+      hilog.error(DOMAIN, TAG, `runNode runJavaScript failed: ${JSON.stringify(e)}`)
+      getPyodideRuntimeService().onError('触发 Node.js 网页执行失败')
+    }
+  }
+
   resetPython(fullAccess: boolean): boolean {
     this.generation++
     this.fullAccess = fullAccess
@@ -123,7 +148,37 @@ export struct PyodideWebHost {
     return response
   }
 
+  private createBufferResponse(data: ArrayBuffer, mimeType: string): WebResourceResponse {
+    const response = new WebResourceResponse()
+    response.setResponseData(data)
+    response.setResponseEncoding('binary')
+    response.setResponseMimeType(mimeType)
+    response.setResponseHeader([
+      { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' },
+      { headerKey: 'Cache-Control', headerValue: 'public, max-age=31536000, immutable' }
+    ])
+    response.setResponseCode(200)
+    response.setReasonMessage('OK')
+    response.setResponseIsReady(true)
+    return response
+  }
+
+  private createNotFoundResponse(): WebResourceResponse {
+    const response = new WebResourceResponse()
+    response.setResponseData('')
+    response.setResponseEncoding('utf-8')
+    response.setResponseMimeType('text/plain')
+    response.setResponseHeader([
+      { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' }
+    ])
+    response.setResponseCode(404)
+    response.setReasonMessage('Not Found')
+    response.setResponseIsReady(true)
+    return response
+  }
+
   aboutToAppear(): void {
+    getSystemFontRegistryService().initialize(this.getUIContext().getHostContext())
     getPyodideRuntimeService().attachHost(this.adapter)
   }
 
@@ -184,6 +239,32 @@ export struct PyodideWebHost {
         if (url === PYTHON_SOURCE_HAN_SERIF_BOLD_ITALIC_FONT_URL) {
           return this.createFontResponse($rawfile('fonts/SourceHanSerifSC-ItalicBold.ttf'), 'font/ttf')
         }
+        if (url === PYTHON_JETBRAINS_MONO_FONT_URL) {
+          return this.createFontResponse($rawfile('fonts/JetBrainsMono-Regular.ttf'), 'font/ttf')
+        }
+        if (url === SYSTEM_FONT_MANIFEST_URL) {
+          return this.createBufferResponse(
+            getSystemFontRegistryService().buildManifestArrayBuffer(),
+            'application/json'
+          )
+        }
+        if (url.startsWith(SYSTEM_FONT_URL_PREFIX)) {
+          let decodedName = ''
+          try {
+            decodedName = decodeURIComponent(url.substring(SYSTEM_FONT_URL_PREFIX.length))
+          } catch (_err) {
+            return this.createNotFoundResponse()
+          }
+          const fontEntry = getSystemFontRegistryService().getSystemFont(decodedName)
+          if (fontEntry === null) {
+            return this.createNotFoundResponse()
+          }
+          const fontBuf = getSystemFontRegistryService().readSystemFontArrayBuffer(decodedName)
+          if (fontBuf === null) {
+            return this.createNotFoundResponse()
+          }
+          return this.createBufferResponse(fontBuf, fontEntry.mimeType)
+        }
         return null
       })
       .onControllerAttached(() => {
@@ -191,7 +272,7 @@ export struct PyodideWebHost {
           this.controller.registerJavaScriptProxy(
             this.bridge,
             'PyodideBridge',
-            ['onReady', 'onExecutionStart', 'onPackageProgress', 'onResult', 'onError']
+            ['onNodeReady', 'onReady', 'onExecutionStart', 'onPackageProgress', 'onResult', 'onError']
           )
           this.adapter.setController(this.controller)
           hilog.info(DOMAIN, TAG, 'Pyodide web controller attached & proxy registered')

@@ -292,12 +292,17 @@ struct PythonWorkspacePageContent {
   @Local showWideTerminalPanel: boolean = false
   @Local terminalRecords: WorkspaceTerminalRecord[] = []
   @Local installedPackages: string[] = []
+  @Local sessionCwd: string = '/workspace'
+  @Local commandHistory: string[] = []
+  @Local historyCursor: number = -1
   @Local terminalCommandInput: string = ''
   @Local terminalPreviewText: string = ''
   @Local terminalPreviewOffset: number = 0
   @Local isRunningTerminal: boolean = false
   @Local segmentSyncTick: number = 0
   @Local expandedRecordDiffKeys: string[] = []
+
+  private historyDraftInput: string = ''
 
   private readonly modeSegmentItems: SegmentButtonV2Items = new SegmentButtonV2Items([
     { text: pickLocalizedText('文件', 'Files') },
@@ -402,12 +407,22 @@ struct PythonWorkspacePageContent {
       this.installedPackages = this.sessionId.trim() === ''
         ? []
         : getWorkspaceTerminalService().getInstalledPackages(this.sessionId)
+      this.sessionCwd = this.sessionId.trim() === ''
+        ? '/workspace'
+        : getWorkspaceTerminalService().getSessionCwd(this.sessionId)
+      this.commandHistory = this.sessionId.trim() === ''
+        ? []
+        : getWorkspaceTerminalService().getCommandHistory(this.sessionId)
+      this.historyCursor = -1
     } catch (error) {
       console.error('PythonWorkspacePage', `Failed to load workspace: ${JSON.stringify(error)}`)
       this.files = []
       this.directories = []
       this.terminalRecords = []
       this.installedPackages = []
+      this.sessionCwd = '/workspace'
+      this.commandHistory = []
+      this.historyCursor = -1
       this.loadError = this.stringifyError(error)
     } finally {
       this.isLoading = false
@@ -1223,8 +1238,8 @@ struct PythonWorkspacePageContent {
       this.workspaceService.setFullAccess(this.sessionId, enabled)
       this.fullAccess = enabled
       showToast(this.getUIContext(), enabled ?
-        pickLocalizedText('已允许本工作区下载文件和依赖', 'This workspace can now download files and packages') :
-        pickLocalizedText('已关闭本工作区的完全权限', 'Full Access turned off for this workspace'))
+        pickLocalizedText('已开启本工作区的联网权限', 'Network Access turned on for this workspace') :
+        pickLocalizedText('已关闭本工作区的联网权限', 'Network Access turned off for this workspace'))
     } catch (error) {
       showToast(this.getUIContext(), this.stringifyError(error))
     }
@@ -1238,15 +1253,15 @@ struct PythonWorkspacePageContent {
       isEnabled: this.sessionId.trim() !== '' && this.workspaceService.isReady(),
       activeState: this.fullAccess,
       materialColor: this.fullAccess ? withColorAlpha(this.themePrimary, '40') : Color.Transparent,
-      accessibilityLabel: this.fullAccess ? pickLocalizedText('完全权限，已开启', 'Full Access, on') :
-        pickLocalizedText('完全权限，已关闭', 'Full Access, off'),
+      accessibilityLabel: this.fullAccess ? pickLocalizedText('联网权限，已开启', 'Network Access, on') :
+        pickLocalizedText('联网权限，已关闭', 'Network Access, off'),
       onActivate: (): void => this.toggleFullAccess()
     }) {
       Row({ space: 4 }) {
         SymbolGlyph(this.fullAccess ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.circle'))
           .fontSize(16)
           .fontColor([this.fullAccess ? this.themePrimary : $r('app.color.text_secondary')])
-        Text(pickLocalizedText('完全权限', 'Full Access'))
+        Text(pickLocalizedText('联网权限', 'Network'))
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.fullAccess ? this.themePrimary : $r('app.color.text_primary'))
@@ -1474,13 +1489,74 @@ struct PythonWorkspacePageContent {
     }
   }
 
-  private runSelectedPythonFile(): void {
-    if (this.selectedPath === '' || !this.selectedPath.toLowerCase().endsWith('.py') || this.isRunningTerminal) {
+  private formatPromptCwd(rawCwd: string): string {
+    const trimmed = rawCwd.trim()
+    if (trimmed === '' || trimmed === '/workspace') {
+      return '~'
+    }
+    const mapped = trimmed.startsWith('/workspace/')
+      ? `~/${trimmed.substring('/workspace/'.length)}`
+      : trimmed
+    if (mapped.length <= 20) {
+      return mapped
+    }
+    const lastSlash = mapped.lastIndexOf('/')
+    if (lastSlash > 0) {
+      const prefix = mapped.startsWith('~/') ? '~/' : '/'
+      return `${prefix}…/${mapped.substring(lastSlash + 1)}`
+    }
+    return `…${mapped.substring(mapped.length - 18)}`
+  }
+
+  private navigateTerminalHistory(direction: -1 | 1): void {
+    if (this.commandHistory.length === 0 || this.isRunningTerminal) {
+      return
+    }
+    if (direction === -1) {
+      if (this.historyCursor === -1) {
+        this.historyDraftInput = this.getEffectiveTerminalCommand()
+        this.historyCursor = this.commandHistory.length - 1
+      } else if (this.historyCursor > 0) {
+        this.historyCursor--
+      }
+      this.terminalCommandInput = this.commandHistory[this.historyCursor]
+    } else {
+      if (this.historyCursor === -1) {
+        return
+      }
+      if (this.historyCursor < this.commandHistory.length - 1) {
+        this.historyCursor++
+        this.terminalCommandInput = this.commandHistory[this.historyCursor]
+      } else {
+        this.historyCursor = -1
+        this.terminalCommandInput = this.historyDraftInput
+      }
+    }
+    this.terminalPreviewText = ''
+    this.terminalPreviewOffset = this.terminalCommandInput.length
+  }
+
+  private isRunnableScriptFile(path: string): boolean {
+    const lower = path.toLowerCase()
+    return lower.endsWith('.py') || lower.endsWith('.sh') || lower.endsWith('.bash') ||
+      lower.endsWith('.js') || lower.endsWith('.cjs')
+  }
+
+  private runSelectedScriptFile(): void {
+    if (this.selectedPath === '' || !this.isRunnableScriptFile(this.selectedPath) || this.isRunningTerminal) {
       return
     }
     this.confirmDiscardUnsavedChanges((): void => {
-      const escaped = this.selectedPath.includes(' ') ? `"${this.selectedPath}"` : this.selectedPath
-      this.runManualTerminalCommand(`python3 ${escaped}`)
+      const absTarget = `/workspace/${this.selectedPath}`
+      const escaped = absTarget.includes(' ') ? `"${absTarget}"` : absTarget
+      const lower = this.selectedPath.toLowerCase()
+      if (lower.endsWith('.sh') || lower.endsWith('.bash')) {
+        this.runManualTerminalCommand(`bash ${escaped}`)
+      } else if (lower.endsWith('.js') || lower.endsWith('.cjs')) {
+        this.runManualTerminalCommand(`node ${escaped}`)
+      } else {
+        this.runManualTerminalCommand(`python3 ${escaped}`)
+      }
     })
   }
 
@@ -1977,7 +2053,7 @@ struct PythonWorkspacePageContent {
           }
         } else {
           if (this.previewKind === 'text' && this.previewError === '' &&
-            this.selectedPath.toLowerCase().endsWith('.py')) {
+            this.isRunnableScriptFile(this.selectedPath)) {
             InteractiveMaterialButton({
               surfaceWidth: 78,
               surfaceHeight: 34,
@@ -1985,9 +2061,9 @@ struct PythonWorkspacePageContent {
               applyShadow: true,
               isEnabled: !this.isRunningTerminal,
               materialColor: withColorAlpha(this.themePrimary, this.isDarkMode ? '44' : '34'),
-              accessibilityLabel: pickLocalizedText('运行 Python 文件', 'Run Python file'),
+              accessibilityLabel: pickLocalizedText('运行脚本文件', 'Run script file'),
               onActivate: (): void => {
-                this.runSelectedPythonFile()
+                this.runSelectedScriptFile()
               }
             }) {
               Row({ space: 4 }) {
@@ -2505,38 +2581,77 @@ struct PythonWorkspacePageContent {
   private TerminalPane() {
     Column() {
       // Status header
-      Row({ space: 6 }) {
-        SymbolGlyph($r('sys.symbol.code_square'))
-          .fontSize(14)
-          .fontColor([this.themePrimary])
+      Row({ space: 8 }) {
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.code_square'))
+            .fontSize(14)
+            .fontColor([this.themePrimary])
+            .flexShrink(0)
 
-        Text(pickLocalizedText('虚拟终端 · Pyodide Python 3', 'Virtual Terminal · Pyodide Python 3'))
-          .fontSize(11.5)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_secondary'))
+          Text(pickLocalizedText('Linux 沙箱终端', 'Linux Sandbox'))
+            .fontSize(11.5)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .flexShrink(1)
 
-        if (this.installedPackages.length > 0) {
-          Text(`pip: ${this.installedPackages.length}`)
+          Text(this.formatPromptCwd(this.sessionCwd))
             .fontFamily('monospace')
             .fontSize(10)
-            .fontColor(this.themePrimary)
+            .fontColor($r('app.color.text_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ maxWidth: 100 })
+            .flexShrink(1)
             .padding({ left: 6, right: 6, top: 1, bottom: 1 })
             .borderRadius(6)
-            .backgroundColor(this.getSoftAccentColor())
-        }
+            .backgroundColor(this.getSurfaceColor())
+            .border({ width: 0.5, color: this.getDividerColor() })
 
-        Blank().layoutWeight(1)
-
-        if (this.terminalRecords.length > 0) {
-          Text(pickLocalizedText('清空记录', 'Clear'))
-            .fontSize(11)
-            .fontColor($r('app.color.text_tertiary'))
-            .padding({ left: 6, right: 6, top: 3, bottom: 3 })
-            .onClick((): void => {
-              getWorkspaceTerminalService().clearSessionRecords(this.sessionId)
-              this.loadWorkspace(false)
-            })
+          if (this.installedPackages.length > 0) {
+            Text(`pip: ${this.installedPackages.length}`)
+              .fontFamily('monospace')
+              .fontSize(10)
+              .fontColor(this.themePrimary)
+              .maxLines(1)
+              .flexShrink(0)
+              .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+              .borderRadius(6)
+              .backgroundColor(this.getSoftAccentColor())
+          }
         }
+        .layoutWeight(1)
+        .clip(true)
+        .alignItems(VerticalAlign.Center)
+
+        Row({ space: 2 }) {
+          if (this.sessionId.trim() !== '' && (this.sessionCwd !== '/workspace' || this.commandHistory.length > 0)) {
+            Text(pickLocalizedText('重置环境', 'Reset'))
+              .fontSize(11)
+              .fontColor($r('app.color.text_tertiary'))
+              .maxLines(1)
+              .padding({ left: 6, right: 6, top: 3, bottom: 3 })
+              .onClick((): void => {
+                getWorkspaceTerminalService().resetSessionEnvironment(this.sessionId)
+                this.loadWorkspace(false)
+              })
+          }
+
+          if (this.terminalRecords.length > 0) {
+            Text(pickLocalizedText('清空记录', 'Clear'))
+              .fontSize(11)
+              .fontColor($r('app.color.text_tertiary'))
+              .maxLines(1)
+              .padding({ left: 6, right: 6, top: 3, bottom: 3 })
+              .onClick((): void => {
+                getWorkspaceTerminalService().clearSessionRecords(this.sessionId)
+                this.loadWorkspace(false)
+              })
+          }
+        }
+        .flexShrink(0)
+        .alignItems(VerticalAlign.Center)
       }
       .width('100%')
       .height(32)
@@ -2549,20 +2664,21 @@ struct PythonWorkspacePageContent {
         this.EmptyState(
           $r('sys.symbol.ellipsis_message'),
           pickLocalizedText('暂无活动会话', 'No active conversation'),
-          pickLocalizedText('请先打开一个会话，再使用工作区虚拟终端。', 'Open a conversation first to use its workspace terminal.')
+          pickLocalizedText('请先打开一个会话，再使用工作区 Linux 沙箱终端。', 'Open a conversation first to use its Linux sandbox terminal.')
         )
       } else if (this.terminalRecords.length === 0) {
         Column({ space: 12 }) {
           this.EmptyState(
             $r('sys.symbol.code_square'),
-            pickLocalizedText('工作区虚拟终端已就绪', 'Virtual Terminal Ready'),
-            ''
+            pickLocalizedText('Linux 沙箱终端已就绪', 'Linux Sandbox Terminal Ready'),
+            pickLocalizedText('支持有状态 Bash 脚本、Git、Python 3、Node.js、SQLite3、jq/yq、awk/sed 与 tar/zip 归档',
+              'Stateful Bash, Git, Python 3, Node.js, SQLite3, jq/yq, awk/sed, and tar/zip archives')
           )
 
           Row({ space: 8 }) {
             this.TerminalQuickChip('ls -la', 'ls -la', true)
-            this.TerminalQuickChip('tree', 'tree', true)
-            this.TerminalQuickChip('python3 -V', 'python3 --version', true)
+            this.TerminalQuickChip('uname -a', 'uname -a', true)
+            this.TerminalQuickChip('git status', 'git status', true)
             this.TerminalQuickChip('help', 'help', true)
           }
           .justifyContent(FlexAlign.Center)
@@ -2594,12 +2710,15 @@ struct PythonWorkspacePageContent {
         Scroll() {
           Row({ space: 6 }) {
             this.TerminalQuickChip('ls -la', 'ls -la', true)
-            this.TerminalQuickChip('tree', 'tree', true)
-            this.TerminalQuickChip('view ', 'view ', false)
+            this.TerminalQuickChip('git status', 'git status', true)
             this.TerminalQuickChip('python3 ', 'python3 ', false)
-            this.TerminalQuickChip('unittest', 'python3 -m unittest', false)
-            this.TerminalQuickChip('grep -rn ', 'grep -rn "" .', false)
-            this.TerminalQuickChip('cat ', 'cat -n ', false)
+            this.TerminalQuickChip('node -e ', 'node -e ""', false)
+            this.TerminalQuickChip('sqlite3 ', 'sqlite3 ', false)
+            this.TerminalQuickChip('jq ', 'jq "." ', false)
+            this.TerminalQuickChip('awk ', 'awk \'{print $1}\' ', false)
+            this.TerminalQuickChip('rg ', 'rg "" .', false)
+            this.TerminalQuickChip('tar -czf ', 'tar -czf archive.tar.gz ', false)
+            this.TerminalQuickChip('view ', 'view ', false)
             this.TerminalQuickChip('pip list', 'pip list', true)
             this.TerminalQuickChip('help', 'help', true)
           }
@@ -2608,19 +2727,41 @@ struct PythonWorkspacePageContent {
         .scrollable(ScrollDirection.Horizontal)
         .scrollBar(BarState.Off)
 
-        Row({ space: 8 }) {
-          Text('$')
+        Row({ space: 6 }) {
+          Text(`${this.formatPromptCwd(this.sessionCwd)} $`)
             .fontFamily('monospace')
-            .fontSize(14)
+            .fontSize(12.5)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.themePrimary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ maxWidth: 108 })
+
+          if (this.commandHistory.length > 0) {
+            Row({ space: 2 }) {
+              SymbolGlyph($r('sys.symbol.chevron_up'))
+                .fontSize(13)
+                .fontColor([this.historyCursor === 0 ? $r('app.color.text_tertiary') : $r('app.color.text_secondary')])
+                .padding(5)
+                .onClick((): void => {
+                  this.navigateTerminalHistory(-1)
+                })
+              SymbolGlyph($r('sys.symbol.chevron_down'))
+                .fontSize(13)
+                .fontColor([this.historyCursor === -1 ? $r('app.color.text_tertiary') : $r('app.color.text_secondary')])
+                .padding(5)
+                .onClick((): void => {
+                  this.navigateTerminalHistory(1)
+                })
+            }
+          }
 
           Column() {
             ImmersiveFieldSurface({ cornerRadius: 12 }) {
               TextInput({
                 text: this.terminalCommandInput,
-                placeholder: pickLocalizedText('输入虚拟终端命令，如 ls -la、python3 main.py...',
-                  'Enter command, e.g. ls -la, python3 main.py...')
+                placeholder: pickLocalizedText('输入 Linux / Bash 命令，如 git status、python3 main.py、jq...',
+                  'Enter Linux / Bash command, e.g. git status, python3 main.py, jq...')
               })
                 .width('100%')
                 .height(38)

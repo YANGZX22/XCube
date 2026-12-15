@@ -109,7 +109,7 @@ export function getLocalizedPythonSandboxActionLabel(action: string): string {
     case 'run_files':
       return pickLocalizedText('运行文件', 'Run Files')
     case 'request_full_access':
-      return pickLocalizedText('申请完全权限', 'Request Full Access')
+      return pickLocalizedText('申请联网权限', 'Request Network Access')
     case 'download_file':
       return pickLocalizedText('下载文件', 'Download File')
     default:

@@ -48,6 +48,12 @@ export const PYTHON_SOURCE_HAN_SERIF_ITALIC_FONT_PATH: string =
   '/usr/share/fonts/xcube/SourceHanSerifSC-Italic.ttf'
 export const PYTHON_SOURCE_HAN_SERIF_BOLD_ITALIC_FONT_PATH: string =
   '/usr/share/fonts/xcube/SourceHanSerifSC-BoldItalic.ttf'
+export const PYTHON_JETBRAINS_MONO_FONT_URL: string =
+  'https://python-fonts.xcube.invalid/JetBrainsMono-Regular.ttf'
+export const PYTHON_JETBRAINS_MONO_FONT_PATH: string =
+  '/usr/share/fonts/xcube/JetBrainsMono-Regular.ttf'
+export const PYTHON_SYSTEM_FONT_ROOT_PATH: string =
+  '/usr/share/fonts/system'
 // Keep the original regular-font exports for source compatibility.
 export const PYTHON_CMU_SERIF_FONT_URL: string = PYTHON_CMU_SERIF_REGULAR_FONT_URL
 export const PYTHON_SOURCE_HAN_SERIF_FONT_URL: string = PYTHON_SOURCE_HAN_SERIF_REGULAR_FONT_URL
@@ -84,7 +90,8 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
     '${PYTHON_SOURCE_HAN_SERIF_REGULAR_FONT_URL}',
     '${PYTHON_SOURCE_HAN_SERIF_BOLD_FONT_URL}',
     '${PYTHON_SOURCE_HAN_SERIF_ITALIC_FONT_URL}',
-    '${PYTHON_SOURCE_HAN_SERIF_BOLD_ITALIC_FONT_URL}'
+    '${PYTHON_SOURCE_HAN_SERIF_BOLD_ITALIC_FONT_URL}',
+    '${PYTHON_JETBRAINS_MONO_FONT_URL}'
   ]);
   const BUILTIN_FONTS = [
     { url: '${PYTHON_CMU_SERIF_REGULAR_FONT_URL}', path: '${PYTHON_CMU_SERIF_REGULAR_FONT_PATH}' },
@@ -94,12 +101,15 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
     { url: '${PYTHON_SOURCE_HAN_SERIF_REGULAR_FONT_URL}', path: '${PYTHON_SOURCE_HAN_SERIF_REGULAR_FONT_PATH}' },
     { url: '${PYTHON_SOURCE_HAN_SERIF_BOLD_FONT_URL}', path: '${PYTHON_SOURCE_HAN_SERIF_BOLD_FONT_PATH}' },
     { url: '${PYTHON_SOURCE_HAN_SERIF_ITALIC_FONT_URL}', path: '${PYTHON_SOURCE_HAN_SERIF_ITALIC_FONT_PATH}' },
-    { url: '${PYTHON_SOURCE_HAN_SERIF_BOLD_ITALIC_FONT_URL}', path: '${PYTHON_SOURCE_HAN_SERIF_BOLD_ITALIC_FONT_PATH}' }
+    { url: '${PYTHON_SOURCE_HAN_SERIF_BOLD_ITALIC_FONT_URL}', path: '${PYTHON_SOURCE_HAN_SERIF_BOLD_ITALIC_FONT_PATH}' },
+    { url: '${PYTHON_JETBRAINS_MONO_FONT_URL}', path: '${PYTHON_JETBRAINS_MONO_FONT_PATH}' }
   ];
   const AUTO_PACKAGE_BY_IMPORT = new Map([
     ['${PYTHON_FPDF_IMPORT_NAME}', '${PYTHON_FPDF_PACKAGE_NAME}']
   ]);
   const PYTHON_FONT_ROOT = '/usr/share/fonts/xcube';
+  const PYTHON_SYSTEM_FONT_ROOT = '${PYTHON_SYSTEM_FONT_ROOT_PATH}';
+  const SYSTEM_FONT_MANIFEST_ENDPOINT = 'https://python-fonts.xcube.invalid/system-manifest.json';
   const PYTHON_OUTPUT_ROOT = '/tmp/xcube-python-output';
   const PYTHON_WORKSPACE_ROOT = '/tmp/xcube-python-workspace';
   const MAX_OUTPUT_IMAGES = ${PYTHON_MAX_OUTPUT_IMAGES};
@@ -123,6 +133,7 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
   let controlToken = '';
   let pyodide = null;
   let initialGlobalKeys = null;
+  let initialTmpEntries = new Set(['.', '..', 'xcube-python-output', 'xcube-python-workspace']);
   let builtinFontWarning = '';
   let matplotlibFontsConfigured = false;
 
@@ -215,8 +226,20 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
       }
       if (!runFiles.includes(path)) runFiles.push(path);
     }
+    const tmpFiles = [];
+    const tmpPaths = new Set();
+    if (Array.isArray(parsed.tmpFiles)) {
+      for (const source of parsed.tmpFiles) {
+        const path = normalizeWorkspacePath(source && source.path);
+        if (path === '' || tmpPaths.has(path) || path.startsWith('xcube-')) continue;
+        const bytes = workspaceFileBytes(source);
+        tmpPaths.add(path);
+        tmpFiles.push({ path: path, bytes: bytes, size: bytes.byteLength });
+      }
+    }
+    const virtualCwd = typeof parsed.virtualCwd === 'string' ? parsed.virtualCwd.trim() : '';
     // An inline action=run mounts the same files, but has no .py entry list.
-    return { files: files, runFiles: runFiles };
+    return { files: files, runFiles: runFiles, tmpFiles: tmpFiles, virtualCwd: virtualCwd };
   }
 
   function isAllowedPackageRequest(input, init) {
@@ -240,7 +263,10 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
     if (method !== 'GET' && method !== 'HEAD') return false;
     try {
       const rawUrl = typeof input === 'string' ? input : input.url;
-      return BUILTIN_FONT_URLS.has(new URL(rawUrl).href);
+      const parsed = new URL(rawUrl);
+      if (BUILTIN_FONT_URLS.has(parsed.href)) return true;
+      return parsed.origin === 'https://python-fonts.xcube.invalid' &&
+        (parsed.pathname === '/system-manifest.json' || parsed.pathname.startsWith('/system/'));
     } catch (e) {
       return false;
     }
@@ -488,12 +514,62 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
     ].join('\\n'));
   }
 
+  function clearUserTmpDirectory() {
+    if (!pyodide || !pyodide.FS) return;
+    let entries = [];
+    try { entries = pyodide.FS.readdir('/tmp'); } catch (e) { return; }
+    for (const name of entries) {
+      if (name === '.' || name === '..' || initialTmpEntries.has(name) || name.startsWith('xcube-')) continue;
+      const childPath = '/tmp/' + name;
+      try {
+        const stat = pyodide.FS.lstat(childPath);
+        if (pyodide.FS.isDir(stat.mode) && !pyodide.FS.isLink(stat.mode)) {
+          removeOutputDirectory(childPath);
+        } else {
+          pyodide.FS.unlink(childPath);
+        }
+      } catch (e) {}
+    }
+  }
+
+  function collectUserTmpFiles() {
+    const files = [];
+    let visitedEntries = 0;
+    function walk(path, relativePath, depth) {
+      if (depth > 8 || files.length >= MAX_WORKSPACE_FILES || visitedEntries >= MAX_WORKSPACE_DIRECTORY_ENTRIES) return;
+      let entries = [];
+      try { entries = pyodide.FS.readdir(path).slice().sort(); } catch (e) { return; }
+      for (const name of entries) {
+        if (name === '.' || name === '..') continue;
+        if (depth === 0 && (initialTmpEntries.has(name) || name.startsWith('xcube-'))) continue;
+        if (files.length >= MAX_WORKSPACE_FILES || visitedEntries >= MAX_WORKSPACE_DIRECTORY_ENTRIES) return;
+        visitedEntries += 1;
+        const childPath = joinOutputPath(path, name);
+        const childRel = relativePath === '' ? name : relativePath + '/' + name;
+        try {
+          const stat = pyodide.FS.lstat(childPath);
+          if (pyodide.FS.isLink(stat.mode)) continue;
+          if (pyodide.FS.isDir(stat.mode)) {
+            walk(childPath, childRel, depth + 1);
+          } else if (pyodide.FS.isFile(stat.mode) && normalizeWorkspacePath(childRel) !== '') {
+            const bytes = pyodide.FS.readFile(childPath, { encoding: 'binary' });
+            files.push({ path: childRel, content: bytesToBase64(bytes), size: bytes.byteLength, encoding: 'base64' });
+          }
+        } catch (e) {}
+      }
+    }
+    walk('/tmp', '', 0);
+    return files;
+  }
+
   function prepareWorkspace(payload) {
     // 工作区文件会在同一 Pyodide 会话中被覆盖，但 Python 会持久缓存已 import 的模块。
     // 先移除上一次从工作区加载的模块，避免新源码与旧模块对象混用。
     clearWorkspaceModuleCache();
     removeOutputDirectory(PYTHON_WORKSPACE_ROOT);
     pyodide.FS.mkdirTree(PYTHON_WORKSPACE_ROOT);
+    try { pyodide.FS.unlink('/workspace'); } catch (e) {}
+    try { pyodide.FS.symlink(PYTHON_WORKSPACE_ROOT, '/workspace'); } catch (e) {}
     for (const file of payload.files) {
       const slashIndex = file.path.lastIndexOf('/');
       if (slashIndex > 0) {
@@ -504,9 +580,35 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
         file.bytes
       );
     }
+    clearUserTmpDirectory();
+    if (Array.isArray(payload.tmpFiles)) {
+      for (const file of payload.tmpFiles) {
+        const slashIndex = file.path.lastIndexOf('/');
+        if (slashIndex > 0) {
+          pyodide.FS.mkdirTree(joinOutputPath('/tmp', file.path.substring(0, slashIndex)));
+        }
+        pyodide.FS.writeFile(joinOutputPath('/tmp', file.path), file.bytes);
+      }
+    }
     pyodide.globals.set('PYTHON_WORKSPACE_DIR', PYTHON_WORKSPACE_ROOT);
     pyodide.globals.set('PYTHON_RUN_FILES', pyodide.toPy(payload.runFiles));
-    pyodide.FS.chdir(PYTHON_WORKSPACE_ROOT);
+    let targetCwd = PYTHON_WORKSPACE_ROOT;
+    if (payload.virtualCwd === '/tmp') {
+      targetCwd = '/tmp';
+    } else if (payload.virtualCwd && payload.virtualCwd.startsWith('/tmp/')) {
+      const rel = normalizeWorkspacePath(payload.virtualCwd.substring(5));
+      if (rel !== '') {
+        targetCwd = joinOutputPath('/tmp', rel);
+        try { pyodide.FS.mkdirTree(targetCwd); } catch (e) {}
+      }
+    } else if (payload.virtualCwd && payload.virtualCwd.startsWith('/workspace/')) {
+      const rel = normalizeWorkspacePath(payload.virtualCwd.substring(11));
+      if (rel !== '') {
+        targetCwd = joinOutputPath(PYTHON_WORKSPACE_ROOT, rel);
+        try { pyodide.FS.mkdirTree(targetCwd); } catch (e) {}
+      }
+    }
+    pyodide.FS.chdir(targetCwd);
   }
 
   function collectWorkspaceFiles(warnings) {
@@ -850,6 +952,19 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
       throw new Error('当前 Worker 不支持读取内置字体');
     }
     pyodide.FS.mkdirTree(PYTHON_FONT_ROOT);
+    pyodide.FS.mkdirTree(PYTHON_SYSTEM_FONT_ROOT);
+    try {
+      pyodide.FS.mkdirTree('/system');
+      let hasSysFontsLink = false;
+      try {
+        pyodide.FS.lstat('/system/fonts');
+        hasSysFontsLink = true;
+      } catch (_e) {}
+      if (!hasSysFontsLink) {
+        pyodide.FS.symlink(PYTHON_SYSTEM_FONT_ROOT, '/system/fonts');
+      }
+    } catch (_e) {}
+
     const failures = [];
     for (const font of BUILTIN_FONTS) {
       try {
@@ -863,11 +978,71 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
         }
         pyodide.FS.writeFile(font.path, bytes);
       } catch (e) {
-        failures.push(font.path + ': ' + (e && e.message ? e.message : String(e)));
+        if (font.path !== '${PYTHON_JETBRAINS_MONO_FONT_PATH}') {
+          failures.push(font.path + ': ' + (e && e.message ? e.message : String(e)));
+        }
       }
     }
 
+    // Discover and mount native HarmonyOS system fonts (e.g. HarmonyOS Sans SC / HarmonyOS Sans)
+    let defaultSansRegular = '${PYTHON_SOURCE_HAN_SERIF_REGULAR_FONT_PATH}';
+    let defaultSansMedium = '${PYTHON_SOURCE_HAN_SERIF_REGULAR_FONT_PATH}';
+    let defaultSansBold = '${PYTHON_SOURCE_HAN_SERIF_BOLD_FONT_PATH}';
+    let defaultSansLight = '${PYTHON_SOURCE_HAN_SERIF_REGULAR_FONT_PATH}';
+    try {
+      const manifestResp = await self.fetch(SYSTEM_FONT_MANIFEST_ENDPOINT, { method: 'GET', cache: 'no-store' });
+      if (manifestResp.ok) {
+        const manifestText = await manifestResp.text();
+        pyodide.FS.writeFile(PYTHON_SYSTEM_FONT_ROOT + '/fonts.json', new TextEncoder().encode(manifestText));
+        const manifest = JSON.parse(manifestText);
+        const sysFonts = Array.isArray(manifest && manifest.fonts) ? manifest.fonts : [];
+        for (const item of sysFonts) {
+          if (!item || !item.preload || !item.url || !item.fileName) continue;
+          try {
+            const fResp = await self.fetch(item.url, { method: 'GET', cache: 'force-cache' });
+            if (!fResp.ok) continue;
+            const fBytes = new Uint8Array(await fResp.arrayBuffer());
+            if (fBytes.byteLength > 0) {
+              pyodide.FS.writeFile(PYTHON_SYSTEM_FONT_ROOT + '/' + item.fileName, fBytes);
+            }
+          } catch (_fontErr) {}
+        }
+        const existsMounted = (p) => {
+          if (!p) return false;
+          try { return Boolean(pyodide.FS.stat(p)); } catch (_e) { return false; }
+        };
+        if (existsMounted(manifest.defaultSansRegular)) defaultSansRegular = manifest.defaultSansRegular;
+        if (existsMounted(manifest.defaultSansMedium)) defaultSansMedium = manifest.defaultSansMedium;
+        else defaultSansMedium = defaultSansRegular;
+        if (existsMounted(manifest.defaultSansBold)) defaultSansBold = manifest.defaultSansBold;
+        else defaultSansBold = defaultSansRegular;
+        if (existsMounted(manifest.defaultSansLight)) defaultSansLight = manifest.defaultSansLight;
+        else defaultSansLight = defaultSansRegular;
+      }
+    } catch (_sysErr) {}
+
+    const fontGlobals = {
+      PYTHON_FONT_DIR: PYTHON_FONT_ROOT,
+      PYTHON_SYSTEM_FONT_DIR: PYTHON_SYSTEM_FONT_ROOT,
+      PYTHON_FONT_EN: '${PYTHON_CMU_SERIF_REGULAR_FONT_PATH}',
+      PYTHON_FONT_CJK: '${PYTHON_SOURCE_HAN_SERIF_REGULAR_FONT_PATH}',
+      PYTHON_FONT_EN_REGULAR: '${PYTHON_CMU_SERIF_REGULAR_FONT_PATH}',
+      PYTHON_FONT_EN_BOLD: '${PYTHON_CMU_SERIF_BOLD_FONT_PATH}',
+      PYTHON_FONT_EN_ITALIC: '${PYTHON_CMU_SERIF_ITALIC_FONT_PATH}',
+      PYTHON_FONT_EN_BOLD_ITALIC: '${PYTHON_CMU_SERIF_BOLD_ITALIC_FONT_PATH}',
+      PYTHON_FONT_CJK_REGULAR: '${PYTHON_SOURCE_HAN_SERIF_REGULAR_FONT_PATH}',
+      PYTHON_FONT_CJK_BOLD: '${PYTHON_SOURCE_HAN_SERIF_BOLD_FONT_PATH}',
+      PYTHON_FONT_CJK_ITALIC: '${PYTHON_SOURCE_HAN_SERIF_ITALIC_FONT_PATH}',
+      PYTHON_FONT_CJK_BOLD_ITALIC: '${PYTHON_SOURCE_HAN_SERIF_BOLD_ITALIC_FONT_PATH}',
+      PYTHON_FONT_SANS: defaultSansRegular,
+      PYTHON_FONT_SANS_REGULAR: defaultSansRegular,
+      PYTHON_FONT_SANS_MEDIUM: defaultSansMedium,
+      PYTHON_FONT_SANS_BOLD: defaultSansBold,
+      PYTHON_FONT_SANS_LIGHT: defaultSansLight,
+      PYTHON_FONT_MONO: '${PYTHON_JETBRAINS_MONO_FONT_PATH}'
+    };
     pyodide.globals.set('PYTHON_FONT_DIR', PYTHON_FONT_ROOT);
+    pyodide.globals.set('PYTHON_SYSTEM_FONT_DIR', PYTHON_SYSTEM_FONT_ROOT);
     pyodide.globals.set('PYTHON_FONT_EN', '${PYTHON_CMU_SERIF_REGULAR_FONT_PATH}');
     pyodide.globals.set('PYTHON_FONT_CJK', '${PYTHON_SOURCE_HAN_SERIF_REGULAR_FONT_PATH}');
     pyodide.globals.set('PYTHON_FONT_EN_REGULAR', '${PYTHON_CMU_SERIF_REGULAR_FONT_PATH}');
@@ -878,9 +1053,18 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
     pyodide.globals.set('PYTHON_FONT_CJK_BOLD', '${PYTHON_SOURCE_HAN_SERIF_BOLD_FONT_PATH}');
     pyodide.globals.set('PYTHON_FONT_CJK_ITALIC', '${PYTHON_SOURCE_HAN_SERIF_ITALIC_FONT_PATH}');
     pyodide.globals.set('PYTHON_FONT_CJK_BOLD_ITALIC', '${PYTHON_SOURCE_HAN_SERIF_BOLD_ITALIC_FONT_PATH}');
-    pyodide.runPython([
+    pyodide.globals.set('PYTHON_FONT_SANS', defaultSansRegular);
+    pyodide.globals.set('PYTHON_FONT_SANS_REGULAR', defaultSansRegular);
+    pyodide.globals.set('PYTHON_FONT_SANS_MEDIUM', defaultSansMedium);
+    pyodide.globals.set('PYTHON_FONT_SANS_BOLD', defaultSansBold);
+    pyodide.globals.set('PYTHON_FONT_SANS_LIGHT', defaultSansLight);
+    pyodide.globals.set('PYTHON_FONT_MONO', '${PYTHON_JETBRAINS_MONO_FONT_PATH}');
+
+    const pySetupLines = [
+      'import builtins as _xcube_builtins',
       'import os as _xcube_os',
       "_xcube_os.environ['XCUBE_PYTHON_FONT_DIR'] = '" + PYTHON_FONT_ROOT + "'",
+      "_xcube_os.environ['XCUBE_PYTHON_SYSTEM_FONT_DIR'] = '" + PYTHON_SYSTEM_FONT_ROOT + "'",
       "_xcube_os.environ['XCUBE_PYTHON_FONT_EN'] = '${PYTHON_CMU_SERIF_REGULAR_FONT_PATH}'",
       "_xcube_os.environ['XCUBE_PYTHON_FONT_CJK'] = '${PYTHON_SOURCE_HAN_SERIF_REGULAR_FONT_PATH}'",
       "_xcube_os.environ['XCUBE_PYTHON_FONT_EN_REGULAR'] = '${PYTHON_CMU_SERIF_REGULAR_FONT_PATH}'",
@@ -890,8 +1074,18 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
       "_xcube_os.environ['XCUBE_PYTHON_FONT_CJK_REGULAR'] = '${PYTHON_SOURCE_HAN_SERIF_REGULAR_FONT_PATH}'",
       "_xcube_os.environ['XCUBE_PYTHON_FONT_CJK_BOLD'] = '${PYTHON_SOURCE_HAN_SERIF_BOLD_FONT_PATH}'",
       "_xcube_os.environ['XCUBE_PYTHON_FONT_CJK_ITALIC'] = '${PYTHON_SOURCE_HAN_SERIF_ITALIC_FONT_PATH}'",
-      "_xcube_os.environ['XCUBE_PYTHON_FONT_CJK_BOLD_ITALIC'] = '${PYTHON_SOURCE_HAN_SERIF_BOLD_ITALIC_FONT_PATH}'"
-    ].join('\\n'));
+      "_xcube_os.environ['XCUBE_PYTHON_FONT_CJK_BOLD_ITALIC'] = '${PYTHON_SOURCE_HAN_SERIF_BOLD_ITALIC_FONT_PATH}'",
+      "_xcube_os.environ['XCUBE_PYTHON_FONT_SANS'] = " + JSON.stringify(defaultSansRegular),
+      "_xcube_os.environ['XCUBE_PYTHON_FONT_SANS_REGULAR'] = " + JSON.stringify(defaultSansRegular),
+      "_xcube_os.environ['XCUBE_PYTHON_FONT_SANS_MEDIUM'] = " + JSON.stringify(defaultSansMedium),
+      "_xcube_os.environ['XCUBE_PYTHON_FONT_SANS_BOLD'] = " + JSON.stringify(defaultSansBold),
+      "_xcube_os.environ['XCUBE_PYTHON_FONT_SANS_LIGHT'] = " + JSON.stringify(defaultSansLight),
+      "_xcube_os.environ['XCUBE_PYTHON_FONT_MONO'] = '${PYTHON_JETBRAINS_MONO_FONT_PATH}'"
+    ];
+    for (const [gKey, gVal] of Object.entries(fontGlobals)) {
+      pySetupLines.push('setattr(_xcube_builtins, ' + JSON.stringify(gKey) + ', ' + JSON.stringify(gVal) + ')');
+    }
+    pyodide.runPython(pySetupLines.join('\\n'));
     if (failures.length > 0) {
       throw new Error(failures.join('; '));
     }
@@ -903,12 +1097,13 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
     try {
       configured = pyodide.runPython([
         'import importlib.util as _xcube_importlib_util',
+        'import json as _xcube_json',
         'import os as _xcube_os',
         "_xcube_has_matplotlib = _xcube_importlib_util.find_spec('matplotlib') is not None",
         'if _xcube_has_matplotlib:',
         '    import matplotlib as _xcube_matplotlib',
         '    from matplotlib import font_manager as _xcube_font_manager',
-        "    for _xcube_font_path in ('${PYTHON_CMU_SERIF_REGULAR_FONT_PATH}', '${PYTHON_CMU_SERIF_BOLD_FONT_PATH}', '${PYTHON_CMU_SERIF_ITALIC_FONT_PATH}', '${PYTHON_CMU_SERIF_BOLD_ITALIC_FONT_PATH}', '${PYTHON_SOURCE_HAN_SERIF_REGULAR_FONT_PATH}', '${PYTHON_SOURCE_HAN_SERIF_BOLD_FONT_PATH}', '${PYTHON_SOURCE_HAN_SERIF_ITALIC_FONT_PATH}', '${PYTHON_SOURCE_HAN_SERIF_BOLD_ITALIC_FONT_PATH}'):",
+        "    for _xcube_font_path in ('${PYTHON_CMU_SERIF_REGULAR_FONT_PATH}', '${PYTHON_CMU_SERIF_BOLD_FONT_PATH}', '${PYTHON_CMU_SERIF_ITALIC_FONT_PATH}', '${PYTHON_CMU_SERIF_BOLD_ITALIC_FONT_PATH}', '${PYTHON_SOURCE_HAN_SERIF_REGULAR_FONT_PATH}', '${PYTHON_SOURCE_HAN_SERIF_BOLD_FONT_PATH}', '${PYTHON_SOURCE_HAN_SERIF_ITALIC_FONT_PATH}', '${PYTHON_SOURCE_HAN_SERIF_BOLD_ITALIC_FONT_PATH}', '${PYTHON_JETBRAINS_MONO_FONT_PATH}'):",
         '        if _xcube_os.path.isfile(_xcube_font_path):',
         '            _xcube_font_manager.fontManager.addfont(_xcube_font_path)',
         '    _xcube_cjk_style_aliases = (',
@@ -920,11 +1115,51 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
         '            _xcube_font_manager.fontManager.ttflist.append(_xcube_font_manager.FontEntry(',
         "                fname=_xcube_font_path, name='Source Han Serif SC', style=_xcube_style,",
         "                variant='normal', weight=_xcube_weight, stretch='normal', size='scalable'))",
+        "    _xcube_sys_dir = '${PYTHON_SYSTEM_FONT_ROOT_PATH}'",
+        '    if _xcube_os.path.isdir(_xcube_sys_dir):',
+        '        for _xcube_fn in sorted(_xcube_os.listdir(_xcube_sys_dir)):',
+        "            if _xcube_fn.lower().endswith(('.ttf', '.otf', '.ttc')):",
+        '                _xcube_fp = _xcube_os.path.join(_xcube_sys_dir, _xcube_fn)',
+        '                try:',
+        '                    _xcube_font_manager.fontManager.addfont(_xcube_fp)',
+        '                except Exception:',
+        '                    pass',
+        "        _xcube_manifest_path = _xcube_os.path.join(_xcube_sys_dir, 'fonts.json')",
+        '        if _xcube_os.path.isfile(_xcube_manifest_path):',
+        '            try:',
+        "                with open(_xcube_manifest_path, 'r', encoding='utf-8') as _xcube_mf:",
+        '                    _xcube_mdata = _xcube_json.load(_xcube_mf)',
+        '                _xcube_existing_pairs = set((e.name, e.weight, e.style) for e in _xcube_font_manager.fontManager.ttflist)',
+        "                for _xcube_item in _xcube_mdata.get('fonts', []):",
+        "                    _xcube_vp = _xcube_item.get('virtualPath', '')",
+        "                    _xcube_fam = _xcube_item.get('family', '')",
+        '                    if not _xcube_vp or not _xcube_fam or not _xcube_os.path.isfile(_xcube_vp):',
+        '                        continue',
+        "                    _xcube_st = 'italic' if _xcube_item.get('italic') else 'normal'",
+        "                    _xcube_wt = int(_xcube_item.get('weight', 400))",
+        '                    if (_xcube_fam, _xcube_wt, _xcube_st) not in _xcube_existing_pairs:',
+        '                        _xcube_font_manager.fontManager.ttflist.append(_xcube_font_manager.FontEntry(',
+        "                            fname=_xcube_vp, name=_xcube_fam, style=_xcube_st,",
+        "                            variant='normal', weight=_xcube_wt, stretch='normal', size='scalable'))",
+        '                        _xcube_existing_pairs.add((_xcube_fam, _xcube_wt, _xcube_st))',
+        "                _xcube_hmos_base = _xcube_mdata.get('defaultSansRegular', '')",
+        "                if _xcube_hmos_base and _xcube_os.path.isfile(_xcube_hmos_base) and 'harmonyos' in _xcube_hmos_base.lower():",
+        '                    for _xcube_alias_fam in ("HarmonyOS Sans SC", "HarmonyOS Sans"):',
+        '                        for _xcube_w in (100, 300, 400, 500, 700, 900):',
+        "                            if (_xcube_alias_fam, _xcube_w, 'normal') not in _xcube_existing_pairs:",
+        '                                _xcube_font_manager.fontManager.ttflist.append(_xcube_font_manager.FontEntry(',
+        "                                    fname=_xcube_hmos_base, name=_xcube_alias_fam, style='normal',",
+        "                                    variant='normal', weight=_xcube_w, stretch='normal', size='scalable'))",
+        "                                _xcube_existing_pairs.add((_xcube_alias_fam, _xcube_w, 'normal'))",
+        '            except Exception:',
+        '                pass',
         "    _xcube_findfont_cache = getattr(_xcube_font_manager.fontManager, '_findfont_cached', None)",
         "    if _xcube_findfont_cache is not None and hasattr(_xcube_findfont_cache, 'cache_clear'):",
         '        _xcube_findfont_cache.cache_clear()',
         "    _xcube_matplotlib.rcParams['font.family'] = ['CMU Serif', 'Source Han Serif SC', 'DejaVu Serif']",
         "    _xcube_matplotlib.rcParams['font.serif'] = ['CMU Serif', 'Source Han Serif SC', 'DejaVu Serif']",
+        "    _xcube_matplotlib.rcParams['font.sans-serif'] = ['HarmonyOS Sans SC', 'HarmonyOS Sans', 'Noto Sans CJK SC', 'Source Han Serif SC', 'DejaVu Sans']",
+        "    _xcube_matplotlib.rcParams['font.monospace'] = ['JetBrains Mono', 'HarmonyOS Sans SC', 'DejaVu Sans Mono']",
         "    _xcube_matplotlib.rcParams['axes.unicode_minus'] = False",
         '_xcube_has_matplotlib'
       ].join('\\n'));
@@ -1035,6 +1270,11 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
           } catch (e) {
             result.warnings.push('同步 Python 工作区失败: ' + (e && e.message ? e.message : String(e)));
           }
+          try {
+            result.tmpFiles = collectUserTmpFiles();
+            result.tmpCaptured = true;
+          } catch (e) {}
+          clearUserTmpDirectory();
         }
         try { pyodide.FS.chdir(outputContext.previousCwd); } catch (e) {}
         removeOutputDirectory(outputContext.outputDir);
@@ -1070,6 +1310,10 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
       initialGlobalKeys.add('PYTHON_WORKSPACE_DIR');
       initialGlobalKeys.add('PYTHON_RUN_FILES');
       keysProxy.destroy();
+      try {
+        const tmpSnapshot = pyodide.FS.readdir('/tmp');
+        initialTmpEntries = new Set(tmpSnapshot.concat(['xcube-python-output', 'xcube-python-workspace']));
+      } catch (e) {}
       postHostMessage({ type: 'ready' });
     } catch (e) {
       packageNetworkAllowed = false;
@@ -1089,11 +1333,1061 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
     if (message.type === 'run') runPython(message);
   });
 </script>
+<script id="node-worker-source" type="javascript/worker">
+  const hostPost = self.postMessage.bind(self);
+  let nodeToken = '';
+
+  function lockNodeCapabilities() {
+    const deny = (name) => function () {
+      throw new Error('Node.js 沙箱禁止直接访问浏览器接口 ' + name);
+    };
+    self.fetch = deny('fetch');
+    self.importScripts = deny('importScripts');
+    self.XMLHttpRequest = deny('XMLHttpRequest');
+    self.WebSocket = deny('WebSocket');
+    self.EventSource = deny('EventSource');
+    self.Worker = deny('Worker');
+    self.SharedWorker = deny('SharedWorker');
+    try { Object.defineProperty(self, 'indexedDB', { value: undefined }); } catch (e) {}
+    try { Object.defineProperty(self, 'caches', { value: undefined }); } catch (e) {}
+  }
+  lockNodeCapabilities();
+
+  function b64ToBytes(b64) {
+    if (!b64) return new Uint8Array(0);
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function bytesToB64(bytes) {
+    let bin = '';
+    const step = 0x8000;
+    for (let off = 0; off < bytes.length; off += step) {
+      const end = Math.min(off + step, bytes.length);
+      let s = '';
+      for (let i = off; i < end; i++) s += String.fromCharCode(bytes[i]);
+      bin += s;
+    }
+    return btoa(bin);
+  }
+
+  function b64ToUtf8(b64) {
+    return new TextDecoder('utf-8').decode(b64ToBytes(b64));
+  }
+
+  function normPosix(p) {
+    const str = String(p || '/').replace(/\\\\/g, '/');
+    const abs = str.startsWith('/');
+    const parts = str.split('/');
+    const out = [];
+    for (const seg of parts) {
+      if (!seg || seg === '.') continue;
+      if (seg === '..') {
+        if (out.length > 0 && out[out.length - 1] !== '..') out.pop();
+        else if (!abs) out.push('..');
+      } else {
+        out.push(seg);
+      }
+    }
+    const joined = out.join('/');
+    return abs ? '/' + joined : (joined || '.');
+  }
+
+  function resolvePosix(cwd, ...segments) {
+    let resolved = '';
+    let isAbs = false;
+    for (let i = segments.length - 1; i >= 0 && !isAbs; i--) {
+      const s = String(segments[i] || '');
+      if (!s) continue;
+      resolved = resolved ? s + '/' + resolved : s;
+      isAbs = s.startsWith('/');
+    }
+    if (!isAbs) {
+      resolved = String(cwd || '/workspace') + (resolved ? '/' + resolved : '');
+    }
+    return normPosix(resolved);
+  }
+
+  class SandboxBuffer extends Uint8Array {
+    static from(input, encoding) {
+      if (input instanceof Uint8Array) {
+        const b = new SandboxBuffer(input.byteLength);
+        b.set(input);
+        return b;
+      }
+      if (Array.isArray(input)) {
+        const b = new SandboxBuffer(input.length);
+        for (let i = 0; i < input.length; i++) b[i] = input[i] & 0xFF;
+        return b;
+      }
+      const str = String(input === undefined || input === null ? '' : input);
+      const enc = String(encoding || 'utf8').toLowerCase();
+      if (enc === 'base64') {
+        const raw = b64ToBytes(str.replace(/\\s+/g, ''));
+        const b = new SandboxBuffer(raw.byteLength);
+        b.set(raw);
+        return b;
+      }
+      if (enc === 'hex') {
+        const clean = str.replace(/[^0-9a-fA-F]/g, '');
+        const b = new SandboxBuffer(Math.floor(clean.length / 2));
+        for (let i = 0; i < b.byteLength; i++) {
+          b[i] = parseInt(clean.substring(i * 2, i * 2 + 2), 16);
+        }
+        return b;
+      }
+      if (enc === 'latin1' || enc === 'binary') {
+        const b = new SandboxBuffer(str.length);
+        for (let i = 0; i < str.length; i++) b[i] = str.charCodeAt(i) & 0xFF;
+        return b;
+      }
+      const raw = new TextEncoder().encode(str);
+      const b = new SandboxBuffer(raw.byteLength);
+      b.set(raw);
+      return b;
+    }
+    static alloc(size, fill) {
+      const b = new SandboxBuffer(Math.max(0, size | 0));
+      if (fill !== undefined) {
+        if (typeof fill === 'number') b.fill(fill & 0xFF);
+        else if (typeof fill === 'string' && fill.length > 0) b.fill(fill.charCodeAt(0) & 0xFF);
+      }
+      return b;
+    }
+    static allocUnsafe(size) {
+      return new SandboxBuffer(Math.max(0, size | 0));
+    }
+    static isBuffer(obj) {
+      return obj instanceof SandboxBuffer || obj instanceof Uint8Array;
+    }
+    static byteLength(str, encoding) {
+      return SandboxBuffer.from(str, encoding).byteLength;
+    }
+    static concat(list, totalLength) {
+      let len = totalLength;
+      if (len === undefined) {
+        len = 0;
+        for (const item of list) len += item.byteLength;
+      }
+      const out = new SandboxBuffer(len);
+      let off = 0;
+      for (const item of list) {
+        const take = Math.min(item.byteLength, len - off);
+        if (take <= 0) break;
+        out.set(item.subarray(0, take), off);
+        off += take;
+      }
+      return out;
+    }
+    toString(encoding, start, end) {
+      const sub = this.subarray(start || 0, end === undefined ? this.byteLength : end);
+      const enc = String(encoding || 'utf8').toLowerCase();
+      if (enc === 'base64') return bytesToB64(sub);
+      if (enc === 'hex') {
+        let h = '';
+        for (let i = 0; i < sub.byteLength; i++) {
+          const s = sub[i].toString(16);
+          h += s.length === 1 ? '0' + s : s;
+        }
+        return h;
+      }
+      if (enc === 'latin1' || enc === 'binary') {
+        let s = '';
+        for (let i = 0; i < sub.byteLength; i++) s += String.fromCharCode(sub[i]);
+        return s;
+      }
+      return new TextDecoder('utf-8').decode(sub);
+    }
+    equals(other) {
+      if (!(other instanceof Uint8Array) || other.byteLength !== this.byteLength) return false;
+      for (let i = 0; i < this.byteLength; i++) if (this[i] !== other[i]) return false;
+      return true;
+    }
+    toJSON() {
+      return { type: 'Buffer', data: Array.from(this) };
+    }
+  }
+
+  function sha256BytesJs(input) {
+    const K = [
+      0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+      0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+      0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+      0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+      0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+      0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+      0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+      0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+    ];
+    const rotr = (x, n) => ((x >>> n) | (x << (32 - n))) >>> 0;
+    const bitLen = input.byteLength * 8;
+    const padLen = ((56 - ((input.byteLength + 1) % 64)) + 64) % 64;
+    const msg = new Uint8Array(input.byteLength + 1 + padLen + 8);
+    msg.set(input, 0);
+    msg[input.byteLength] = 0x80;
+    const hi = Math.floor(bitLen / 0x100000000) >>> 0;
+    const lo = bitLen >>> 0;
+    const o = msg.byteLength - 8;
+    msg[o] = (hi >>> 24) & 0xFF; msg[o+1] = (hi >>> 16) & 0xFF; msg[o+2] = (hi >>> 8) & 0xFF; msg[o+3] = hi & 0xFF;
+    msg[o+4] = (lo >>> 24) & 0xFF; msg[o+5] = (lo >>> 16) & 0xFF; msg[o+6] = (lo >>> 8) & 0xFF; msg[o+7] = lo & 0xFF;
+    let h0=0x6a09e667,h1=0xbb67ae85,h2=0x3c6ef372,h3=0xa54ff53a,h4=0x510e527f,h5=0x9b05688c,h6=0x1f83d9ab,h7=0x5be0cd19;
+    const w = new Uint32Array(64);
+    for (let off = 0; off < msg.byteLength; off += 64) {
+      for (let j = 0; j < 16; j++) {
+        const p = off + j * 4;
+        w[j] = ((msg[p]<<24)|(msg[p+1]<<16)|(msg[p+2]<<8)|msg[p+3]) >>> 0;
+      }
+      for (let j = 16; j < 64; j++) {
+        const s0 = (rotr(w[j-15],7)^rotr(w[j-15],18)^(w[j-15]>>>3))>>>0;
+        const s1 = (rotr(w[j-2],17)^rotr(w[j-2],19)^(w[j-2]>>>10))>>>0;
+        w[j] = (w[j-16] + s0 + w[j-7] + s1) >>> 0;
+      }
+      let a=h0,b=h1,c=h2,d=h3,e=h4,f=h5,g=h6,h=h7;
+      for (let j = 0; j < 64; j++) {
+        const S1 = (rotr(e,6)^rotr(e,11)^rotr(e,25))>>>0;
+        const ch = ((e&f)^((~e)&g))>>>0;
+        const t1 = (h + S1 + ch + K[j] + w[j]) >>> 0;
+        const S0 = (rotr(a,2)^rotr(a,13)^rotr(a,22))>>>0;
+        const maj = ((a&b)^(a&c)^(b&c))>>>0;
+        const t2 = (S0 + maj) >>> 0;
+        h=g; g=f; f=e; e=(d+t1)>>>0; d=c; c=b; b=a; a=(t1+t2)>>>0;
+      }
+      h0=(h0+a)>>>0; h1=(h1+b)>>>0; h2=(h2+c)>>>0; h3=(h3+d)>>>0;
+      h4=(h4+e)>>>0; h5=(h5+f)>>>0; h6=(h6+g)>>>0; h7=(h7+h)>>>0;
+    }
+    const out = new SandboxBuffer(32);
+    const words = [h0,h1,h2,h3,h4,h5,h6,h7];
+    for (let i = 0; i < 8; i++) {
+      out[i*4] = (words[i]>>>24)&0xFF;
+      out[i*4+1] = (words[i]>>>16)&0xFF;
+      out[i*4+2] = (words[i]>>>8)&0xFF;
+      out[i*4+3] = words[i]&0xFF;
+    }
+    return out;
+  }
+
+  function formatInspect(val, depth) {
+    if (depth === undefined) depth = 0;
+    if (val === null) return 'null';
+    if (val === undefined) return 'undefined';
+    if (typeof val === 'string') return depth === 0 ? val : JSON.stringify(val);
+    if (typeof val === 'number' || typeof val === 'boolean' || typeof val === 'bigint') return String(val);
+    if (typeof val === 'function') return '[Function: ' + (val.name || 'anonymous') + ']';
+    if (val instanceof Error) return val.stack || (val.name + ': ' + val.message);
+    if (val instanceof Uint8Array) {
+      const hex = [];
+      for (let i = 0; i < Math.min(val.byteLength, 32); i++) {
+        const h = val[i].toString(16);
+        hex.push(h.length === 1 ? '0' + h : h);
+      }
+      return '<Buffer ' + hex.join(' ') + (val.byteLength > 32 ? ' ... ' + (val.byteLength - 32) + ' more bytes' : '') + '>';
+    }
+    if (depth > 4) return '[Object]';
+    if (Array.isArray(val)) {
+      return '[ ' + val.map((item) => formatInspect(item, depth + 1)).join(', ') + ' ]';
+    }
+    try {
+      const keys = Object.keys(val);
+      if (keys.length === 0) return '{}';
+      return '{ ' + keys.map((k) => k + ': ' + formatInspect(val[k], depth + 1)).join(', ') + ' }';
+    } catch (e) {
+      return String(val);
+    }
+  }
+
+  function utilFormat(...args) {
+    if (args.length === 0) return '';
+    if (typeof args[0] !== 'string') {
+      return args.map((a) => formatInspect(a, 0)).join(' ');
+    }
+    const fmt = args[0];
+    let idx = 1;
+    let str = '';
+    for (let i = 0; i < fmt.length; i++) {
+      if (fmt[i] === '%' && i + 1 < fmt.length && idx < args.length) {
+        const nx = fmt[i + 1];
+        if (nx === 's') { str += String(args[idx++]); i++; continue; }
+        if (nx === 'd' || nx === 'i') { str += Number(args[idx++]); i++; continue; }
+        if (nx === 'f') { str += parseFloat(args[idx++]); i++; continue; }
+        if (nx === 'j') {
+          try { str += JSON.stringify(args[idx++]); } catch (e) { str += '[Circular]'; }
+          i++; continue;
+        }
+        if (nx === 'o' || nx === 'O') { str += formatInspect(args[idx++], 1); i++; continue; }
+        if (nx === '%') { str += '%'; i++; continue; }
+      }
+      str += fmt[i];
+    }
+    while (idx < args.length) {
+      str += ' ' + formatInspect(args[idx++], 0);
+    }
+    return str;
+  }
+
+  function detectArtifactMime(bytes, name) {
+    if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+      return { kind: 'image', mimeType: 'image/png' };
+    }
+    if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+      return { kind: 'image', mimeType: 'image/jpeg' };
+    }
+    if (bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) {
+      return { kind: 'file', mimeType: 'application/pdf' };
+    }
+    const lower = String(name || '').toLowerCase();
+    if (lower.endsWith('.svg')) return { kind: 'file', mimeType: 'image/svg+xml' };
+    if (lower.endsWith('.json')) return { kind: 'file', mimeType: 'application/json' };
+    if (lower.endsWith('.csv')) return { kind: 'file', mimeType: 'text/csv' };
+    if (lower.endsWith('.md')) return { kind: 'file', mimeType: 'text/markdown' };
+    if (lower.endsWith('.txt')) return { kind: 'file', mimeType: 'text/plain' };
+    if (lower.endsWith('.html') || lower.endsWith('.htm')) return { kind: 'file', mimeType: 'text/html' };
+    return { kind: 'file', mimeType: 'application/octet-stream' };
+  }
+
+  async function executeNodeRequest(req) {
+    const result = {
+      ok: true,
+      exitCode: 0,
+      stdout: [],
+      stderr: [],
+      result: '',
+      variables: {},
+      warnings: [],
+      error: '',
+      artifacts: [],
+      workspaceFiles: [],
+      workspaceCaptured: false,
+      tmpFiles: [],
+      tmpCaptured: false
+    };
+
+    try {
+      const payload = JSON.parse(b64ToUtf8(req.payloadB64));
+      hostPost({ type: 'executionStarted', controlToken: nodeToken, requestId: req.requestId });
+
+      const vfsFiles = new Map();
+      const vfsDirs = new Set(['/', '/workspace', '/tmp', '/output', '/dev', '/etc']);
+
+      const ensureDirsFor = (fullPath) => {
+        const parts = fullPath.split('/').filter(Boolean);
+        let acc = '';
+        for (let i = 0; i < parts.length - 1; i++) {
+          acc += '/' + parts[i];
+          vfsDirs.add(acc);
+        }
+      };
+
+      const decodeFileItem = (item) => {
+        if (item.encoding === 'base64') return b64ToBytes(item.content);
+        return new TextEncoder().encode(String(item.content || ''));
+      };
+
+      for (const f of (payload.files || [])) {
+        const full = normPosix('/workspace/' + f.path);
+        ensureDirsFor(full);
+        vfsFiles.set(full, decodeFileItem(f));
+      }
+      for (const f of (payload.tmpFiles || [])) {
+        const full = normPosix('/tmp/' + f.path);
+        ensureDirsFor(full);
+        vfsFiles.set(full, decodeFileItem(f));
+      }
+
+      let currentCwd = normPosix(payload.cwd || '/workspace');
+      vfsDirs.add(currentCwd);
+
+      let stdoutBuf = '';
+      let stderrBuf = '';
+
+      class ProcessExitSignal extends Error {
+        constructor(code) {
+          super('process.exit');
+          this.exitCode = Number(code) || 0;
+        }
+      }
+
+      const envObj = Object.assign({
+        NODE_ENV: 'development',
+        HOME: '/workspace',
+        PWD: currentCwd,
+        TMPDIR: '/tmp',
+        PYTHON_WORKSPACE_DIR: '/workspace',
+        PYTHON_OUTPUT_DIR: '/output',
+        XCUBE_PYTHON_OUTPUT_DIR: '/output'
+      }, payload.env || {});
+
+      const pathMod = {
+        sep: '/',
+        delimiter: ':',
+        normalize: (p) => normPosix(p),
+        join: (...parts) => normPosix(parts.filter((x) => x !== '').join('/') || '.'),
+        resolve: (...parts) => resolvePosix(currentCwd, ...parts),
+        isAbsolute: (p) => String(p || '').startsWith('/'),
+        dirname: (p) => {
+          const n = normPosix(p).replace(/\\/+$/, '');
+          if (!n || n === '/') return '/';
+          const idx = n.lastIndexOf('/');
+          if (idx < 0) return '.';
+          if (idx === 0) return '/';
+          return n.substring(0, idx);
+        },
+        basename: (p, ext) => {
+          const n = normPosix(p).replace(/\\/+$/, '');
+          const idx = n.lastIndexOf('/');
+          let base = idx >= 0 ? n.substring(idx + 1) : n;
+          if (ext && base.endsWith(ext)) base = base.substring(0, base.length - ext.length);
+          return base;
+        },
+        extname: (p) => {
+          const base = pathMod.basename(p);
+          const dot = base.lastIndexOf('.');
+          return dot > 0 ? base.substring(dot) : '';
+        },
+        relative: (from, to) => {
+          const f = resolvePosix(currentCwd, from).split('/').filter(Boolean);
+          const t = resolvePosix(currentCwd, to).split('/').filter(Boolean);
+          let common = 0;
+          while (common < f.length && common < t.length && f[common] === t[common]) common++;
+          const ups = new Array(f.length - common).fill('..');
+          return ups.concat(t.slice(common)).join('/') || '.';
+        },
+        parse: (p) => {
+          const dir = pathMod.dirname(p);
+          const base = pathMod.basename(p);
+          const ext = pathMod.extname(p);
+          return {
+            root: String(p || '').startsWith('/') ? '/' : '',
+            dir: dir === '.' ? '' : dir,
+            base: base,
+            ext: ext,
+            name: ext ? base.substring(0, base.length - ext.length) : base
+          };
+        },
+        format: (obj) => {
+          const dir = obj.dir || obj.root || '';
+          const base = obj.base || ((obj.name || '') + (obj.ext || ''));
+          return dir ? (dir === '/' ? '/' + base : dir + '/' + base) : base;
+        }
+      };
+      pathMod.posix = pathMod;
+
+      const makeStat = (size, isDir) => ({
+        size: size,
+        mode: isDir ? 0o40755 : 0o100644,
+        mtimeMs: Date.now(),
+        mtime: new Date(),
+        isFile: () => !isDir,
+        isDirectory: () => isDir,
+        isSymbolicLink: () => false
+      });
+
+      const fsMod = {
+        existsSync: (p) => {
+          const full = resolvePosix(currentCwd, p);
+          return vfsFiles.has(full) || vfsDirs.has(full) || full === '/dev/null';
+        },
+        statSync: (p) => {
+          const full = resolvePosix(currentCwd, p);
+          if (vfsDirs.has(full)) return makeStat(0, true);
+          if (vfsFiles.has(full)) return makeStat(vfsFiles.get(full).byteLength, false);
+          const err = new Error('ENOENT: no such file or directory, stat ' + JSON.stringify(p));
+          err.code = 'ENOENT';
+          throw err;
+        },
+        lstatSync: (p) => fsMod.statSync(p),
+        realpathSync: (p) => resolvePosix(currentCwd, p),
+        readFileSync: (p, opts) => {
+          const full = resolvePosix(currentCwd, p);
+          if (full === '/dev/null') {
+            return opts ? '' : SandboxBuffer.alloc(0);
+          }
+          if (vfsDirs.has(full)) {
+            const err = new Error('EISDIR: illegal operation on a directory, read');
+            err.code = 'EISDIR';
+            throw err;
+          }
+          if (!vfsFiles.has(full)) {
+            const err = new Error('ENOENT: no such file or directory, open ' + JSON.stringify(p));
+            err.code = 'ENOENT';
+            throw err;
+          }
+          const buf = SandboxBuffer.from(vfsFiles.get(full));
+          const enc = typeof opts === 'string' ? opts : (opts && opts.encoding);
+          return enc ? buf.toString(enc) : buf;
+        },
+        writeFileSync: (p, data, opts) => {
+          const full = resolvePosix(currentCwd, p);
+          if (full === '/dev/null') return;
+          if (!full.startsWith('/workspace/') && !full.startsWith('/tmp/') && !full.startsWith('/output/')) {
+            throw new Error('EROFS: read-only file system, open ' + JSON.stringify(full));
+          }
+          const enc = typeof opts === 'string' ? opts : (opts && opts.encoding) || 'utf8';
+          const bytes = data instanceof Uint8Array ? new Uint8Array(data) : new Uint8Array(SandboxBuffer.from(data, enc));
+          ensureDirsFor(full);
+          vfsFiles.set(full, bytes);
+        },
+        appendFileSync: (p, data, opts) => {
+          const full = resolvePosix(currentCwd, p);
+          const enc = typeof opts === 'string' ? opts : (opts && opts.encoding) || 'utf8';
+          const next = data instanceof Uint8Array ? data : SandboxBuffer.from(data, enc);
+          const prev = vfsFiles.get(full) || new Uint8Array(0);
+          const merged = new Uint8Array(prev.byteLength + next.byteLength);
+          merged.set(prev, 0);
+          merged.set(next, prev.byteLength);
+          fsMod.writeFileSync(full, merged);
+        },
+        mkdirSync: (p, opts) => {
+          const full = resolvePosix(currentCwd, p);
+          const recursive = opts && opts.recursive;
+          if (vfsDirs.has(full)) {
+            if (recursive) return undefined;
+            const err = new Error('EEXIST: file already exists, mkdir ' + JSON.stringify(p));
+            err.code = 'EEXIST';
+            throw err;
+          }
+          if (recursive) ensureDirsFor(full + '/__leaf__');
+          else {
+            const parent = pathMod.dirname(full);
+            if (!vfsDirs.has(parent)) {
+              const err = new Error('ENOENT: no such file or directory, mkdir ' + JSON.stringify(p));
+              err.code = 'ENOENT';
+              throw err;
+            }
+          }
+          vfsDirs.add(full);
+          return full;
+        },
+        readdirSync: (p, opts) => {
+          const full = resolvePosix(currentCwd, p);
+          if (!vfsDirs.has(full)) {
+            const err = new Error('ENOENT: no such file or directory, scandir ' + JSON.stringify(p));
+            err.code = 'ENOENT';
+            throw err;
+          }
+          const prefix = full === '/' ? '/' : full + '/';
+          const names = new Map();
+          for (const d of vfsDirs) {
+            if (d !== full && d.startsWith(prefix)) {
+              const rem = d.substring(prefix.length);
+              if (rem && !rem.includes('/')) names.set(rem, true);
+            }
+          }
+          for (const f of vfsFiles.keys()) {
+            if (f.startsWith(prefix)) {
+              const rem = f.substring(prefix.length);
+              if (rem && !rem.includes('/')) names.set(rem, false);
+            }
+          }
+          const sorted = Array.from(names.keys()).sort();
+          if (opts && opts.withFileTypes) {
+            return sorted.map((name) => ({
+              name: name,
+              isDirectory: () => names.get(name) === true,
+              isFile: () => names.get(name) === false,
+              isSymbolicLink: () => false
+            }));
+          }
+          return sorted;
+        },
+        unlinkSync: (p) => {
+          const full = resolvePosix(currentCwd, p);
+          if (!vfsFiles.delete(full)) {
+            const err = new Error('ENOENT: no such file or directory, unlink ' + JSON.stringify(p));
+            err.code = 'ENOENT';
+            throw err;
+          }
+        },
+        rmSync: (p, opts) => {
+          const full = resolvePosix(currentCwd, p);
+          const recursive = opts && opts.recursive;
+          const force = opts && opts.force;
+          if (vfsFiles.delete(full)) return;
+          if (vfsDirs.has(full)) {
+            if (!recursive) throw new Error('EISDIR: is a directory, rm ' + JSON.stringify(p));
+            const prefix = full + '/';
+            for (const k of Array.from(vfsFiles.keys())) if (k.startsWith(prefix)) vfsFiles.delete(k);
+            for (const d of Array.from(vfsDirs)) if (d === full || d.startsWith(prefix)) vfsDirs.delete(d);
+            return;
+          }
+          if (!force) {
+            const err = new Error('ENOENT: no such file or directory, rm ' + JSON.stringify(p));
+            err.code = 'ENOENT';
+            throw err;
+          }
+        },
+        rmdirSync: (p, opts) => fsMod.rmSync(p, Object.assign({ recursive: true }, opts || {})),
+        renameSync: (oldP, newP) => {
+          const src = resolvePosix(currentCwd, oldP);
+          const dst = resolvePosix(currentCwd, newP);
+          if (!vfsFiles.has(src)) throw new Error('ENOENT: no such file, rename ' + oldP);
+          const bytes = vfsFiles.get(src);
+          vfsFiles.delete(src);
+          ensureDirsFor(dst);
+          vfsFiles.set(dst, bytes);
+        },
+        copyFileSync: (srcP, dstP) => {
+          const bytes = fsMod.readFileSync(srcP);
+          fsMod.writeFileSync(dstP, bytes);
+        },
+        chmodSync: () => {}
+      };
+
+      const fsPromises = {
+        readFile: async (p, o) => fsMod.readFileSync(p, o),
+        writeFile: async (p, d, o) => fsMod.writeFileSync(p, d, o),
+        appendFile: async (p, d, o) => fsMod.appendFileSync(p, d, o),
+        mkdir: async (p, o) => fsMod.mkdirSync(p, o),
+        readdir: async (p, o) => fsMod.readdirSync(p, o),
+        stat: async (p) => fsMod.statSync(p),
+        lstat: async (p) => fsMod.lstatSync(p),
+        unlink: async (p) => fsMod.unlinkSync(p),
+        rm: async (p, o) => fsMod.rmSync(p, o),
+        rename: async (a, b) => fsMod.renameSync(a, b),
+        copyFile: async (a, b) => fsMod.copyFileSync(a, b)
+      };
+      fsMod.promises = fsPromises;
+
+      class EventEmitter {
+        constructor() { this._events = new Map(); }
+        on(ev, fn) {
+          const arr = this._events.get(ev) || [];
+          arr.push(fn);
+          this._events.set(ev, arr);
+          return this;
+        }
+        addListener(ev, fn) { return this.on(ev, fn); }
+        once(ev, fn) {
+          const wrap = (...args) => { this.off(ev, wrap); fn.apply(this, args); };
+          return this.on(ev, wrap);
+        }
+        off(ev, fn) {
+          const arr = this._events.get(ev);
+          if (arr) this._events.set(ev, arr.filter((f) => f !== fn));
+          return this;
+        }
+        removeListener(ev, fn) { return this.off(ev, fn); }
+        removeAllListeners(ev) {
+          if (ev === undefined) this._events.clear();
+          else this._events.delete(ev);
+          return this;
+        }
+        emit(ev, ...args) {
+          const arr = this._events.get(ev);
+          if (!arr || arr.length === 0) return false;
+          for (const fn of arr.slice()) fn.apply(this, args);
+          return true;
+        }
+        listenerCount(ev) { return (this._events.get(ev) || []).length; }
+      }
+      EventEmitter.EventEmitter = EventEmitter;
+
+      const assertMod = (val, msg) => {
+        if (!val) throw new Error(msg || 'AssertionError [ERR_ASSERTION]: ' + String(val) + ' == true');
+      };
+      assertMod.ok = assertMod;
+      assertMod.equal = (a, b, m) => { if (a != b) throw new Error(m || 'AssertionError: ' + formatInspect(a) + ' == ' + formatInspect(b)); };
+      assertMod.strictEqual = (a, b, m) => { if (a !== b) throw new Error(m || 'AssertionError: ' + formatInspect(a) + ' === ' + formatInspect(b)); };
+      assertMod.notEqual = (a, b, m) => { if (a == b) throw new Error(m || 'AssertionError: ' + formatInspect(a) + ' != ' + formatInspect(b)); };
+      assertMod.notStrictEqual = (a, b, m) => { if (a === b) throw new Error(m || 'AssertionError: ' + formatInspect(a) + ' !== ' + formatInspect(b)); };
+      assertMod.deepStrictEqual = (a, b, m) => {
+        if (JSON.stringify(a) !== JSON.stringify(b)) {
+          throw new Error(m || 'AssertionError: ' + formatInspect(a) + ' deepStrictEqual ' + formatInspect(b));
+        }
+      };
+      assertMod.deepEqual = assertMod.deepStrictEqual;
+      assertMod.fail = (m) => { throw new Error(m || 'AssertionError: Failed'); };
+      assertMod.throws = (fn, m) => {
+        let threw = false;
+        try { fn(); } catch (e) { threw = true; }
+        if (!threw) throw new Error(m || 'AssertionError: Missing expected exception');
+      };
+
+      const osMod = {
+        EOL: '\\n',
+        platform: () => 'linux',
+        arch: () => 'arm64',
+        type: () => 'Linux',
+        release: () => '6.6.0-xcube',
+        hostname: () => 'xcube-sandbox',
+        homedir: () => '/workspace',
+        tmpdir: () => '/tmp',
+        totalmem: () => 4 * 1024 * 1024 * 1024,
+        freemem: () => 3 * 1024 * 1024 * 1024,
+        cpus: () => new Array(4).fill({ model: 'XCube Sandbox V8 CPU', speed: 2400 }),
+        userInfo: () => ({ username: 'sandbox', uid: 1000, gid: 1000, shell: '/bin/bash', homedir: '/workspace' })
+      };
+
+      const cryptoMod = {
+        randomUUID: () => (self.crypto && self.crypto.randomUUID ? self.crypto.randomUUID() :
+          'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+            const r = (Math.random() * 16) | 0;
+            return (c === 'x' ? r : ((r & 0x3) | 0x8)).toString(16);
+          })),
+        randomBytes: (size) => {
+          const b = SandboxBuffer.alloc(size);
+          if (self.crypto && self.crypto.getRandomValues) self.crypto.getRandomValues(b);
+          else for (let i = 0; i < b.byteLength; i++) b[i] = (Math.random() * 256) | 0;
+          return b;
+        },
+        createHash: (alg) => {
+          const name = String(alg || '').toLowerCase();
+          if (name !== 'sha256' && name !== 'sha-256') {
+            throw new Error('Node 沙箱同步 createHash 支持 sha256（其他算法请使用 crypto.subtle 或命令行 sha1sum/md5sum）');
+          }
+          const chunks = [];
+          return {
+            update(data, enc) {
+              chunks.push(SandboxBuffer.from(data, enc));
+              return this;
+            },
+            digest(enc) {
+              const digestBuf = sha256BytesJs(SandboxBuffer.concat(chunks));
+              return enc ? digestBuf.toString(enc) : digestBuf;
+            }
+          };
+        }
+      };
+
+      const utilMod = {
+        format: utilFormat,
+        inspect: (v) => formatInspect(v, 1),
+        TextEncoder: TextEncoder,
+        TextDecoder: TextDecoder,
+        promisify: (fn) => (...args) => new Promise((res, rej) => {
+          fn(...args, (err, val) => (err ? rej(err) : res(val)));
+        }),
+        inherits: (ctor, superCtor) => {
+          ctor.super_ = superCtor;
+          Object.setPrototypeOf(ctor.prototype, superCtor.prototype);
+        },
+        types: {
+          isDate: (v) => v instanceof Date,
+          isRegExp: (v) => v instanceof RegExp,
+          isPromise: (v) => Boolean(v && typeof v.then === 'function'),
+          isUint8Array: (v) => v instanceof Uint8Array
+        }
+      };
+
+      const urlMod = {
+        URL: URL,
+        URLSearchParams: URLSearchParams,
+        fileURLToPath: (u) => {
+          const obj = typeof u === 'string' ? new URL(u) : u;
+          return decodeURIComponent(obj.pathname);
+        },
+        pathToFileURL: (p) => new URL('file://' + resolvePosix(currentCwd, p))
+      };
+
+      const qsMod = {
+        parse: (s) => Object.fromEntries(new URLSearchParams(String(s || '')).entries()),
+        stringify: (o) => new URLSearchParams(o || {}).toString(),
+        escape: encodeURIComponent,
+        unescape: decodeURIComponent
+      };
+
+      const builtinModules = {
+        fs: fsMod,
+        'fs/promises': fsPromises,
+        path: pathMod,
+        'path/posix': pathMod,
+        os: osMod,
+        util: utilMod,
+        assert: assertMod,
+        'assert/strict': assertMod,
+        events: EventEmitter,
+        crypto: cryptoMod,
+        url: urlMod,
+        querystring: qsMod,
+        buffer: { Buffer: SandboxBuffer }
+      };
+
+      const processObj = {
+        version: 'v20.16.0',
+        versions: { node: '20.16.0', v8: '11.8.172', modules: '115' },
+        platform: 'linux',
+        arch: 'arm64',
+        pid: 100,
+        ppid: 1,
+        argv: ['node'].concat(payload.entryFile ? [payload.entryFile] : []).concat(payload.argv || []),
+        env: envObj,
+        cwd: () => currentCwd,
+        chdir: (dir) => {
+          const target = resolvePosix(currentCwd, dir);
+          if (!vfsDirs.has(target)) throw new Error('ENOENT: no such directory ' + dir);
+          currentCwd = target;
+          envObj.PWD = target;
+        },
+        exit: (code) => { throw new ProcessExitSignal(code); },
+        nextTick: (fn, ...args) => Promise.resolve().then(() => fn(...args)),
+        hrtime: Object.assign(
+          (prev) => {
+            const now = performance.now();
+            let sec = Math.floor(now / 1000);
+            let nsec = Math.floor((now % 1000) * 1e6);
+            if (Array.isArray(prev)) {
+              sec -= prev[0];
+              nsec -= prev[1];
+              if (nsec < 0) { sec -= 1; nsec += 1e9; }
+            }
+            return [sec, nsec];
+          },
+          { bigint: () => BigInt(Math.floor(performance.now() * 1e6)) }
+        ),
+        stdout: {
+          isTTY: false,
+          write: (chunk) => {
+            stdoutBuf += chunk instanceof Uint8Array ? new TextDecoder().decode(chunk) : String(chunk);
+            return true;
+          }
+        },
+        stderr: {
+          isTTY: false,
+          write: (chunk) => {
+            stderrBuf += chunk instanceof Uint8Array ? new TextDecoder().decode(chunk) : String(chunk);
+            return true;
+          }
+        },
+        stdin: {
+          isTTY: false,
+          read: () => payload.stdin || ''
+        }
+      };
+
+      const timers = new Map();
+      const sandboxConsole = {
+        log: (...args) => { stdoutBuf += utilFormat(...args) + '\\n'; },
+        info: (...args) => { stdoutBuf += utilFormat(...args) + '\\n'; },
+        debug: (...args) => { stdoutBuf += utilFormat(...args) + '\\n'; },
+        dir: (obj) => { stdoutBuf += formatInspect(obj, 1) + '\\n'; },
+        warn: (...args) => { stderrBuf += utilFormat(...args) + '\\n'; },
+        error: (...args) => { stderrBuf += utilFormat(...args) + '\\n'; },
+        assert: (cond, ...args) => {
+          if (!cond) stderrBuf += 'Assertion failed: ' + (args.length ? utilFormat(...args) : 'console.assert') + '\\n';
+        },
+        table: (data) => { stdoutBuf += JSON.stringify(data, null, 2) + '\\n'; },
+        time: (label) => { timers.set(String(label || 'default'), performance.now()); },
+        timeEnd: (label) => {
+          const key = String(label || 'default');
+          const t0 = timers.get(key);
+          timers.delete(key);
+          if (t0 !== undefined) stdoutBuf += key + ': ' + (performance.now() - t0).toFixed(3) + 'ms\\n';
+        }
+      };
+
+      const moduleCache = new Map();
+
+      function resolveUserModuleFile(spec, fromDir) {
+        const base = resolvePosix(fromDir, spec);
+        const candidates = [base, base + '.js', base + '.cjs', base + '.mjs', base + '.json'];
+        for (const c of candidates) {
+          if (vfsFiles.has(c)) return c;
+        }
+        if (vfsDirs.has(base)) {
+          const pkgJsonPath = base + '/package.json';
+          if (vfsFiles.has(pkgJsonPath)) {
+            try {
+              const pkg = JSON.parse(new TextDecoder().decode(vfsFiles.get(pkgJsonPath)));
+              if (pkg && typeof pkg.main === 'string') {
+                const mainTarget = resolvePosix(base, pkg.main);
+                if (vfsFiles.has(mainTarget)) return mainTarget;
+                if (vfsFiles.has(mainTarget + '.js')) return mainTarget + '.js';
+              }
+            } catch (e) {}
+          }
+          if (vfsFiles.has(base + '/index.js')) return base + '/index.js';
+          if (vfsFiles.has(base + '/index.json')) return base + '/index.json';
+        }
+        const err = new Error('Cannot find module ' + JSON.stringify(spec));
+        err.code = 'MODULE_NOT_FOUND';
+        throw err;
+      }
+
+      function makeRequire(fromDir) {
+        const reqFn = function (id) {
+          const rawId = String(id || '');
+          const cleanId = rawId.startsWith('node:') ? rawId.substring(5) : rawId;
+          if (Object.prototype.hasOwnProperty.call(builtinModules, cleanId)) {
+            return builtinModules[cleanId];
+          }
+          if (!rawId.startsWith('./') && !rawId.startsWith('../') && !rawId.startsWith('/')) {
+            // Also check /workspace/node_modules/<pkg> if user placed files there
+            const nmCandidate = '/workspace/node_modules/' + rawId;
+            if (!vfsFiles.has(nmCandidate) && !vfsFiles.has(nmCandidate + '.js') && !vfsDirs.has(nmCandidate)) {
+              const err = new Error('Cannot find module ' + JSON.stringify(rawId));
+              err.code = 'MODULE_NOT_FOUND';
+              throw err;
+            }
+            return loadUserModule(resolveUserModuleFile(nmCandidate, '/workspace'));
+          }
+          const resolved = resolveUserModuleFile(rawId, fromDir);
+          return loadUserModule(resolved);
+        };
+        reqFn.resolve = (id) => {
+          const cleanId = String(id || '').replace(/^node:/, '');
+          if (Object.prototype.hasOwnProperty.call(builtinModules, cleanId)) return cleanId;
+          return resolveUserModuleFile(id, fromDir);
+        };
+        reqFn.cache = moduleCache;
+        return reqFn;
+      }
+
+      function stripShebang(src) {
+        return src.startsWith('#!') ? src.replace(/^#![^\\n]*\\n?/, '\\n') : src;
+      }
+
+      function loadUserModule(fullPath) {
+        if (moduleCache.has(fullPath)) {
+          return moduleCache.get(fullPath).exports;
+        }
+        const srcText = new TextDecoder('utf-8').decode(vfsFiles.get(fullPath));
+        if (fullPath.endsWith('.json')) {
+          const parsed = JSON.parse(srcText);
+          moduleCache.set(fullPath, { exports: parsed, id: fullPath, filename: fullPath, loaded: true });
+          return parsed;
+        }
+        const mod = { exports: {}, id: fullPath, filename: fullPath, loaded: false };
+        moduleCache.set(fullPath, mod);
+        const dir = pathMod.dirname(fullPath);
+        const localReq = makeRequire(dir);
+        const fn = new Function(
+          'exports', 'require', 'module', '__filename', '__dirname', 'process', 'Buffer', 'console', 'global',
+          stripShebang(srcText)
+        );
+        const globalShim = { process: processObj, Buffer: SandboxBuffer, console: sandboxConsole };
+        globalShim.global = globalShim;
+        globalShim.globalThis = globalShim;
+        fn.call(mod.exports, mod.exports, localReq, mod, fullPath, dir, processObj, SandboxBuffer, sandboxConsole, globalShim);
+        mod.loaded = true;
+        return mod.exports;
+      }
+
+      let sourceCode = String(payload.code || '');
+      let entryFilename = '[eval]';
+      let entryDir = currentCwd;
+
+      if (payload.mode === 'file') {
+        const resolvedEntry = resolveUserModuleFile(payload.entryFile, currentCwd);
+        entryFilename = resolvedEntry;
+        entryDir = pathMod.dirname(resolvedEntry);
+        sourceCode = stripShebang(new TextDecoder('utf-8').decode(vfsFiles.get(resolvedEntry)));
+      } else {
+        sourceCode = stripShebang(sourceCode);
+      }
+
+      if (payload.mode === 'check') {
+        new Function('exports', 'require', 'module', '__filename', '__dirname', sourceCode);
+      } else {
+        const entryMod = { exports: {}, id: entryFilename, filename: entryFilename, loaded: false };
+        const entryReq = makeRequire(entryDir);
+        const globalShim = { process: processObj, Buffer: SandboxBuffer, console: sandboxConsole };
+        globalShim.global = globalShim;
+        globalShim.globalThis = globalShim;
+
+        try {
+          if (payload.mode === 'print') {
+            let fn;
+            try {
+              fn = new Function(
+                'exports', 'require', 'module', '__filename', '__dirname', 'process', 'Buffer', 'console', 'global',
+                'return (async () => (' + sourceCode + '\\n))();'
+              );
+            } catch (_syntaxErr) {
+              fn = new Function(
+                'exports', 'require', 'module', '__filename', '__dirname', 'process', 'Buffer', 'console', 'global',
+                'return (async () => {\\n' + sourceCode + '\\n})();'
+              );
+            }
+            const val = await fn(
+              entryMod.exports, entryReq, entryMod, entryFilename, entryDir,
+              processObj, SandboxBuffer, sandboxConsole, globalShim
+            );
+            stdoutBuf += formatInspect(val, 0) + '\\n';
+          } else {
+            const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+            const fn = new AsyncFunction(
+              'exports', 'require', 'module', '__filename', '__dirname', 'process', 'Buffer', 'console', 'global',
+              sourceCode
+            );
+            await fn(
+              entryMod.exports, entryReq, entryMod, entryFilename, entryDir,
+              processObj, SandboxBuffer, sandboxConsole, globalShim
+            );
+          }
+        } catch (runErr) {
+          if (runErr instanceof ProcessExitSignal) {
+            result.exitCode = runErr.exitCode;
+            result.ok = runErr.exitCode === 0;
+          } else {
+            throw runErr;
+          }
+        }
+      }
+
+      if (stdoutBuf !== '') result.stdout = [stdoutBuf];
+      if (stderrBuf !== '') result.stderr = [stderrBuf];
+
+      // Capture /workspace, /tmp, and /output files back to host
+      const wsCaptured = [];
+      const tmpCaptured = [];
+      const artifacts = [];
+      for (const [fullPath, bytes] of vfsFiles.entries()) {
+        if (fullPath.startsWith('/workspace/')) {
+          const rel = fullPath.substring(11);
+          if (rel && wsCaptured.length < 64) {
+            wsCaptured.push({ path: rel, content: bytesToB64(bytes), size: bytes.byteLength, encoding: 'base64' });
+          }
+        } else if (fullPath.startsWith('/tmp/')) {
+          const rel = fullPath.substring(5);
+          if (rel && tmpCaptured.length < 64) {
+            tmpCaptured.push({ path: rel, content: bytesToB64(bytes), size: bytes.byteLength, encoding: 'base64' });
+          }
+        } else if (fullPath.startsWith('/output/') && bytes.byteLength > 0) {
+          const rel = fullPath.substring(8);
+          const meta = detectArtifactMime(bytes, rel);
+          artifacts.push({
+            kind: meta.kind,
+            name: rel.replace(/\\//g, '_'),
+            mimeType: meta.mimeType,
+            size: bytes.byteLength,
+            data: bytesToB64(bytes)
+          });
+        }
+      }
+      result.workspaceFiles = wsCaptured;
+      result.workspaceCaptured = true;
+      result.tmpFiles = tmpCaptured;
+      result.tmpCaptured = true;
+      result.artifacts = artifacts;
+    } catch (e) {
+      result.ok = false;
+      result.exitCode = 1;
+      const errText = e && e.stack ? String(e.stack) : (e && e.message ? e.message : String(e));
+      result.error = errText;
+      result.stderr = [errText + '\\n'];
+    }
+
+    hostPost({ type: 'result', controlToken: nodeToken, requestId: req.requestId, result: result });
+  }
+
+  self.addEventListener('message', (event) => {
+    const msg = event.data || {};
+    if (msg.type === 'initialize' && nodeToken === '') {
+      nodeToken = String(msg.controlToken || '');
+      return;
+    }
+    if (msg.controlToken !== nodeToken || nodeToken === '') return;
+    if (msg.type === 'runNode') executeNodeRequest(msg);
+  });
+</script>
 <script>
   const PYODIDE_CURRENT_INDEX_URL = '${PYODIDE_INDEX_URL}';
   const PYODIDE_COMPAT_INDEX_URL = '${PYODIDE_COMPAT_INDEX_URL}';
   const PYODIDE_COMPAT_SCRIPT_URL = PYODIDE_COMPAT_INDEX_URL + 'pyodide.js';
   let pythonWorker = null;
+  let nodeWorker = null;
+  let nodeControlToken = '';
   let workerGeneration = 0;
   let currentControlToken = '';
   let preferredWorkerMode = 'module';
@@ -1244,6 +2538,57 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
     worker.postMessage({ type: 'initialize', controlToken: currentControlToken });
   }
 
+  function ensureNodeWorker() {
+    if (nodeWorker !== null) return nodeWorker;
+    nodeControlToken = createControlToken();
+    const src = document.getElementById('node-worker-source').textContent;
+    const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+    const worker = new Worker(url);
+    URL.revokeObjectURL(url);
+    const activeToken = nodeControlToken;
+    worker.onmessage = (event) => {
+      if (worker !== nodeWorker) return;
+      const message = event.data || {};
+      if (message.controlToken !== activeToken) return;
+      if (message.type === 'executionStarted') {
+        window.PyodideBridge.onExecutionStart(String(message.requestId || ''));
+      } else if (message.type === 'result') {
+        window.PyodideBridge.onResult(String(message.requestId || ''), JSON.stringify(message.result));
+      }
+    };
+    worker.onerror = (event) => {
+      if (worker !== nodeWorker) return;
+      const msg = event && event.message ? event.message : 'Node Worker 执行异常';
+      safeBridgeError(msg);
+    };
+    nodeWorker = worker;
+    worker.postMessage({ type: 'initialize', controlToken: activeToken });
+    return worker;
+  }
+
+  window.__runNodeB64 = function (requestId, payloadB64) {
+    try {
+      const worker = ensureNodeWorker();
+      worker.postMessage({
+        type: 'runNode',
+        controlToken: nodeControlToken,
+        requestId: requestId,
+        payloadB64: payloadB64
+      });
+    } catch (err) {
+      window.PyodideBridge.onResult(String(requestId || ''), JSON.stringify({
+        ok: false,
+        exitCode: 1,
+        stdout: [],
+        stderr: [String(err) + '\\n'],
+        error: String(err),
+        artifacts: [],
+        workspaceFiles: [],
+        workspaceCaptured: false
+      }));
+    }
+  };
+
   window.__runPythonB64 = function (requestId, codeB64, varsB64, packagesB64, workspaceB64) {
     if (pythonWorker === null) {
       safeBridgeError('Python Worker 尚未就绪');
@@ -1266,6 +2611,9 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
 
   waitForBridge().then(() => {
     try {
+      if (window.PyodideBridge && window.PyodideBridge.onNodeReady) {
+        window.PyodideBridge.onNodeReady(${generation});
+      }
       startPythonWorker();
     } catch (error) {
       safeBridgeError(String(error));

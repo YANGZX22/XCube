@@ -64,7 +64,7 @@ function parseTerminalEntryViewData(entry: ToolCallCardEntry): ParsedTerminalEnt
         data.command = `${parsedArgs['command']}`.trim()
       } else if (parsedArgs['request_full_access'] === true || `${parsedArgs['request_full_access'] ?? ''}` === 'true') {
         const reason = typeof parsedArgs['reason'] === 'string' ? `${parsedArgs['reason']}`.trim() : ''
-        data.command = reason !== '' ? `request-full-access # ${reason}` : 'request-full-access'
+        data.command = reason !== '' ? `request-network-access # ${reason}` : 'request-network-access'
       } else if (typeof parsedArgs['action'] === 'string' && `${parsedArgs['action']}`.trim() !== '') {
         const act = `${parsedArgs['action']}`.trim()
         const path = typeof parsedArgs['path'] === 'string' ? `${parsedArgs['path']}`.trim() : ''

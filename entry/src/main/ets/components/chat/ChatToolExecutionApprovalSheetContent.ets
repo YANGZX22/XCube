@@ -451,7 +451,7 @@ export struct ChatToolExecutionApprovalSheetContent {
       case 'reason':
         return pickLocalizedText('申请用途', 'Reason')
       case 'request_full_access':
-        return pickLocalizedText('申请完全权限', 'Request Full Access')
+        return pickLocalizedText('申请联网权限', 'Request Network Access')
       default:
         return pickLocalizedText('参数', 'Argument')
     }
