@@ -6655,6 +6655,10 @@ struct Index {
       }
       this.whatsNewTimerId = setTimeout((): void => {
         this.whatsNewTimerId = -1
+        try {
+          this.getUIContext().getFocusController().clearFocus()
+        } catch (_focusErr) {
+        }
         this.showWhatsNewSheet = true
         getPreferencesService().setWhatsNewShownVersion(WHATS_NEW_TARGET_VERSION).catch((err: Object): void => {
           console.error('Index', `Failed to persist whatsNew shown version: ${JSON.stringify(err)}`)

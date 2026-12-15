@@ -154,6 +154,7 @@ export class PreferenceKeys {
 
   // 版本引导
   static readonly WHATS_NEW_SHOWN_VERSION: string = 'whats_new_shown_version'
+  static readonly LAST_LAUNCHED_APP_VERSION: string = 'last_launched_app_version'
 
   // WebDAV 同步配置
   static readonly WEBDAV_SERVER_URL: string = 'webdav_server_url'
@@ -859,6 +860,14 @@ export class PreferencesService {
 
   async setWhatsNewShownVersion(version: string): Promise<void> {
     await this.setString(PreferenceKeys.WHATS_NEW_SHOWN_VERSION, version)
+  }
+
+  async getLastLaunchedAppVersion(): Promise<string> {
+    return await this.getString(PreferenceKeys.LAST_LAUNCHED_APP_VERSION, '')
+  }
+
+  async setLastLaunchedAppVersion(version: string): Promise<void> {
+    await this.setString(PreferenceKeys.LAST_LAUNCHED_APP_VERSION, version)
   }
 
   getKnowledgeHeaderCollapsedSync(): boolean {

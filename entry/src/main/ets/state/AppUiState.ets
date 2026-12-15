@@ -89,6 +89,7 @@ export class AppUiState {
   @Trace cardMaterialPreset: number = MaterialEffectPreset.BALANCED
   @Trace lightColorMode: string = 'default'
   @Trace forceWrappedMaterialBlur: boolean = false
+  @Trace suppressInitialChatAutoFocus: boolean = false
 }
 
 function readStorageValue<T>(key: string, fallback: T): T {

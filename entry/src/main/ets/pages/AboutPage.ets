@@ -87,7 +87,7 @@ let aboutPageRefreshStorageCallback: (() => void) | null = null
 @Entry
 @ComponentV2
 struct AboutPage {
-  @Local versionName: string = '2.2.10'
+  @Local versionName: string = '2.2.15'
   @Local isCheckingUpdate: boolean = false
   @Local isCleaningCache: boolean = false
   @Local isRequestingPrivacyConsent: boolean = false

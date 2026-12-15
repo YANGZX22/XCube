@@ -1879,9 +1879,14 @@ export struct ChatPage {
 
   private triggerPostLoadActions(): void {
     if (this.isNewChatTransition) {
-      setTimeout(() => {
-        this.autoFocusInput = true
-      }, 50)
+      if (getAppUiState().suppressInitialChatAutoFocus) {
+        // 首次启动或版本升级后的首个对话禁止自动聚焦，避免弹出输入法遮挡版本介绍弹窗。
+        getAppUiState().suppressInitialChatAutoFocus = false
+      } else {
+        setTimeout(() => {
+          this.autoFocusInput = true
+        }, 50)
+      }
     } else if (this.messages.length > 0) {
       this.requestInitialBottomAlignment()
     }

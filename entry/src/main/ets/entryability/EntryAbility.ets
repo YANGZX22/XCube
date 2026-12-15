@@ -1,5 +1,5 @@
 import { getBuiltinBrowserManager } from '../services/BuiltinBrowserManager'
-import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, bundleManager, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { getPreferencesService, PreferenceKeys, ThemeMode, AppLanguage } from '../services/PreferencesService';
@@ -10,7 +10,8 @@ import { AppError } from '../models/AppError';
 import { ServiceRegistry } from '../services/ServiceRegistry';
 import { IconDownloadCache } from '../services/IconDownloadCache';
 import { isExpandedLayoutClass, resolveLayoutSizeClass } from '../config/LayoutProfile';
-import { setAppUiStateValue } from '../state/AppUiState';
+import { getAppUiState, setAppUiStateValue } from '../state/AppUiState';
+import { WHATS_NEW_TARGET_VERSION } from '../components/WhatsNewSheet';
 import { applyImagePreviewWindowBackground } from '../utils/ImagePreviewWindow';
 
 const DOMAIN = 0x0000;
@@ -69,10 +70,43 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  private async detectAppVersionUpgradeForStartupFocus(): Promise<void> {
+    try {
+      let currentVersionName = WHATS_NEW_TARGET_VERSION
+      let currentVersionCode = 0
+      try {
+        const info = await bundleManager.getBundleInfoForSelf(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT)
+        if (info.versionName && info.versionName.trim().length > 0) {
+          currentVersionName = info.versionName.trim()
+        }
+        if (typeof info.versionCode === 'number' && Number.isFinite(info.versionCode)) {
+          currentVersionCode = info.versionCode
+        }
+      } catch (_bundleErr) {
+      }
+      const currentVersionKey = `${currentVersionName}#${currentVersionCode}`
+      const prefs = getPreferencesService()
+      const lastLaunchedVersion = await prefs.getLastLaunchedAppVersion()
+      const whatsNewShownVersion = await prefs.getWhatsNewShownVersion()
+      const isUpgradeOrFirstLaunch = lastLaunchedVersion !== currentVersionKey
+      const hasPendingWhatsNew = currentVersionName === WHATS_NEW_TARGET_VERSION &&
+        whatsNewShownVersion !== WHATS_NEW_TARGET_VERSION
+      if (isUpgradeOrFirstLaunch || hasPendingWhatsNew) {
+        getAppUiState().suppressInitialChatAutoFocus = true
+      }
+      if (isUpgradeOrFirstLaunch) {
+        await prefs.setLastLaunchedAppVersion(currentVersionKey)
+      }
+    } catch (error) {
+      hilog.warn(DOMAIN, 'testTag', 'Failed to check startup app version: %{public}s', JSON.stringify(error))
+    }
+  }
+
   private async initializeServices(): Promise<void> {
     try {
       // 初始化偏好设置服务
       await ServiceRegistry.preferences().initialize(this.context);
+      await this.detectAppVersionUpgradeForStartupFocus();
       ServiceRegistry.skill().initialize(this.context);
       hilog.info(DOMAIN, 'testTag', 'PreferencesService initialized successfully');
       await getBuiltinBrowserManager().initialize();
