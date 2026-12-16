@@ -10,8 +10,8 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/HarmonyOS-7_(API_26)-4285F4" alt="HarmonyOS 7" />
-  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.2.15-2ea44f" alt="版本 2.2.15" /></a>
-  <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.15-2ea44f" alt="XCube 邀测群组" /></a>
+  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.2.16-2ea44f" alt="版本 2.2.16" /></a>
+  <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.16-2ea44f" alt="XCube 邀测群组" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
 </p>
 
@@ -23,7 +23,7 @@
 > 华为应用市场已升级邀请测试链接为公开群组链接，群组链接已添加至
 > 
 > <p align="center">
-> <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.15-2ea44f" alt="XCube 邀测群组" /></a>
+> <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.16-2ea44f" alt="XCube 邀测群组" /></a>
 > </p>
 > 
 > 您可通过
@@ -37,22 +37,15 @@
 > [!NOTE]
 > XCube 延续自 [YANGZX22/chatcube](https://github.com/YANGZX22/chatcube)，最初分支自 [LongLiveY96/ChatCube](https://github.com/LongLiveY96/ChatCube)，完整保留两个早期版本的版权与 MIT 许可声明。
 
-## 界面截图
+---
 
-<table>
-  <tr>
-    <td align="center"><img src="docs/screenshots/multi-tools.png" width="220" /><br/><sub>多工具组合工作</sub></td>
-    <td align="center"><img src="docs/screenshots/new-python.png" width="220" /><br/><sub>Python 与第三方包</sub></td>
-    <td align="center"><img src="docs/screenshots/answer-using-knowledge-base.png" width="220" /><br/><sub>本地 RAG 检索</sub></td>
-    <td align="center"><img src="docs/screenshots/work-with-sub-agents.png" width="220" /><br/><sub>并行子智能体协作</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/map.png" width="220" /><br/><sub>集成地图与导航</sub></td>
-    <td align="center"><img src="docs/screenshots/modlens.png" width="220" /><br/><sub>增强视觉理解</sub></td>
-    <td align="center"><img src="docs/screenshots/complicated-projects.png" width="220" /><br/><sub>复杂工程处理</sub></td>
-    <td align="center"><img src="docs/screenshots/workspace.png" width="220" /><br/><sub>会话工作区</sub></td>
-  </tr>
-</table>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/introducing-xcube-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/introducing-xcube-light.webp" />
+    <img alt="Introducing XCube" src="docs/assets/introducing-xcube-light.webp" width="100%" />
+  </picture>
+</p>
 
 ## 功能特性
 
@@ -107,7 +100,7 @@ XCube 完全使用原生 ArkTS 编写，将多模型对话、自主智能体工�
 XCube 测试群组链接
 
 <p align="center">
-<a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.15-2ea44f" alt="XCube 邀测群组" /></a>
+<a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.16-2ea44f" alt="XCube 邀测群组" /></a>
 </p>
 
 您可通过
@@ -116,7 +109,7 @@ XCube 测试群组链接
 - 直接使用 HarmonyOS 6.0.4.300 及以上版本的手机/平板 **HarmonyOS 系统浏览器**点击此[链接](https://appgallery.huawei.com/app/detail?id=com.huawei.hmsapp.apptest)来安装 `AppTest`，或
 - 复制 `https://appgallery.huawei.com/app/detail?id=com.huawei.hmsapp.apptest` 到 **HarmonyOS 系统浏览器** 来安装 `AppTest`，
 
-以持续获得 XCube 的更新支持并通过 AppTest 直接向我们反馈。邀请码链接将保持在本页直至失效。
+以持续获得 XCube 的更新支持并通过 AppTest 直接向我们反馈。邀请码链接将不再更新。
 
 
 ### 2. 本地编译
