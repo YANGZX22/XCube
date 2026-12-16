@@ -34,7 +34,7 @@
     },
     {
       "name": "input_placeholder",
-      "value": "Type a message..."
+      "value": "Message to XCube..."
     },
     {
       "name": "chat_ai_generation_notice",

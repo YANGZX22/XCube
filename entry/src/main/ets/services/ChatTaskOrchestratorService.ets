@@ -6,6 +6,7 @@ import { getSettingsManager, SettingsManager } from '../viewmodels/SettingsManag
 import { getBackgroundRunGuardService, BackgroundRunGuardService } from './BackgroundRunGuardService'
 import { getChatNotificationService, ChatNotificationService } from './ChatNotificationService'
 import { getInAppAlertService, InAppAlertService } from './InAppAlertService'
+import { formatSessionTitleForDisplay } from '../utils/ChatSessionDisplayHelper'
 
 class ChatTaskRuntime {
   info: ChatTaskInfo
@@ -59,7 +60,7 @@ export class ChatTaskOrchestratorService {
     }
 
     const taskId = this.buildTaskId()
-    const title = sessionTitle !== '' ? sessionTitle : '新对话'
+    const title = formatSessionTitleForDisplay(sessionTitle)
     const preview = this.buildPromptPreview(prompt)
     const info = new ChatTaskInfo(taskId, sessionId, title, preview)
     const runtime = new ChatTaskRuntime(info, () => {

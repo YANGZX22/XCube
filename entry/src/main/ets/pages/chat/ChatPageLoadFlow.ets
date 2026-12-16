@@ -9,6 +9,7 @@ import { ChatPageRouteParams } from './ChatPageRouteTypes'
 import { Assistant, DEFAULT_ASSISTANT_ID } from '../../models/AssistantModels'
 import { normalizeStoredChatReasoningLevel } from './ChatReasoningStateHelper'
 import { DEFAULT_PRIMARY_COLOR } from '../../config/ThemeDefaults'
+import { formatSessionTitleForDisplay } from '../../utils/ChatSessionDisplayHelper'
 
 export class ChatPageLoadResult {
   webSearchEnabled: boolean = false
@@ -19,7 +20,7 @@ export class ChatPageLoadResult {
   pendingInitialToolIds: string[] = []
   initialPromptAutoSent: boolean = false
   sessionId: string = ''
-  sessionTitle: string = '新对话'
+  sessionTitle: string = ''
   messages: ChatMessage[] = []
   draftText: string = ''
   draftAttachments: MessageAttachment[] = []
@@ -81,7 +82,7 @@ export class ChatPageLoadFlow {
       result.isNewChatTransition = false
       const session = await this.deps.chatViewModel.loadSession(routeParams.sessionId)
       if (session !== null) {
-        result.sessionTitle = session.title
+        result.sessionTitle = formatSessionTitleForDisplay(session.title)
         result.reasoningLevel = normalizeStoredChatReasoningLevel(session.reasoningLevel)
         // 展示当前活跃路径（对话树），而非全部消息（含非活跃版本）
         result.messages = this.deps.chatViewModel.getActivePathForSession(session)
@@ -108,7 +109,7 @@ export class ChatPageLoadFlow {
     )
     result.draftText = routeParams?.initialDraft ?? ''
     result.sessionId = pendingSession.id
-    result.sessionTitle = pendingSession.title
+    result.sessionTitle = formatSessionTitleForDisplay(pendingSession.title)
     result.messages = []
     result.isNewChatTransition = true
     result.isNewEmptySession = true

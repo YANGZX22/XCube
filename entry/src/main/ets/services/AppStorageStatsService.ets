@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit'
 import { fileIo, storageStatistics } from '@kit.CoreFileKit'
 import { ServiceRegistry } from './ServiceRegistry'
 import { IconDownloadCache } from './IconDownloadCache'
+import { PYODIDE_CACHE_DIR_NAME } from './PyodideRuntimeCacheService'
 import { getTTSService } from './TTSService'
 
 const BYTES_PER_MB: number = 1024 * 1024
@@ -288,13 +289,15 @@ export async function collectAppStorageSnapshot(context: common.Context): Promis
   const rawWorkspaceBytes = measurePathBytes(filesDir !== '' ? `${filesDir}/python_workspaces` : '')
   const orphanWorkspaceBytes = Math.min(rawWorkspaceBytes, Math.max(0, orphanEstimate.workspaceBytes))
   const activeWorkspaceBytes = Math.max(0, rawWorkspaceBytes - orphanWorkspaceBytes)
+  const pyodideRuntimeBytes = measurePathBytes(filesDir !== '' ? `${filesDir}/${PYODIDE_CACHE_DIR_NAME}` : '')
   const skillsBytes = measurePathBytes(filesDir !== '' ? `${filesDir}/skill_packages` : '')
   const voiceRefBytes = measurePathBytes(filesDir !== '' ? `${filesDir}/mimo_tts_reference_audio` : '')
   const customFontBytes =
     measureFileSize(filesDir !== '' ? `${filesDir}/xcube_imported_serif.ttf` : '') +
     measureFileSize(filesDir !== '' ? `${filesDir}/xcube_imported_serif.otf` : '') +
     measureFileSize(filesDir !== '' ? `${filesDir}/xcube_imported_serif_name.txt` : '')
-  const workspaceAndExtensionsBytes = activeWorkspaceBytes + skillsBytes + voiceRefBytes + customFontBytes
+  const workspaceAndExtensionsBytes =
+    activeWorkspaceBytes + pyodideRuntimeBytes + skillsBytes + voiceRefBytes + customFontBytes
 
   const cacheDirBytes = measurePathBytes(cacheDir)
   const tempDirBytes = measurePathBytes(tempDir)

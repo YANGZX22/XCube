@@ -8,10 +8,10 @@ import { ReasoningEffortIcon } from './chat/ReasoningEffortIcon'
 import { ImmersiveInputSurface } from './ImmersiveInputSurface'
 import { InteractiveMaterialButton } from './InteractiveMaterialButton'
 
-export const WHATS_NEW_TARGET_VERSION: string = '2.2.15'
+export const WHATS_NEW_TARGET_VERSION: string = '2.2.16'
 
-const SLIDE_COUNT: number = 5
-const SLIDE_DOT_INDICES: number[] = [0, 1, 2, 3, 4]
+const SLIDE_COUNT: number = 6
+const SLIDE_DOT_INDICES: number[] = [0, 1, 2, 3, 4, 5]
 const MAX_REASONING_OPTIONS: string[] = [
   ReasoningLevel.MINIMAL,
   ReasoningLevel.LOW,
@@ -663,6 +663,113 @@ export struct WhatsNewSheet {
   }
 
   @Builder
+  private HotfixBadgeItem(label: string, accent: string, tint: string) {
+    Text(label)
+      .fontSize(10.5)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(accent)
+      .maxLines(1)
+      .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+      .borderRadius(8)
+      .backgroundColor(tint)
+  }
+
+  @Builder
+  private SlidePyodideHotfixContent() {
+    Column({ space: 9 }) {
+      Column({ space: 8 }) {
+        Row({ space: 8 }) {
+          Stack({ alignContent: Alignment.Center }) {
+            SymbolGlyph($r('sys.symbol.wrench_and_screwdriver'))
+              .fontSize(15)
+              .fontColor([this.isDarkMode ? '#FF8B6A' : '#D94826'])
+          }
+          .width(28)
+          .height(28)
+          .borderRadius(9)
+          .backgroundColor(this.isDarkMode ? '#28FF8B6A' : '#18D94826')
+
+          Column({ space: 1 }) {
+            Text(pickLocalizedText('修复部分操作或环境导致 Python 不可用的问题', 'Fixed Python Stopping Unexpectedly'))
+              .fontSize(13)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.themeTextPrimary)
+              .maxLines(1)
+            Text(pickLocalizedText('清理浏览数据或网络波动可能影响 Pyodide 运行环境',
+              'Download once and keep using it through cache wipes or network hiccups'))
+              .fontSize(11)
+              .fontColor(this.themeTextSecondary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Row({ space: 6 }) {
+          this.HotfixBadgeItem(
+            pickLocalizedText('独立保存', 'Saved Locally'),
+            this.themePrimary,
+            this.themePrimaryLight
+          )
+          this.HotfixBadgeItem(
+            pickLocalizedText('多线路下载', 'Multi-Mirror'),
+            this.isDarkMode ? '#3FB950' : '#1A7F37',
+            this.isDarkMode ? '#243FB950' : '#161A7F37'
+          )
+          this.HotfixBadgeItem(
+            pickLocalizedText('更快更稳', 'More Reliable'),
+            this.isDarkMode ? '#F59E0B' : '#D97706',
+            this.isDarkMode ? '#24F59E0B' : '#16D97706'
+          )
+          this.HotfixBadgeItem(
+            pickLocalizedText('自动重试', 'Auto Retry'),
+            this.isDarkMode ? '#A371F7' : '#8250DF',
+            this.isDarkMode ? '#24A371F7' : '#148250DF'
+          )
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.SpaceBetween)
+      }
+      .width('100%')
+      .padding({ left: 11, right: 11, top: 10, bottom: 10 })
+      .borderRadius(18)
+      .backgroundColor(this.panelBgColor)
+      .border({ width: 0.7, color: this.panelBorderColor })
+
+      this.FeatureListItem(
+        $r('sys.symbol.externaldrive_fill'),
+        this.themePrimary,
+        this.themePrimaryLight,
+        pickLocalizedText('清理浏览数据不再影响 Python', 'Safe from Browser Cleanup'),
+        pickLocalizedText('Python 运行文件现在单独存放，清理浏览器数据或应用缓存不会误删 Python 环境',
+          'Python files are stored separately so clearing browser data or app cache will not break it')
+      )
+
+      this.FeatureListItem(
+        $r('sys.symbol.arrow_clockwise'),
+        this.isDarkMode ? '#3FB950' : '#1A7F37',
+        this.isDarkMode ? '#243FB950' : '#161A7F37',
+        pickLocalizedText('多条高速线路，连不上自动切换', 'Multiple Fast Mirrors'),
+        pickLocalizedText('内置多条镜像线路，当连接失败或偏慢时会自动切换',
+          'Includes multiple download mirrors that switch automatically and remember the fastest one')
+      )
+
+      this.FeatureListItem(
+        $r('sys.symbol.checkmark_circle_fill'),
+        this.isDarkMode ? '#38BDF8' : '#0284C7',
+        this.isDarkMode ? '#2438BDF8' : '#140284C7',
+        pickLocalizedText('启动更稳定，失败后将自动重试', 'Reliable Startup & Auto Retry'),
+        pickLocalizedText('修复了加载超时的问题；断网或失败后，下次运行会自动重新拉起，无需重启应用',
+          'Fixed startup timeouts and stuck error states so the next run retries automatically')
+      )
+    }
+    .width('100%')
+  }
+
+  @Builder
   private SlideEcosystemContent() {
     Column({ space: 9 }) {
       this.FeatureListItem(
@@ -904,10 +1011,12 @@ export struct WhatsNewSheet {
       .padding({ left: 2, right: 2 })
 
       if (index === 1) {
-        this.SlideTabletContent()
+        this.SlidePyodideHotfixContent()
       } else if (index === 2) {
-        this.SlideTerminalContent()
+        this.SlideTabletContent()
       } else if (index === 3) {
+        this.SlideTerminalContent()
+      } else if (index === 4) {
         this.SlideStatusAndChatContent()
       } else {
         this.SlideEcosystemContent()
@@ -981,24 +1090,30 @@ export struct WhatsNewSheet {
         this.WelcomeCoverSlide()
         this.SlidePage(
           1,
+          pickLocalizedText('Python 运行环境紧急修复', 'Python Runtime Fix'),
+          pickLocalizedText('清理浏览数据或换网络后，Python 工具也能正常用',
+            'Python keeps working even after clearing browser data or switching networks')
+        )
+        this.SlidePage(
+          2,
           pickLocalizedText('平板横屏多栏工作台', 'Tablet Multi-Pane Workspace'),
           pickLocalizedText('两栏与三栏自由切换，所有分栏宽度均可拖拽定制',
             'Switch between 2-pane and 3-pane views with draggable splitters')
         )
         this.SlidePage(
-          2,
+          3,
           pickLocalizedText('Linux / Bash 虚拟终端', 'Stateful Linux / Bash Terminal'),
           pickLocalizedText('工作区升级为持久化沙箱终端，内置常用开发工具链',
             'Persistent virtual filesystem with full shell and developer tools')
         )
         this.SlidePage(
-          3,
+          4,
           pickLocalizedText('动态智能体状态与对话升级', 'Dynamic Status & Chat Upgrades'),
           pickLocalizedText('26 态实装动效图标，响应速度、思考展示与稳定性全面提升',
             '26-state status icons, TTFT metrics, hidden CoT and reliable retries')
         )
         this.SlidePage(
-          4,
+          5,
           pickLocalizedText('助手、余额与界面全面焕新', 'Assistants, Balance & UI Refresh'),
           pickLocalizedText('常用管理与编辑体验更统一、更顺手',
             'Cleaner, more cohesive workflows across assistants, models and library')

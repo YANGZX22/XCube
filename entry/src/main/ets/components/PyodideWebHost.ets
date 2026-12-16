@@ -18,6 +18,12 @@ import {
   SYSTEM_FONT_MANIFEST_URL,
   SYSTEM_FONT_URL_PREFIX
 } from '../services/SystemFontRegistryService'
+import {
+  extractPyodideRelativePath,
+  getPyodideAssetEncoding,
+  getPyodideAssetMimeType,
+  getPyodideRuntimeCacheService
+} from '../services/PyodideRuntimeCacheService'
 
 const DOMAIN = 0x0002
 const TAG = 'PyodideWebHost'
@@ -177,8 +183,101 @@ export struct PyodideWebHost {
     return response
   }
 
+  private createCorsPreflightResponse(): WebResourceResponse {
+    const response = new WebResourceResponse()
+    response.setResponseData('')
+    response.setResponseEncoding('utf-8')
+    response.setResponseMimeType('text/plain')
+    response.setResponseHeader([
+      { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' },
+      { headerKey: 'Access-Control-Allow-Methods', headerValue: 'GET, HEAD, OPTIONS' },
+      { headerKey: 'Access-Control-Allow-Headers', headerValue: '*' },
+      { headerKey: 'Access-Control-Max-Age', headerValue: '86400' }
+    ])
+    response.setResponseCode(204)
+    response.setReasonMessage('No Content')
+    response.setResponseIsReady(true)
+    return response
+  }
+
+  private populatePyodideSuccessResponse(response: WebResourceResponse, data: ArrayBuffer, mimeType: string): void {
+    const encoding = getPyodideAssetEncoding(mimeType)
+    response.setResponseData(data)
+    response.setResponseEncoding(encoding)
+    response.setResponseMimeType(mimeType)
+    response.setResponseHeader([
+      { headerKey: 'Content-Length', headerValue: `${data.byteLength}` },
+      { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' },
+      { headerKey: 'Cross-Origin-Resource-Policy', headerValue: 'cross-origin' },
+      { headerKey: 'Cache-Control', headerValue: 'no-store' }
+    ])
+    response.setResponseCode(200)
+    response.setReasonMessage('OK')
+    response.setResponseIsReady(true)
+  }
+
+  private populatePyodideErrorResponse(response: WebResourceResponse, statusCode: number,
+    reason: string, detail: string): void {
+    response.setResponseData(detail)
+    response.setResponseEncoding('utf-8')
+    response.setResponseMimeType('text/plain')
+    response.setResponseHeader([
+      { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' },
+      { headerKey: 'Cache-Control', headerValue: 'no-store' }
+    ])
+    response.setResponseCode(statusCode)
+    response.setReasonMessage(reason)
+    response.setResponseIsReady(true)
+  }
+
+  private interceptPyodideAsset(url: string, method: string): WebResourceResponse | null {
+    const relPath = extractPyodideRelativePath(url)
+    if (relPath === null) {
+      return null
+    }
+    const upperMethod = method.toUpperCase()
+    if (upperMethod === 'OPTIONS') {
+      return this.createCorsPreflightResponse()
+    }
+    if (upperMethod !== 'GET' && upperMethod !== 'HEAD') {
+      return null
+    }
+
+    const mimeType = getPyodideAssetMimeType(relPath)
+    const cacheService = getPyodideRuntimeCacheService()
+    const cached = cacheService.readCachedAsset(relPath)
+    if (cached !== null) {
+      const response = new WebResourceResponse()
+      this.populatePyodideSuccessResponse(response, cached, mimeType)
+      return response
+    }
+
+    const response = new WebResourceResponse()
+    response.setResponseMimeType(mimeType)
+    response.setResponseEncoding(getPyodideAssetEncoding(mimeType))
+    response.setResponseIsReady(false)
+    cacheService.fetchAndCacheAsset(relPath).then((data: ArrayBuffer) => {
+      try {
+        this.populatePyodideSuccessResponse(response, data, mimeType)
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, `Failed to deliver Pyodide response for ${relPath}: ${JSON.stringify(e)}`)
+      }
+    }).catch((err: Object) => {
+      const message = err instanceof Error && err.message !== '' ? err.message : `${err}`
+      hilog.error(DOMAIN, TAG, `Pyodide asset fetch failed (${relPath}): ${message}`)
+      try {
+        this.populatePyodideErrorResponse(response, 502, 'Bad Gateway', message)
+      } catch (_e) {
+        // Ignore if the WebView was torn down while the request was in flight.
+      }
+    })
+    return response
+  }
+
   aboutToAppear(): void {
-    getSystemFontRegistryService().initialize(this.getUIContext().getHostContext())
+    const hostContext = this.getUIContext().getHostContext()
+    getPyodideRuntimeCacheService().initialize(hostContext)
+    getSystemFontRegistryService().initialize(hostContext)
     getPyodideRuntimeService().attachHost(this.adapter)
   }
 
@@ -264,6 +363,10 @@ export struct PyodideWebHost {
             return this.createNotFoundResponse()
           }
           return this.createBufferResponse(fontBuf, fontEntry.mimeType)
+        }
+        const pyodideResponse = this.interceptPyodideAsset(url, event.request.getRequestMethod())
+        if (pyodideResponse !== null) {
+          return pyodideResponse
         }
         return null
       })

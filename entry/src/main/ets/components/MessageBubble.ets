@@ -3176,16 +3176,12 @@ export struct MessageBubble {
             if (getAppUiState().chatOrderedResponseHistory) {
               if (this.orderedResponseSegments.length > 0) {
                 this.OrderedResponseTimeline()
-              } else if (this.message.isSearching) {
-                this.SearchingIndicatorInline()
               }
             } else {
               if (this.composeAssistantMarkdownContent(this.message.content).length === 0 &&
                   this.message.reasoningContent.length === 0 &&
                   (this.message.isGenerating || this.message.isSearching)) {
-                if (this.message.isSearching) {
-                  this.SearchingIndicatorInline()
-                }
+                // 等待模型首字或工具结果返回
               } else {
                 if (this.hasHtmlSegments()) {
                   ForEach(this.getContentSegments(),
@@ -3418,33 +3414,6 @@ export struct MessageBubble {
     .transition(TransitionEffect.OPACITY.animation({ duration: 160 }))
   }
 
-  // 搜索状态指示器（AI 消息区域内联显示）
-  @Builder
-  SearchingIndicatorInline() {
-    Row() {
-      Row() {
-        ThinkingStatusIndicator({
-          isActive: true,
-          statusKey: AgentStatusKey.SEARCHING,
-          label: this.getSearchingIndicatorText()
-        })
-      }
-      .constraintSize({ maxWidth: 230 })
-      .padding({ left: this.isManuscriptMode ? 0 : 10, right: this.isManuscriptMode ? 0 : 10, top: 5, bottom: 5 })
-      .backgroundColor(this.isManuscriptMode ? Color.Transparent : this.themeAiBubble)
-      .borderRadius(this.isManuscriptMode ? 0 : 14)
-      .border({
-        width: this.isManuscriptMode ? { top: 1, bottom: 1 } : 0,
-        color: this.isManuscriptMode ? getAppUiState().themeDivider : this.manuscriptAccentDeep
-      })
-      .clip(true)
-    }
-    .width('100%')
-    .justifyContent(FlexAlign.Start)
-    // 搜索指示器淡出过渡动画
-    .transition(TransitionEffect.OPACITY.animation({ duration: 150 }))
-  }
-
   private getTimelineRailColor(): string {
     return withColorAlpha(this.themePrimary, this.isDarkMode ? '88' : '55')
   }
@@ -3630,23 +3599,6 @@ export struct MessageBubble {
       normalizedName === 'search_web' ||
       normalizedName === 'internet_search' ||
       normalizedName === 'web_search_exa'
-  }
-
-  private getSearchingIndicatorText(): string {
-    const engine = this.message.searchEngine.trim()
-    if (this.message.searchQuery !== '') {
-      if (engine !== '') {
-        return pickLocalizedText(
-          `我将为你通过${engine}查询：${this.message.searchQuery}`,
-          `I'll search with ${engine}: ${this.message.searchQuery}`)
-      }
-      return pickLocalizedText(`我将为你查询：${this.message.searchQuery}`,
-        `I'll search for: ${this.message.searchQuery}`)
-    }
-    if (engine !== '') {
-      return pickLocalizedText(`正在通过${engine}查询`, `Searching with ${engine}`)
-    }
-    return pickLocalizedText('正在查询', 'Searching')
   }
 
   private resetCopyFeedback(): void {

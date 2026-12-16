@@ -1,5 +1,6 @@
 import { ChatMessage, ChatSession, ToolCall, ToolResult } from '../models/ChatModels'
 import { DatabaseService, ToolEventData } from '../services/DatabaseService'
+import { getDefaultSessionTitleText } from '../utils/ChatSessionDisplayHelper'
 import { AppStateManager } from './AppStateManager'
 
 // 会话存储与状态聚合：集中处理会话的创建、加载、删除和偏好状态更新
@@ -20,13 +21,17 @@ export class ChatSessionStore {
     appStateManager: AppStateManager,
     createId: () => string,
     onSessionListChanged: () => void,
-    defaultTitle: string = '新对话'
+    defaultTitle: string = ''
   ) {
     this.databaseService = databaseService
     this.appStateManager = appStateManager
     this.createId = createId
     this.onSessionListChanged = onSessionListChanged
     this.defaultTitle = defaultTitle
+  }
+
+  private resolveDefaultTitle(): string {
+    return this.defaultTitle !== '' ? this.defaultTitle : getDefaultSessionTitleText()
   }
 
   async createNewSession(
@@ -40,7 +45,7 @@ export class ChatSessionStore {
     const sessionId = this.createId()
     const modelId = modelIdSeed !== '' ? modelIdSeed : this.appStateManager.getCurrentModelId()
     const providerId = providerIdSeed !== '' ? providerIdSeed : this.appStateManager.getCurrentProviderId()
-    const sessionTitle = title !== '' ? title : this.defaultTitle
+    const sessionTitle = title !== '' ? title : this.resolveDefaultTitle()
 
     const session = new ChatSession(sessionId, sessionTitle, modelId, providerId, assistantId)
     await this.databaseService.createSession(session)
@@ -58,7 +63,7 @@ export class ChatSessionStore {
     const sessionId = this.createId()
     const modelId = modelIdSeed !== '' ? modelIdSeed : this.appStateManager.getCurrentModelId()
     const providerId = providerIdSeed !== '' ? providerIdSeed : this.appStateManager.getCurrentProviderId()
-    const sessionTitle = title !== '' ? title : this.defaultTitle
+    const sessionTitle = title !== '' ? title : this.resolveDefaultTitle()
 
     const session = new ChatSession(sessionId, sessionTitle, modelId, providerId, assistantId)
     this.pendingSession = session

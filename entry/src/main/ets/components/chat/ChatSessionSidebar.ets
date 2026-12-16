@@ -5,7 +5,7 @@ import { SessionFilterType } from '../../pages/index/IndexPageTypes'
 import { buildSessionGroupsForIndex, getFilteredSessionsForIndex, getSessionGroupTitle } from '../../pages/index/IndexSessionGroupHelper'
 import { rebuildSessionListGroupViewModels, SessionListGroupViewModel, SessionListItemData } from '../../pages/index/IndexSessionListDataSource'
 import { getAppUiState } from '../../state/AppUiState'
-import { getSessionPreviewBodyText } from '../../utils/ChatSessionDisplayHelper'
+import { formatSessionTitleForDisplay, getSessionPreviewBodyText } from '../../utils/ChatSessionDisplayHelper'
 import { withColorAlpha } from '../../utils/ColorAlphaUtils'
 import { buildHdsTopNavigationTitleBarOptions, createChatTitleBarBlurOptions } from '../../utils/HdsVisualEffectUtil'
 import { ensureManuscriptFonts, MANUSCRIPT_BODY_FONT, MANUSCRIPT_HEADING_FONT } from '../../utils/ManuscriptVisualUtils'
@@ -183,7 +183,7 @@ export struct ChatSessionSidebar {
             .backgroundColor(this.manuscriptAccentDeep)
         }
         Column({ space: 3 }) {
-          Text(session.title || $r('app.string.widget_new_chat_name'))
+          Text(formatSessionTitleForDisplay(session.title))
             .font(getSettingsTypography().itemTitle)
             .fontColor(this.isManuscriptMode && session.id === this.activeSessionId
               ? this.manuscriptAccentDeep

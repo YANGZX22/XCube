@@ -34,7 +34,7 @@
     },
     {
       "name": "input_placeholder",
-      "value": "输入消息..."
+      "value": "询问 XCube..."
     },
     {
       "name": "chat_ai_generation_notice",

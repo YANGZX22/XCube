@@ -2563,6 +2563,9 @@ struct Index {
               : SessionFilterType.FAVORITE
             this.refreshSessionListProjection()
           },
+          onOpenBalance: (): void => {
+            this.openBalanceSheet()
+          },
           onOpenAssistantSwitcher: (): void => {
             this.showAssistantSwitchSheet = true
           },

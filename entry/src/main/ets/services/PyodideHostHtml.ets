@@ -337,6 +337,31 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
     });
   }
 
+  function isPyodideCdnAssetRequest(input) {
+    try {
+      const rawUrl = typeof input === 'string' ? input : (input && (input.url || input.href)) || '';
+      const url = new URL(rawUrl, PYODIDE_INDEX_URL);
+      return url.hostname === 'cdn.jsdelivr.net' && url.pathname.startsWith('/pyodide/');
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function ensureWasmMimeResponse(input, response) {
+    if (!response || !response.ok) return response;
+    const rawUrl = typeof input === 'string' ? input : (input && (input.url || input.href)) || '';
+    if (!/\\.wasm(?:[?#]|$)/i.test(rawUrl)) return response;
+    const ct = (response.headers && response.headers.get('content-type') || '').trim().toLowerCase();
+    if (ct === 'application/wasm') return response;
+    const headers = new Headers(response.headers);
+    headers.set('content-type', 'application/wasm');
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: headers
+    });
+  }
+
   if (nativeFetch !== null) {
     self.fetch = function (input, init) {
       const isPackageRequest = isAllowedPackageRequest(input, init);
@@ -345,14 +370,22 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
           'Python 沙箱禁止用户代码直接访问网络；外部包源请先申请 request_full_access'));
       }
       const options = Object.assign({}, init, { credentials: 'omit' });
+      // Pyodide CDN assets are cached persistently in app filesDir by PyodideWebHost.
+      // Bypass ArkWeb's shared HTTP cache so upgraded 2.2.15 installs never read stale
+      // browser cache entries and always populate the isolated runtime cache.
+      if (isPackageRequest && isPyodideCdnAssetRequest(input)) {
+        options.cache = 'no-store';
+      }
       if (!isPackageRequest || activePackageRequestId === '') {
-        return nativeFetch(input, options);
+        return nativeFetch(input, options).then((response) =>
+          ensureWasmMimeResponse(input, response)
+        );
       }
       const requestId = activePackageRequestId;
       const name = packageRequestName(input);
       postPackageProgress(requestId, 'Downloading ' + name);
       return nativeFetch(input, options).then((response) =>
-        monitorPackageResponse(response, requestId, name)
+        monitorPackageResponse(ensureWasmMimeResponse(input, response), requestId, name)
       ).catch((error) => {
         postPackageProgress(requestId, 'Download failed ' + name + ': ' +
           (error && error.message ? error.message : String(error)));
@@ -2426,10 +2459,15 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
   function loadCompatibilityRuntimeSource() {
     if (compatibilityRuntimeSourcePromise === null) {
       compatibilityRuntimeSourcePromise = fetch(PYODIDE_COMPAT_SCRIPT_URL, {
-        method: 'GET', cache: 'force-cache'
-      }).then((response) => {
+        method: 'GET', cache: 'no-store'
+      }).then(async (response) => {
         if (!response.ok) {
-          throw new Error('下载兼容版 pyodide.js 失败，HTTP ' + String(response.status));
+          let detail = '';
+          try {
+            detail = (await response.text()).trim().substring(0, 240);
+          } catch (_e) {}
+          throw new Error('下载兼容版 pyodide.js 失败，HTTP ' + String(response.status) +
+            (detail !== '' ? '（' + detail + '）' : ''));
         }
         return response.text();
       }).catch((error) => {

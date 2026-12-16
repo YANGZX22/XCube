@@ -1245,7 +1245,10 @@ export struct PythonWorkspacePageContent {
 
   private getDisplaySessionTitle(): string {
     const title = this.sessionTitle.trim()
-    return title !== '' ? title : pickLocalizedText('当前会话', 'Current conversation')
+    if (title === '' || title === '新对话' || title === 'New Chat') {
+      return title === '' ? pickLocalizedText('当前会话', 'Current conversation') : pickLocalizedText('新对话', 'New Chat')
+    }
+    return title
   }
 
   private getTotalSize(): number {

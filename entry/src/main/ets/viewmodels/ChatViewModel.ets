@@ -32,7 +32,7 @@ import { getProviderViewModel, ProviderViewModel } from './ProviderViewModel'
 import { getAssistantService, AssistantService, AssistantRuntimeConfig } from '../services/AssistantService'
 import { getSkillService } from '../services/SkillService'
 import { buildRequiredSkillPrompt, skillReferenceText } from '../utils/SlashCommandUtils'
-import { stripMarkdownForPreview } from '../utils/ChatSessionDisplayHelper'
+import { getDefaultSessionTitleText, stripMarkdownForPreview } from '../utils/ChatSessionDisplayHelper'
 import { ChatMessage, ChatSession, MessageRole, ProviderType, ApiStyle, OpenAITransport, MessageAttachment, AttachmentType, ContextCompactionUiState, ReasoningLevel, ToolDefinition, ToolCall, ToolResult, SearchReference, ModelInfo, ModelProvider, AssistantResponseSegment, AssistantResponseSegmentType } from '../models/ChatModels'
 import {
   extractNativeAttachmentText,
@@ -845,7 +845,7 @@ export class ChatViewModel {
   private buildDraftTitle(content: string): string {
     const normalized = content.replace(/\s+/g, ' ').trim()
     if (normalized.length === 0) {
-      return '新对话'
+      return getDefaultSessionTitleText()
     }
     return normalized
   }

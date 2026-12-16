@@ -457,21 +457,25 @@ export struct ChatTTSProgressBar {
   }
 
   build() {
-    Row() {
-      Stack({ alignContent: Alignment.TopEnd }) {
-        if (this.collapsed) {
-          this.CollapsedPill()
-        } else {
-          this.ExpandedCard()
+    Stack({ alignContent: Alignment.TopEnd }) {
+      if (this.collapsed) {
+        this.CollapsedPill()
+      } else {
+        Row() {
+          Column() {
+            this.ExpandedCard()
+          }
+          .width('100%')
+          .constraintSize({ maxWidth: this.effectiveMaxWidth })
+          .clip(false)
         }
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
+        .clip(false)
+        .hitTestBehavior(HitTestMode.Transparent)
       }
-      .width('100%')
-      .constraintSize({ maxWidth: this.effectiveMaxWidth })
-      .clip(false)
-      .hitTestBehavior(HitTestMode.Transparent)
     }
     .width('100%')
-    .justifyContent(FlexAlign.Center)
     .clip(false)
     .hitTestBehavior(HitTestMode.Transparent)
   }

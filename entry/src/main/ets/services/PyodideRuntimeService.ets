@@ -306,8 +306,10 @@ export class PyodideRuntimeService {
       return this.fallbackResult('Python 运行时宿主未挂载')
     }
     // A fresh worker prevents installed packages, callbacks and Python globals crossing a grant boundary.
+    // Also recover automatically if a previous startup attempt failed (e.g. transient offline/network error).
     const needsReset = this.workerFullAccess !== fullAccess ||
-      (this.workerSessionId !== null && this.workerSessionId !== sessionId)
+      (this.workerSessionId !== null && this.workerSessionId !== sessionId) ||
+      this.state === PyodideState.FAILED
     this.workerSessionId = sessionId
     this.workerFullAccess = fullAccess
     if (needsReset) this.restartRuntime()
@@ -318,6 +320,9 @@ export class PyodideRuntimeService {
       return this.failureResult('工作区或联网权限已变更，请重新运行')
     }
     if (!ready) {
+      if (this.state === PyodideState.LOADING) {
+        this.state = PyodideState.FAILED
+      }
       const detail = this.lastError !== '' ? this.lastError :
         `加载超时（运行时未在 ${this.readyTimeoutMs}ms 内完成初始化）`
       return this.fallbackResult(`Python 运行时未就绪：${detail}`)

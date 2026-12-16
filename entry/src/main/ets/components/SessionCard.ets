@@ -10,6 +10,7 @@ import { buildPointLightBorderEffect } from '../utils/HdsVisualEffectUtil'
 import { LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
 import { ChatSession } from '../models/ChatModels'
 import {
+  formatSessionTitleForDisplay,
   getSessionPreviewBodyText,
   hasSessionDraftContent,
   SESSION_DRAFT_TAG_TEXT
@@ -152,7 +153,7 @@ export struct SessionCard {
       this.PrefixContent()
 
       Column() {
-        Text(this.session.title)
+        Text(formatSessionTitleForDisplay(this.session.title))
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.themeTextPrimary)
@@ -195,7 +196,7 @@ export struct SessionCard {
   private MiddleContent() {
     Column() {
       Row() {
-        Text(this.session.title)
+        Text(formatSessionTitleForDisplay(this.session.title))
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.themeTextPrimary)

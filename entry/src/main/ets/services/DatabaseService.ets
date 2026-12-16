@@ -1,5 +1,5 @@
 import { skillReferenceText } from '../utils/SlashCommandUtils'
-import { stripMarkdownForPreview } from '../utils/ChatSessionDisplayHelper'
+import { getDefaultSessionTitleText, stripMarkdownForPreview } from '../utils/ChatSessionDisplayHelper'
 import { parseReplyAnnotations, ReplyAnnotation } from '../models/ReplyAnnotation'
 import { getBuiltinBrowserManager } from './BuiltinBrowserManager'
 import { relationalStore } from '@kit.ArkData'
@@ -1025,7 +1025,7 @@ export class DatabaseService {
   private buildDraftTitle(content: string): string {
     const normalized = skillReferenceText(content).replace(/\s+/g, ' ').trim()
     if (normalized.length === 0) {
-      return '新对话'
+      return getDefaultSessionTitleText()
     }
     return normalized
   }

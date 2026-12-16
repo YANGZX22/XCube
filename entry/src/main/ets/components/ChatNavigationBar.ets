@@ -20,11 +20,12 @@ import {
 } from '../utils/WrappedMaterialSupport'
 import { ChatMarkdownHybridRenderer } from './ChatMarkdownHybridRenderer'
 import { getAppUiState } from '../state/AppUiState'
+import { formatSessionTitleForDisplay } from '../utils/ChatSessionDisplayHelper'
 
 @ComponentV2
 export struct ChatNavigationBar {
   // 会话标题
-  @Param sessionTitle: string = '新对话'
+  @Param sessionTitle: string = ''
   // 当前模型ID
   @Param currentModelId: string = ''
   // 当前服务商ID
@@ -213,7 +214,7 @@ export struct ChatNavigationBar {
                   Row() {
                     if (this.titleContainsLatex()) {
                       ChatMarkdownHybridRenderer({
-                        content: this.normalizeLatexInTitle(this.sessionTitle),
+                        content: this.normalizeLatexInTitle(this.getDisplaySessionTitle()),
                         isInputEnded: true,
                         incrementalAnalysis: false,
                         chatFontSize: 16,
@@ -221,14 +222,14 @@ export struct ChatNavigationBar {
                         latexFontSize: 16,
                         textColorOverride: getAppUiState().themeTextPrimary,
                         titleColorOverride: getAppUiState().themeTextPrimary,
-                        themeRenderKey: this.sessionTitle
+                        themeRenderKey: this.getDisplaySessionTitle()
                       })
                         .layoutWeight(1)
                         .constraintSize({ maxHeight: 20 })
                         .clip(true)
                         .backgroundColor(Color.Transparent)
                     } else {
-                      Text(this.sessionTitle)
+                      Text(this.getDisplaySessionTitle())
                         .fontSize(15)
                         .fontWeight(FontWeight.Bold)
                         .fontColor($r('app.color.text_primary'))
@@ -353,9 +354,13 @@ export struct ChatNavigationBar {
     return $r('app.string.select_model')
   }
 
+  private getDisplaySessionTitle(): string {
+    return formatSessionTitleForDisplay(this.sessionTitle)
+  }
+
   // 开始编辑标题
   private startEditingTitle(): void {
-    this.editingTitleInput = this.sessionTitle
+    this.editingTitleInput = this.getDisplaySessionTitle()
     this.isEditingTitle = true
     // 长按进入编辑态后，主动请求输入框焦点，确保软键盘及时弹出
     setTimeout(() => {
@@ -369,15 +374,16 @@ export struct ChatNavigationBar {
   private finishEditingTitle(): void {
     this.isEditingTitle = false
     const newTitle = this.editingTitleInput.trim()
-    if (newTitle !== '' && newTitle !== this.sessionTitle) {
+    if (newTitle !== '' && newTitle !== this.getDisplaySessionTitle()) {
       this.onTitleChanged(newTitle)
     }
   }
 
   private titleContainsLatex(): boolean {
-    return /\$.+?\$/.test(this.sessionTitle) ||
-      this.sessionTitle.includes('\\(') ||
-      this.sessionTitle.includes('\\[')
+    const title = this.getDisplaySessionTitle()
+    return /\$.+?\$/.test(title) ||
+      title.includes('\\(') ||
+      title.includes('\\[')
   }
 
   private normalizeLatexInTitle(title: string): string {

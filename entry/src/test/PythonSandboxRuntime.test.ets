@@ -85,16 +85,35 @@ import {
   PyodideRuntimeService,
   PyodideState
 } from '../main/ets/services/PyodideRuntimeService'
+import {
+  buildOrderedPyodideMirrorUrls,
+  extractPyodideRelativePath,
+  getPyodideAssetEncoding,
+  getPyodideAssetMimeType,
+  PYODIDE_MIRROR_BASES,
+  validatePyodideAssetBytes
+} from '../main/ets/services/PyodideRuntimeCacheService'
+import { util } from '@kit.ArkTS'
 
 class DetachedRuntimeTestHost implements PyodideHost {
   runCount: number = 0
+  resetCount: number = 0
+  onResetCallback: (() => void) | null = null
+  onRunCallback: ((requestId: string) => void) | null = null
 
-  runPython(_requestId: string, _codeB64: string, _varsB64: string, _packagesB64: string,
+  runPython(requestId: string, _codeB64: string, _varsB64: string, _packagesB64: string,
     _workspaceB64: string): void {
     this.runCount += 1
+    if (this.onRunCallback !== null) {
+      this.onRunCallback(requestId)
+    }
   }
 
   resetPython(): boolean {
+    this.resetCount += 1
+    if (this.onResetCallback !== null) {
+      this.onResetCallback()
+    }
     return true
   }
 }
@@ -562,6 +581,70 @@ export default function pythonSandboxRuntimeTest() {
       const schemaJson = JSON.stringify(buildPythonSandboxRawSchema())
       expect(schemaJson.includes('images 中的 markdown 字段')).assertTrue()
       expect(schemaJson.includes('图片不会在气泡顶部自动展示')).assertTrue()
+    })
+
+    it('sanitizes_pyodide_asset_paths_and_orders_fallback_mirrors', 0, () => {
+      expect(extractPyodideRelativePath('https://cdn.jsdelivr.net/pyodide/v0.29.4/full/pyodide.asm.wasm?v=1'))
+        .assertEqual('v0.29.4/full/pyodide.asm.wasm')
+      expect(extractPyodideRelativePath('https://jsd.onmicrosoft.cn/pyodide/v314.0.6/full/pyodide.mjs'))
+        .assertEqual('v314.0.6/full/pyodide.mjs')
+      expect(extractPyodideRelativePath('https://cdn.jsdelivr.net/pyodide/../secret.txt')).assertEqual(null)
+      expect(extractPyodideRelativePath('https://cdn.jsdelivr.net/pyodide/v0.29.4/full/bad\\file.js')).assertEqual(null)
+      expect(extractPyodideRelativePath('https://example.com/pyodide/v0.29.4/full/pyodide.js')).assertEqual(null)
+
+      expect(getPyodideAssetMimeType('v0.29.4/full/pyodide.asm.wasm')).assertEqual('application/wasm')
+      expect(getPyodideAssetEncoding('application/wasm')).assertEqual('')
+      expect(getPyodideAssetMimeType('v314.0.6/full/pyodide.mjs')).assertEqual('text/javascript')
+      expect(getPyodideAssetEncoding('text/javascript')).assertEqual('utf-8')
+      expect(getPyodideAssetMimeType('v0.29.4/full/pyodide-lock.json')).assertEqual('application/json')
+      expect(getPyodideAssetMimeType('v0.29.4/full/numpy-2.0.0.whl')).assertEqual('application/zip')
+
+      const preferred = 'https://jsd.onmicrosoft.cn/pyodide/'
+      const ordered = buildOrderedPyodideMirrorUrls('v0.29.4/full/pyodide.js', preferred)
+      expect(ordered.length).assertEqual(PYODIDE_MIRROR_BASES.length)
+      expect(ordered[0]).assertEqual('https://jsd.onmicrosoft.cn/pyodide/v0.29.4/full/pyodide.js')
+    })
+
+    it('validates_pyodide_asset_magic_bytes_before_caching', 0, () => {
+      const encoder = new util.TextEncoder()
+      const wasmOk = new Uint8Array([0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00]).buffer
+      const htmlErr = encoder.encodeInto('<!DOCTYPE html><html><body>502</body></html>').buffer
+      const zipOk = new Uint8Array([0x50, 0x4B, 0x03, 0x04, 0x00]).buffer
+      const jsonOk = encoder.encodeInto('  {"info":{}}').buffer
+      const jsOk = encoder.encodeInto('export function loadPyodide() {}').buffer
+
+      expect(validatePyodideAssetBytes('v0.29.4/full/pyodide.asm.wasm', wasmOk)).assertTrue()
+      expect(validatePyodideAssetBytes('v0.29.4/full/pyodide.asm.wasm', htmlErr)).assertFalse()
+      expect(validatePyodideAssetBytes('v0.29.4/full/python_stdlib.zip', zipOk)).assertTrue()
+      expect(validatePyodideAssetBytes('v0.29.4/full/python_stdlib.zip', htmlErr)).assertFalse()
+      expect(validatePyodideAssetBytes('v0.29.4/full/pyodide-lock.json', jsonOk)).assertTrue()
+      expect(validatePyodideAssetBytes('v0.29.4/full/pyodide-lock.json', htmlErr)).assertFalse()
+      expect(validatePyodideAssetBytes('v314.0.6/full/pyodide.mjs', jsOk)).assertTrue()
+      expect(validatePyodideAssetBytes('v314.0.6/full/pyodide.mjs', htmlErr)).assertFalse()
+    })
+
+    it('restarts_and_recovers_automatically_after_failed_pyodide_startup', 0, async () => {
+      const runtime = new PyodideRuntimeService()
+      const host = new DetachedRuntimeTestHost()
+      runtime.attachHost(host)
+      runtime.onError('network offline')
+      expect(runtime.getState()).assertEqual(PyodideState.FAILED)
+
+      host.onResetCallback = () => {
+        runtime.onReady()
+      }
+      host.onRunCallback = (requestId: string) => {
+        runtime.onResult(requestId, JSON.stringify({ ok: true, stdout: ['ok'], exitCode: 0 }))
+      }
+
+      const result = await runtime.run('print("ok")', undefined, [])
+      expect(host.resetCount).assertEqual(1)
+      expect(host.runCount).assertEqual(1)
+      expect(runtime.getState()).assertEqual(PyodideState.READY)
+      expect(result.ok).assertTrue()
+      expect(result.stdout[0]).assertEqual('ok')
+
+      runtime.detachHost(host)
     })
   })
 }

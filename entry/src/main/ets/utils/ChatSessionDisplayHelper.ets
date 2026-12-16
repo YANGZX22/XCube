@@ -1,10 +1,22 @@
 import { skillReferenceText } from './SlashCommandUtils'
 import { ChatSession, MessageAttachment } from '../models/ChatModels'
 import { DEFAULT_ASSISTANT_ID } from '../models/AssistantModels'
-import { getAnnotatedDisplayText } from './LocalizedTextUtils'
+import { getAnnotatedDisplayText, pickLocalizedText } from './LocalizedTextUtils'
 
 export const SESSION_DRAFT_TAG_TEXT: string = '草稿'
 export const SESSION_DRAFT_PREFIX: string = `[${SESSION_DRAFT_TAG_TEXT}]`
+
+export function getDefaultSessionTitleText(): string {
+  return pickLocalizedText('新对话', 'New Chat')
+}
+
+export function formatSessionTitleForDisplay(title: string): string {
+  const trimmed = title.trim()
+  if (trimmed === '' || trimmed === '新对话' || trimmed === 'New Chat') {
+    return getDefaultSessionTitleText()
+  }
+  return title
+}
 
 export function getSessionsForAssistant(sessions: ChatSession[], assistantId: string): ChatSession[] {
   return sessions.filter((session: ChatSession): boolean => (session.assistantId || DEFAULT_ASSISTANT_ID) === assistantId)

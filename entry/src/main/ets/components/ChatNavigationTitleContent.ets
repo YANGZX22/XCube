@@ -8,6 +8,7 @@ import { ChatMarkdownHybridRenderer } from './ChatMarkdownHybridRenderer'
 import { ProviderIconSmall } from './ProviderIcon'
 import { getAppUiState } from '../state/AppUiState'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
+import { formatSessionTitleForDisplay } from '../utils/ChatSessionDisplayHelper'
 import { buildModelIconRenderData, ModelIconRenderData } from '../utils/ModelIconRenderUtils'
 import { VisualEffectsMode } from '../models/ThemeColors'
 import {
@@ -61,7 +62,7 @@ export function buildChatNavigationTitleBar(owner: Object, title: () => void, to
 
 @ComponentV2
 export struct ChatNavigationTitleContent {
-  @Param sessionTitle: string = '新对话'
+  @Param sessionTitle: string = ''
   @Param currentModelId: string = ''
   @Param currentProviderId: string = ''
   @Param currentModelName: string = ''
@@ -156,10 +157,15 @@ export struct ChatNavigationTitleContent {
     return $r('app.string.select_model')
   }
 
+  private getDisplaySessionTitle(): string {
+    return formatSessionTitleForDisplay(this.sessionTitle)
+  }
+
   private titleContainsLatex(): boolean {
-    return /\$.+?\$/.test(this.sessionTitle) ||
-      this.sessionTitle.includes('\\(') ||
-      this.sessionTitle.includes('\\[')
+    const title = this.getDisplaySessionTitle()
+    return /\$.+?\$/.test(title) ||
+      title.includes('\\(') ||
+      title.includes('\\[')
   }
 
   private normalizeLatexInTitle(title: string): string {
@@ -174,7 +180,7 @@ export struct ChatNavigationTitleContent {
       return
     }
     this.onWillEditTitle()
-    this.editingTitleInput = this.sessionTitle
+    this.editingTitleInput = this.getDisplaySessionTitle()
     this.isEditingTitle = true
     setTimeout(() => {
       if (this.isEditingTitle) {
@@ -186,7 +192,7 @@ export struct ChatNavigationTitleContent {
   private finishEditingTitle(): void {
     this.isEditingTitle = false
     const nextTitle = this.editingTitleInput.trim()
-    if (nextTitle !== '' && nextTitle !== this.sessionTitle) {
+    if (nextTitle !== '' && nextTitle !== this.getDisplaySessionTitle()) {
       this.onTitleChanged(nextTitle)
     }
   }
@@ -467,7 +473,7 @@ export struct ChatNavigationTitleContent {
             })
 
           Stack({ alignContent: Alignment.End }) {
-            Text(this.sessionTitle)
+            Text(this.getDisplaySessionTitle())
               .fontFamily(MANUSCRIPT_HEADING_FONT)
               .fontSize(20)
               .fontWeight(FontWeight.Medium)
@@ -560,7 +566,7 @@ export struct ChatNavigationTitleContent {
             Row() {
               if (this.titleContainsLatex()) {
                 ChatMarkdownHybridRenderer({
-                  content: this.normalizeLatexInTitle(this.sessionTitle),
+                  content: this.normalizeLatexInTitle(this.getDisplaySessionTitle()),
                   isInputEnded: true,
                   incrementalAnalysis: false,
                   chatFontSize: 15,
@@ -568,14 +574,14 @@ export struct ChatNavigationTitleContent {
                   latexFontSize: 15,
                   textColorOverride: '#000000',
                   titleColorOverride: '#000000',
-                  themeRenderKey: this.sessionTitle
+                  themeRenderKey: this.getDisplaySessionTitle()
                 })
                   .layoutWeight(1)
                   .constraintSize({ maxHeight: 22 })
                   .clip(true)
                   .backgroundColor(Color.Transparent)
               } else {
-                Text(this.sessionTitle)
+                Text(this.getDisplaySessionTitle())
                   .layoutWeight(1)
                   .fontSize(15)
                   .fontWeight(FontWeight.Bold)

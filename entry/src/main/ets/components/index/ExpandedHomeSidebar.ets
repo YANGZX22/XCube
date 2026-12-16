@@ -13,6 +13,7 @@ import {
 } from '../../pages/index/IndexTabsVisibilityHelper'
 import { getAppUiState } from '../../state/AppUiState'
 import {
+  formatSessionTitleForDisplay,
   getSessionPreviewBodyText,
   hasSessionDraftContent,
   SESSION_DRAFT_TAG_TEXT
@@ -46,6 +47,7 @@ export struct ExpandedHomeSidebar {
   @Event onOpenSession: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onSearchChange: (text: string) => void = (_text: string): void => {}
   @Event onToggleFilter: () => void = (): void => {}
+  @Event onOpenBalance: () => void = (): void => {}
   @Event onOpenAssistantSwitcher: () => void = (): void => {}
   @Event onToggleFavorite: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onShareSession: (session: ChatSession) => void = (_session: ChatSession): void => {}
@@ -226,7 +228,7 @@ export struct ExpandedHomeSidebar {
     Button({ type: ButtonType.Normal, stateEffect: true }) {
       Column({ space: 2 }) {
         Row({ space: 6 }) {
-          Text(session.title || $r('app.string.widget_new_chat_name'))
+          Text(formatSessionTitleForDisplay(session.title))
             .fontFamily(this.isManuscriptMode ? MANUSCRIPT_HEADING_FONT : '')
             .fontSize(13.5)
             .fontWeight(this.isSessionActive(session) ? FontWeight.Medium : FontWeight.Regular)
@@ -339,6 +341,13 @@ export struct ExpandedHomeSidebar {
           .backgroundColor(this.sidebarCardFillColor)
           .onClick((): void => this.onOpenAssistantSwitcher())
         }
+
+        this.HeaderIconButton(
+          (): Resource => $r('sys.symbol.creditcard'),
+          (): boolean => false,
+          pickLocalizedText('余额查询', 'Balance'),
+          (): void => this.onOpenBalance()
+        )
 
         this.HeaderIconButton(
           (): Resource => this.filterType === SessionFilterType.FAVORITE
