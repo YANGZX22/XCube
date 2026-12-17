@@ -108,7 +108,17 @@ function ensureTestAbilityCompatibilityProxy(modulePath: string): void {
   )
 }
 
+function syncTermsMarkdownRawfile(modulePath: string): void {
+  const rootTermsPath = join(modulePath, '..', 'TERMS.md')
+  if (!existsSync(rootTermsPath)) {
+    return
+  }
+  const rawfileTermsPath = join(modulePath, 'src', 'main', 'resources', 'rawfile', 'TERMS.md')
+  writeFileIfChanged(rawfileTermsPath, readFileSync(rootTermsPath, 'utf-8'))
+}
+
 function ensureOhosTestCompatibilityArtifacts(modulePath: string): void {
+  syncTermsMarkdownRawfile(modulePath)
   ensureGeneratedOhosTestModuleJson(modulePath)
   ensureGeneratedOhosTestIndexPage(modulePath)
   ensureTestAbilityCompatibilityProxy(modulePath)
