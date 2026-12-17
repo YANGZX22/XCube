@@ -147,7 +147,7 @@ export class ChatSessionStore {
           event.permissionLevel
         )
         message.toolCalls.push(toolCall)
-        if (event.toolResult !== '') {
+        if (event.toolResult !== '' || event.status === 'completed' || event.status === 'failed') {
           message.toolResults.push(new ToolResult(
             event.toolCallId,
             event.toolResult,

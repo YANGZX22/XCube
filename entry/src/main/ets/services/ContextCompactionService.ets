@@ -505,42 +505,72 @@ export class ContextCompactionService {
       return result
     }
 
-    const anchor = this.resolveAnchor(messages, keepRecentTurns, reserveTrailingTurn, heavyEnough)
-    const anchorIndex = anchor.anchorIndex
-    if (anchorIndex < 0) {
+    const minAnchorIndex = heavyEnough ? 0 : 1
+    if (!heavyEnough && messages.length < MIN_COMPACTABLE_MESSAGE_COUNT) {
       result.status = ContextCompactionStatus.SKIPPED
       result.message = '当前对话历史过短，无需压缩；请直接回答用户问题'
       return result
     }
 
-    const keptMessages = messages.slice(anchorIndex + 1)
-    const firstRetainedId = keptMessages.length > 0 ? keptMessages[0].id : ''
-    // The request projection includes precisely the replayed text, tools and loaded attachments.
-    let afterTokens: number
-    if (estimateSavings !== undefined) {
-      afterTokens = Math.max(0, usedTokens - estimateSavings(firstRetainedId, summary))
-    } else {
-      const oldSummary = previousSummary === '' ? 0 :
-        estimateExtraPromptTokens([ContextCompactionService.buildSummaryRequestPrompt(previousSummary)])
-      const fixedTokens = Math.max(0, usedTokens - estimateMessagesTokens(messages) - oldSummary)
-      const summaryTokens = estimateExtraPromptTokens([ContextCompactionService.buildSummaryRequestPrompt(summary)])
-      afterTokens = fixedTokens + estimateMessagesTokens(keptMessages) + summaryTokens
+    const oldSummary = previousSummary === '' ? 0 :
+      estimateExtraPromptTokens([ContextCompactionService.buildSummaryRequestPrompt(previousSummary)])
+    const fixedTokens = estimateSavings !== undefined ? 0 :
+      Math.max(0, usedTokens - estimateMessagesTokens(messages) - oldSummary)
+    const summaryTokens = estimateSavings !== undefined ? 0 :
+      estimateExtraPromptTokens([ContextCompactionService.buildSummaryRequestPrompt(summary)])
+
+    let selectedAnchorIndex = -1
+    let selectedKeepTurns = keepRecentTurns
+    let selectedAfterTokens = usedTokens
+    let hadCandidateAnchor = false
+    let previousCandidateAnchor = -1
+
+    for (let turns = keepRecentTurns; turns >= 0; turns--) {
+      const candidateIndex = this.resolveAnchorIndexForTurns(messages, turns, reserveTrailingTurn)
+      if (candidateIndex >= minAnchorIndex && candidateIndex !== previousCandidateAnchor) {
+        previousCandidateAnchor = candidateIndex
+        hadCandidateAnchor = true
+        const candidateKept = messages.slice(candidateIndex + 1)
+        const candidateFirstRetainedId = candidateKept.length > 0 ? candidateKept[0].id : ''
+        // The request projection includes precisely the replayed text, tools and loaded attachments.
+        const candidateAfter = estimateSavings !== undefined
+          ? Math.max(0, usedTokens - estimateSavings(candidateFirstRetainedId, summary))
+          : fixedTokens + estimateMessagesTokens(candidateKept) + summaryTokens
+        if (candidateAfter < usedTokens) {
+          selectedAnchorIndex = candidateIndex
+          selectedKeepTurns = turns
+          selectedAfterTokens = candidateAfter
+          break
+        }
+      }
+      if (!heavyEnough) {
+        break
+      }
     }
-    if (afterTokens >= usedTokens) {
+
+    if (!hadCandidateAnchor) {
+      result.status = ContextCompactionStatus.SKIPPED
+      result.message = '当前对话历史过短，无需压缩；请直接回答用户问题'
+      return result
+    }
+    if (selectedAnchorIndex < 0) {
       // 压完反而更大：原文丢了、窗口没省下来，之后还会只剩“没有可压缩的更早历史”。
       result.status = ContextCompactionStatus.SKIPPED
       result.message = '这段历史压缩后不会更省（摘要的开销不小于被它替换掉的内容），请直接回答用户当前的问题'
       return result
     }
+
+    const keptMessages = messages.slice(selectedAnchorIndex + 1)
+    const firstRetainedId = keptMessages.length > 0 ? keptMessages[0].id : ''
     result.status = ContextCompactionStatus.APPLIED
     result.summary = summary
-    result.anchorMessageId = messages[anchorIndex].id
-    result.keptRecentTurns = anchor.keepRecentTurns
+    result.anchorMessageId = messages[selectedAnchorIndex].id
+    result.keptRecentTurns = selectedKeepTurns
     result.firstRetainedId = firstRetainedId
-    result.compactedMessageCount = anchorIndex + 1
+    result.compactedMessageCount = selectedAnchorIndex + 1
     result.keptMessageCount = keptMessages.length
     result.beforeTokens = usedTokens
-    result.afterTokens = afterTokens
+    result.afterTokens = selectedAfterTokens
     result.message = '对话历史已压缩为摘要，请基于摘要继续回答用户当前的问题'
 
     console.info(

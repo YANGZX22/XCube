@@ -27,7 +27,8 @@ import {
   SubAgentTaskArguments
 } from './SubAgentArgumentParser'
 import { ToolExecutionContext } from './ToolRegistry'
-import { ReasoningRequestStrategy } from './ProviderCompatibilityRegistry'
+import { CompatibilityProviderInfo, ReasoningRequestStrategy } from './ProviderCompatibilityRegistry'
+import { resolveCompactionSummaryReasoningLevel } from '../utils/RequestCompactionPlan'
 
 export const SUB_AGENT_TOOL_ID: string = 'sub_agent'
 
@@ -1247,7 +1248,8 @@ ${knowledgeSearchRule}
     return `${head}\n\n……（中间记录过长已省略）……\n\n${tail}`
   }
 
-  // 摘要只要一段纯文本，不需要推理，也不该为它多付一份思考 token
+  // 摘要只要一段纯文本：保留模型的真实推理策略以发送显式关闭开关（如 thinking=disabled / Kimi 去 temperature），
+  // 对强制思考模型则自动选择其支持的最低思考档位，避免关闭策略导致默认全量思考或协议 400
   private buildCompactionApiConfig(source: AIApiConfig): AIApiConfig {
     const config: AIApiConfig = {
       providerId: source.providerId,
@@ -1258,11 +1260,28 @@ ${knowledgeSearchRule}
       apiPath: source.apiPath,
       openaiTransport: source.openaiTransport,
       customHeadersJson: source.customHeadersJson,
-      modelParameters: source.modelParameters
+      modelParameters: source.modelParameters,
+      modelSupportsReasoning: source.modelSupportsReasoning,
+      modelReasoningStrategyOverride: source.modelReasoningStrategyOverride,
+      modelReasoningEfforts: source.modelReasoningEfforts
     }
-    config.modelReasoningStrategyOverride = ReasoningRequestStrategy.NONE
-    config.modelSupportsReasoning = false
     return config
+  }
+
+  private resolveSubAgentSummaryReasoningLevel(config: AIApiConfig, modelId: string): string {
+    const providerInfo: CompatibilityProviderInfo = {
+      providerId: config.providerId,
+      baseUrl: config.baseUrl,
+      apiStyle: config.apiStyle,
+      openaiTransport: config.openaiTransport
+    }
+    return resolveCompactionSummaryReasoningLevel(
+      providerInfo,
+      modelId,
+      config.modelSupportsReasoning === true,
+      config.modelReasoningStrategyOverride,
+      config.modelReasoningEfforts ?? []
+    )
   }
 
   private async requestSubAgentSummary(
@@ -1271,6 +1290,7 @@ ${knowledgeSearchRule}
     droppedMessages: RequestMessage[]
   ): Promise<string> {
     const apiConfig = this.buildCompactionApiConfig(runtime.apiConfig)
+    const summaryReasoningLevel = this.resolveSubAgentSummaryReasoningLevel(apiConfig, runtime.modelId)
     const requestMessages: RequestMessage[] = [
       new RequestMessage('system', ContextCompactionService.buildSubAgentSummarySystemPrompt(session.name, runtime.promptLanguage)),
       new RequestMessage('user',
@@ -1283,7 +1303,7 @@ ${knowledgeSearchRule}
       apiConfig,
       requestMessages,
       runtime.modelId,
-      ReasoningLevel.OFF
+      summaryReasoningLevel
     )
     const maxOutputTokens = resolveRequestMaxOutputTokens(
       runtime.maxTokens,
@@ -1291,14 +1311,47 @@ ${knowledgeSearchRule}
       estimatedInput
     )
     try {
-      const result = await isolated.sendChatRequest(
+      let result = await isolated.sendChatRequest(
         apiConfig,
         requestMessages,
         runtime.modelId,
         0.3,
-        maxOutputTokens
+        maxOutputTokens,
+        summaryReasoningLevel
       )
-      if (!result.success) {
+      let cleaned = result.success ? result.content.replace(/<think>[\s\S]*?<\/think>/g, '').trim() : ''
+      if (cleaned.length < MIN_COMPACT_SUMMARY_LENGTH) {
+        const retryConfig: AIApiConfig = {
+          providerId: apiConfig.providerId,
+          providerType: apiConfig.providerType,
+          apiStyle: apiConfig.apiStyle,
+          apiKey: apiConfig.apiKey,
+          baseUrl: apiConfig.baseUrl,
+          apiPath: apiConfig.apiPath,
+          openaiTransport: apiConfig.openaiTransport,
+          customHeadersJson: apiConfig.customHeadersJson,
+          modelParameters: apiConfig.modelParameters,
+          modelSupportsReasoning: false,
+          modelReasoningStrategyOverride: ReasoningRequestStrategy.NONE,
+          modelReasoningEfforts: []
+        }
+        const retryIsolated = AIApiService.createIsolated()
+        const retryResult = await retryIsolated.sendChatRequest(
+          retryConfig,
+          requestMessages,
+          runtime.modelId,
+          0.3,
+          maxOutputTokens,
+          ReasoningLevel.AUTO
+        )
+        if (retryResult.success) {
+          result = retryResult
+          cleaned = retryResult.content.replace(/<think>[\s\S]*?<\/think>/g, '').trim()
+        } else if (!result.success) {
+          result = retryResult
+        }
+      }
+      if (!result.success && cleaned.length < MIN_COMPACT_SUMMARY_LENGTH) {
         console.error('SubAgentService',
           `[${session.name}] compaction summary failed: ${result.errorMessage}`)
         return ''
@@ -1313,7 +1366,7 @@ ${knowledgeSearchRule}
         usage !== null ? (usage.cache_read_tokens ?? 0) : 0,
         usage !== null ? (usage.cache_write_tokens ?? 0) : 0
       )
-      return result.content.trim()
+      return cleaned
     } catch (error) {
       console.error('SubAgentService',
         `[${session.name}] compaction summary error: ${JSON.stringify(error)}`)

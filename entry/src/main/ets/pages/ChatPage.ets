@@ -753,6 +753,7 @@ export struct ChatPage {
       if (live !== null) {
         this.applyLiveContextUsage(live)
       } else {
+        this.contextUsageIsLive = false
         this.scheduleContextUsageRefresh()
       }
     })

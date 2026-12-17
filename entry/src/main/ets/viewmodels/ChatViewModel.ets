@@ -1,6 +1,14 @@
 import { getAnnotatedDisplayText, getAnnotatedRequestText, getAppPromptLanguage } from '../utils/LocalizedTextUtils'
 import { PromptLanguage, pickPromptText } from '../utils/PromptLanguageUtils'
-import { RequestCompactionPlan, takeSummaryBatch } from '../utils/RequestCompactionPlan'
+import {
+  buildSummaryTranscriptUserMessage,
+  normalizeCompactionSummaryMessages,
+  RequestCompactionPlan,
+  resolveCompactionSummaryOutputBudget,
+  resolveCompactionSummaryReasoningLevel,
+  selectAutomaticCompactionCut,
+  takeSummaryBatch
+} from '../utils/RequestCompactionPlan'
 import { selectToolRound, ToolRoundOptions } from '../utils/ToolRoundPolicy'
 import { getToolProgressStop, isToolProgressStop } from '../utils/ToolProgressGuard'
 import { getDatabaseService, DatabaseService } from '../services/DatabaseService'
@@ -1336,7 +1344,7 @@ export class ChatViewModel {
     preserveToolProtocol: boolean = false
   ): RequestMessage[] {
     const historyMessages: RequestMessage[] = []
-    const session = this.currentSession
+    const session = this.getCurrentSession()
     if (session !== null && ContextCompactionService.isCompactionValidForMessages(session, messages)) {
       historyMessages.push(new RequestMessage('system',
         ContextCompactionService.buildSummaryRequestPrompt(session.contextSummary, getAppPromptLanguage())))
@@ -1573,6 +1581,16 @@ export class ChatViewModel {
     update(session)
     const visible = this.sessionStore.getCurrentSession()
     if (visible !== null && visible !== session && visible.id === session.id) update(visible)
+    if (this.currentSession !== null && this.currentSession !== session &&
+      this.currentSession !== visible && this.currentSession.id === session.id) {
+      update(this.currentSession)
+    }
+    this.pendingAIMessages.forEach((info: PendingAIMessageInfo): void => {
+      if (info.session !== null && info.session !== session && info.session !== visible &&
+        info.session !== this.currentSession && info.session.id === session.id) {
+        update(info.session)
+      }
+    })
   }
 
   private async getToolPromptOptions(tools: ToolDefinition[]): Promise<ToolPromptOptions> {
@@ -1719,7 +1737,7 @@ export class ChatViewModel {
     const compactionService = getContextCompactionService()
     await compactionService.ensurePreferencesLoaded()
 
-    const session = this.currentSession
+    const session = this.getCurrentSession()
     if (session === null || session.id === '') {
       return this.buildManualCompactionFailure(ContextCompactionStatus.UNAVAILABLE, '当前没有可压缩的会话上下文')
     }
@@ -1810,7 +1828,139 @@ export class ChatViewModel {
     return result
   }
 
-  // 用当前对话模型跑一次非流式请求，只为拿到压缩摘要（不写入聊天记录）
+  private buildCompatibleSummaryRetryConfig(config: AIApiConfig): AIApiConfig {
+    return {
+      providerId: config.providerId,
+      providerType: config.providerType,
+      apiStyle: config.apiStyle,
+      apiKey: config.apiKey,
+      baseUrl: config.baseUrl,
+      apiPath: config.apiPath,
+      openaiTransport: config.openaiTransport,
+      customHeadersJson: config.customHeadersJson,
+      modelReasoningStrategyOverride: ReasoningRequestStrategy.NONE,
+      modelSupportsReasoning: false,
+      modelSupportsVision: config.modelSupportsVision,
+      modelSupportsDocuments: config.modelSupportsDocuments,
+      modelParameters: config.modelParameters,
+      modelReasoningEfforts: []
+    }
+  }
+
+  private runSummaryStreamOnce(
+    apiConfig: AIApiConfig,
+    input: RequestMessage[],
+    modelId: string,
+    maxOutputTokens: number,
+    reasoningLevel: string,
+    activeRequestId: string = '',
+    isCancelled?: () => boolean
+  ): Promise<AIApiResult> {
+    return new Promise<AIApiResult>((resolve) => {
+      if (isCancelled?.()) {
+        resolve({
+          success: false,
+          content: '',
+          errorMessage: 'Request cancelled',
+          usage: null,
+          reasoningContent: ''
+        })
+        return
+      }
+      const streamService = AIApiService.createIsolated()
+      let streamedText = ''
+      let streamedReasoning = ''
+      let latestUsage: UsageInfo | null = null
+      let settled = false
+      let streamHttp: http.HttpRequest | null = null
+      const finish = (result: AIApiResult): void => {
+        if (settled) {
+          return
+        }
+        settled = true
+        resolve(result)
+      }
+      const abortIfCancelled = (): boolean => {
+        if (!isCancelled?.()) {
+          return false
+        }
+        if (streamHttp !== null) {
+          try {
+            streamHttp.destroy()
+          } catch (_err) {}
+        }
+        finish({
+          success: false,
+          content: '',
+          errorMessage: 'Request cancelled',
+          usage: latestUsage,
+          reasoningContent: streamedReasoning
+        })
+        return true
+      }
+
+      try {
+        streamHttp = streamService.streamChatRequest(
+          apiConfig,
+          input,
+          modelId,
+          (chunk: string): void => {
+            if (abortIfCancelled()) {
+              return
+            }
+            streamedText += chunk
+          },
+          (): void => {
+            if (abortIfCancelled()) {
+              return
+            }
+            finish({
+              success: true,
+              content: streamedText,
+              errorMessage: '',
+              usage: latestUsage,
+              reasoningContent: streamedReasoning
+            })
+          },
+          (error: string): void => {
+            finish({
+              success: false,
+              content: streamedText,
+              errorMessage: error,
+              usage: latestUsage,
+              reasoningContent: streamedReasoning
+            })
+          },
+          0.3,
+          maxOutputTokens,
+          (reasoningChunk: string): void => {
+            if (abortIfCancelled()) {
+              return
+            }
+            streamedReasoning += reasoningChunk
+          },
+          undefined,
+          reasoningLevel,
+          (usage: UsageInfo): void => {
+            latestUsage = usage
+          }
+        )
+        if (activeRequestId !== '' && this.activeRequests.has(activeRequestId)) {
+          this.updateActiveRequestHandle(activeRequestId, streamHttp)
+        }
+      } catch (err) {
+        finish({
+          success: false,
+          content: '',
+          errorMessage: err instanceof Error ? err.message : JSON.stringify(err),
+          usage: null,
+          reasoningContent: ''
+        })
+      }
+    })
+  }
+
+  // 用当前对话模型通过独立流式请求生成压缩摘要（不写入聊天记录，兼容强制思考模型与流式网关）
   private async requestCompactionSummary(
     provider: ModelProvider,
     apiKey: string,
@@ -1821,39 +1971,86 @@ export class ChatViewModel {
     onSummaryUsage: CompactionSummaryUsageSink | null = null,
     cut?: RequestCompactionPlan,
     summaryOutputBudget?: number,
-    isCancelled?: () => boolean
+    isCancelled?: () => boolean,
+    activeRequestId: string = ''
   ): Promise<string> {
-    const requestMessages: RequestMessage[] = [
+    const language = getAppPromptLanguage()
+    const instructions: RequestMessage[] = [
       new RequestMessage(
         'system',
-        automatic ? ContextCompactionService.buildAutomaticSummarySystemPrompt(getAppPromptLanguage()) :
-          ContextCompactionService.buildManualSummarySystemPrompt(getAppPromptLanguage())
+        automatic ? ContextCompactionService.buildAutomaticSummarySystemPrompt(language) :
+          ContextCompactionService.buildManualSummarySystemPrompt(language)
       )
     ]
-    const goalSummaryPrompt = buildConversationGoalSummaryPrompt(session.conversationGoal, getAppPromptLanguage())
+    const goalSummaryPrompt = buildConversationGoalSummaryPrompt(session.conversationGoal, language)
     if (goalSummaryPrompt !== '') {
-      requestMessages.push(new RequestMessage('system', goalSummaryPrompt))
+      instructions.push(new RequestMessage('system', goalSummaryPrompt))
     }
-    const prefixLength = requestMessages.length
+    const previousSummaryMessages: RequestMessage[] = []
+    const rawConversation: RequestMessage[] = []
     if (cut !== undefined) {
-      const question = messages.find(message => message.id === cut.firstRetainedId)
-      if (cut.throughToolCallId !== '' && question !== undefined) {
-        requestMessages.push(new RequestMessage('user', this.buildManualCompactionHistoryText(question)))
+      for (const removedMsg of cut.removed) {
+        if (removedMsg.role === 'system' && removedMsg.content.trim() !== '') {
+          previousSummaryMessages.push(new RequestMessage('system', removedMsg.content.trim()))
+        }
       }
-      for (const message of cut.removed) {
-        // This isolated request has no tools. Supply calls and paired results as a transcript.
-        const lines: string[] = []
-        if (message.content !== '') lines.push(message.content)
-        for (const call of message.toolCalls) lines.push(`Tool ${call.id} · ${call.functionName}: ${call.arguments}`)
-        if (message.role === 'tool') lines.unshift(`Tool result ${message.toolCallId}`)
-        requestMessages.push(new RequestMessage(message.role === 'tool' ? 'user' : message.role,
-          lines.join('\n'), this.cloneAttachments(message.attachments)))
+      if (previousSummaryMessages.length === 0 &&
+        ContextCompactionService.isCompactionValidForMessages(session, messages)) {
+        previousSummaryMessages.push(
+          new RequestMessage('system', ContextCompactionService.buildSummaryRequestPrompt(session.contextSummary, language))
+        )
+      }
+      const effectiveForCut = ContextCompactionService.getEffectiveMessages(session, messages)
+      const anchorIndex = cut.throughToolCallId === '' && cut.anchorMessageId !== ''
+        ? effectiveForCut.findIndex((item: ChatMessage): boolean => item.id === cut.anchorMessageId)
+        : -1
+      if (anchorIndex >= 0) {
+        // Turn-boundary automatic compaction uses the exact same proven message extractor as manual /compact.
+        const coveredMessages = effectiveForCut.slice(0, anchorIndex + 1)
+        for (let i = 0; i < coveredMessages.length; i++) {
+          const message = coveredMessages[i]
+          if (message.role === MessageRole.SYSTEM) {
+            continue
+          }
+          const summaryText = this.buildManualCompactionHistoryText(message)
+          if (summaryText === '' && message.attachments.length === 0) {
+            continue
+          }
+          rawConversation.push(new RequestMessage(
+            message.role,
+            summaryText,
+            this.cloneAttachments(message.attachments)
+          ))
+        }
+      } else {
+        const question = messages.find(message => message.id === cut.firstRetainedId)
+        if (cut.throughToolCallId !== '' && question !== undefined) {
+          rawConversation.push(new RequestMessage('user', this.buildManualCompactionHistoryText(question)))
+        }
+        for (const message of cut.removed) {
+          if (message.role === 'system') {
+            continue
+          }
+          const lines: string[] = []
+          if (message.content !== '') lines.push(message.content)
+          for (const call of message.toolCalls) lines.push(`Tool ${call.id} · ${call.functionName}: ${call.arguments}`)
+          if (message.role === 'tool') lines.unshift(`Tool result ${message.toolCallId}`)
+          const clonedAttachments = this.cloneAttachments(message.attachments)
+          if (lines.join('\n').trim() === '' && clonedAttachments.length === 0) {
+            continue
+          }
+          rawConversation.push(new RequestMessage(
+            message.role === 'assistant' ? 'assistant' : 'user',
+            lines.join('\n'),
+            clonedAttachments
+          ))
+        }
       }
     } else {
       // 已压缩过的会话：先带上旧摘要，保证新摘要仍然自包含
       if (ContextCompactionService.isCompactionValidForMessages(session, messages)) {
-        requestMessages.push(
-          new RequestMessage('system', ContextCompactionService.buildSummaryRequestPrompt(session.contextSummary, getAppPromptLanguage()))
+        previousSummaryMessages.push(
+          new RequestMessage('system', ContextCompactionService.buildSummaryRequestPrompt(session.contextSummary, language))
         )
       }
       const effectiveMessages = ContextCompactionService.getEffectiveMessages(session, messages)
@@ -1866,16 +2063,14 @@ export class ChatViewModel {
         if (summaryText === '' && message.attachments.length === 0) {
           continue
         }
-        // 原生附件交给供应商的文件/视觉管线重新读取；非原生附件会在下方过滤，
-        // 其真实读取内容来自已持久化的工具结果文本。
-        requestMessages.push(new RequestMessage(
+        rawConversation.push(new RequestMessage(
           message.role,
           summaryText,
           this.cloneAttachments(message.attachments)
         ))
       }
     }
-    requestMessages.push(new RequestMessage('user', ContextCompactionService.buildManualSummaryUserPrompt(getAppPromptLanguage())))
+    const summaryPromptText = ContextCompactionService.buildManualSummaryUserPrompt(language)
 
     const apiConfig: AIApiConfig = {
       providerId: provider.id,
@@ -1888,16 +2083,25 @@ export class ChatViewModel {
       customHeadersJson: provider.customHeadersJson !== '' ? provider.customHeadersJson : undefined
     }
     applyModelRequestSettings(apiConfig, this.getConfiguredModel(provider.id, modelId))
-    // 摘要是一次性的结构化输出，不需要推理过程，也不该为它多付一份思考 token
-    apiConfig.modelReasoningStrategyOverride = ReasoningRequestStrategy.NONE
-    apiConfig.modelSupportsReasoning = false
+    const providerInfo: CompatibilityProviderInfo = {
+      providerId: provider.id,
+      baseUrl: provider.baseUrl,
+      apiStyle: provider.apiStyle,
+      openaiTransport: apiConfig.openaiTransport
+    }
+    const summaryReasoningLevel = resolveCompactionSummaryReasoningLevel(
+      providerInfo,
+      modelId,
+      apiConfig.modelSupportsReasoning === true,
+      apiConfig.modelReasoningStrategyOverride,
+      apiConfig.modelReasoningEfforts ?? []
+    )
 
     try {
-      // 流式解析状态是实例级的，摘要请求用独立实例，避免污染正在进行的对话请求
       const isolatedApiService = AIApiService.createIsolated()
-      await this.prepareHistoryAttachments(requestMessages)
+      await this.prepareHistoryAttachments(rawConversation)
       await this.prepareUnsupportedAttachmentsForRequest(
-        requestMessages,
+        rawConversation,
         session.id,
         provider.id,
         modelId,
@@ -1906,30 +2110,123 @@ export class ChatViewModel {
         provider.baseUrl,
         provider.apiStyle
       )
-      await isolatedApiService.prepareProviderDocumentMessages(apiConfig, requestMessages, undefined, session.id)
+      await isolatedApiService.prepareProviderDocumentMessages(apiConfig, rawConversation, undefined, session.id)
+      const pending = normalizeCompactionSummaryMessages(rawConversation, language)
+      if (pending.length === 0) {
+        console.warn('ChatViewModel', '[CompactionSummary] Normalized pending conversation is empty')
+        return ''
+      }
       const window = this.getCurrentModelContextWindow(provider.id, modelId)
       const maximum = this.getConfiguredMaxOutputTokens(provider.id, modelId)
-      const output = Math.min(summaryOutputBudget ?? maximum, maximum,
-        window > 0 ? Math.max(1, Math.floor(window / 4)) : maximum)
+      const output = resolveCompactionSummaryOutputBudget(
+        maximum,
+        window,
+        summaryReasoningLevel,
+        summaryOutputBudget
+      )
+      const fullCompatibleOutput = resolveCompactionSummaryOutputBudget(
+        maximum,
+        window,
+        ReasoningLevel.AUTO
+      )
       const estimate = (input: RequestMessage[]): number =>
-        isolatedApiService.estimateRequestInputTokens(apiConfig, input, modelId, ReasoningLevel.OFF)
-      const instructions = requestMessages.slice(0, prefixLength)
-      const prompt = requestMessages[requestMessages.length - 1]
-      const pending = requestMessages.slice(prefixLength, -1)
+        isolatedApiService.estimateRequestInputTokens(apiConfig, input, modelId, summaryReasoningLevel)
       let summary = ''
       while (pending.length > 0) {
         if (isCancelled?.()) return ''
         const prefix = instructions.slice()
-        if (summary !== '') prefix.push(new RequestMessage('system',
-          ContextCompactionService.buildSummaryRequestPrompt(summary, getAppPromptLanguage())))
-        const batch = takeSummaryBatch(pending, (data: RequestMessage[]): boolean =>
-          window <= 0 || estimate(prefix.concat(data, [prompt])) + output <= window)
-        if (batch.length === 0) return ''
-        const input = prefix.concat(batch, [prompt])
-        const estimatedInput = estimate(input)
-        const response = await isolatedApiService.sendChatRequest(apiConfig, input, modelId, 0.3,
-          resolveRequestMaxOutputTokens(output, window, estimatedInput))
-        if (!response.success) {
+        if (summary !== '') {
+          prefix.push(new RequestMessage('system',
+            ContextCompactionService.buildSummaryRequestPrompt(summary, language)))
+        } else {
+          for (let i = 0; i < previousSummaryMessages.length; i++) {
+            prefix.push(previousSummaryMessages[i])
+          }
+        }
+        const batch = takeSummaryBatch(pending, (data: RequestMessage[]): boolean => {
+          const transcriptMsg = buildSummaryTranscriptUserMessage(data, summaryPromptText, language)
+          return window <= 0 || estimate(prefix.concat([transcriptMsg])) + output <= window
+        })
+        if (batch.length === 0) {
+          console.warn('ChatViewModel', '[CompactionSummary] Could not fit summary batch into model window')
+          return ''
+        }
+        const transcriptUserMsg = buildSummaryTranscriptUserMessage(batch, summaryPromptText, language)
+        const input = prefix.concat([transcriptUserMsg])
+        let estimatedInput = estimate(input)
+        let response = await this.runSummaryStreamOnce(
+          apiConfig,
+          input,
+          modelId,
+          resolveRequestMaxOutputTokens(output, window, estimatedInput),
+          summaryReasoningLevel,
+          activeRequestId,
+          isCancelled
+        )
+        if (!response.success &&
+          !isCancelled?.() &&
+          this.isNativeAttachmentRejection(response.errorMessage) &&
+          this.hasNativeAttachmentsInMessages(input)) {
+          await this.degradeNativeAttachmentsToText(
+            input,
+            session.id,
+            provider.id,
+            modelId,
+            response.errorMessage
+          )
+          estimatedInput = estimate(input)
+          response = await this.runSummaryStreamOnce(
+            apiConfig,
+            input,
+            modelId,
+            resolveRequestMaxOutputTokens(output, window, estimatedInput),
+            summaryReasoningLevel,
+            activeRequestId,
+            isCancelled
+          )
+        }
+
+        let cleaned = response.success ? this.stripReasoningTags(response.content).trim() : ''
+        if (!isCancelled?.() && cleaned.length < MIN_COMPACT_SUMMARY_LENGTH) {
+          console.warn(
+            'ChatViewModel',
+            `[CompactionSummary] Primary attempt incomplete (success=${response.success}, len=${cleaned.length}, err=${response.errorMessage}); retrying with compatible config`
+          )
+          const compatibleConfig = this.buildCompatibleSummaryRetryConfig(apiConfig)
+          const retryMaxTokens = resolveRequestMaxOutputTokens(fullCompatibleOutput, window, estimatedInput)
+          const streamRetry = await this.runSummaryStreamOnce(
+            compatibleConfig,
+            input,
+            modelId,
+            retryMaxTokens,
+            ReasoningLevel.AUTO,
+            activeRequestId,
+            isCancelled
+          )
+          if (streamRetry.success) {
+            response = streamRetry
+            cleaned = this.stripReasoningTags(streamRetry.content).trim()
+          }
+          if (!isCancelled?.() && cleaned.length < MIN_COMPACT_SUMMARY_LENGTH) {
+            const nonStreamService = AIApiService.createIsolated()
+            const nonStreamRetry = await nonStreamService.sendChatRequest(
+              compatibleConfig,
+              input,
+              modelId,
+              0.3,
+              retryMaxTokens,
+              ReasoningLevel.AUTO
+            )
+            if (nonStreamRetry.success) {
+              response = nonStreamRetry
+              cleaned = this.stripReasoningTags(nonStreamRetry.content).trim()
+            } else if (!response.success) {
+              response = nonStreamRetry
+            }
+          }
+        }
+
+        if (!response.success && cleaned.length < MIN_COMPACT_SUMMARY_LENGTH) {
           console.error('ChatViewModel', `Compaction summary failed: ${response.errorMessage}`)
           return ''
         }
@@ -1942,50 +2239,44 @@ export class ChatViewModel {
             reported?.cache_read_tokens ?? 0, reported?.cache_write_tokens ?? 0
           )
         }
-        summary = this.stripReasoningTags(response.content).trim()
-        if (summary.length < MIN_COMPACT_SUMMARY_LENGTH) return ''
+        summary = cleaned
+        if (summary.length < MIN_COMPACT_SUMMARY_LENGTH) {
+          console.warn('ChatViewModel', `[CompactionSummary] Summary too short (${summary.length} chars)`)
+          return ''
+        }
       }
       return summary
     } catch (error) {
-      console.error('ChatViewModel', `Manual compaction summary error: ${JSON.stringify(error)}`)
+      console.error('ChatViewModel', `Compaction summary error: ${JSON.stringify(error)}`)
       return ''
+    } finally {
+      if (activeRequestId !== '' && this.activeRequests.has(activeRequestId)) {
+        this.updateActiveRequestHandle(activeRequestId, null)
+      }
     }
   }
 
-  private automaticRequestCut(session: ChatSession | null, source: ChatMessage[], messages: RequestMessage[],
-    assistant: ChatMessage, estimate: (input: RequestMessage[]) => ContextUsage, before: number): RequestCompactionPlan | null {
-    if (session === null) return null
-    const language = getAppPromptLanguage()
-    let best: RequestCompactionPlan | null = null
-    let smallest = before
-    const active = RequestCompactionPlan.forActiveTools(messages, assistant.parentId, assistant.id)
-    if (active !== null) {
-      const projected = estimate(active.withSummary('', language))
-      if (projected.usedTokens < before) {
-        if (!projected.overThreshold) return active
-        best = active
-        smallest = projected.usedTokens
-      }
-      const latest = RequestCompactionPlan.forActiveTools(messages, assistant.parentId, assistant.id, false)
-      if (latest !== null && latest.throughToolCallId !== active.throughToolCallId &&
-        estimate(latest.withSummary('', language)).usedTokens < smallest) return latest
-      if (best !== null) return best
-    }
-    const history = ContextCompactionService.getEffectiveMessages(session, source)
-    let previousAnchor = -1
-    for (let turns = DEFAULT_COMPACT_KEEP_RECENT_TURNS; turns >= 0; turns--) {
-      const index = getContextCompactionService().automaticHistoryAnchor(history, turns)
-      if (index < 0 || index === previousAnchor || index + 1 >= history.length) continue
-      previousAnchor = index
-      const cut = RequestCompactionPlan.beforeUser(messages, history[index + 1].id, history[index].id)
-      if (cut === null || !cut.removed.some(message => message.role !== 'system')) continue
-      const projected = estimate(cut.withSummary('', language))
-      if (projected.usedTokens >= smallest) continue
-      if (!projected.overThreshold) return cut
-      smallest = projected.usedTokens
-      best = cut
-    }
-    return best
+  private automaticRequestCut(
+    session: ChatSession | null,
+    source: ChatMessage[],
+    messages: RequestMessage[],
+    assistant: ChatMessage,
+    estimate: (input: RequestMessage[]) => ContextUsage,
+    before: number,
+    continuation: RequestMessage[] = [],
+    tokenScale: number = 1
+  ): RequestCompactionPlan | null {
+    return selectAutomaticCompactionCut(
+      session,
+      source,
+      messages,
+      assistant,
+      estimate,
+      before,
+      getAppPromptLanguage(),
+      continuation,
+      tokenScale
+    )
   }
 
   private async applyCompactionToRequestMessages(session: ChatSession, result: ContextCompactionResult,
@@ -1997,6 +2288,8 @@ export class ChatViewModel {
     // Publishing a new round also invalidates late input reports from the discarded HTTP stream.
     if (this.liveContexts.has(requestId) || this.activeRequests.has(requestId)) {
       this.beginLiveContextRound(requestId, session.id, providerId, modelId, usage)
+    } else {
+      this.contextListeners.forEach(listener => listener(session.id))
     }
   }
 
@@ -2014,8 +2307,10 @@ export class ChatViewModel {
       const before = estimate(messages).usedTokens
       const available = before - estimate(cut.withSummary('', language).concat(continuation)).usedTokens
       if (available <= 0) return this.buildManualCompactionFailure(ContextCompactionStatus.SKIPPED, '没有可释放的输入空间')
+      // Use the same full configured max-output ceiling as manual /compact so reasoning models
+      // (e.g. mimo-v2.6-pro, deepseek-reasoner) never exhaust max_completion_tokens during thinking.
       const summary = await this.requestCompactionSummary(provider, apiConfig.apiKey, modelId, session,
-        source, true, onSummaryUsage, cut, Math.max(1, Math.floor(available / 2)), isCancelled)
+        source, true, onSummaryUsage, cut, undefined, isCancelled, requestId)
       if (isCancelled()) return this.buildManualCompactionFailure(ContextCompactionStatus.UNAVAILABLE, '自动压缩已取消')
       if (summary.length < MIN_COMPACT_SUMMARY_LENGTH) {
         return this.buildManualCompactionFailure(ContextCompactionStatus.INVALID, '模型未返回有效摘要')
@@ -2023,6 +2318,10 @@ export class ChatViewModel {
       const rebuilt = cut.withSummary(summary, language).concat(continuation)
       const after = estimate(rebuilt)
       if (after.usedTokens >= before) return this.buildManualCompactionFailure(ContextCompactionStatus.SKIPPED, '摘要无法减少本轮输入')
+      console.info(
+        'ChatViewModel',
+        `[AutoCompact] Applied session=${session.id} anchor=${cut.anchorMessageId} tokens=${before}->${after.usedTokens} (${after.percent}%)`
+      )
       const result = new ContextCompactionResult()
       result.sessionId = session.id
       result.summary = summary
@@ -2052,9 +2351,12 @@ export class ChatViewModel {
       apiConfig.providerId, modelId, reasoningLevel)
     const before = estimate(requestMessages)
     if (session === null || isCancelled() || !service.isEnabled() || !before.overThreshold) return before
-    const question = session.messages.find(message => message.id === assistant.parentId)
+    const question = session.messages.find(message => message.id === assistant.parentId) ??
+      history.find(message => message.id === assistant.parentId)
     if (question === undefined) return before
-    const source = history.concat([question])
+    const source = history.length > 0 && history[history.length - 1].id === question.id
+      ? history.slice()
+      : history.concat([question])
     const cut = this.automaticRequestCut(session, source, requestMessages, assistant, estimate, before.usedTokens)
     if (cut === null) return before
     this.beginLiveContextRound(requestId, session.id, apiConfig.providerId, modelId, before)
@@ -4871,9 +5173,14 @@ Use relevant facts already present in these results to answer directly. Report m
       apiConfig, input, apiConfig.providerId, modelId, reasoningLevel,
       roundSelection.tools, false, roundSelection.toolChoice)
     let roundContextUsage = estimateRound(requestMessages)
+    const effectiveRuntimeSource = snapshotSession !== null &&
+      snapshotSession.contextSummaryAnchorId === aiMessage.id &&
+      !compactionSourceMessages.some((item: ChatMessage): boolean => item.id === aiMessage.id)
+      ? compactionSourceMessages.concat([aiMessage])
+      : compactionSourceMessages
     const runtime = compactionService.getRuntime(requestId)
     if (runtime !== null) {
-      runtime.messages = ContextCompactionService.getEffectiveMessages(snapshotSession, compactionSourceMessages)
+      runtime.messages = ContextCompactionService.getEffectiveMessages(snapshotSession, effectiveRuntimeSource)
       runtime.previousSummary = snapshotSession?.contextSummary ?? ''
       runtime.estimateSavings = (id: string, summary: string): number => {
         const kept = this.compactedRequestMessages(requestMessages, id, summary)
@@ -4881,11 +5188,11 @@ Use relevant facts already present in these results to answer directly. Report m
       }
     }
     const completedToolCount = aiMessage.toolResults.length
-    const nextCut = (): RequestCompactionPlan | null => {
+    const nextCut = (continuation: RequestMessage[] = [], tokenScale: number = 1): RequestCompactionPlan | null => {
       if (automaticCompactionState.lastAttemptedToolCount === completedToolCount || !compactionService.isEnabled()) return null
       automaticCompactionState.lastAttemptedToolCount = completedToolCount
-      return this.automaticRequestCut(snapshotSession, compactionSourceMessages, requestMessages, aiMessage,
-        estimateRound, roundContextUsage.usedTokens)
+      return this.automaticRequestCut(snapshotSession, effectiveRuntimeSource, requestMessages, aiMessage,
+        estimateRound, roundContextUsage.usedTokens, continuation, tokenScale)
     }
     const recordSummaryUsage: CompactionSummaryUsageSink = (input: number, output: number, exact: boolean,
       cacheRead: number, cacheWrite: number): void => {
@@ -4899,7 +5206,7 @@ Use relevant facts already present in these results to answer directly. Report m
       this.beginContextCompactionUi(aiMessage)
       onAIMessageUpdated(aiMessage)
       const result = await this.compactContextAutomaticallyForRequest(apiConfig, modelId, snapshotSession,
-        compactionSourceMessages, requestMessages, boundaryCut, [], estimateRound, isCancelledFn, requestId, recordSummaryUsage)
+        effectiveRuntimeSource, requestMessages, boundaryCut, [], estimateRound, isCancelledFn, requestId, recordSummaryUsage)
       if (isCancelledFn()) return
       this.finishContextCompactionUi(aiMessage, result.applied)
       onAIMessageUpdated(aiMessage)
@@ -5153,10 +5460,8 @@ Use relevant facts already present in these results to answer directly. Report m
         (promptTokens + generatedTokens) * 100 < window * threshold)) {
         return
       }
-      const cut = nextCut()
-      if (cut === null) return
-      // 当前流已经把部分内容写进 aiMessage。先冻结本轮回调并销毁连接，再用隔离请求
-      // 生成摘要；续轮仍向同一个 aiMessage 追加内容，因此 UI 不会拆成第二个气泡。
+      // 当前流已经把部分内容写进 aiMessage。先构造续答消息与真实 token 比例再去切锚点，
+      // 防止浅切点加上已流式内容后反而无法减重，或因本地估算偏低过早停在浅切点。
       const interruptedStructuredToolCall = roundHasToolCallDelta
       const partialContent = !interruptedStructuredToolCall && streamedContentLength > 0 && aiMessage.content.length >= streamedContentLength ?
         aiMessage.content.substring(aiMessage.content.length - streamedContentLength) : ''
@@ -5165,7 +5470,14 @@ Use relevant facts already present in these results to answer directly. Report m
         continuation.push(new RequestMessage('assistant', partialContent))
         continuation.push(new RequestMessage('system',
           ContextCompactionService.buildAutomaticContinuationPrompt(true, getAppPromptLanguage())))
-        if (estimateRound(cut.withSummary('', getAppPromptLanguage()).concat(continuation)).usedTokens >= estimatedRoundInput) return
+      }
+      const tokenScale = observedPromptTokens > estimatedRoundInput && estimatedRoundInput > 0
+        ? observedPromptTokens / estimatedRoundInput
+        : 1
+      const cut = nextCut(continuation, tokenScale)
+      if (cut === null) return
+      if (estimateRound(cut.withSummary('', getAppPromptLanguage()).concat(continuation)).usedTokens >= estimatedRoundInput) {
+        return
       }
       if (interruptedStructuredToolCall) {
         // 不完整的 function call 不能作为 assistant 历史回灌。丢弃这一轮尚未闭合的结构化调用，
@@ -5195,7 +5507,7 @@ Use relevant facts already present in these results to answer directly. Report m
 
       const resumeAfterCompaction = async (): Promise<void> => {
         const automaticResult = await this.compactContextAutomaticallyForRequest(apiConfig, modelId, snapshotSession,
-          compactionSourceMessages, requestMessages, cut, continuation, estimateRound, isCancelledFn, requestId, recordSummaryUsage)
+          effectiveRuntimeSource, requestMessages, cut, continuation, estimateRound, isCancelledFn, requestId, recordSummaryUsage)
         if (isCancelledFn()) {
           return
         }

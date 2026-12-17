@@ -12,6 +12,7 @@ import {
   ModelInfo,
   OpenAITransport,
   ProviderType,
+  ReasoningLevel,
   ToolCall,
   ToolDefinition,
   ToolFunction,
@@ -42,8 +43,18 @@ import {
   resolveModelBillingPrices,
   RequestTokenUsageTracker
 } from '../main/ets/utils/ModelBillingUtils'
-import { ContextCompactionService } from '../main/ets/services/ContextCompactionService'
-import { RequestCompactionPlan, takeSummaryBatch } from '../main/ets/utils/RequestCompactionPlan'
+import { ContextCompactionService, ContextCompactionStatus } from '../main/ets/services/ContextCompactionService'
+import {
+  buildSummaryTranscriptUserMessage,
+  frameSummaryBatchForProvider,
+  normalizeCompactionSummaryMessages,
+  RequestCompactionPlan,
+  resolveCompactionSummaryOutputBudget,
+  resolveCompactionSummaryReasoningLevel,
+  selectAutomaticCompactionCut,
+  takeSummaryBatch
+} from '../main/ets/utils/RequestCompactionPlan'
+import { CompatibilityProviderInfo } from '../main/ets/services/ProviderCompatibilityRegistry'
 import { PromptLanguage } from '../main/ets/utils/PromptLanguageUtils'
 import { AIApiConfig, AIApiService, RequestMessage } from '../main/ets/services/AIApiService'
 
@@ -567,6 +578,269 @@ export default function tokenAccountingTest() {
       expect(restored.billingOffPeakInputPricePerMillion).assertEqual(3.25)
       expect(restored.billingOffPeakOutputPricePerMillion).assertEqual(6.5)
       expect(restored.billingOffPeakCacheReadPricePerMillion).assertEqual(0.325)
+    })
+
+    it('automatic_compaction_cut_steps_past_tiny_early_turn_to_create_headroom_and_shrink_progress_bar', 0, () => {
+      const u1 = new ChatMessage('u1', MessageRole.USER, '你好')
+      const a1 = new ChatMessage('a1', MessageRole.ASSISTANT, '你好！请问有什么可以帮您？')
+      a1.parentId = u1.id
+      const u2 = new ChatMessage('u2', MessageRole.USER, '分析第一份架构日志：' + '模块A调用链耗时数据 '.repeat(260))
+      u2.parentId = a1.id
+      const a2 = new ChatMessage('a2', MessageRole.ASSISTANT, '第一份日志结论：' + '瓶颈在序列化与索引扫描 '.repeat(260))
+      a2.parentId = u2.id
+      const u3 = new ChatMessage('u3', MessageRole.USER, '分析第二份压测日志：' + '连接池排队与GC停顿明细 '.repeat(260))
+      u3.parentId = a2.id
+      const a3 = new ChatMessage('a3', MessageRole.ASSISTANT, '第二份日志结论：' + '连接池上限偏低且批处理过大 '.repeat(260))
+      a3.parentId = u3.id
+      const u4 = new ChatMessage('u4', MessageRole.USER, '请结合前两份分析给出最终改造清单')
+      u4.parentId = a3.id
+      const ai4 = new ChatMessage('a4', MessageRole.ASSISTANT, '')
+      ai4.parentId = u4.id
+
+      const source: ChatMessage[] = [u1, a1, u2, a2, u3, a3, u4]
+      const session = new ChatSession('s-auto', 'Auto compact test', 'gpt-4o', 'openai')
+      session.messages = source.slice()
+
+      const toReq = (msg: ChatMessage): RequestMessage => {
+        const req = new RequestMessage(msg.role, msg.content)
+        if (msg.role === MessageRole.USER) {
+          req.conversationUserId = msg.id
+        }
+        return req
+      }
+      const requestMessages: RequestMessage[] = [
+        new RequestMessage('system', '你是系统架构助手。'),
+        toReq(u1), toReq(a1), toReq(u2), toReq(a2), toReq(u3), toReq(a3), toReq(u4)
+      ]
+
+      const api = AIApiService.createIsolated()
+      const config: AIApiConfig = {
+        providerId: 'openai',
+        providerType: ProviderType.OPENAI,
+        apiStyle: ApiStyle.OPENAI,
+        apiKey: '',
+        baseUrl: 'https://api.openai.com/v1'
+      }
+      const rawBefore = api.estimateRequestInputBreakdown(config, requestMessages, 'gpt-4o').total
+      // Set window so current request sits right around ~81% of input budget (just over 80% threshold).
+      const targetInputBudget = Math.floor(rawBefore / 0.81)
+      const windowTokens = targetInputBudget + 500
+      const estimate = (input: RequestMessage[]) => {
+        const total = api.estimateRequestInputBreakdown(config, input, 'gpt-4o').total
+        const compacted = input.some((m: RequestMessage): boolean =>
+          m.role === 'system' && m.content.startsWith('[对话历史压缩摘要]'))
+        return buildContextUsageFromRequestTokens(total, windowTokens, 500, 80, compacted)
+      }
+
+      const beforeUsage = estimate(requestMessages)
+      expect(beforeUsage.overThreshold).assertTrue()
+
+      const cut = selectAutomaticCompactionCut(
+        session,
+        source,
+        requestMessages,
+        ai4,
+        estimate,
+        beforeUsage.usedTokens,
+        PromptLanguage.ZH_CN
+      )
+      expect(cut !== null).assertTrue()
+      if (cut === null) return
+      // Must NOT stop at a1 (which only removes tiny "你好" turn and leaves usage ~80.5%);
+      // must step deeper to a2 (or a3) so post-compaction usage drops well below 80%.
+      expect(cut.anchorMessageId !== 'a1').assertTrue()
+
+      const summary = '用户此前提供了第一份架构日志与第二份压测日志，已确认瓶颈位于序列化、索引扫描、连接池上限偏低及批处理过大。'
+      const rebuilt = cut.withSummary(summary, PromptLanguage.ZH_CN)
+      const afterUsage = estimate(rebuilt)
+      expect(afterUsage.compacted).assertTrue()
+      expect(afterUsage.overThreshold).assertFalse()
+      expect(afterUsage.percent < 65).assertTrue()
+
+      // Simulate persisting compaction to session and verifying idle progress-bar projection on next turn.
+      session.contextSummary = summary
+      session.contextSummaryAnchorId = cut.anchorMessageId
+      session.contextSummaryThroughToolCallId = cut.throughToolCallId
+      ai4.content = '改造清单：1. 调整连接池上限；2. 拆分批处理；3. 补充复合索引。'
+      const completedMessages = source.concat([ai4])
+      const effectiveNextTurn = ContextCompactionService.getEffectiveMessages(session, completedMessages)
+      expect(effectiveNextTurn.length < completedMessages.length).assertTrue()
+      const nextRequest: RequestMessage[] = [
+        new RequestMessage('system', '你是系统架构助手。'),
+        new RequestMessage('system', ContextCompactionService.buildSummaryRequestPrompt(session.contextSummary, PromptLanguage.ZH_CN))
+      ]
+      for (let i = 0; i < effectiveNextTurn.length; i++) {
+        nextRequest.push(toReq(effectiveNextTurn[i]))
+      }
+      const nextIdleUsage = estimate(nextRequest)
+      expect(nextIdleUsage.compacted).assertTrue()
+      expect(nextIdleUsage.overThreshold).assertFalse()
+    })
+
+    it('automatic_compaction_cut_prefers_older_turns_over_slicing_active_tool_calls_and_scales_reported_tokens', 0, () => {
+      const u1 = new ChatMessage('u1', MessageRole.USER, '历史问题一 '.repeat(300))
+      const a1 = new ChatMessage('a1', MessageRole.ASSISTANT, '历史回答一 '.repeat(300))
+      a1.parentId = u1.id
+      const u2 = new ChatMessage('u2', MessageRole.USER, '当前问题：查询今日日程')
+      u2.parentId = a1.id
+      const a2 = new ChatMessage('a2', MessageRole.ASSISTANT, '')
+      a2.parentId = u2.id
+      const call1 = new ToolCall('call_1', 'read_schedule', '{"date":"2026-12-17"}')
+      a2.toolCalls = [call1]
+      a2.toolResults = [new ToolResult('call_1', '{"events":["14:00 评审"]}')]
+
+      const source: ChatMessage[] = [u1, a1, u2]
+      const session = new ChatSession('s-tool-order', 'Tool priority test', 'gpt-4o', 'openai')
+
+      const reqU1 = new RequestMessage('user', u1.content)
+      reqU1.conversationUserId = u1.id
+      const reqA1 = new RequestMessage('assistant', a1.content)
+      const reqU2 = new RequestMessage('user', u2.content)
+      reqU2.conversationUserId = u2.id
+      const reqToolCall = RequestMessage.createAssistantWithToolCalls('', [call1])
+      const reqToolRes = RequestMessage.createToolResultMessage('call_1', '{"events":["14:00 评审"]}')
+      const requestMessages: RequestMessage[] = [
+        new RequestMessage('system', 'system'),
+        reqU1, reqA1, reqU2, reqToolCall, reqToolRes
+      ]
+
+      const api = AIApiService.createIsolated()
+      const config: AIApiConfig = {
+        providerId: 'openai',
+        providerType: ProviderType.OPENAI,
+        apiStyle: ApiStyle.OPENAI,
+        apiKey: '',
+        baseUrl: 'https://api.openai.com/v1'
+      }
+      const localBefore = api.estimateRequestInputBreakdown(config, requestMessages, 'gpt-4o').total
+      // Local estimate is only ~65% of budget, but provider reported 85% (tokenScale = 85 / 65).
+      const inputBudget = Math.floor(localBefore / 0.65)
+      const estimate = (input: RequestMessage[]) => {
+        const total = api.estimateRequestInputBreakdown(config, input, 'gpt-4o').total
+        return buildContextUsageFromRequestTokens(total, inputBudget + 200, 200, 80, false)
+      }
+
+      const cut = selectAutomaticCompactionCut(
+        session,
+        source,
+        requestMessages,
+        a2,
+        estimate,
+        localBefore,
+        PromptLanguage.ZH_CN,
+        [],
+        0.85 / 0.65
+      )
+      expect(cut !== null).assertTrue()
+      if (cut === null) return
+      // Should compact older finished turn (anchor = a1, throughToolCallId = '') rather than slicing call_1!
+      expect(cut.anchorMessageId).assertEqual('a1')
+      expect(cut.throughToolCallId).assertEqual('')
+    })
+
+    it('normalize_and_frame_summary_messages_prevent_empty_or_assistant_first_400_errors', 0, () => {
+      const unloadedImage = new MessageAttachment('att-old-img', AttachmentType.IMAGE, 'diagram.png', '/tmp/d.png', 'image/png')
+      unloadedImage.base64Data = ''
+      const emptyReasoningOnlyAssistant = new RequestMessage('assistant', '')
+      emptyReasoningOnlyAssistant.reasoningContent = 'internal thought only'
+
+      const raw: RequestMessage[] = [
+        emptyReasoningOnlyAssistant,
+        new RequestMessage('assistant', '上一段残余回答A'),
+        new RequestMessage('assistant', '上一段残余回答B'),
+        new RequestMessage('user', '', [unloadedImage]),
+        new RequestMessage('user', '补充说明')
+      ]
+      const normalized = normalizeCompactionSummaryMessages(raw, PromptLanguage.ZH_CN)
+      // Consecutive assistants merged into 1; unloaded-attachment user + follow-up user merged into 1.
+      expect(normalized.length).assertEqual(2)
+      expect(normalized[0].role).assertEqual('assistant')
+      expect(normalized[0].content.includes('上一段残余回答A')).assertTrue()
+      expect(normalized[0].content.includes('上一段残余回答B')).assertTrue()
+      expect(normalized[1].role).assertEqual('user')
+      expect(normalized[1].content.includes('diagram.png')).assertTrue()
+      expect(normalized[1].content.includes('att-old-img')).assertTrue()
+      expect(normalized[1].attachments.length).assertEqual(0)
+
+      // Framing must prepend a user message when batch begins with assistant.
+      const framed = frameSummaryBatchForProvider(normalized, PromptLanguage.ZH_CN)
+      expect(framed.length).assertEqual(3)
+      expect(framed[0].role).assertEqual('user')
+      expect(framed[1].role).assertEqual('assistant')
+      expect(framed[2].role).assertEqual('user')
+
+      // Single-user transcript packaging eliminates all assistant/tool wire messages while keeping loaded attachments.
+      const loadedChart = new MessageAttachment('att-chart', AttachmentType.IMAGE, 'chart.png', '/tmp/c.png', 'image/png')
+      loadedChart.base64Data = 'iVBORw0KGgo='
+      const withAssistantImage: RequestMessage[] = normalized.concat([
+        new RequestMessage('assistant', '生成了对比图', [loadedChart])
+      ])
+      const transcriptUser = buildSummaryTranscriptUserMessage(
+        withAssistantImage,
+        '请现在输出上述对话的压缩摘要。',
+        PromptLanguage.ZH_CN
+      )
+      expect(transcriptUser.role).assertEqual('user')
+      expect(transcriptUser.content.includes('<conversation_history>')).assertTrue()
+      expect(transcriptUser.content.includes('[助手]')).assertTrue()
+      expect(transcriptUser.content.includes('生成了对比图')).assertTrue()
+      expect(transcriptUser.content.includes('请现在输出上述对话的压缩摘要。')).assertTrue()
+      expect(transcriptUser.attachments.length).assertEqual(1)
+      expect(transcriptUser.attachments[0].id).assertEqual('att-chart')
+    })
+
+    it('compaction_summary_reasoning_and_budget_preserve_hybrid_disable_and_thinking_headroom', 0, () => {
+      const dashscopeInfo: CompatibilityProviderInfo = {
+        providerId: 'dashscope',
+        baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        apiStyle: ApiStyle.OPENAI
+      }
+      expect(resolveCompactionSummaryReasoningLevel(dashscopeInfo, 'qwen3-max', true)).assertEqual(ReasoningLevel.OFF)
+
+      const mimoTokenPlanInfo: CompatibilityProviderInfo = {
+        providerId: 'mimo_token_plan',
+        baseUrl: 'https://token-plan-cn.xiaomimimo.com/v1',
+        apiStyle: ApiStyle.OPENAI
+      }
+      expect(resolveCompactionSummaryReasoningLevel(mimoTokenPlanInfo, 'mimo-v2.6-pro', true)).assertEqual(ReasoningLevel.AUTO)
+      expect(resolveCompactionSummaryOutputBudget(32768, 256000, ReasoningLevel.AUTO)).assertEqual(32768)
+
+      const kimiInfo: CompatibilityProviderInfo = {
+        providerId: 'moonshot',
+        baseUrl: 'https://api.moonshot.cn/v1',
+        apiStyle: ApiStyle.OPENAI
+      }
+      expect(resolveCompactionSummaryReasoningLevel(kimiInfo, 'kimi-k2.5', true)).assertEqual(ReasoningLevel.OFF)
+      // Always-thinking Kimi K3 model does not include OFF, picks lowest valid level.
+      const k3Level = resolveCompactionSummaryReasoningLevel(kimiInfo, 'kimi-k3-preview', true)
+      expect(k3Level !== ReasoningLevel.OFF).assertTrue()
+
+      // Even when caller passes a small preferredBudget (e.g. 120 tokens), summary output budget is never starved.
+      expect(resolveCompactionSummaryOutputBudget(8192, 128000, ReasoningLevel.OFF, 120)).assertEqual(1536)
+      expect(resolveCompactionSummaryOutputBudget(8192, 128000, ReasoningLevel.AUTO, 120)).assertEqual(4096)
+    })
+
+    it('manual_and_tool_compaction_step_past_tiny_greeting_turn_instead_of_skipping', 0, () => {
+      const messages: ChatMessage[] = [
+        new ChatMessage('u0', MessageRole.USER, 'hi'),
+        new ChatMessage('a0', MessageRole.ASSISTANT, 'hello'),
+        new ChatMessage('u1', MessageRole.USER, '日志A '.repeat(600)),
+        new ChatMessage('a1', MessageRole.ASSISTANT, '分析A '.repeat(600)),
+        new ChatMessage('u2', MessageRole.USER, '日志B '.repeat(600)),
+        new ChatMessage('a2', MessageRole.ASSISTANT, '分析B '.repeat(600))
+      ]
+      const summary = '这是一个较详细的阶段性压缩摘要，完整保留了第一份日志与分析的关键指标、根因定位与待办事项。'.repeat(2)
+      const result = ContextCompactionService.getInstance().buildManualCompaction(
+        'session-step-down',
+        messages,
+        summary,
+        4000
+      )
+      // At keepRecentTurns=2, anchor a0 ("hi"/"hello") would be smaller than summary; service steps down to a1!
+      expect(result.status).assertEqual(ContextCompactionStatus.APPLIED)
+      expect(result.anchorMessageId).assertEqual('a1')
+      expect(result.keptRecentTurns).assertEqual(1)
+      expect(result.afterTokens < result.beforeTokens).assertTrue()
     })
   })
 }
