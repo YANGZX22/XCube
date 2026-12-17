@@ -2,7 +2,9 @@ import { getBuiltinBrowserManager } from './BuiltinBrowserManager'
 import { BUILTIN_BROWSER_TOOL_ID, parseBrowserRequest } from './BuiltinBrowserPolicy'
 import { PromptLanguage } from '../utils/PromptLanguageUtils'
 import { ToolCall, ToolConfig, ToolPermissionLevel, ToolResult } from '../models/ChatModels'
-import { ASK_USER_TOOL_ID, PYTHON_SANDBOX_TOOL_ID } from '../config/BuiltinTools'
+import { ASK_USER_TOOL_ID, MAP_SEARCH_ROUTE_TOOL_ID, PYTHON_SANDBOX_TOOL_ID } from '../config/BuiltinTools'
+import { willMapSearchRouteUseCurrentLocation } from './MapKitService'
+import { parseMapSearchRouteToolArguments } from './MapToolArgumentParser'
 import { parsePythonSandboxRequestArguments } from './PythonSandboxService'
 import { getPythonWorkspaceService } from './PythonWorkspaceService'
 import { getToolRegistry, RegisteredTool, ToolExecutionContext, ToolRegistry } from './ToolRegistry'
@@ -60,6 +62,14 @@ export function requiresToolApproval(config: ToolConfig, argumentsJson: string =
       return getBuiltinBrowserManager().requiresApproval(parseBrowserRequest(argumentsJson), sessionId)
     } catch (_error) {
       // Invalid requests go to the executor's validation without opening a confirmation sheet.
+      return false
+    }
+  }
+  if (config.id === MAP_SEARCH_ROUTE_TOOL_ID) {
+    try {
+      return willMapSearchRouteUseCurrentLocation(parseMapSearchRouteToolArguments(argumentsJson))
+    } catch (_error) {
+      // 无效参数交给执行器校验报错，不弹出定位确认窗。
       return false
     }
   }

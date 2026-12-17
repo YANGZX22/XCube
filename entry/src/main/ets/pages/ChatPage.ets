@@ -7346,8 +7346,9 @@ export struct ChatPage {
       this.showRawToolExecutionApprovalArguments = false
       this.showToolExecutionApprovalSafetyUi = toolId !== WRITE_SCHEDULE_TOOL_ID &&
         toolId !== READ_SCHEDULE_TOOL_ID && toolId !== EMAIL_READ_TOOL_ID && toolId !== SAVED_PLACES_TOOL_ID &&
-        toolId !== BUILTIN_BROWSER_TOOL_ID && toolId !== PYTHON_SANDBOX_TOOL_ID
-      this.showToolExecutionApprovalRiskNotice = toolId !== OPEN_MAP_ROUTE_TOOL_ID && toolId !== EMAIL_SEND_TOOL_ID
+        toolId !== BUILTIN_BROWSER_TOOL_ID && toolId !== PYTHON_SANDBOX_TOOL_ID && toolId !== MAP_SEARCH_ROUTE_TOOL_ID
+      this.showToolExecutionApprovalRiskNotice = toolId !== OPEN_MAP_ROUTE_TOOL_ID &&
+        toolId !== EMAIL_SEND_TOOL_ID && toolId !== MAP_SEARCH_ROUTE_TOOL_ID
       const isBrowserCloseApproval = this.isBuiltinBrowserCloseApproval(toolId, argumentsJson)
       this.toolExecutionApprovalMessage = toolId === BUILTIN_BROWSER_TOOL_ID ? (
         isBrowserCloseApproval ? pickLocalizedText(
@@ -7361,6 +7362,9 @@ export struct ChatPage {
       ) : toolId === PYTHON_SANDBOX_TOOL_ID ? pickLocalizedText(
         '允许模型在本对话的工作区访问外部网络、下载文件，并运行下载的 Python 代码和兼容包。你可以随时在工作区顶部关闭联网权限。',
         'Allow the model to access the network, download files, and run downloaded Python code and compatible packages in this workspace. You can turn off Network Access in the workspace at any time.'
+      ) : toolId === MAP_SEARCH_ROUTE_TOOL_ID ? pickLocalizedText(
+        '本次地图查询或路线规划需要读取设备的当前位置。确认后仅用于本次请求，不会在后台持续定位。',
+        'This map search or route plan needs your device\'s current location. Once approved, it is used only for this request and is never tracked in the background.'
       ) : ''
       this.showReadScheduleRangeUi = toolId === READ_SCHEDULE_TOOL_ID
       if (this.showReadScheduleRangeUi) {
@@ -7482,6 +7486,9 @@ export struct ChatPage {
     }
     if (toolId === SAVED_PLACES_TOOL_ID) {
       return pickLocalizedText('确认读取常用地点？', 'Approve Saved Places Read')
+    }
+    if (toolId === MAP_SEARCH_ROUTE_TOOL_ID) {
+      return pickLocalizedText('确认使用当前位置？', 'Allow Using Current Location?')
     }
     return pickLocalizedText('确认工具调用', 'Approve Tool Call')
   }

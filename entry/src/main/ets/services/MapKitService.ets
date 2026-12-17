@@ -266,6 +266,59 @@ export function normalizeMapAction(value: string | undefined): string {
   return MAP_ACTION_SEARCH
 }
 
+function parseMapBooleanFlag(value: boolean | string | undefined, fallback: boolean): boolean {
+  if (value === undefined) {
+    return fallback
+  }
+  if (typeof value === 'boolean') {
+    return value
+  }
+  const normalized = value.trim().toLowerCase()
+  if (normalized === 'true' || normalized === '1' || normalized === 'yes') {
+    return true
+  }
+  if (normalized === 'false' || normalized === '0' || normalized === 'no') {
+    return false
+  }
+  return fallback
+}
+
+function hasValidMapCoordinatePair(value: MapCoordinateArgs | undefined): boolean {
+  if (value === undefined) {
+    return false
+  }
+  const latRaw = value.latitude
+  const lngRaw = value.longitude
+  if (latRaw === undefined || latRaw === '' || lngRaw === undefined || lngRaw === '') {
+    return false
+  }
+  const lat = typeof latRaw === 'number' ? latRaw : Number(latRaw)
+  const lng = typeof lngRaw === 'number' ? lngRaw : Number(lngRaw)
+  return Number.isFinite(lat) && Number.isFinite(lng)
+}
+
+/**
+ * 与 MapKitService.searchPlaces / planRoute 保持完全一致的判定：
+ * 仅当本次地图搜索或路线规划实际需要读取设备当前位置（如当前位置 A -> B 或附近搜索且未给中心坐标）时返回 true；
+ * 明确提供起点/中心地点或坐标（如 B -> C）时返回 false，无需弹窗确认。
+ */
+export function willMapSearchRouteUseCurrentLocation(request: MapSearchRouteRequest): boolean {
+  const action = normalizeMapAction(request.action)
+  if (action === MAP_ACTION_ROUTE) {
+    const originCoordinateArgs = request.originLocation !== undefined ? request.originLocation : request.origin_location
+    const originText = (request.origin || '').trim()
+    if (hasValidMapCoordinatePair(originCoordinateArgs) || originText !== '') {
+      return false
+    }
+    return parseMapBooleanFlag(request.useCurrentLocation ?? request.use_current_location, true)
+  }
+  if (hasValidMapCoordinatePair(request.center)) {
+    return false
+  }
+  const nearby = parseMapBooleanFlag(request.nearby, false)
+  return parseMapBooleanFlag(request.useCurrentLocation ?? request.use_current_location, nearby)
+}
+
 export function shouldDisplayMapResult(toolResultContent: string): boolean {
   const trimmed = toolResultContent.trim()
   if (trimmed === '') {
