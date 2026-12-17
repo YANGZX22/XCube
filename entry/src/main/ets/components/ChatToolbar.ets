@@ -95,6 +95,7 @@ export struct ChatToolbar {
   @Local private reduceEffortMotion: boolean = false
   @Local private pickerProgress: number = 0
   @Local private toolbarWidth: number = 0
+  @Local private toolRowContentWidth: number = 0
   @Local private reasoningBarWidth: number = 0
   @Local private switchingRows: boolean = false
   private rowAnimationGeneration: number = 0
@@ -174,6 +175,12 @@ export struct ChatToolbar {
 
   private get effortLabelSize(): number {
     return this.isManuscriptMode ? 11 : 12
+  }
+
+  private get shouldCenterToolRow(): boolean {
+    return this.toolbarWidth > 0 &&
+      this.toolRowContentWidth > 0 &&
+      this.toolRowContentWidth <= this.toolbarWidth
   }
 
   private get viewportOutsetVp(): number {
@@ -282,60 +289,74 @@ export struct ChatToolbar {
   private ToolRow() {
     Stack({ alignContent: Alignment.TopStart }) {
       Scroll() {
-        Row({ space: this.isManuscriptMode ? 8 : 6 }) {
-          if (this.toolSelectionAvailable) {
-            this.ToolImmersiveChip()
+        Row() {
+          Row({ space: this.isManuscriptMode ? 8 : 6 }) {
+            if (this.toolSelectionAvailable) {
+              this.ToolImmersiveChip()
+            }
+
+            if (this.reasoningAvailable) {
+              this.ReasoningImmersiveChip()
+            }
+
+            this.KnowledgeImmersiveChip()
+
+            this.PageChip(ToolbarPage.WORKSPACE, (): void => this.onOpenWorkspace())
+            this.PageChip(ToolbarPage.BROWSER, (): void => this.onOpenBrowser())
+
+            if (!this.isManuscriptMode) {
+              if (this.showScrollTopAction) {
+                this.QuickActionImmersiveButton({
+                  icon: $r('sys.symbol.arrow_up_to_line'), state: 'idle',
+                  onActivate: () => this.onScrollTopAction()
+                })
+              }
+              if (this.showScrollBottomAction) {
+                this.QuickActionImmersiveButton({
+                  icon: $r('sys.symbol.arrow_down_to_line'), state: this.scrollBottomActionLoading ? 'loading' : 'idle',
+                  onActivate: () => this.onScrollBottomAction()
+                })
+              }
+              if (this.showHistoryAction) {
+                this.QuickActionImmersiveButton({
+                  icon: $r('sys.symbol.ellipsis_message'), state: this.historyPreviewExpanded ? 'active' : 'idle',
+                  onActivate: () => this.onHistoryAction()
+                })
+              }
+              if (this.showCanvasAction) {
+                this.QuickActionImmersiveButton({
+                  icon: $r('sys.symbol.paintbrush_pointed_waveform'), state: this.canvasPanelOpen ? 'active' : 'idle',
+                  onActivate: () => this.onCanvasAction()
+                })
+              }
+              if (this.showPlanAction) {
+                this.QuickActionImmersiveButton({
+                  icon: $r('sys.symbol.list_checkmark'),
+                  state: this.planRunning ? 'loading' : (this.planPanelOpen ? 'active' : 'idle'),
+                  onActivate: () => this.onPlanAction()
+                })
+              }
+            }
           }
-
-          if (this.reasoningAvailable) {
-            this.ReasoningImmersiveChip()
-          }
-
-          this.KnowledgeImmersiveChip()
-
-          this.PageChip(ToolbarPage.WORKSPACE, (): void => this.onOpenWorkspace())
-          this.PageChip(ToolbarPage.BROWSER, (): void => this.onOpenBrowser())
-
-          if (!this.isManuscriptMode) {
-            if (this.showScrollTopAction) {
-              this.QuickActionImmersiveButton({
-                icon: $r('sys.symbol.arrow_up_to_line'), state: 'idle',
-                onActivate: () => this.onScrollTopAction()
-              })
+          .alignItems(VerticalAlign.Center)
+          .clip(false)
+          .onSizeChange((_before: SizeOptions, after: SizeOptions): void => {
+            const width = Number(after.width)
+            if (Number.isFinite(width) && width > 0 && Math.abs(width - this.toolRowContentWidth) > 0.5) {
+              this.toolRowContentWidth = width
             }
-            if (this.showScrollBottomAction) {
-              this.QuickActionImmersiveButton({
-                icon: $r('sys.symbol.arrow_down_to_line'), state: this.scrollBottomActionLoading ? 'loading' : 'idle',
-                onActivate: () => this.onScrollBottomAction()
-              })
-            }
-            if (this.showHistoryAction) {
-              this.QuickActionImmersiveButton({
-                icon: $r('sys.symbol.ellipsis_message'), state: this.historyPreviewExpanded ? 'active' : 'idle',
-                onActivate: () => this.onHistoryAction()
-              })
-            }
-            if (this.showCanvasAction) {
-              this.QuickActionImmersiveButton({
-                icon: $r('sys.symbol.paintbrush_pointed_waveform'), state: this.canvasPanelOpen ? 'active' : 'idle',
-                onActivate: () => this.onCanvasAction()
-              })
-            }
-            if (this.showPlanAction) {
-              this.QuickActionImmersiveButton({
-                icon: $r('sys.symbol.list_checkmark'),
-                state: this.planRunning ? 'loading' : (this.planPanelOpen ? 'active' : 'idle'),
-                onActivate: () => this.onPlanAction()
-              })
-            }
-          }
+          })
         }
+        .constraintSize(this.shouldCenterToolRow
+          ? { minWidth: this.toolbarWidth + this.viewportOutsetVp * 2 }
+          : {})
         .height(this.toolRowScrollHeight)
         .alignItems(VerticalAlign.Center)
+        .justifyContent(this.shouldCenterToolRow ? FlexAlign.Center : FlexAlign.Start)
         .padding(this.isManuscriptMode ? 0 : {
-          // 左侧只补回输入区内边距，使首个按钮与输入栏左边缘对齐；上下留出完整材质阴影外扩空间。
+          // 未超宽时左右对称居中；超宽可横滑时左侧对齐输入栏左缘、右侧留出渐隐缓冲。
           left: this.viewportOutsetVp,
-          right: 18 + this.viewportOutsetVp,
+          right: (this.shouldCenterToolRow ? 0 : 18) + this.viewportOutsetVp,
           top: IMMERSIVE_MATERIAL_SHADOW_OUTSET,
           bottom: IMMERSIVE_MATERIAL_SHADOW_OUTSET
         })
@@ -346,7 +367,7 @@ export struct ChatToolbar {
       .align(Alignment.TopStart)
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
-      .fadingEdge(!this.isManuscriptMode, { fadingEdgeLength: LengthMetrics.vp(18) })
+      .fadingEdge(!this.isManuscriptMode && !this.shouldCenterToolRow, { fadingEdgeLength: LengthMetrics.vp(18) })
       .clipContent(ContentClipMode.BOUNDARY)
       .clip(false)
     }
