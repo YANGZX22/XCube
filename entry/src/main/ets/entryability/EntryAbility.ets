@@ -1,7 +1,8 @@
 import { getBuiltinBrowserManager } from '../services/BuiltinBrowserManager'
 import { AbilityConstant, bundleManager, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { window } from '@kit.ArkUI';
+import { display, window } from '@kit.ArkUI';
 import { getPreferencesService, PreferenceKeys, ThemeMode, AppLanguage } from '../services/PreferencesService';
 import { SettingsChangeCallback } from '../viewmodels/SettingsManager';
 import { WindowManager } from '@kit.SpeechKit';
@@ -23,8 +24,14 @@ const STATUS_BAR_CONTENT_DARK = '#F5F7FA';
 export default class EntryAbility extends UIAbility {
   private mainWindow: window.Window | null = null;
   private settingsCallback: SettingsChangeCallback | null = null;
+  private lastPreferredOrientation: window.Orientation | null = null;
+  private foldStatusListenerRegistered: boolean = false;
   private readonly windowSizeChangeCallback = (size: window.Size): void => {
     this.updateLayoutProfile(size.width, size.height);
+    this.applyAdaptiveWindowOrientation(Math.round(this.pxToVp(size.width)), Math.round(this.pxToVp(size.height)));
+  };
+  private readonly foldStatusChangeCallback = (_status: display.FoldStatus): void => {
+    this.applyAdaptiveWindowOrientation();
   };
   // 启动时的关键初始化任务（偏好/数据库/主题等）。
   // 必须在 loadContent 之前完成，否则会出现“先默认主题后切换”的闪屏与设置项状态不同步。
@@ -310,6 +317,8 @@ export default class EntryAbility extends UIAbility {
       // 获取避让区域高度并存储到 AppStorage
       this.updateAvoidAreaHeight();
       this.updateLayoutProfileFromWindow();
+      this.applyAdaptiveWindowOrientation();
+      this.registerFoldStatusListener();
 
       // 监听避让区域变化
       this.mainWindow.on('avoidAreaChange', (data) => {
@@ -382,10 +391,76 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  private registerFoldStatusListener(): void {
+    if (this.foldStatusListenerRegistered) {
+      return;
+    }
+    try {
+      if (display.isFoldable()) {
+        display.on('foldStatusChange', this.foldStatusChangeCallback);
+        this.foldStatusListenerRegistered = true;
+      }
+    } catch (error) {
+      hilog.warn(DOMAIN, 'testTag', 'Failed to register foldStatusChange listener: %{public}s', JSON.stringify(error));
+    }
+  }
+
+  private unregisterFoldStatusListener(): void {
+    if (!this.foldStatusListenerRegistered) {
+      return;
+    }
+    try {
+      display.off('foldStatusChange', this.foldStatusChangeCallback);
+    } catch (error) {
+      hilog.warn(DOMAIN, 'testTag', 'Failed to unregister foldStatusChange listener: %{public}s', JSON.stringify(error));
+    } finally {
+      this.foldStatusListenerRegistered = false;
+    }
+  }
+
+  private resolvePreferredWindowOrientation(widthVp?: number, heightVp?: number): window.Orientation {
+    try {
+      if (display.isFoldable()) {
+        const foldStatus = display.getFoldStatus();
+        // 多折叠/双折叠手机在单屏折叠态禁止横屏，避免单屏横置布局异常；双屏/三屏展开态允许随系统旋转。
+        if (foldStatus === display.FoldStatus.FOLD_STATUS_FOLDED) {
+          return window.Orientation.PORTRAIT;
+        }
+        if (foldStatus === display.FoldStatus.FOLD_STATUS_UNKNOWN &&
+          widthVp !== undefined && heightVp !== undefined &&
+          Math.min(widthVp, heightVp) > 0 && Math.min(widthVp, heightVp) < 520) {
+          return window.Orientation.PORTRAIT;
+        }
+        return window.Orientation.AUTO_ROTATION_RESTRICTED;
+      }
+    } catch (error) {
+      hilog.warn(DOMAIN, 'testTag', 'Failed to query foldable status: %{public}s', JSON.stringify(error));
+    }
+    if (deviceInfo.deviceType === 'phone') {
+      return window.Orientation.PORTRAIT;
+    }
+    return window.Orientation.AUTO_ROTATION_RESTRICTED;
+  }
+
+  private applyAdaptiveWindowOrientation(widthVp?: number, heightVp?: number): void {
+    if (this.mainWindow === null) {
+      return;
+    }
+    const targetOrientation = this.resolvePreferredWindowOrientation(widthVp, heightVp);
+    if (this.lastPreferredOrientation === targetOrientation) {
+      return;
+    }
+    this.lastPreferredOrientation = targetOrientation;
+    this.mainWindow.setPreferredOrientation(targetOrientation).catch((error: Error): void => {
+      this.lastPreferredOrientation = null;
+      hilog.warn(DOMAIN, 'testTag', 'Failed to set preferred orientation: %{public}s', JSON.stringify(error));
+    });
+  }
+
   private updateLayoutProfile(widthPx: number, heightPx: number): void {
     const widthVp = Math.round(this.pxToVp(widthPx));
     const heightVp = Math.round(this.pxToVp(heightPx));
-    const sizeClass = resolveLayoutSizeClass(widthVp);
+    const sizeClass = resolveLayoutSizeClass(widthVp, heightVp);
     setAppUiStateValue(AppStorageKeys.WINDOW_WIDTH_VP, widthVp);
     setAppUiStateValue(AppStorageKeys.WINDOW_HEIGHT_VP, heightVp);
     setAppUiStateValue(AppStorageKeys.LAYOUT_SIZE_CLASS, sizeClass);
@@ -493,6 +568,8 @@ export default class EntryAbility extends UIAbility {
   onWindowStageDestroy(): void {
     // Main window is destroyed, release UI related resources
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageDestroy');
+    this.unregisterFoldStatusListener();
+    this.lastPreferredOrientation = null;
     if (this.mainWindow !== null) {
       try {
         this.mainWindow.off('windowSizeChange', this.windowSizeChangeCallback);
