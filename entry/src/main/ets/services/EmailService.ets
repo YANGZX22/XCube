@@ -2057,6 +2057,7 @@ export class EmailService {
       'application/x-pdf': '.pdf',
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
       'text/plain': '.txt',
       'text/markdown': '.md',
       'text/x-markdown': '.md',
@@ -2076,7 +2077,7 @@ export class EmailService {
 
   private supportedKnowledgeExtension(name: string, mimeType: string, bytes: Uint8Array): string {
     const lower = name.toLowerCase()
-    const supported = ['.markdown', '.jpeg', '.docx', '.xlsx', '.html', '.json', '.yaml', '.pdf',
+    const supported = ['.markdown', '.jpeg', '.docx', '.xlsx', '.pptx', '.html', '.json', '.yaml', '.pdf',
       '.csv', '.tsv', '.xml', '.yml', '.htm', '.log', '.txt', '.jpg', '.png', '.webp', '.bmp', '.md']
     for (let i = 0; i < supported.length; i++) {
       if (lower.endsWith(supported[i])) {
@@ -2113,6 +2114,9 @@ export class EmailService {
       }
       if (this.containsAscii(bytes, 'xl/workbook.xml')) {
         return '.xlsx'
+      }
+      if (this.containsAscii(bytes, 'ppt/presentation.xml')) {
+        return '.pptx'
       }
     }
     return ''

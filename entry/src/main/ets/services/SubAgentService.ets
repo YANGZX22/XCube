@@ -255,11 +255,16 @@ export const SUB_AGENT_TOOL_EVENT_ERROR = 'error'
 // 子智能体的单次工具调用事件
 @ObservedV2
 export class SubAgentToolEventState {
+  @Trace callId: string = ''
   @Trace functionName: string = ''
   @Trace displayName: string = ''
   @Trace argsPreview: string = ''
+  @Trace rawArguments: string = ''
   @Trace status: string = SUB_AGENT_TOOL_EVENT_RUNNING
   @Trace resultPreview: string = ''
+  @Trace rawResult: string = ''
+  @Trace startedAtMs: number = 0
+  @Trace durationMs: number = 0
 }
 
 // 单个子智能体的实时运行状态
@@ -268,10 +273,16 @@ export class SubAgentLiveState {
   @Trace agentId: string = ''
   @Trace name: string = ''
   @Trace promptPreview: string = ''
+  @Trace fullPrompt: string = ''
   @Trace status: string = SUB_AGENT_STATUS_RUNNING
   @Trace conversationTurns: number = 0
   @Trace rounds: number = 0
   @Trace liveContent: string = ''
+  @Trace liveReasoning: string = ''
+  @Trace isStreamingReasoning: boolean = false
+  @Trace errorMessage: string = ''
+  @Trace startedAtMs: number = 0
+  @Trace finishedAtMs: number = 0
   @Trace toolEvents: SubAgentToolEventState[] = []
 }
 
@@ -458,7 +469,10 @@ export class SubAgentService {
       const live = new SubAgentLiveState()
       live.name = this.resolveTaskName(tasks[i], i)
       const taskPrompt = tasks[i].prompt
-      live.promptPreview = this.truncateForPreview(taskPrompt !== undefined ? taskPrompt : '', 200)
+      const promptText = taskPrompt !== undefined ? taskPrompt.trim() : ''
+      live.fullPrompt = promptText
+      live.promptPreview = this.truncateForPreview(promptText, 200)
+      live.startedAtMs = Date.now()
       const session = this.createSubAgentSession(runtime, live)
       live.agentId = session.id
       this.sessions.set(session.id, session)
@@ -633,7 +647,8 @@ export class SubAgentService {
           const session = batch.sessions[j]
           session.awaitingCollection = false
           if (!session.busy && session.generation === this.generation &&
-            session.liveState.status !== SUB_AGENT_STATUS_CANCELLED) {
+            session.liveState.status !== SUB_AGENT_STATUS_CANCELLED &&
+            session.liveState.status !== SUB_AGENT_STATUS_FAILED) {
             session.liveState.status = SUB_AGENT_STATUS_IDLE
           }
         }
@@ -834,6 +849,9 @@ export class SubAgentService {
         session.busy = false
         session.awaitingCollection = true
         session.liveState.status = SUB_AGENT_STATUS_FAILED
+        session.liveState.isStreamingReasoning = false
+        session.liveState.errorMessage = `子智能体执行异常: ${JSON.stringify(error)}`
+        session.liveState.finishedAtMs = Date.now()
         const failed = new SubAgentTaskReport()
         failed.agentId = session.id
         failed.name = session.name
@@ -869,9 +887,15 @@ export class SubAgentService {
     report.conversationTurn = session.conversationTurns
     const live = session.liveState
     live.status = SUB_AGENT_STATUS_RUNNING
+    live.isStreamingReasoning = false
+    live.errorMessage = ''
+    live.finishedAtMs = 0
+    if (live.startedAtMs === 0) {
+      live.startedAtMs = Date.now()
+    }
     live.conversationTurns = session.conversationTurns
     if (session.conversationTurns > 1) {
-      live.liveContent += `\n\n—— 主助手第 ${session.conversationTurns} 轮指令 ——\n` +
+      live.liveContent += `\n\n---\n\n**${pickPromptText(runtime.promptLanguage, `主助手第 ${session.conversationTurns} 轮指令`, `Follow-up Turn ${session.conversationTurns}`)}**\n\n` +
         `${this.truncateForPreview(userMessage, 500)}\n\n`
     }
 
@@ -888,15 +912,31 @@ export class SubAgentService {
     runtime.onToolTurnStarted(session.id)
     // 流式内容按 150ms 节流写入预览状态，避免高频 UI 刷新
     const liveContentThrottle = createThrottle(150)
+    const liveReasoningThrottle = createThrottle(150)
     const appendLiveContent = (chunk: string): void => {
+      if (live.isStreamingReasoning) {
+        live.isStreamingReasoning = false
+      }
       liveContentThrottle.throttle(chunk, (batched: string) => {
         live.liveContent += batched
+      })
+    }
+    const appendLiveReasoning = (chunk: string): void => {
+      if (!live.isStreamingReasoning) {
+        live.isStreamingReasoning = true
+      }
+      liveReasoningThrottle.throttle(chunk, (batched: string) => {
+        live.liveReasoning += batched
       })
     }
     const flushLiveContent = (): void => {
       liveContentThrottle.flush((batched: string) => {
         live.liveContent += batched
       })
+      liveReasoningThrottle.flush((batched: string) => {
+        live.liveReasoning += batched
+      })
+      live.isStreamingReasoning = false
     }
 
     while (true) {
@@ -904,6 +944,8 @@ export class SubAgentService {
         report.status = SUB_AGENT_STATUS_CANCELLED
         report.result = '任务被用户取消'
         live.status = SUB_AGENT_STATUS_CANCELLED
+        live.isStreamingReasoning = false
+        live.finishedAtMs = Date.now()
         session.busy = false
         return report
       }
@@ -915,6 +957,8 @@ export class SubAgentService {
         report.status = SUB_AGENT_STATUS_CANCELLED
         report.result = '任务被用户取消'
         live.status = SUB_AGENT_STATUS_CANCELLED
+        live.isStreamingReasoning = false
+        live.finishedAtMs = Date.now()
         session.busy = false
         return report
       }
@@ -937,6 +981,7 @@ export class SubAgentService {
         session.messages,
         stopTools ? [] : session.tools,
         appendLiveContent,
+        appendLiveReasoning,
         isCancelled
       )
       flushLiveContent()
@@ -945,6 +990,7 @@ export class SubAgentService {
         report.status = SUB_AGENT_STATUS_CANCELLED
         report.result = '任务被用户取消'
         live.status = SUB_AGENT_STATUS_CANCELLED
+        live.finishedAtMs = Date.now()
         session.busy = false
         return report
       }
@@ -955,6 +1001,8 @@ export class SubAgentService {
           ? `请求失败: ${outcome.error}\n\n失败前的部分输出:\n${outcome.content}`
           : `请求失败: ${outcome.error}`
         live.status = SUB_AGENT_STATUS_FAILED
+        live.errorMessage = outcome.error
+        live.finishedAtMs = Date.now()
         session.busy = false
         return report
       }
@@ -967,6 +1015,7 @@ export class SubAgentService {
         assistantMessage.reasoningContent = outcome.reasoningContent
         session.messages.push(assistantMessage)
         live.status = SUB_AGENT_STATUS_COMPLETED
+        live.finishedAtMs = Date.now()
         session.busy = false
         return report
       }
@@ -988,9 +1037,12 @@ export class SubAgentService {
         session.totalToolCallCount += 1
         const toolCall = outcome.toolCalls[i]
         const toolEvent = new SubAgentToolEventState()
+        toolEvent.callId = toolCall.id
         toolEvent.functionName = toolCall.functionName
         toolEvent.displayName = toolCall.functionName
+        toolEvent.rawArguments = toolCall.arguments
         toolEvent.argsPreview = this.truncateForPreview(toolCall.arguments, 300)
+        toolEvent.startedAtMs = Date.now()
         live.toolEvents.push(toolEvent)
 
         // 预先打上来源标签并镜像到主对话消息：ask_user 弹窗/结果栏、图表、
@@ -1012,7 +1064,9 @@ export class SubAgentService {
         // executeToolCall 会把注册表里的显示名回填到 toolCall 上
         toolEvent.displayName = toolCall.displayName !== '' ? toolCall.displayName : toolCall.functionName
         toolEvent.status = toolResult.isError ? SUB_AGENT_TOOL_EVENT_ERROR : SUB_AGENT_TOOL_EVENT_OK
+        toolEvent.rawResult = toolResult.content
         toolEvent.resultPreview = this.truncateForPreview(toolResult.content, 400)
+        toolEvent.durationMs = Math.max(0, Date.now() - toolEvent.startedAtMs)
         runtime.onToolCallCompleted(toolCall, toolResult)
         console.info(
           'SubAgentService',
@@ -1490,6 +1544,7 @@ ${knowledgeSearchRule}
     messages: RequestMessage[],
     tools: ToolDefinition[],
     onContentChunk: (chunk: string) => void,
+    onReasoningChunk: (chunk: string) => void,
     isCancelled: () => boolean
   ): Promise<SubAgentRoundOutcome> {
     return new Promise<SubAgentRoundOutcome>((resolve) => {
@@ -1565,6 +1620,7 @@ ${knowledgeSearchRule}
         safeMaxOutputTokens,
         (reasoningChunk: string): void => {
           outcome.reasoningContent += reasoningChunk
+          onReasoningChunk(reasoningChunk)
         },
         undefined,
         runtime.reasoningLevel,

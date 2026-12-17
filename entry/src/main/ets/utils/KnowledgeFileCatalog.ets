@@ -1,7 +1,7 @@
 import { KnowledgeDocument } from '../services/KnowledgeDocumentService'
 
 export enum KnowledgeFileType {
-  All, PDF, Word, Spreadsheet, Text, Image, Email, Other
+  All, PDF, Word, Spreadsheet, Presentation, Text, Image, Email, Other
 }
 
 export enum KnowledgeFileSort {
@@ -10,7 +10,8 @@ export enum KnowledgeFileSort {
 
 export const KNOWLEDGE_FILE_TYPES: KnowledgeFileType[] = [
   KnowledgeFileType.All, KnowledgeFileType.PDF, KnowledgeFileType.Word, KnowledgeFileType.Spreadsheet,
-  KnowledgeFileType.Text, KnowledgeFileType.Image, KnowledgeFileType.Email, KnowledgeFileType.Other
+  KnowledgeFileType.Presentation, KnowledgeFileType.Text, KnowledgeFileType.Image, KnowledgeFileType.Email,
+  KnowledgeFileType.Other
 ]
 
 function getFileType(name: string, mime: string): KnowledgeFileType {
@@ -19,6 +20,10 @@ function getFileType(name: string, mime: string): KnowledgeFileType {
     mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return KnowledgeFileType.Word
   if (/\.(xlsx?|csv)$/.test(name) || mime === 'application/vnd.ms-excel' || mime === 'text/csv' ||
     mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') return KnowledgeFileType.Spreadsheet
+  if (/\.pptx?$/.test(name) || mime === 'application/vnd.ms-powerpoint' ||
+    mime === 'application/vnd.openxmlformats-officedocument.presentationml.presentation') {
+    return KnowledgeFileType.Presentation
+  }
   if (mime.startsWith('image/') || /\.(jpe?g|png|webp|bmp)$/.test(name)) return KnowledgeFileType.Image
   if (/\.(txt|md|markdown)$/.test(name) || mime.startsWith('text/') || mime === 'application/json' ||
     mime === 'application/xml' || mime === 'application/x-yaml') return KnowledgeFileType.Text
@@ -34,9 +39,11 @@ export class KnowledgeFileEntry {
   @Trace status: string = ''
   @Trace chunkCount: number = 0
   @Trace errorMessage: string = ''
+  @Trace isPendingImport: boolean = false
 
-  constructor(document: KnowledgeDocument) {
+  constructor(document: KnowledgeDocument, isPendingImport: boolean = false) {
     this.document = document
+    this.isPendingImport = isPendingImport
     this.searchName = document.originalName.toLowerCase()
     this.fileType = getFileType(this.searchName, document.mimeType.split(';')[0].trim().toLowerCase())
     // 邮件是来源分类。预览仍以附件本身的格式为准。
@@ -58,6 +65,9 @@ export class KnowledgeFileCatalog {
     const files = entries.slice()
     const names = order === KnowledgeFileSort.Name ? new Intl.Collator(undefined, { numeric: true }) : undefined
     files.sort((left: KnowledgeFileEntry, right: KnowledgeFileEntry): number => {
+      if (left.isPendingImport !== right.isPendingImport) {
+        return left.isPendingImport ? -1 : 1
+      }
       if (order === KnowledgeFileSort.Type && left.category !== right.category) {
         return left.category - right.category
       }

@@ -171,6 +171,7 @@ export struct ToolCallCard {
   @Param isExecuting: boolean = false
   // 合并进条目块时由外层统一提供边框、材质与投影，卡片自身只出内容
   @Param embedded: boolean = false
+  @Param playIntroAnimation: boolean = false
   // 子智能体卡片点击“实时预览”时触发（由宿主打开 bindSheet）
   @Event onSubAgentPreview: () => void = (): void => {}
   // 工作区终端卡片点击“终端”时触发（由宿主打开工作区终端面板）
@@ -375,6 +376,7 @@ export struct ToolCallCard {
               status: this.resolveLeadingStatusKey(),
               animated: this.isLeadingStatusAnimated(),
               playOutcomeAnimation: this.shouldPlayLeadingOutcomeAnimation(),
+              playOnceOnAppear: this.playIntroAnimation && !this.isLeadingStatusAnimated(),
               iconSize: 16
             })
 

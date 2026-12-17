@@ -4,7 +4,11 @@ import { util } from '@kit.ArkTS'
 // representation; files on disk and in Python always contain their original bytes.
 export function decodeWorkspaceContent(content: string, encoding: string = 'utf8'): Uint8Array {
   if (encoding === 'utf8') {
-    return new util.TextEncoder().encodeInto(content)
+    if (content.length === 0) {
+      return new Uint8Array(0)
+    }
+    const encoded = new util.TextEncoder().encodeInto(content)
+    return encoded !== undefined ? encoded : new Uint8Array(0)
   }
   const padding = content.endsWith('==') ? 2 : content.endsWith('=') ? 1 : 0
   const firstPadding = content.indexOf('=')
@@ -53,11 +57,14 @@ export function decodeWorkspaceText(bytes: Uint8Array, path: string): string | u
   // A replacement character can be legitimate text. Check a lossless round trip
   // instead of rejecting every U+FFFD (and never decode binary into editable text).
   try {
+    if (bytes.byteLength === 0) {
+      return ''
+    }
     const text = util.TextDecoder.create('utf-8').decodeToString(bytes, { stream: false })
     if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(text)) {
       return undefined
     }
-    const encoded = new util.TextEncoder().encodeInto(text)
+    const encoded = text.length === 0 ? new Uint8Array(0) : (new util.TextEncoder().encodeInto(text) ?? new Uint8Array(0))
     const bomOffset = bytes.length >= 3 && bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191 &&
       encoded.length === bytes.length - 3 ? 3 : 0
     if (encoded.length + bomOffset !== bytes.length) {

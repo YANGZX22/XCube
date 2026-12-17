@@ -93,8 +93,9 @@ export function buildSessionRenderKeyForIndex(session: ChatSession): string {
   const updatedAt = session.updatedAt.toString()
   const messageCount = session.messageCount.toString()
   const title = session.title
+  const iconCategory = session.iconCategory
   const preview = getSessionDisplayPreviewText(session)
-  return `${session.id}_${favorite}_${updatedAt}_${messageCount}_${title}_${preview}`
+  return `${session.id}_${favorite}_${updatedAt}_${messageCount}_${title}_${iconCategory}_${preview}`
 }
 
 export function buildSessionGroupRenderKey(group: SessionGroupData, filterType: SessionFilterType, searchText: string):

@@ -114,7 +114,8 @@ export function encodePythonWorkspaceSessionDirectory(sessionId: string): string
   if (normalized === '') {
     throw new Error('当前没有活动会话，无法使用 Python 工作区')
   }
-  const bytes = new util.TextEncoder().encodeInto(normalized)
+  const rawBytes = new util.TextEncoder().encodeInto(normalized)
+  const bytes = rawBytes !== undefined ? rawBytes : new Uint8Array(0)
   if (bytes.byteLength > 128) {
     throw new Error('会话标识过长，无法创建 Python 工作区')
   }
@@ -1124,7 +1125,11 @@ export class PythonWorkspaceService {
   }
 
   private encodeContent(content: string): Uint8Array {
-    return new util.TextEncoder().encodeInto(content)
+    if (content.length === 0) {
+      return new Uint8Array(0)
+    }
+    const encoded = new util.TextEncoder().encodeInto(content)
+    return encoded !== undefined ? encoded : new Uint8Array(0)
   }
 
   private ensureReady(): void {

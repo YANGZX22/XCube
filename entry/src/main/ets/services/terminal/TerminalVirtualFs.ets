@@ -28,6 +28,18 @@ import {
 
 export const VIRTUAL_WORKSPACE_ROOT: string = '/workspace'
 export const VIRTUAL_TMP_ROOT: string = '/tmp'
+
+/**
+ * HarmonyOS `@kit.ArkTS` `util.TextEncoder.encodeInto('')` returns `undefined` for empty strings.
+ * Always use this helper so empty text safely encodes to an empty `Uint8Array(0)`.
+ */
+export function encodeUtf8Bytes(text: string): Uint8Array {
+  if (text.length === 0) {
+    return new Uint8Array(0)
+  }
+  const encoded = new util.TextEncoder().encodeInto(text)
+  return encoded !== undefined ? encoded : new Uint8Array(0)
+}
 export const VIRTUAL_OUTPUT_ROOT: string = '/output'
 export const VIRTUAL_ATTACHMENTS_ROOT: string = '/attachments'
 
@@ -865,7 +877,7 @@ export class TerminalVirtualFs {
         const json = getSystemFontRegistryService().buildManifestJson()
         entry.isDirectory = false
         entry.mode = 0o444
-        entry.size = new util.TextEncoder().encodeInto(json).byteLength
+        entry.size = encodeUtf8Bytes(json).byteLength
         entry.modifiedAt = bootTimestampMs
         return entry
       }
@@ -936,7 +948,7 @@ export class TerminalVirtualFs {
       if (txt !== null) {
         entry.isDirectory = false
         entry.mode = 0o444
-        entry.size = new util.TextEncoder().encodeInto(txt).byteLength
+        entry.size = encodeUtf8Bytes(txt).byteLength
         entry.modifiedAt = bootTimestampMs
         return entry
       }
@@ -1127,7 +1139,7 @@ export class TerminalVirtualFs {
         const isNativeAlias = resolved.virtualPath.startsWith('/system/')
         const dirPrefix = isNativeAlias ? VIRTUAL_NATIVE_SYSTEM_FONTS_DIR : VIRTUAL_SYSTEM_FONTS_DIR
         const sysFonts = getSystemFontRegistryService().listSystemFonts()
-        const manifestBytes = new util.TextEncoder().encodeInto(getSystemFontRegistryService().buildManifestJson())
+        const manifestBytes = encodeUtf8Bytes(getSystemFontRegistryService().buildManifestJson())
         pushChild('fonts.json', `${dirPrefix}/fonts.json`, 'system/fonts.json', 'fonts', false, manifestBytes.byteLength, bootTimestampMs)
         for (let i = 0; i < sysFonts.length; i++) {
           const f = sysFonts[i]
@@ -1186,7 +1198,7 @@ export class TerminalVirtualFs {
       for (let i = 0; i < names.length; i++) {
         const n = names[i]
         const txt = this.getSyntheticFileText('etc', n) ?? ''
-        pushChild(n, `/etc/${n}`, n, 'etc', false, new util.TextEncoder().encodeInto(txt).byteLength, bootTimestampMs)
+        pushChild(n, `/etc/${n}`, n, 'etc', false, encodeUtf8Bytes(txt).byteLength, bootTimestampMs)
       }
       return entries
     }
@@ -1353,7 +1365,7 @@ export class TerminalVirtualFs {
       if (txt === null) {
         throw new Error(`${rawPath}: 没有那个文件或目录`)
       }
-      return new util.TextEncoder().encodeInto(txt)
+      return encodeUtf8Bytes(txt)
     }
 
     if (resolved.space === 'fonts') {
@@ -1362,7 +1374,7 @@ export class TerminalVirtualFs {
         throw new Error(`${rawPath}: 是一个目录`)
       }
       if (rel === 'system/fonts.json') {
-        return new util.TextEncoder().encodeInto(getSystemFontRegistryService().buildManifestJson())
+        return encodeUtf8Bytes(getSystemFontRegistryService().buildManifestJson())
       }
       if (rel.startsWith('system/') && !rel.substring(7).includes('/')) {
         const f = getSystemFontRegistryService().getSystemFont(rel.substring(7))
@@ -1519,14 +1531,14 @@ export class TerminalVirtualFs {
     }
     if (append && this.isFile(rawPath, currentCwd)) {
       const prev = this.readBytes(rawPath, currentCwd)
-      const next = new util.TextEncoder().encodeInto(content)
+      const next = encodeUtf8Bytes(content)
       const merged = new Uint8Array(prev.byteLength + next.byteLength)
       merged.set(prev, 0)
       merged.set(next, prev.byteLength)
       this.writeBytes(rawPath, currentCwd, merged)
       return
     }
-    this.writeBytes(rawPath, currentCwd, new util.TextEncoder().encodeInto(content))
+    this.writeBytes(rawPath, currentCwd, encodeUtf8Bytes(content))
   }
 
   mkdir(rawPath: string, currentCwd: string, parents: boolean): void {

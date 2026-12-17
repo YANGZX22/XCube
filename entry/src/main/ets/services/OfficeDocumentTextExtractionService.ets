@@ -10,6 +10,7 @@ import {
 import {
   OfficeOpenXmlParseResult,
   OfficeOpenXmlTextParser,
+  OfficeSlideSource,
   OfficeWorksheetSource
 } from './OfficeOpenXmlTextParser'
 
@@ -65,6 +66,7 @@ export class OfficeDocumentTextExtractionService {
   private static readonly MAX_UNCOMPRESSED_BYTES: number = 96 * 1024 * 1024
   private static readonly MAX_XML_FILE_BYTES: number = 48 * 1024 * 1024
   private static readonly MAX_WORKSHEETS: number = 200
+  private static readonly MAX_SLIDES: number = 500
   private static readonly READ_CHUNK_BYTES: number = 256 * 1024
   private cache: Map<string, OfficeTextExtractionResult> = new Map()
   private parser: OfficeOpenXmlTextParser = new OfficeOpenXmlTextParser()
@@ -107,7 +109,7 @@ export class OfficeDocumentTextExtractionService {
           ids.push(`${documents[index].attachmentId}:${documents[index].name}`)
         }
       }
-      const label = normalizedExtension === '.docx' ? 'DOCX' : 'XLSX'
+      const label = this.formatExtensionLabel(normalizedExtension)
       return new OfficeAttachmentTextExtractionResult(
         false,
         request.attachmentId,
@@ -126,8 +128,8 @@ export class OfficeDocumentTextExtractionService {
     maxChars: number
   ): Promise<OfficeAttachmentTextExtractionResult> {
     const normalizedExtension = extension.toLowerCase()
-    const label = normalizedExtension === '.docx' ? 'DOCX' : 'XLSX'
-    if (normalizedExtension !== '.docx' && normalizedExtension !== '.xlsx') {
+    const label = this.formatExtensionLabel(normalizedExtension)
+    if (!this.isSupportedExtension(normalizedExtension)) {
       return new OfficeAttachmentTextExtractionResult(
         false,
         attachment.attachmentId,
@@ -182,7 +184,7 @@ export class OfficeDocumentTextExtractionService {
   ): Promise<OfficeTextExtractionResult> {
     this.context = context
     const normalizedExtension = extension.toLowerCase()
-    if (normalizedExtension !== '.docx' && normalizedExtension !== '.xlsx') {
+    if (!this.isSupportedExtension(normalizedExtension)) {
       return new OfficeTextExtractionResult(false, '', false, '不支持的 Office 文件格式')
     }
     let sourceSize = 0
@@ -223,13 +225,15 @@ export class OfficeDocumentTextExtractionService {
       let parsed: OfficeOpenXmlParseResult
       if (normalizedExtension === '.docx') {
         parsed = this.parseDocx(extractedDirectory, maxCharacters)
-      } else {
+      } else if (normalizedExtension === '.xlsx') {
         parsed = this.parseXlsx(extractedDirectory, maxCharacters)
+      } else {
+        parsed = this.parsePptx(extractedDirectory, maxCharacters)
       }
       if (parsed.text.trim() === '') {
         throw new Error('Office 文档中没有可建立索引的文字或单元格内容')
       }
-      const label = normalizedExtension === '.docx' ? 'DOCX' : 'XLSX'
+      const label = this.formatExtensionLabel(normalizedExtension)
       const message = parsed.truncated
         ? `${label} 文档已解析，超出本地索引上限的内容已截断`
         : `${label} 文档已完成本地解析`
@@ -253,6 +257,23 @@ export class OfficeDocumentTextExtractionService {
     }
   }
 
+  private isSupportedExtension(extension: string): boolean {
+    return extension === '.docx' || extension === '.xlsx' || extension === '.pptx'
+  }
+
+  private formatExtensionLabel(extension: string): string {
+    if (extension === '.docx') {
+      return 'DOCX'
+    }
+    if (extension === '.xlsx') {
+      return 'XLSX'
+    }
+    if (extension === '.pptx') {
+      return 'PPTX'
+    }
+    return extension.toUpperCase()
+  }
+
   private matchesExtension(attachment: RegisteredDocumentAttachment, extension: string): boolean {
     const fileName = attachment.name.toLowerCase()
     const mimeType = attachment.mimeType.toLowerCase()
@@ -263,6 +284,10 @@ export class OfficeDocumentTextExtractionService {
     if (extension === '.xlsx') {
       return fileName.endsWith('.xlsx') ||
         mimeType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    }
+    if (extension === '.pptx') {
+      return fileName.endsWith('.pptx') ||
+        mimeType === 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
     }
     return false
   }
@@ -318,6 +343,42 @@ export class OfficeDocumentTextExtractionService {
     )
   }
 
+  private parsePptx(extractedDirectory: string, maxCharacters: number): OfficeOpenXmlParseResult {
+    const presentationPath = `${extractedDirectory}/ppt/presentation.xml`
+    if (!fileIo.accessSync(presentationPath)) {
+      throw new Error('文件不是有效的 PPTX：缺少 ppt/presentation.xml')
+    }
+    const slidesDirectory = `${extractedDirectory}/ppt/slides`
+    if (!fileIo.accessSync(slidesDirectory)) {
+      throw new Error('文件不是有效的 PPTX：缺少幻灯片目录')
+    }
+    const presentationXml = this.readUtf8File(presentationPath)
+    const relationshipsXml = this.readOptionalUtf8File(
+      `${extractedDirectory}/ppt/_rels/presentation.xml.rels`
+    )
+    const fileNames = fileIo.listFileSync(slidesDirectory)
+      .filter((value: string): boolean => value.toLowerCase().endsWith('.xml'))
+      .sort((left: string, right: string): number => this.compareSlideNames(left, right))
+    if (fileNames.length > OfficeDocumentTextExtractionService.MAX_SLIDES) {
+      throw new Error('PPTX 幻灯片数量超过 500 页安全限制')
+    }
+    const slides: OfficeSlideSource[] = []
+    for (let index = 0; index < fileNames.length; index++) {
+      const fileName = fileNames[index]
+      const relativePath = `ppt/slides/${fileName}`
+      const slideXml = this.readUtf8File(`${extractedDirectory}/${relativePath}`)
+      const slideRelsXml = this.readOptionalUtf8File(
+        `${extractedDirectory}/ppt/slides/_rels/${fileName}.rels`
+      )
+      const notesRelativePath = this.parser.resolveSlideNotesPath(slideRelsXml)
+      const notesXml = notesRelativePath !== ''
+        ? this.readOptionalUtf8File(`${extractedDirectory}/${notesRelativePath}`)
+        : ''
+      slides.push(new OfficeSlideSource(relativePath, slideXml, notesXml))
+    }
+    return this.parser.parsePptx(presentationXml, relationshipsXml, slides, maxCharacters)
+  }
+
   private readOptionalUtf8File(filePath: string): string {
     return fileIo.accessSync(filePath) ? this.readUtf8File(filePath) : ''
   }
@@ -371,6 +432,24 @@ export class OfficeDocumentTextExtractionService {
   private worksheetNumber(value: string): number {
     const lower = value.toLowerCase()
     if (!lower.startsWith('sheet') || !lower.endsWith('.xml')) {
+      return Number.MAX_SAFE_INTEGER
+    }
+    const parsed = Number.parseInt(lower.substring(5, lower.length - 4), 10)
+    return Number.isFinite(parsed) ? parsed : Number.MAX_SAFE_INTEGER
+  }
+
+  private compareSlideNames(left: string, right: string): number {
+    const leftNumber = this.slideNumber(left)
+    const rightNumber = this.slideNumber(right)
+    if (leftNumber !== rightNumber) {
+      return leftNumber - rightNumber
+    }
+    return left.localeCompare(right)
+  }
+
+  private slideNumber(value: string): number {
+    const lower = value.toLowerCase()
+    if (!lower.startsWith('slide') || !lower.endsWith('.xml')) {
       return Number.MAX_SAFE_INTEGER
     }
     const parsed = Number.parseInt(lower.substring(5, lower.length - 4), 10)

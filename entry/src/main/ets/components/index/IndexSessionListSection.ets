@@ -5,13 +5,47 @@ import { getListCardMargin, LIST_MATERIAL_CARD_RADIUS } from '../ImmersiveListSu
 import { ChatSession } from '../../models/ChatModels'
 import { SessionGroupData } from '../../pages/index/IndexPageTypes'
 import { IndexSessionListItem } from './IndexSessionListItem'
-import { getAppUiState } from '../../state/AppUiState'
+import { closeConversationIconMountWindow, getAppUiState } from '../../state/AppUiState'
 import { VisualEffectsMode } from '../../models/ThemeColors'
 import {
   ensureManuscriptFonts,
   MANUSCRIPT_HEADING_FONT
 } from '../../utils/ManuscriptVisualUtils'
 import { ManuscriptPageTitle } from './ManuscriptPageTitle'
+import {
+  OperationIconKind,
+  resolveOperationAccentColor,
+  resolveOperationIconResource
+} from '../../config/OperationIconConfig'
+import { OperationIcon } from '../OperationIcon'
+
+class SessionFlatRow {
+  readonly kind: string
+  readonly key: string
+  readonly groupKey: string
+  readonly groupCount: number
+  readonly session: ChatSession | undefined
+  readonly ordinal: number
+  readonly indexInGroup: number
+
+  constructor(
+    kind: string,
+    key: string,
+    groupKey: string,
+    groupCount: number,
+    session: ChatSession | undefined,
+    ordinal: number,
+    indexInGroup: number
+  ) {
+    this.kind = kind
+    this.key = key
+    this.groupKey = groupKey
+    this.groupCount = groupCount
+    this.session = session
+    this.ordinal = ordinal
+    this.indexInGroup = indexInGroup
+  }
+}
 
 @ComponentV2
 export struct IndexSessionListSection {
@@ -32,6 +66,14 @@ export struct IndexSessionListSection {
   @Event onEnterMultiSelect: (sessionId: string) => void = (_sessionId: string): void => {}
   @Event onShareSession: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onToggleFavorite: (session: ChatSession) => void = (_session: ChatSession): void => {}
+  @Event onRegenerateTitle: (session: ChatSession) => void = (_session: ChatSession): void => {}
+  @Event onCustomizeIcon: (session: ChatSession) => void = (_session: ChatSession): void => {}
+  @Local private swipeStartActiveId: string = ''
+  @Local private swipeStartPlayTick: number = 0
+  @Local private swipeEndActiveId: string = ''
+  @Local private swipeEndPlayTick: number = 0
+  private swipeStartOpenIds: Set<string> = new Set()
+  private swipeEndOpenIds: Set<string> = new Set()
 
   @Computed
   private get selectedIds(): Set<string> {
@@ -39,12 +81,47 @@ export struct IndexSessionListSection {
   }
 
   @Computed
+  private get flatRows(): SessionFlatRow[] {
+    const rows: SessionFlatRow[] = []
+    for (let g = 0; g < this.sessionGroups.length; g++) {
+      const group = this.sessionGroups[g]
+      if (!this.isManuscriptMode) {
+        rows.push(new SessionFlatRow(
+          'header',
+          `h:${group.key}`,
+          group.key,
+          group.sessions.length,
+          undefined,
+          0,
+          0
+        ))
+      }
+      for (let i = 0; i < group.sessions.length; i++) {
+        const session = group.sessions[i]
+        rows.push(new SessionFlatRow(
+          'session',
+          session.id,
+          group.key,
+          group.sessions.length,
+          session,
+          group.firstOrdinal + i,
+          i
+        ))
+      }
+    }
+    return rows
+  }
+
+  @Computed
   private get swipeButtonMaterial(): WrappedMaterialModifier {
     return new WrappedMaterialModifier(createAppImmersiveMaterial({ interactive: true, lightEffect: {} }), true)
   }
 
-  private getFavoriteSwipeColor(_session: ChatSession): ResourceColor {
-    return getAppUiState().themePrimary
+  private getFavoriteSwipeColor(session: ChatSession): ResourceColor {
+    return resolveOperationAccentColor(
+      session.isFavorite ? OperationIconKind.UNARCHIVE : OperationIconKind.ARCHIVE,
+      getAppUiState().isDarkMode
+    )
   }
 
   private getSwipeButtonHeight(): number {
@@ -72,35 +149,76 @@ export struct IndexSessionListSection {
   }
 
   @Builder
-  private SessionGroupHeader(group: SessionGroupData) {
-    if (!this.isManuscriptMode) {
-      Row() {
-        Text(this.onGetGroupTitle(group.key))
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_secondary'))
+  private SessionGroupHeaderRow(groupKey: string, count: number) {
+    Row() {
+      Text(this.onGetGroupTitle(groupKey))
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_secondary'))
 
-        Text(group.sessions.length.toString())
-          .fontSize(11)
-          .fontColor($r('app.color.text_tertiary'))
-          .margin({ left: 8 })
+      Text(count.toString())
+        .fontSize(11)
+        .fontColor($r('app.color.text_tertiary'))
+        .margin({ left: 8 })
+    }
+    .width('100%')
+    .padding({ left: this.horizontalPadding, right: this.horizontalPadding, top: 6, bottom: 2 })
+  }
+
+  private handleSessionSwipeOffsetChange(sessionId: string, offset: number): void {
+    if (offset > 12) {
+      if (!this.swipeStartOpenIds.has(sessionId)) {
+        this.swipeStartOpenIds.add(sessionId)
+        this.swipeStartActiveId = sessionId
+        this.swipeStartPlayTick += 1
       }
-      .width('100%')
-      .padding({ left: this.horizontalPadding, right: this.horizontalPadding, top: 6, bottom: 2 })
+    } else if (offset <= 4) {
+      this.swipeStartOpenIds.delete(sessionId)
+      if (this.swipeStartActiveId === sessionId) {
+        this.swipeStartActiveId = ''
+      }
+    }
+    if (offset < -12) {
+      if (!this.swipeEndOpenIds.has(sessionId)) {
+        this.swipeEndOpenIds.add(sessionId)
+        this.swipeEndActiveId = sessionId
+        this.swipeEndPlayTick += 1
+      }
+    } else if (offset >= -4) {
+      this.swipeEndOpenIds.delete(sessionId)
+      if (this.swipeEndActiveId === sessionId) {
+        this.swipeEndActiveId = ''
+      }
     }
   }
 
   @Builder
-  private FavoriteSwipeContent(row: RepeatItem<ChatSession>) {
+  private FavoriteSwipeContent(session: ChatSession) {
     Column() {
-      SymbolGlyph(row.item.isFavorite ? $r('sys.symbol.archivebox_fill') : $r('sys.symbol.archivebox'))
-        .fontSize(18)
-        .fontColor([this.getFavoriteSwipeColor(row.item)])
+      if (this.swipeStartActiveId === session.id) {
+        OperationIcon({
+          kind: session.isFavorite ? OperationIconKind.UNARCHIVE : OperationIconKind.ARCHIVE,
+          iconSize: 20,
+          playOnAppear: true,
+          playTick: this.swipeStartPlayTick
+        })
+      } else {
+        Image(resolveOperationIconResource(
+          session.isFavorite ? OperationIconKind.UNARCHIVE : OperationIconKind.ARCHIVE,
+          false
+        ))
+          .width(20)
+          .height(20)
+          .objectFit(ImageFit.Contain)
+          .draggable(false)
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no')
+      }
 
-      Text(row.item.isFavorite ? $r('app.string.menu_unarchive_short') : $r('app.string.menu_favorite'))
+      Text(session.isFavorite ? $r('app.string.menu_unarchive_short') : $r('app.string.menu_favorite'))
         .fontSize(11)
         .fontWeight(FontWeight.Medium)
-        .fontColor(this.getFavoriteSwipeColor(row.item))
+        .fontColor(this.getFavoriteSwipeColor(session))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .textAlign(TextAlign.Center)
@@ -114,10 +232,10 @@ export struct IndexSessionListSection {
   }
 
   @Builder
-  private FavoriteSwipeButton(row: RepeatItem<ChatSession>) {
+  private FavoriteSwipeButton(session: ChatSession) {
     Row() {
       Button({ type: ButtonType.Circle, stateEffect: false }) {
-        this.FavoriteSwipeContent(row)
+        this.FavoriteSwipeContent(session)
       }
       .width(this.getSwipeButtonHeight())
       .height(this.getSwipeButtonHeight())
@@ -127,7 +245,7 @@ export struct IndexSessionListSection {
       .clip(false)
       .onClick(() => {
         this.sessionListScroller.closeAllSwipeActions()
-        this.onToggleFavorite(row.item)
+        this.onToggleFavorite(session)
       })
     }
     .width(this.getSwipeButtonHeight() + this.getEffectiveHorizontalPadding())
@@ -139,16 +257,29 @@ export struct IndexSessionListSection {
   }
 
   @Builder
-  private DeleteSwipeContent() {
+  private DeleteSwipeContent(sessionId: string) {
     Column() {
-      SymbolGlyph($r('sys.symbol.trash'))
-        .fontSize(18)
-        .fontColor([$r('app.color.status_error')])
+      if (this.swipeEndActiveId === sessionId) {
+        OperationIcon({
+          kind: OperationIconKind.DELETE,
+          iconSize: 20,
+          playOnAppear: true,
+          playTick: this.swipeEndPlayTick
+        })
+      } else {
+        Image(resolveOperationIconResource(OperationIconKind.DELETE, false))
+          .width(20)
+          .height(20)
+          .objectFit(ImageFit.Contain)
+          .draggable(false)
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no')
+      }
 
       Text($r('app.string.delete'))
         .fontSize(11)
         .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.status_error'))
+        .fontColor(resolveOperationAccentColor(OperationIconKind.DELETE, getAppUiState().isDarkMode))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .textAlign(TextAlign.Center)
@@ -162,10 +293,10 @@ export struct IndexSessionListSection {
   }
 
   @Builder
-  private DeleteSwipePanel(row: RepeatItem<ChatSession>) {
+  private DeleteSwipePanel(session: ChatSession) {
     Row() {
       Button({ type: ButtonType.Circle, stateEffect: false }) {
-        this.DeleteSwipeContent()
+        this.DeleteSwipeContent(session.id)
       }
       .width(this.getSwipeButtonHeight())
       .height(this.getSwipeButtonHeight())
@@ -175,7 +306,7 @@ export struct IndexSessionListSection {
       .clip(false)
       .onClick(() => {
         this.sessionListScroller.closeAllSwipeActions()
-        this.onDeleteSession(row.item.id)
+        this.onDeleteSession(session.id)
       })
     }
     .width(this.getSwipeButtonHeight() + this.getEffectiveHorizontalPadding())
@@ -213,43 +344,54 @@ export struct IndexSessionListSection {
   }
 
   @Builder
-  private SessionGroup(group: SessionGroupData) {
-    ListItemGroup({
-      header: this.SessionGroupHeader(group)
-    }) {
-      Repeat<ChatSession>(group.sessions)
-        .each((row: RepeatItem<ChatSession>) => {
-          ListItem({ style: ListItemStyle.NONE }) {
-            Column() {
-              IndexSessionListItem({
-                row: row,
-                ordinal: group.firstOrdinal + row.index,
-                isMultiSelectMode: this.isMultiSelectMode,
-                isSelected: this.isMultiSelectMode && this.selectedIds.has(row.item.id),
-                isActive: !this.isMultiSelectMode && row.item.id === this.activeSessionId,
-                onToggleSelection: this.onToggleSelection,
-                onOpenSession: this.onOpenSession,
-                onDeleteSession: this.onDeleteSession,
-                onEnterMultiSelect: this.onEnterMultiSelect,
-                onShareSession: this.onShareSession,
-                onToggleFavorite: this.onToggleFavorite
-              })
-            }
-            .width('100%')
-            .padding({ left: this.getEffectiveHorizontalPadding(), right: this.getEffectiveHorizontalPadding() })
-          }
-          .margin(getListCardMargin(this.isManuscriptMode, row.index))
-          .swipeAction(this.isMultiSelectMode ? undefined : {
-            start: this.FavoriteSwipeButton(row),
-            end: this.DeleteSwipePanel(row)
+  private SessionRowItem(row: RepeatItem<SessionFlatRow>) {
+    ListItem({ style: ListItemStyle.NONE }) {
+      if (row.item.session !== undefined) {
+        Column() {
+          IndexSessionListItem({
+            session: row.item.session,
+            ordinal: row.item.ordinal,
+            isMultiSelectMode: this.isMultiSelectMode,
+            isSelected: this.isMultiSelectMode && this.selectedIds.has(row.item.session.id),
+            isActive: !this.isMultiSelectMode && row.item.session.id === this.activeSessionId,
+            onToggleSelection: this.onToggleSelection,
+            onOpenSession: this.onOpenSession,
+            onDeleteSession: this.onDeleteSession,
+            onEnterMultiSelect: this.onEnterMultiSelect,
+            onShareSession: this.onShareSession,
+            onToggleFavorite: this.onToggleFavorite,
+            onRegenerateTitle: this.onRegenerateTitle,
+            onCustomizeIcon: this.onCustomizeIcon
           })
-          .borderRadius(this.isManuscriptMode ? 0 : LIST_MATERIAL_CARD_RADIUS)
-          .clip(false)
-        })
-        .key((session: ChatSession): string => session.id)
-        .virtualScroll()
+        }
+        .width('100%')
+        .padding({ left: this.getEffectiveHorizontalPadding(), right: this.getEffectiveHorizontalPadding() })
+      }
     }
-    .divider(null)
+    .margin(getListCardMargin(this.isManuscriptMode, row.item.indexInGroup))
+    .swipeAction(this.isMultiSelectMode || row.item.session === undefined ? undefined : {
+      start: {
+        builder: (): void => {
+          if (row.item.session !== undefined) {
+            this.FavoriteSwipeButton(row.item.session)
+          }
+        }
+      },
+      end: {
+        builder: (): void => {
+          if (row.item.session !== undefined) {
+            this.DeleteSwipePanel(row.item.session)
+          }
+        }
+      },
+      onOffsetChange: (offset: number): void => {
+        if (row.item.session !== undefined) {
+          this.handleSessionSwipeOffsetChange(row.item.session.id, offset)
+        }
+      }
+    })
+    .borderRadius(this.isManuscriptMode ? 0 : LIST_MATERIAL_CARD_RADIUS)
+    .clip(false)
   }
 
   @Builder
@@ -280,9 +422,23 @@ export struct IndexSessionListSection {
         .selectable(false)
       }
 
-      ForEach(this.sessionGroups, (group: SessionGroupData) => {
-        this.SessionGroup(group)
-      }, (group: SessionGroupData): string => group.key)
+      Repeat<SessionFlatRow>(this.flatRows)
+        .each((row: RepeatItem<SessionFlatRow>) => {
+          this.SessionRowItem(row)
+        })
+        .key((item: SessionFlatRow): string => item.key)
+        .templateId((item: SessionFlatRow): string => item.kind)
+        .template('header', (row: RepeatItem<SessionFlatRow>) => {
+          ListItem({ style: ListItemStyle.NONE }) {
+            this.SessionGroupHeaderRow(row.item.groupKey, row.item.groupCount)
+          }
+          .focusable(false)
+          .selectable(false)
+        }, { cachedCount: 4 })
+        .template('session', (row: RepeatItem<SessionFlatRow>) => {
+          this.SessionRowItem(row)
+        }, { cachedCount: 6 })
+        .virtualScroll({ totalCount: this.flatRows.length, reusable: true })
 
       ListItem() {
         Column() {
@@ -308,6 +464,9 @@ export struct IndexSessionListSection {
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
     .cachedCount(4)
+    .onScrollStart((): void => {
+      closeConversationIconMountWindow()
+    })
   }
 
   build() {

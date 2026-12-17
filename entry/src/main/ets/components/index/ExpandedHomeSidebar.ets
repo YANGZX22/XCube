@@ -1,7 +1,11 @@
 import { ChatSession } from '../../models/ChatModels'
+import { ConversationIcon } from '../ConversationIcon'
+import { NavIcon } from '../NavIcon'
+import { NavIconKey, resolveNavIconActiveColor } from '../../config/NavIconConfig'
 import { VisualEffectsMode } from '../../models/ThemeColors'
 import { SessionFilterType, SessionGroupData } from '../../pages/index/IndexPageTypes'
 import {
+  buildSessionGroupRenderKey,
   buildSessionRenderKeyForIndex,
   getSessionGroupTitle
 } from '../../pages/index/IndexSessionGroupHelper'
@@ -11,7 +15,7 @@ import {
   INDEX_TAB_KNOWLEDGE,
   INDEX_TAB_SETTINGS
 } from '../../pages/index/IndexTabsVisibilityHelper'
-import { getAppUiState } from '../../state/AppUiState'
+import { closeConversationIconMountWindow, getAppUiState } from '../../state/AppUiState'
 import {
   formatSessionTitleForDisplay,
   getSessionPreviewBodyText,
@@ -52,9 +56,15 @@ export struct ExpandedHomeSidebar {
   @Event onToggleFavorite: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onShareSession: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onDeleteSession: (sessionId: string) => void = (_sessionId: string): void => {}
+  @Event onRegenerateTitle: (session: ChatSession) => void = (_session: ChatSession): void => {}
+  @Event onCustomizeIcon: (session: ChatSession) => void = (_session: ChatSession): void => {}
 
   @Local private searchExpanded: boolean = false
   @Local private menuSessionId: string = ''
+  @Local private balancePlayTick: number = 0
+  @Local private archivePlayTick: number = 0
+  @Local private searchPlayTick: number = 0
+  @Local private newChatPlayTick: number = 0
   private menuAnchor: Position | undefined = undefined
 
   private get isDarkMode(): boolean {
@@ -67,6 +77,10 @@ export struct ExpandedHomeSidebar {
 
   private get themePrimary(): string {
     return getAppUiState().themePrimary
+  }
+
+  private get showSidebarConversationIcons(): boolean {
+    return getAppUiState().tabletSidebarShowConversationIcons
   }
 
   private get sidebarBackgroundColor(): ResourceColor {
@@ -148,18 +162,47 @@ export struct ExpandedHomeSidebar {
   }
 
   @Builder
-  private NavEntryRow(tabIndex: number, icon: Resource, activeIcon: Resource, label: Resource) {
+  private HeaderNavIconButton(
+    iconKey: NavIconKey,
+    active: () => boolean,
+    playTick: () => number,
+    label: ResourceStr,
+    action: () => void
+  ) {
+    Button({ type: ButtonType.Normal, stateEffect: true }) {
+      NavIcon({
+        iconKey: iconKey,
+        iconSize: 18,
+        active: active(),
+        playTick: playTick()
+      })
+    }
+    .width(32)
+    .height(32)
+    .padding(0)
+    .borderRadius(8)
+    .backgroundColor(active() ? this.activeItemFillColor : Color.Transparent)
+    .accessibilityText(typeof label === 'string' ? label : '')
+    .onClick((): void => action())
+  }
+
+  @Builder
+  private NavEntryRow(tabIndex: number, navIconKey: NavIconKey, label: Resource) {
     Button({ type: ButtonType.Normal, stateEffect: true }) {
       Row({ space: 10 }) {
-        SymbolGlyph(this.currentTabIndex === tabIndex ? activeIcon : icon)
-          .fontSize(15)
-          .fontColor([this.currentTabIndex === tabIndex ? this.themePrimary : getAppUiState().themeTextSecondary])
+        NavIcon({
+          iconKey: navIconKey,
+          iconSize: 18,
+          active: this.currentTabIndex === tabIndex
+        })
 
         Text(label)
           .fontFamily(this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : '')
           .fontSize(13.5)
           .fontWeight(this.currentTabIndex === tabIndex ? FontWeight.Medium : FontWeight.Regular)
-          .fontColor(this.currentTabIndex === tabIndex ? this.themePrimary : getAppUiState().themeTextPrimary)
+          .fontColor(this.currentTabIndex === tabIndex
+            ? resolveNavIconActiveColor(navIconKey, this.isDarkMode)
+            : getAppUiState().themeTextPrimary)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
@@ -188,6 +231,24 @@ export struct ExpandedHomeSidebar {
         .onClick((): void => {
           this.menuSessionId = ''
           this.onOpenSession(session)
+        })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.arrow_clockwise')),
+        content: pickLocalizedText('重新生成标题', 'Regenerate Title')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick((): void => {
+          this.menuSessionId = ''
+          this.onRegenerateTitle(session)
+        })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.paintbrush_pointed_waveform')),
+        content: pickLocalizedText('自定义图标', 'Customize Icon')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick((): void => {
+          this.menuSessionId = ''
+          this.onCustomizeIcon(session)
         })
       MenuItem({
         symbolStartIcon: createMenuSymbolIcon(
@@ -226,60 +287,73 @@ export struct ExpandedHomeSidebar {
   @Builder
   private SessionRow(session: ChatSession) {
     Button({ type: ButtonType.Normal, stateEffect: true }) {
-      Column({ space: 2 }) {
-        Row({ space: 6 }) {
-          Text(formatSessionTitleForDisplay(session.title))
-            .fontFamily(this.isManuscriptMode ? MANUSCRIPT_HEADING_FONT : '')
-            .fontSize(13.5)
-            .fontWeight(this.isSessionActive(session) ? FontWeight.Medium : FontWeight.Regular)
-            .fontColor(this.isSessionActive(session) ? this.themePrimary : getAppUiState().themeTextPrimary)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-
-          if (session.isFavorite) {
-            SymbolGlyph($r('sys.symbol.archivebox_fill'))
-              .fontSize(11)
-              .fontColor([this.themePrimary])
-          }
-
-          Text(this.formatCompactRelativeTime(session.updatedAt))
-            .fontSize(11)
-            .fontColor(getAppUiState().themeTextTertiary)
-            .maxLines(1)
-            .flexShrink(0)
+      Row({ space: this.showSidebarConversationIcons ? 9 : 0 }) {
+        if (this.showSidebarConversationIcons) {
+          ConversationIcon({
+            ownerId: session.id,
+            iconCategory: session.iconCategory,
+            fallbackTitle: session.title,
+            iconSize: 28
+          })
         }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
 
-        if (hasSessionDraftContent(session) || getSessionPreviewBodyText(session) !== '') {
-          Row({ space: 4 }) {
-            if (hasSessionDraftContent(session)) {
-              Text(SESSION_DRAFT_TAG_TEXT)
-                .fontSize(9.5)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.themePrimary)
-                .padding({ left: 4, right: 4, top: 0.5, bottom: 0.5 })
-                .backgroundColor(withColorAlpha(this.themePrimary, this.isDarkMode ? '2A' : '1A'))
-                .borderRadius(4)
-                .flexShrink(0)
+        Column({ space: 2 }) {
+          Row({ space: 6 }) {
+            Text(formatSessionTitleForDisplay(session.title))
+              .fontFamily(this.isManuscriptMode ? MANUSCRIPT_HEADING_FONT : '')
+              .fontSize(13.5)
+              .fontWeight(this.isSessionActive(session) ? FontWeight.Medium : FontWeight.Regular)
+              .fontColor(this.isSessionActive(session) ? this.themePrimary : getAppUiState().themeTextPrimary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+
+            if (session.isFavorite) {
+              SymbolGlyph($r('sys.symbol.archivebox_fill'))
+                .fontSize(11)
+                .fontColor([this.themePrimary])
             }
-            if (getSessionPreviewBodyText(session) !== '') {
-              Text(getSessionPreviewBodyText(session))
-                .fontFamily(this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : '')
-                .fontSize(11.5)
-                .fontColor(getAppUiState().themeTextSecondary)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-            }
+
+            Text(this.formatCompactRelativeTime(session.updatedAt))
+              .fontSize(11)
+              .fontColor(getAppUiState().themeTextTertiary)
+              .maxLines(1)
+              .flexShrink(0)
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
+
+          if (hasSessionDraftContent(session) || getSessionPreviewBodyText(session) !== '') {
+            Row({ space: 4 }) {
+              if (hasSessionDraftContent(session)) {
+                Text(SESSION_DRAFT_TAG_TEXT)
+                  .fontSize(9.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.themePrimary)
+                  .padding({ left: 4, right: 4, top: 0.5, bottom: 0.5 })
+                  .backgroundColor(withColorAlpha(this.themePrimary, this.isDarkMode ? '2A' : '1A'))
+                  .borderRadius(4)
+                  .flexShrink(0)
+              }
+              if (getSessionPreviewBodyText(session) !== '') {
+                Text(getSessionPreviewBodyText(session))
+                  .fontFamily(this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : '')
+                  .fontSize(11.5)
+                  .fontColor(getAppUiState().themeTextSecondary)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+              }
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+          }
         }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
       }
       .width('100%')
-      .alignItems(HorizontalAlign.Start)
+      .alignItems(VerticalAlign.Center)
     }
     .width('100%')
     .padding({ left: 10, right: 10, top: 8, bottom: 8 })
@@ -342,27 +416,37 @@ export struct ExpandedHomeSidebar {
           .onClick((): void => this.onOpenAssistantSwitcher())
         }
 
-        this.HeaderIconButton(
-          (): Resource => $r('sys.symbol.creditcard'),
+        this.HeaderNavIconButton(
+          NavIconKey.BALANCE,
           (): boolean => false,
+          (): number => this.balancePlayTick,
           pickLocalizedText('余额查询', 'Balance'),
-          (): void => this.onOpenBalance()
+          (): void => {
+            this.balancePlayTick += 1
+            this.onOpenBalance()
+          }
         )
 
-        this.HeaderIconButton(
-          (): Resource => this.filterType === SessionFilterType.FAVORITE
-            ? $r('sys.symbol.archivebox_fill')
-            : $r('sys.symbol.archivebox'),
+        this.HeaderNavIconButton(
+          NavIconKey.ARCHIVE,
           (): boolean => this.filterType === SessionFilterType.FAVORITE,
+          (): number => this.archivePlayTick,
           pickLocalizedText('归档对话', 'Archived chats'),
-          (): void => this.onToggleFilter()
+          (): void => {
+            this.archivePlayTick += 1
+            this.onToggleFilter()
+          }
         )
 
-        this.HeaderIconButton(
-          (): Resource => $r('sys.symbol.magnifyingglass'),
+        this.HeaderNavIconButton(
+          NavIconKey.SEARCH,
           (): boolean => this.searchExpanded || this.searchText !== '',
+          (): number => this.searchPlayTick,
           pickLocalizedText('搜索', 'Search'),
-          (): void => this.toggleSearchBar()
+          (): void => {
+            this.searchPlayTick += 1
+            this.toggleSearchBar()
+          }
         )
       }
       .width('100%')
@@ -373,9 +457,11 @@ export struct ExpandedHomeSidebar {
       Column({ space: 2 }) {
         Button({ type: ButtonType.Normal, stateEffect: true }) {
           Row({ space: 10 }) {
-            SymbolGlyph($r('sys.symbol.plus'))
-              .fontSize(15)
-              .fontColor([getAppUiState().themeTextSecondary])
+            NavIcon({
+              iconKey: NavIconKey.ADD,
+              iconSize: 18,
+              playTick: this.newChatPlayTick
+            })
 
             Text($r('app.string.chat_new_conversation'))
               .fontFamily(this.isManuscriptMode ? MANUSCRIPT_BODY_FONT : '')
@@ -394,18 +480,19 @@ export struct ExpandedHomeSidebar {
         .padding({ left: 10, right: 10 })
         .borderRadius(9)
         .backgroundColor(Color.Transparent)
-        .onClick((): void => this.onNewChat())
+        .onClick((): void => {
+          this.newChatPlayTick += 1
+          this.onNewChat()
+        })
 
         this.NavEntryRow(
           INDEX_TAB_ASSISTANTS,
-          $r('sys.symbol.person'),
-          $r('sys.symbol.person_fill'),
+          NavIconKey.ASSISTANTS,
           $r('app.string.tab_assistants')
         )
         this.NavEntryRow(
           INDEX_TAB_KNOWLEDGE,
-          $r('sys.symbol.externaldrive'),
-          $r('sys.symbol.externaldrive_fill'),
+          NavIconKey.KNOWLEDGE,
           $r('app.string.tab_knowledge')
         )
 
@@ -501,7 +588,7 @@ export struct ExpandedHomeSidebar {
             }, (session: ChatSession): string =>
               `${buildSessionRenderKeyForIndex(session)}_${this.isSessionActive(session) ? '1' : '0'}`)
           }, (group: SessionGroupData): string =>
-            `${group.key}_${group.sessions.length}_${this.activeSessionId}_${this.currentTabIndex}`)
+            `${buildSessionGroupRenderKey(group, this.filterType, this.searchText)}_${this.activeSessionId}_${this.currentTabIndex}`)
         }
       }
       .width('100%')
@@ -509,6 +596,9 @@ export struct ExpandedHomeSidebar {
       .padding({ left: 8, right: 8, top: 4, bottom: 8 })
       .scrollBar(BarState.Auto)
       .edgeEffect(EdgeEffect.Spring)
+      .onScrollStart((): void => {
+        closeConversationIconMountWindow()
+      })
 
       // 底部常驻设置入口
       Divider()
@@ -519,8 +609,7 @@ export struct ExpandedHomeSidebar {
       Column() {
         this.NavEntryRow(
           INDEX_TAB_SETTINGS,
-          $r('sys.symbol.gearshape'),
-          $r('sys.symbol.gearshape_fill'),
+          NavIconKey.SETTINGS,
           $r('app.string.tab_settings')
         )
       }

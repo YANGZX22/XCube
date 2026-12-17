@@ -114,7 +114,7 @@ export function isKnownReasoningModelId(modelId: string): boolean {
   const normalized = normalizeRoutedModelId(modelId)
   return isOpenAIReasoningModel(normalized) || isAdaptiveClaudeModel(normalized) ||
     /^gemini-(?:2\.5|3(?:[.-]|$))/.test(normalized) || /^deepseek-(?:r1|v4|reasoner)/.test(normalized) ||
-    /^(?:qwen3(?!.*(?:embedding|reranker|instruct-2507))|qwq|qvq|minimax-m2|kimi-k2(?:\.[567]|-thinking)|kimi-k3|kimi-for-coding|k2p5|mimo-v2(?:\.\d+)?-(?:pro|flash|omni)|glm-(?:4\.[5-9]|5))/.test(normalized)
+    /^(?:qwen3(?!.*(?:embedding|reranker|instruct-2507))|qwq|qvq|minimax-m2|kimi-k2(?:\.[567]|-thinking)|kimi-k3|kimi-for-coding|k2p5|mimo-(?:v\d+(?:\.\d+)?(?!.*tts)|7b-rl)|glm-(?:4\.[5-9]|5))/.test(normalized)
 }
 
 function isOpenAIReasoningModel(id: string): boolean {

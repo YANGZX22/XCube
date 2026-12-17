@@ -1971,13 +1971,13 @@ export class KnowledgeDocumentService implements
       throw new Error('未找到知识库文件')
     }
     const extension = this.getSupportedExtension(document.originalName)
-    if (!this.isTextExtension(extension) && extension !== '.docx' && extension !== '.xlsx') {
+    if (!this.isTextExtension(extension) && !this.isOfficeExtension(extension)) {
       throw new Error('该文件不支持文本预览')
     }
     if (!fileIo.accessSync(document.filePath)) {
       throw new Error('原文件不存在')
     }
-    if (extension === '.docx' || extension === '.xlsx') {
+    if (this.isOfficeExtension(extension)) {
       const context = this.context
       if (context === null) {
         throw new Error('知识库尚未初始化')
@@ -2088,7 +2088,7 @@ export class KnowledgeDocumentService implements
     if (extension === '') {
       return new KnowledgeImportResult(
         false,
-        '当前知识库支持 DOCX、XLSX、PDF、TXT、Markdown 和常见图片文件'
+        '当前知识库支持 DOCX、XLSX、PPTX、PDF、TXT、Markdown 和常见图片文件'
       )
     }
 
@@ -2454,7 +2454,7 @@ export class KnowledgeDocumentService implements
       }
       return this.normalizeText(result.text)
     }
-    if (extension === '.docx' || extension === '.xlsx') {
+    if (this.isOfficeExtension(extension)) {
       const context = this.context
       if (context === null) {
         throw new Error('知识库尚未初始化')
@@ -2889,6 +2889,7 @@ export class KnowledgeDocumentService implements
       '.webp',
       '.docx',
       '.xlsx',
+      '.pptx',
       '.html',
       '.json',
       '.yaml',
@@ -2911,6 +2912,10 @@ export class KnowledgeDocumentService implements
       }
     }
     return ''
+  }
+
+  private isOfficeExtension(extension: string): boolean {
+    return extension === '.docx' || extension === '.xlsx' || extension === '.pptx'
   }
 
   private isTextExtension(extension: string): boolean {
@@ -2942,6 +2947,9 @@ export class KnowledgeDocumentService implements
     }
     if (extension === '.xlsx') {
       return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    }
+    if (extension === '.pptx') {
+      return 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
     }
     if (extension === '.md' || extension === '.markdown') {
       return 'text/markdown'

@@ -1251,6 +1251,7 @@ export class ModelProvider {
 export class ChatSession {
   @Trace id: string
   @Trace title: string
+  @Trace iconCategory: string = ''
   @Trace messages: ChatMessage[]
   @Trace modelId: string
   @Trace providerId: string  // 供应商 ID，用于重启后恢复会话使用的供应商

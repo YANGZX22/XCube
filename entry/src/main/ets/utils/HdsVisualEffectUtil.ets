@@ -21,16 +21,33 @@ const STATUS_BAR_CONTENT_DARK: string = '#F5F7FA'
 const TITLE_BAR_BLUR_EFFECTIVE_START_OFFSET: number = 0
 const TITLE_BAR_BLUR_EFFECTIVE_END_OFFSET: number = 20
 
+let cachedPointLightBorderEffect: uiEffect.VisualEffect | undefined = undefined
+let cachedBrightPointLightBorderEffect: uiEffect.VisualEffect | undefined = undefined
+
 export function buildPointLightBorderEffect(sourceBright: boolean = false): uiEffect.VisualEffect | undefined {
   if (!shouldUseWrappedMaterial() || getCardMaterialPreset() === MaterialEffectPreset.WEAK) {
     return undefined
   }
-  return new hdsEffect.HdsEffectBuilder()
-    .pointLight({
-      sourceType: sourceBright ? hdsEffect.PointLightSourceType.BRIGHT : hdsEffect.PointLightSourceType.NONE,
-      illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER
-    })
-    .buildEffect()
+  if (sourceBright) {
+    if (cachedBrightPointLightBorderEffect === undefined) {
+      cachedBrightPointLightBorderEffect = new hdsEffect.HdsEffectBuilder()
+        .pointLight({
+          sourceType: hdsEffect.PointLightSourceType.BRIGHT,
+          illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER
+        })
+        .buildEffect()
+    }
+    return cachedBrightPointLightBorderEffect
+  }
+  if (cachedPointLightBorderEffect === undefined) {
+    cachedPointLightBorderEffect = new hdsEffect.HdsEffectBuilder()
+      .pointLight({
+        sourceType: hdsEffect.PointLightSourceType.NONE,
+        illuminatedType: hdsEffect.PointLightIlluminatedType.BORDER
+      })
+      .buildEffect()
+  }
+  return cachedPointLightBorderEffect
 }
 
 export class HdsTopNavigationBlurOptions {

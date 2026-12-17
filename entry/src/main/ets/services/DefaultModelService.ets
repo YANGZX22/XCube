@@ -2,6 +2,8 @@
 import { getPreferencesService, PreferencesService, PreferenceKeys } from './PreferencesService'
 import { DefaultModelConfig, ModelRole } from '../models/ChatModels'
 import { DefaultPrompts } from '../config/DefaultPrompts'
+import { CONVERSATION_ICON_CATEGORY_LIST_TEXT } from '../config/ConversationIconConfig'
+import { getAppUiState } from '../state/AppUiState'
 
 // 默认模型服务 - 单例模式
 export class DefaultModelService {
@@ -16,9 +18,14 @@ export class DefaultModelService {
 
   // 缓存 Prompt 配置
   private titlePrompt: string = ''
+  private archivedTitlePrompt: string = ''
 
   private constructor() {
     this.preferencesService = getPreferencesService()
+  }
+
+  static hasRequiredIconCategoryToken(prompt: string): boolean {
+    return prompt.includes(DefaultPrompts.TITLE_ICON_CATEGORY_TOKEN)
   }
 
   static getInstance(): DefaultModelService {
@@ -84,11 +91,44 @@ export class DefaultModelService {
     )
     this.searchOptimizationModel = new DefaultModelConfig(searchOptModelId, searchOptProviderId, searchOptModelName, searchOptProviderName)
 
-    // 加载 Prompt 配置
-    this.titlePrompt = await this.preferencesService.getString(
+    // 加载 Prompt 配置：开启个性化对话图标时，首次迁移或缺少 {{icon_category}} 会强制覆盖为新默认模板并存档原提示词；
+    // 关闭个性化对话图标时允许保留不含 {{icon_category}} 的自定义提示词。
+    const rawSavedPrompt = await this.preferencesService.getString(
       PreferenceKeys.TITLE_PROMPT_TEMPLATE,
-      DefaultPrompts.TITLE_PROMPT
+      ''
     )
+    const iconPromptMigrated = await this.preferencesService.getBoolean(
+      PreferenceKeys.TITLE_PROMPT_ICON_MIGRATED,
+      false
+    )
+    const personalizedIconsEnabled = await this.preferencesService.getPersonalizedConversationIconsEnabled()
+    this.archivedTitlePrompt = await this.preferencesService.getString(
+      PreferenceKeys.ARCHIVED_TITLE_PROMPT_TEMPLATE,
+      ''
+    )
+
+    const needsForceOverwrite = personalizedIconsEnabled && (
+      !iconPromptMigrated ||
+      rawSavedPrompt.trim() === '' ||
+      !DefaultModelService.hasRequiredIconCategoryToken(rawSavedPrompt)
+    )
+
+    if (needsForceOverwrite) {
+      const candidateArchive = rawSavedPrompt.trim() !== '' && rawSavedPrompt !== DefaultPrompts.TITLE_PROMPT
+        ? rawSavedPrompt
+        : (!iconPromptMigrated && this.archivedTitlePrompt === '' ? DefaultPrompts.LEGACY_TITLE_PROMPT : '')
+      if (candidateArchive !== '') {
+        this.archivedTitlePrompt = candidateArchive
+        await this.preferencesService.setString(PreferenceKeys.ARCHIVED_TITLE_PROMPT_TEMPLATE, candidateArchive)
+      }
+      this.titlePrompt = DefaultPrompts.TITLE_PROMPT
+      await this.preferencesService.setString(PreferenceKeys.TITLE_PROMPT_TEMPLATE, DefaultPrompts.TITLE_PROMPT)
+      if (!iconPromptMigrated) {
+        await this.preferencesService.setBoolean(PreferenceKeys.TITLE_PROMPT_ICON_MIGRATED, true)
+      }
+    } else {
+      this.titlePrompt = rawSavedPrompt.trim() !== '' ? rawSavedPrompt : DefaultPrompts.TITLE_PROMPT
+    }
   }
 
   // 获取指定角色的模型配置
@@ -128,7 +168,10 @@ export class DefaultModelService {
 
   // 获取格式化的标题生成 System Prompt
   getTitleSystemPrompt(locale: string): string {
-    return DefaultPrompts.TITLE_SYSTEM_PROMPT.replace(/\{locale\}/g, () => locale)
+    return DefaultPrompts.TITLE_SYSTEM_PROMPT.replace(
+      /\{locale\}|\{\{icon_category\}\}/g,
+      (token: string) => token === '{locale}' ? locale : CONVERSATION_ICON_CATEGORY_LIST_TEXT
+    )
   }
 
   // 获取格式化的标题生成 User Prompt
@@ -138,18 +181,53 @@ export class DefaultModelService {
 
   // 一次替换模板中的所有变量，传入的原文保持字面值。
   getTitlePrompt(content: string, locale: string): string {
-    return this.titlePrompt.replace(/\{(?:content|locale)\}/g, (token: string) => token === '{content}' ? content : locale)
+    return this.titlePrompt.replace(/\{content\}|\{locale\}|\{\{icon_category\}\}/g, (token: string) => {
+      if (token === '{content}') {
+        return content
+      }
+      if (token === '{locale}') {
+        return locale
+      }
+      return CONVERSATION_ICON_CATEGORY_LIST_TEXT
+    })
   }
 
   // 获取标题 Prompt 模板
   getTitlePromptTemplate(): string {
-    return this.titlePrompt
+    return this.titlePrompt !== '' ? this.titlePrompt : DefaultPrompts.TITLE_PROMPT
   }
 
-  // 设置标题 Prompt 模板
-  async setTitlePromptTemplate(prompt: string): Promise<void> {
+  // 获取已存档的原提示词
+  getArchivedTitlePrompt(): string {
+    return this.archivedTitlePrompt
+  }
+
+  hasArchivedTitlePrompt(): boolean {
+    return this.archivedTitlePrompt.trim() !== ''
+  }
+
+  // 设置标题 Prompt 模板（开启个性化对话图标时必须包含 {{icon_category}}）
+  async setTitlePromptTemplate(prompt: string, requireIconCategory?: boolean): Promise<void> {
+    const mustRequire = requireIconCategory !== undefined
+      ? requireIconCategory
+      : getAppUiState().personalizedConversationIconsEnabled
+    if (mustRequire && !DefaultModelService.hasRequiredIconCategoryToken(prompt)) {
+      throw new Error('标题提示词必须包含 {{icon_category}}')
+    }
     this.titlePrompt = prompt
     await this.preferencesService.setString(PreferenceKeys.TITLE_PROMPT_TEMPLATE, prompt)
+  }
+
+  // 存档当前提示词并切换为包含 {{icon_category}} 的默认提示词（开启个性化对话图标校验通过时调用）
+  async archiveCurrentAndResetToIconPrompt(): Promise<void> {
+    const current = this.titlePrompt.trim()
+    if (current !== '' && this.titlePrompt !== DefaultPrompts.TITLE_PROMPT) {
+      this.archivedTitlePrompt = this.titlePrompt
+      await this.preferencesService.setString(PreferenceKeys.ARCHIVED_TITLE_PROMPT_TEMPLATE, this.titlePrompt)
+    }
+    this.titlePrompt = DefaultPrompts.TITLE_PROMPT
+    await this.preferencesService.setString(PreferenceKeys.TITLE_PROMPT_TEMPLATE, DefaultPrompts.TITLE_PROMPT)
+    await this.preferencesService.setBoolean(PreferenceKeys.TITLE_PROMPT_ICON_MIGRATED, true)
   }
 
   // 重置标题 Prompt 为默认值

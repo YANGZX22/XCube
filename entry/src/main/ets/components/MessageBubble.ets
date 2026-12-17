@@ -2526,10 +2526,13 @@ export struct MessageBubble {
     return this.expandedTimelineBlockKeys.includes(block.key)
   }
 
-  private suppressTimelineBarIntroAnimations(bars: TimelineBar[]): void {
+  private suppressTimelineBarIntroAnimations(bars: TimelineBar[], includeToolsAndQuestions: boolean = false): void {
     for (let i = 0; i < bars.length; i++) {
       const bar = bars[i]
       if (bar.kind === TimelineBarKind.WORKSPACE_CHANGES || bar.kind === TimelineBarKind.SEARCH) {
+        this.suppressedTimelineBarIntroKeys.add(bar.contentKey)
+      } else if (includeToolsAndQuestions &&
+        (bar.kind === TimelineBarKind.TOOL || bar.kind === TimelineBarKind.ASK_USER)) {
         this.suppressedTimelineBarIntroKeys.add(bar.contentKey)
       }
     }
@@ -2545,15 +2548,22 @@ export struct MessageBubble {
     const blocks = this.getTimelineBlocks(listId)
     for (let i = 0; i < blocks.length; i++) {
       if (blocks[i].kind === TimelineBlockKind.BARS) {
-        this.suppressTimelineBarIntroAnimations(blocks[i].bars)
+        this.suppressTimelineBarIntroAnimations(blocks[i].bars, true)
       }
     }
   }
 
   private toggleTimelineBarGroup(block: TimelineBlock): void {
     const shouldExpand = !this.isTimelineBarGroupExpanded(block)
+    const bars = this.getTimelineBarsForBlock(block)
     if (shouldExpand) {
-      this.suppressTimelineBarIntroAnimations(this.getTimelineBarsForBlock(block))
+      const isLiveActiveGroup = this.message.isGenerating && this.isTimelineBarGroupActive(block)
+      // 展开已结束的执行过程组时不重播任何条目；展开正在执行的组时，避免重播已完成的文件变更/搜索，
+      // 但允许组内首次可见的工具图标（如齿轮、叉号、黄色感叹号、PlanMode）至少播放一次完整动画。
+      this.suppressTimelineBarIntroAnimations(bars, !isLiveActiveGroup)
+    } else {
+      // 收起时将当前已展示过的条目加入抑制集，防止再次展开时重复播放。
+      this.suppressTimelineBarIntroAnimations(bars, true)
     }
     this.getUIContext().animateTo(getTimelineBarExpandAnimation(), () => {
       this.expandedTimelineBlockKeys = shouldExpand
@@ -2934,15 +2944,12 @@ export struct MessageBubble {
     })
   }
 
-  private shouldPlayTimelineBarIntroAnimation(block: TimelineBlock, bar: TimelineBar): boolean {
-    if (!this.hasObservedGenerating || !this.message.isGenerating) {
+  private shouldPlayTimelineBarIntroAnimation(_block: TimelineBlock, bar: TimelineBar): boolean {
+    if (!this.hasObservedGenerating) {
       return false
     }
     if (this.suppressedTimelineBarIntroKeys.has(bar.contentKey)) {
       return false
-    }
-    if (this.shouldMergeTimelineBarGroup(block)) {
-      return this.isTimelineBarGroupActive(block)
     }
     return true
   }
@@ -3026,6 +3033,7 @@ export struct MessageBubble {
         isAnswered: this.areAllAskUserCallsAnswered(bar.askUserCalls),
         compactMode: true,
         embedded: true,
+        playIntroAnimation: allowIntroAnimation,
         resultContents: this.getAskUserResultContents(bar.askUserCalls),
         onAnswer: (toolCallId: string, answerJson: string): void => {
           this.onAskUserAnswer(toolCallId, answerJson)
@@ -3059,6 +3067,7 @@ export struct MessageBubble {
         entries: bar.toolGroup.entries,
         isExecuting: bar.toolGroup.anyExecuting,
         embedded: true,
+        playIntroAnimation: allowIntroAnimation,
         onSubAgentPreview: (): void => {
           this.showSubAgentPreviewSheet = true
         },

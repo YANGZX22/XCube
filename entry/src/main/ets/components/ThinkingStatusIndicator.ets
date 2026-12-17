@@ -101,7 +101,7 @@ export struct ThinkingStatusIndicator {
   }
 
   private get motionAllowed(): boolean {
-    return !this.reduceMotion && !getAppUiState().appInBackground
+    return !this.reduceMotion && getAppUiState().animatedIconsEnabled && !getAppUiState().appInBackground
   }
 
   @Computed

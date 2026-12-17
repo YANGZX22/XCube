@@ -1,22 +1,24 @@
-import { canInvertCardMaterialColors, createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { canInvertCardMaterialColors } from '../utils/AppMaterial'
 import { uiMaterial } from '@kit.ArkUI'
 import { HdsNavigationTitleBarOptions } from '@kit.UIDesignKit'
 import { InteractiveMaterialRow } from './InteractiveMaterialRow'
 import { MaterialForegroundInk } from './MaterialForegroundInk'
 import { NavigationBackIcon } from './NavigationBackIcon'
 import { ChatMarkdownHybridRenderer } from './ChatMarkdownHybridRenderer'
-import { ProviderIconSmall } from './ProviderIcon'
+import {
+  ConversationIconKey,
+  resolveConversationIconGlyphResource,
+  resolveConversationIconKey
+} from '../config/ConversationIconConfig'
 import { getAppUiState } from '../state/AppUiState'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { formatSessionTitleForDisplay } from '../utils/ChatSessionDisplayHelper'
-import { buildModelIconRenderData, ModelIconRenderData } from '../utils/ModelIconRenderUtils'
 import { VisualEffectsMode } from '../models/ThemeColors'
 import {
   APP_MENU_BORDER_RADIUS,
   APP_MENU_ITEM_FONT,
   createMenuSymbolIcon,
-  getAppMenuOptions,
-  WrappedMaterialModifier
+  getAppMenuOptions
 } from '../utils/WrappedMaterialSupport'
 import { buildHdsTopNavigationTitleBarOptions, createChatTitleBarBlurOptions } from '../utils/HdsVisualEffectUtil'
 import {
@@ -63,6 +65,7 @@ export function buildChatNavigationTitleBar(owner: Object, title: () => void, to
 @ComponentV2
 export struct ChatNavigationTitleContent {
   @Param sessionTitle: string = ''
+  @Param sessionIconCategory: string = ''
   @Param currentModelId: string = ''
   @Param currentProviderId: string = ''
   @Param currentModelName: string = ''
@@ -109,12 +112,6 @@ export struct ChatNavigationTitleContent {
   }
 
   @Computed
-  private get actionMaterial(): uiMaterial.Material | undefined {
-    if (this.isManuscriptMode) return undefined
-    return createAppImmersiveMaterial({ interactive: true, lightEffect: {}, colorInvert: this.invertNavigationColors })
-  }
-
-  @Computed
   private get invertNavigationColors(): boolean {
     return !this.isManuscriptMode && canInvertCardMaterialColors()
   }
@@ -139,15 +136,11 @@ export struct ChatNavigationTitleContent {
   }
 
   @Computed
-  private get modelIcon(): ModelIconRenderData {
-    return buildModelIconRenderData(this.currentModelId, this.currentProviderId, this.currentModelName)
-  }
-
-  private hasProviderIdentity(): boolean {
-    return this.currentProviderName !== '' ||
-      this.currentProviderTextIcon !== '' ||
-      this.currentProviderIconPath !== '' ||
-      this.currentProviderCustomImagePath !== ''
+  private get effectiveTitleIconKey(): ConversationIconKey {
+    if (!getAppUiState().personalizedConversationIconsEnabled) {
+      return ConversationIconKey.CHAT
+    }
+    return resolveConversationIconKey(this.sessionIconCategory)
   }
 
   private getCurrentModelTitle(): string | Resource {
@@ -200,26 +193,12 @@ export struct ChatNavigationTitleContent {
   @Builder
   private IdentityIconBuilder() {
     Stack() {
-      if (this.modelIcon.hasIcon()) {
-        Image(this.modelIcon.isRawfile() ? $rawfile(this.modelIcon.resourcePath) : this.modelIcon.resourcePath)
-          .width(14)
-          .height(14)
-          .objectFit(ImageFit.Contain)
-      } else if (this.hasProviderIdentity()) {
-        ProviderIconSmall({
-          iconPath: this.currentProviderIconPath,
-          iconSize: 20,
-          iconType: this.currentProviderIconType,
-          textIcon: this.currentProviderTextIcon,
-          customImagePath: this.currentProviderCustomImagePath,
-          useImageLuminanceMask: true,
-          isDarkMode: this.isDarkMode
-        })
-      } else {
-        SymbolGlyph($r('sys.symbol.ai_edit'))
-          .fontSize(14)
-          .fontColor([Color.Black])
-      }
+      Image(resolveConversationIconGlyphResource(this.effectiveTitleIconKey))
+        .width(17)
+        .height(17)
+        .objectFit(ImageFit.Contain)
+        .syncLoad(true)
+        .draggable(false)
     }
     .width(22)
     .height(22)
@@ -286,49 +265,77 @@ export struct ChatNavigationTitleContent {
   }
 
   @Builder
+  private ContextProgressButtonContent() {
+    Button({ type: this.isManuscriptMode ? ButtonType.Normal : ButtonType.Circle,
+      stateEffect: false }) {
+      Progress({
+        value: this.getContextProgressValue(),
+        total: 100,
+        type: ProgressType.Eclipse
+      })
+        .color(this.getContextProgressColor())
+        .width(this.getActionButtonIconSize())
+        .height(this.getActionButtonIconSize())
+    }
+    .width(this.getActionButtonSize())
+    .height(this.getActionButtonSize())
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .borderRadius(this.isManuscriptMode ? 0 : this.getActionButtonSize() / 2)
+    .accessibilityText(pickLocalizedText(`上下文窗口，已用 ${this.contextPercent}%`,
+      `Context window, ${this.contextPercent}% used`))
+    .onClick(() => {
+      this.onContextProgressClick()
+    })
+  }
+
+  @Builder
+  private MoreActionButtonContent() {
+    Button({ type: this.isManuscriptMode ? ButtonType.Normal : ButtonType.Circle,
+      stateEffect: false }) {
+      SymbolGlyph($r('sys.symbol.dot_grid_2x2'))
+        .fontSize(this.getActionButtonIconSize())
+        .fontColor([this.moreIconColor])
+    }
+    .width(this.getActionButtonSize())
+    .height(this.getActionButtonSize())
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .borderRadius(this.isManuscriptMode ? 0 : this.getActionButtonSize() / 2)
+    .accessibilityText($r('app.string.action_more'))
+    .bindMenu(this.MoreMenuBuilder(), getAppMenuOptions())
+  }
+
+  @Builder
   private TrailingActionsBuilder() {
     Row({ space: CHAT_NAVIGATION_ACTION_BUTTON_SPACE }) {
       if (this.showContextProgress) {
-        Button({ type: this.isManuscriptMode ? ButtonType.Normal : ButtonType.Circle,
-          stateEffect: false }) {
-          Progress({
-            value: this.getContextProgressValue(),
-            total: 100,
-            type: ProgressType.Eclipse
+        if (this.isManuscriptMode) {
+          this.ContextProgressButtonContent()
+        } else {
+          InteractiveMaterialRow({
+            surfaceWidth: this.getActionButtonSize(),
+            surfaceHeight: this.getActionButtonSize(),
+            horizontalPadding: 0,
+            spacing: 0,
+            colorInvert: this.invertNavigationColors,
+            content: (): void => this.ContextProgressButtonContent()
           })
-            .color(this.getContextProgressColor())
-            .width(this.getActionButtonIconSize())
-            .height(this.getActionButtonIconSize())
         }
-        .width(this.getActionButtonSize())
-        .height(this.getActionButtonSize())
-        .padding(0)
-        .backgroundColor(Color.Transparent)
-        .borderRadius(this.isManuscriptMode ? 0 : this.getActionButtonSize() / 2)
-        .clip(!this.isManuscriptMode)
-        .accessibilityText(pickLocalizedText(`上下文窗口，已用 ${this.contextPercent}%`,
-          `Context window, ${this.contextPercent}% used`))
-        .onClick(() => {
-          this.onContextProgressClick()
-        })
-        .attributeModifier(this.isManuscriptMode ? undefined : new WrappedMaterialModifier(this.actionMaterial))
       }
 
-      Button({ type: this.isManuscriptMode ? ButtonType.Normal : ButtonType.Circle,
-        stateEffect: false }) {
-        SymbolGlyph($r('sys.symbol.dot_grid_2x2'))
-          .fontSize(this.getActionButtonIconSize())
-          .fontColor([this.moreIconColor])
+      if (this.isManuscriptMode) {
+        this.MoreActionButtonContent()
+      } else {
+        InteractiveMaterialRow({
+          surfaceWidth: this.getActionButtonSize(),
+          surfaceHeight: this.getActionButtonSize(),
+          horizontalPadding: 0,
+          spacing: 0,
+          colorInvert: this.invertNavigationColors,
+          content: (): void => this.MoreActionButtonContent()
+        })
       }
-      .width(this.getActionButtonSize())
-      .height(this.getActionButtonSize())
-      .padding(0)
-      .backgroundColor(Color.Transparent)
-      .borderRadius(this.isManuscriptMode ? 0 : this.getActionButtonSize() / 2)
-      .clip(!this.isManuscriptMode)
-      .accessibilityText($r('app.string.action_more'))
-      .bindMenu(this.MoreMenuBuilder(), getAppMenuOptions())
-      .attributeModifier(this.isManuscriptMode ? undefined : new WrappedMaterialModifier(this.actionMaterial))
     }
     .height(this.getActionButtonSize())
     .padding({ left: this.isManuscriptMode ? 2 : 0, right: this.isManuscriptMode ? 2 : 0 })

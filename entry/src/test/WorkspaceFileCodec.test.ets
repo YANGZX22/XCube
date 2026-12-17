@@ -26,6 +26,8 @@ export default function workspaceFileCodecTest() {
       const content = '中文\nhello\n\uFFFD'
       expect(decodeWorkspaceText(decodeWorkspaceContent(content), '说明.txt')).assertEqual(content)
       expect(decodeWorkspaceContent('', 'base64').length).assertEqual(0)
+      expect(decodeWorkspaceContent('', 'utf8').byteLength).assertEqual(0)
+      expect(decodeWorkspaceText(new Uint8Array(0), 'empty.py')).assertEqual('')
     })
     it('does_not_treat_ascii_pdf_or_office_files_as_editable_text', 0, () => {
       const bytes = new util.TextEncoder().encodeInto('%PDF-1.7\n1 0 obj')

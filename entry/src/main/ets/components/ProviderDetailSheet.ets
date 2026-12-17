@@ -13,6 +13,8 @@ import { InteractiveMaterialButton } from './InteractiveMaterialButton'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import { DrawnFloatingTabBar } from './DrawnFloatingTabBar'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
+import { OperationIconKind } from '../config/OperationIconConfig'
+import { OperationIcon } from './OperationIcon'
 import { curves, KeyboardAvoidMode, SymbolGlyphModifier } from '@kit.ArkUI'
 import {
   HdsNavigation,
@@ -111,7 +113,7 @@ export enum ProviderDetailPresentationMode {
   DETAIL_PANE = 'detailPane'
 }
 
-const PROVIDER_DETAIL_FLOATING_TAB_BAR_HEIGHT = 60
+const PROVIDER_DETAIL_FLOATING_TAB_BAR_HEIGHT = 52
 const PROVIDER_DETAIL_FLOATING_TAB_BAR_WIDTH = 280
 const PROVIDER_DETAIL_FLOATING_TAB_BAR_SIDE_MARGIN = 20
 const PROVIDER_DETAIL_FLOATING_TAB_BAR_BOTTOM_MARGIN = 12
@@ -144,6 +146,9 @@ export struct ProviderDetailPanel {
   @Param presentationMode: ProviderDetailPresentationMode = ProviderDetailPresentationMode.SHEET
   @Event onClose: () => void = () => {}
   @Event onProviderChanged: (providerId: string, isCreateMode: boolean) => void = (_providerId: string, _isCreateMode: boolean) => {}
+  @Local private modelDeleteSwipeActiveId: string = ''
+  @Local private modelDeleteSwipePlayTick: number = 0
+  private modelDeleteSwipeOpenIds: Set<string> = new Set()
   private get themePrimary(): string {
     return getAppUiState().themePrimary
   }
@@ -1351,15 +1356,17 @@ export struct ProviderDetailPanel {
 
   @Builder
   ConfigTabBuilder() {
-    Row({ space: 6 }) {
+    Row({ space: getAppUiState().hideNavBarLabels ? 0 : 6 }) {
       SymbolGlyph($r('sys.symbol.gearshape'))
-        .fontSize(16)
+        .fontSize(getAppUiState().hideNavBarLabels ? 20 : 16)
         .fontColor([this.currentTabIndex === 0 ? $r('app.color.text_primary') : $r('app.color.text_tertiary')])
         .symbolEffect(new ScaleSymbolEffect(EffectScope.WHOLE), this.configTabEffectTrigger)
-      Text($r('app.string.provider_tab_config'))
-        .fontSize(14)
-        .fontColor(this.currentTabIndex === 0 ? $r('app.color.text_primary') : $r('app.color.text_tertiary'))
-        .fontWeight(this.currentTabIndex === 0 ? FontWeight.Bold : FontWeight.Normal)
+      if (!getAppUiState().hideNavBarLabels) {
+        Text($r('app.string.provider_tab_config'))
+          .fontSize(14)
+          .fontColor(this.currentTabIndex === 0 ? $r('app.color.text_primary') : $r('app.color.text_tertiary'))
+          .fontWeight(this.currentTabIndex === 0 ? FontWeight.Bold : FontWeight.Normal)
+      }
     }
     .justifyContent(FlexAlign.Center)
     .height('100%')
@@ -1368,15 +1375,17 @@ export struct ProviderDetailPanel {
 
   @Builder
   ModelsTabBuilder() {
-    Row({ space: 6 }) {
+    Row({ space: getAppUiState().hideNavBarLabels ? 0 : 6 }) {
       SymbolGlyph($r('sys.symbol.satellite_map'))
-        .fontSize(16)
+        .fontSize(getAppUiState().hideNavBarLabels ? 20 : 16)
         .fontColor([this.currentTabIndex === 1 ? $r('app.color.text_primary') : $r('app.color.text_tertiary')])
         .symbolEffect(new ScaleSymbolEffect(EffectScope.WHOLE), this.modelsTabEffectTrigger)
-      Text($r('app.string.provider_tab_models'))
-        .fontSize(14)
-        .fontColor(this.currentTabIndex === 1 ? $r('app.color.text_primary') : $r('app.color.text_tertiary'))
-        .fontWeight(this.currentTabIndex === 1 ? FontWeight.Bold : FontWeight.Normal)
+      if (!getAppUiState().hideNavBarLabels) {
+        Text($r('app.string.provider_tab_models'))
+          .fontSize(14)
+          .fontColor(this.currentTabIndex === 1 ? $r('app.color.text_primary') : $r('app.color.text_tertiary'))
+          .fontWeight(this.currentTabIndex === 1 ? FontWeight.Bold : FontWeight.Normal)
+      }
     }
     .justifyContent(FlexAlign.Center)
     .height('100%')
@@ -1483,12 +1492,14 @@ export struct ProviderDetailPanel {
 
   @Builder
   private FloatingTabBuilder(index: number, icon: Resource, title: Resource) {
-    Column({ space: 2 }) {
+    Column({ space: getAppUiState().hideNavBarLabels ? 0 : 2 }) {
       SymbolGlyph(icon)
-        .fontSize(22)
+        .fontSize(getAppUiState().hideNavBarLabels ? 24 : 21)
         .fontColor([this.currentTabIndex === index ? (shouldUseDrawnNavigation() ? Color.White : this.themePrimary) : $r('app.color.text_secondary')])
 
       Text(title)
+        .height(getAppUiState().hideNavBarLabels ? 0 : undefined)
+        .opacity(getAppUiState().hideNavBarLabels ? 0 : 1)
         .fontSize(10)
         .fontWeight(this.currentTabIndex === index ? FontWeight.Bold : FontWeight.Medium)
         .fontColor(this.currentTabIndex === index ? (shouldUseDrawnNavigation() ? Color.White : this.themePrimary) : $r('app.color.text_secondary'))
@@ -2900,6 +2911,18 @@ BalanceInput(label: Resource, placeholder: Resource, value: string, field: strin
                     builder: () => {
                       this.DeleteButton(ri.item.model!)
                     }
+                  },
+                  onOffsetChange: (offset: number): void => {
+                    const modelId = ri.item.model!.id
+                    if (offset < -12) {
+                      if (!this.modelDeleteSwipeOpenIds.has(modelId)) {
+                        this.modelDeleteSwipeOpenIds.add(modelId)
+                        this.modelDeleteSwipeActiveId = modelId
+                        this.modelDeleteSwipePlayTick += 1
+                      }
+                    } else if (offset >= -4) {
+                      this.modelDeleteSwipeOpenIds.delete(modelId)
+                    }
                   }
                 })
               }
@@ -3016,9 +3039,13 @@ BalanceInput(label: Resource, placeholder: Resource, value: string, field: strin
           cornerRadius: 14
         }) {
           Button({ type: ButtonType.Normal, stateEffect: false }) {
-            SymbolGlyph($r('sys.symbol.trash'))
-              .fontSize(18)
-              .fontColor([Color.White])
+            OperationIcon({
+              kind: OperationIconKind.DELETE,
+              iconSize: 20,
+              white: true,
+              playOnAppear: true,
+              playTick: this.modelDeleteSwipeActiveId === model.id ? this.modelDeleteSwipePlayTick : 0
+            })
           }
           .width(56)
           .height(48)

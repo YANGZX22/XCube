@@ -75,7 +75,7 @@ export struct ChatSessionSidebarHeader {
     Stack({ alignContent: Alignment.Start }) {
       InteractiveMaterialButton({
         surfaceWidth: this.searchWidth, surfaceHeight: this.controlSize, cornerRadius: this.controlSize / 2,
-        buttonType: ButtonType.Capsule, interactive: !this.expanded,
+        buttonType: ButtonType.Capsule, interactive: !this.expanded, applyShadow: true,
         accessibilityLabel: $r('app.string.search_sessions_placeholder'),
         onActivate: (): void => this.onExpand(true),
         content: (): void => this.SearchIcon()
@@ -214,6 +214,7 @@ export struct ChatSessionSidebarHeader {
             Row() {
               InteractiveMaterialButton({
                 surfaceWidth: this.controlSize, surfaceHeight: this.controlSize, buttonType: ButtonType.Circle,
+                applyShadow: true,
                 accessibilityLabel: $r('app.string.action_back'), onActivate: (): void => this.onExpand(false)
               }) {
                 NavigationBackIcon()
@@ -228,6 +229,7 @@ export struct ChatSessionSidebarHeader {
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               InteractiveMaterialButton({
                 surfaceWidth: this.controlSize, surfaceHeight: this.controlSize, buttonType: ButtonType.Circle,
+                activeState: this.favoritesOnly, applyShadow: true,
                 accessibilityLabel: this.favoritesOnly ? $r('app.string.favorite_filter_active') : $r('app.string.filter_favorite'),
                 onActivate: this.onFavorites
               }) {
@@ -238,6 +240,7 @@ export struct ChatSessionSidebarHeader {
               Blank().width(this.controlSize).layoutWeight(0)
               InteractiveMaterialButton({
                 surfaceWidth: this.controlSize, surfaceHeight: this.controlSize, buttonType: ButtonType.Circle,
+                applyShadow: true,
                 accessibilityLabel: $r('app.string.action_close'), onActivate: this.onClose
               }) {
                 SymbolGlyph($r('sys.symbol.open_sidebar')).fontSize(20).fontColor([getAppUiState().themeTextPrimary])

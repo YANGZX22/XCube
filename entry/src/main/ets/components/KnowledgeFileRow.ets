@@ -1,5 +1,5 @@
 import { KnowledgeDocument, KnowledgeDocumentStatus } from '../services/KnowledgeDocumentService'
-import { KnowledgeFileEntry, KnowledgeFileType } from '../utils/KnowledgeFileCatalog'
+import { KnowledgeFileEntry } from '../utils/KnowledgeFileCatalog'
 import { formatWorkspaceFileSize } from '../utils/WorkspaceExplorerTree'
 import { getAppUiState } from '../state/AppUiState'
 import { VisualEffectsMode } from '../models/ThemeColors'
@@ -11,17 +11,37 @@ import {
   getAppMenuOptions,
   WrappedMaterialModifier
 } from '../utils/WrappedMaterialSupport'
-import { buildPointLightBorderEffect } from '../utils/HdsVisualEffectUtil'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { MANUSCRIPT_BODY_FONT, MANUSCRIPT_HEADING_FONT } from '../utils/ManuscriptVisualUtils'
 import { LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
-import { FileIcon } from './FileIcon'
+import { KnowledgeFileIconState } from '../config/KnowledgeFileIconConfig'
+import { KnowledgeFileIcon } from './KnowledgeFileIcon'
+
+let cachedKnowledgeRowMaterialKey: string = ''
+let cachedKnowledgeRowMaterial: WrappedMaterialModifier | undefined = undefined
+
+function getSharedKnowledgeRowMaterial(): WrappedMaterialModifier {
+  const state = getAppUiState()
+  const key = `${state.cardMaterialPreset}:${state.visualEffectsMode}:${state.isDarkMode ? 'd' : 'l'}:${state.forceWrappedMaterialBlur ? '1' : '0'}`
+  if (cachedKnowledgeRowMaterial === undefined || key !== cachedKnowledgeRowMaterialKey) {
+    cachedKnowledgeRowMaterialKey = key
+    cachedKnowledgeRowMaterial = new WrappedMaterialModifier(createAppImmersiveMaterial({
+      materialColor: Color.Transparent,
+      preferRegularInBalanced: true,
+      interactive: false,
+      lightEffect: null,
+      applyShadow: true
+    }), true)
+  }
+  return cachedKnowledgeRowMaterial
+}
 
 @ComponentV2
 export struct KnowledgeFileRow {
   @Require @Param row: RepeatItem<KnowledgeFileEntry>
   @Param working: boolean = false
   @Param processing: boolean = false
+  @Param justCompleted: boolean = false
   @Param selected: boolean = false
   @Param compactMetadata: boolean = false
   @Local cardHeight: number = 0
@@ -37,23 +57,20 @@ export struct KnowledgeFileRow {
     return getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT
   }
 
-  private get iconColor(): string {
-    switch (this.row.item.category) {
-      case KnowledgeFileType.PDF: return '#D9485F'
-      case KnowledgeFileType.Word: return '#3E6FDB'
-      case KnowledgeFileType.Spreadsheet: return '#2E8B57'
-      case KnowledgeFileType.Image: return '#A15BC5'
-      case KnowledgeFileType.Email: return '#C97936'
-      default: return getAppUiState().themePrimary
-    }
-  }
-
   @Computed
   private get material(): WrappedMaterialModifier | undefined {
     if (this.manuscript) return undefined
-    return new WrappedMaterialModifier(createAppImmersiveMaterial({
-      materialColor: Color.Transparent, interactive: false, lightEffect: null, applyShadow: true
-    }), true)
+    return getSharedKnowledgeRowMaterial()
+  }
+
+  @Computed
+  private get contextMenuOptions(): ContextMenuOptions {
+    return getAppMenuOptions()
+  }
+
+  @Computed
+  private get buttonMenuOptions(): MenuOptions {
+    return getAppMenuOptions({ placement: Placement.BottomRight })
   }
 
   @Computed
@@ -62,6 +79,22 @@ export struct KnowledgeFileRow {
     if (this.compactMetadata || this.document.createdAt <= 0) return size
     const date = new Date(this.document.createdAt)
     return `${size} · ${date.getMonth() + 1}/${date.getDate()}`
+  }
+
+  private get iconState(): KnowledgeFileIconState {
+    if (this.row.item.isPendingImport) {
+      return KnowledgeFileIconState.UPLOADING
+    }
+    if (this.processing || this.row.item.status === KnowledgeDocumentStatus.INDEXING) {
+      return KnowledgeFileIconState.READING
+    }
+    if (this.row.item.status === KnowledgeDocumentStatus.FAILED) {
+      return KnowledgeFileIconState.FAILED
+    }
+    if (this.justCompleted) {
+      return KnowledgeFileIconState.READY
+    }
+    return KnowledgeFileIconState.IDLE
   }
 
   private get indexStatus(): ResourceStr {
@@ -107,22 +140,14 @@ export struct KnowledgeFileRow {
   @Builder
   private FileInfo() {
     Row({ space: 10 }) {
-      Stack() {
-        if (this.row.item.category === KnowledgeFileType.Email) {
-          SymbolGlyph($r('sys.symbol.envelope'))
-            .fontSize(22)
-            .fontColor([this.iconColor])
-            .accessibilityLevel('no')
-        } else {
-          FileIcon({ fileName: this.document.originalName, mimeType: this.document.mimeType,
-            iconSize: 22, tintColor: this.iconColor })
-        }
-      }
-      .width(38)
-      .height(42)
-      .borderRadius(11)
-      .backgroundColor(this.manuscript ? Color.Transparent :
-        withColorAlpha(this.iconColor, getAppUiState().isDarkMode ? '24' : '12'))
+      KnowledgeFileIcon({
+        ownerId: this.document.id,
+        fileName: this.document.originalName,
+        mimeType: this.document.mimeType,
+        category: this.row.item.category,
+        state: this.iconState,
+        iconSize: 36
+      })
 
       Column({ space: 3 }) {
         Text(this.document.originalName)
@@ -132,29 +157,31 @@ export struct KnowledgeFileRow {
           .fontColor(getAppUiState().themeTextPrimary)
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Row({ space: 4 }) {
-          Text(this.details)
-            .fontFamily(this.manuscript ? MANUSCRIPT_BODY_FONT : undefined)
-            .fontSize(11.5)
-            .fontFeature('tnum')
-            .fontColor(getAppUiState().themeTextSecondary)
-            .maxLines(1)
-            .flexShrink(0)
-          Text('·')
-            .fontSize(11.5)
-            .fontColor(getAppUiState().themeTextTertiary)
-            .flexShrink(0)
-          Text(this.indexStatus)
-            .fontFamily(this.manuscript ? MANUSCRIPT_BODY_FONT : undefined)
-            .fontSize(11.5)
-            .fontColor(this.row.item.status === KnowledgeDocumentStatus.FAILED ?
-              $r('app.color.status_error') : getAppUiState().themeTextSecondary)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
+        if (!this.row.item.isPendingImport) {
+          Row({ space: 4 }) {
+            Text(this.details)
+              .fontFamily(this.manuscript ? MANUSCRIPT_BODY_FONT : undefined)
+              .fontSize(11.5)
+              .fontFeature('tnum')
+              .fontColor(getAppUiState().themeTextSecondary)
+              .maxLines(1)
+              .flexShrink(0)
+            Text('·')
+              .fontSize(11.5)
+              .fontColor(getAppUiState().themeTextTertiary)
+              .flexShrink(0)
+            Text(this.indexStatus)
+              .fontFamily(this.manuscript ? MANUSCRIPT_BODY_FONT : undefined)
+              .fontSize(11.5)
+              .fontColor(this.row.item.status === KnowledgeDocumentStatus.FAILED ?
+                $r('app.color.status_error') : getAppUiState().themeTextSecondary)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
         }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
@@ -162,18 +189,19 @@ export struct KnowledgeFileRow {
     .layoutWeight(1)
     .padding({ top: 9, bottom: 9 })
     .accessibilityGroup(true)
-    .onClick((): void => this.onOpen(this.row.item))
-    .bindContextMenu(this.Actions, ResponseType.LongPress, getAppMenuOptions())
+    .onClick((): void => {
+      if (!this.row.item.isPendingImport) {
+        this.onOpen(this.row.item)
+      }
+    })
+    .bindContextMenu(this.Actions, ResponseType.LongPress, this.contextMenuOptions)
   }
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       Row({ space: 4 }) {
         this.FileInfo()
-        if (this.processing) {
-          LoadingProgress().width(18).height(18).color(getAppUiState().themePrimary)
-            .margin({ left: 6, right: 6 })
-        } else {
+        if (!this.row.item.isPendingImport) {
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.more')).fontSize(16).fontColor([getAppUiState().themeTextSecondary])
           }
@@ -181,8 +209,10 @@ export struct KnowledgeFileRow {
           .height(32)
           .padding(0)
           .backgroundColor(Color.Transparent)
+          .enabled(!this.processing)
+          .opacity(this.processing ? 0.35 : 1)
           .accessibilityText($r('app.string.knowledge_file_actions', this.document.originalName))
-          .bindMenu(this.Actions, getAppMenuOptions({ placement: Placement.BottomRight }))
+          .bindMenu(this.Actions, this.buttonMenuOptions)
         }
       }
       .width('100%')
@@ -193,6 +223,9 @@ export struct KnowledgeFileRow {
       .attributeModifier(this.material)
       .border({ width: { bottom: this.manuscript ? 0.5 : 0 }, color: getAppUiState().themeDivider })
       .onAreaChange((_oldArea: Area, newArea: Area): void => {
+        if (!this.compactMetadata && !this.selected) {
+          return
+        }
         const nextHeight = Number(newArea.height)
         if (Number.isFinite(nextHeight) && nextHeight > 0 && Math.abs(nextHeight - this.cardHeight) > 0.2) {
           this.cardHeight = nextHeight
@@ -221,7 +254,6 @@ export struct KnowledgeFileRow {
     }
     .width('100%')
     .borderRadius(this.manuscript ? 0 : LIST_MATERIAL_CARD_RADIUS)
-    .visualEffect(this.manuscript ? undefined : buildPointLightBorderEffect())
     .clip(false)
   }
 }

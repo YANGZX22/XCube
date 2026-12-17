@@ -2458,7 +2458,10 @@ export class AIApiService {
     const reasoningRequestStrategy = this.getReasoningRequestStrategy(config, model)
     const options = resolveReasoningLevelOptions(this.toCompatibilityInfo(config), model,
       reasoningRequestStrategy !== ReasoningRequestStrategy.NONE, config.modelReasoningStrategyOverride, config.modelReasoningEfforts)
-    const normalizedReasoningLevel = normalizeReasoningOption(reasoningLevel, options)
+    const normalizedReasoningLevel = reasoningRequestStrategy === ReasoningRequestStrategy.MIMO_THINKING &&
+      reasoningLevel === ReasoningLevel.OFF
+      ? ReasoningLevel.OFF
+      : normalizeReasoningOption(reasoningLevel, options)
     const reasoningTokenLimit = this.getReasoningTokenLimit(normalizedReasoningLevel)
     const namedDashScopeEffort = reasoningRequestStrategy === ReasoningRequestStrategy.DASHSCOPE_THINKING &&
       normalizedReasoningLevel !== ReasoningLevel.OFF && normalizedReasoningLevel !== ReasoningLevel.AUTO &&
@@ -2651,7 +2654,8 @@ export class AIApiService {
       }
 
       const systemPrompt = systemPrompts.join('\n\n')
-      const omitAnthropicTemperature = isKimiCodingCompatibleProvider(this.toCompatibilityInfo(config))
+      const omitAnthropicTemperature = isKimiCodingCompatibleProvider(this.toCompatibilityInfo(config)) ||
+        isMiMoCompatibleProvider(this.toCompatibilityInfo(config))
       if (systemPrompt !== '') {
         const bodyWithSystem: AnthropicRequestBody = {
           model: model,
@@ -2983,22 +2987,26 @@ export class AIApiService {
     }
 
     const useMiMoMaxCompletionTokens = isMiMoCompatibleProvider(this.toCompatibilityInfo(config))
+    const isMiMoThinkingDisabled = useMiMoMaxCompletionTokens &&
+      reasoningRequestStrategy === ReasoningRequestStrategy.MIMO_THINKING &&
+      normalizedReasoningLevel === ReasoningLevel.OFF
+    const sendOpenAISampling = sendSampling && (!useMiMoMaxCompletionTokens || isMiMoThinkingDisabled)
     const requestBody: OpenAIRequestBody = {
       model: model,
       messages: openaiMessages,
-      temperature: sendSampling ? temperature : undefined,
+      temperature: sendOpenAISampling ? temperature : undefined,
       max_tokens: sendParameters && !useMiMoMaxCompletionTokens ? maxTokens : undefined,
       max_completion_tokens: sendParameters && useMiMoMaxCompletionTokens ? maxTokens : undefined
     }
 
     // 添加模型参数（仅在非默认值时发送，避免不支持这些参数的 API 返回 400）
-    if (sendSampling && parameters !== undefined && parameters.topP !== 1.0) {
+    if (sendOpenAISampling && parameters !== undefined && parameters.topP !== 1.0) {
       requestBody.top_p = parameters.topP
     }
-    if (sendSampling && parameters !== undefined && parameters.presencePenalty !== 0) {
+    if (sendOpenAISampling && parameters !== undefined && parameters.presencePenalty !== 0) {
       requestBody.presence_penalty = parameters.presencePenalty
     }
-    if (sendSampling && parameters !== undefined && parameters.frequencyPenalty !== 0) {
+    if (sendOpenAISampling && parameters !== undefined && parameters.frequencyPenalty !== 0) {
       requestBody.frequency_penalty = parameters.frequencyPenalty
     }
 

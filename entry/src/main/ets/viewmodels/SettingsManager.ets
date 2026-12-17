@@ -63,6 +63,10 @@ export class SettingsManager {
   private chatAutoArchiveEnabled: boolean = DEFAULT_CHAT_AUTO_ARCHIVE_ENABLED
   private chatAutoArchiveDays: number = DEFAULT_CHAT_AUTO_ARCHIVE_DAYS
   private ttsEnabled: boolean = true
+  private animatedIconsEnabled: boolean = true
+  private personalizedConversationIconsEnabled: boolean = true
+  private tabletSidebarShowConversationIcons: boolean = false
+  private hideNavBarLabels: boolean = false
   private materialType: number = 100    // ADAPTIVE
   private materialLevel: number = MaterialEffectPreset.STRONG
   private materialLevelSave: Promise<void> = Promise.resolve()
@@ -120,11 +124,19 @@ export class SettingsManager {
     await this.loadMaterialLevels()
     this.lightColorMode = await preferencesService.getLightColorMode()
     this.forceWrappedMaterialBlur = await preferencesService.getForceWrappedMaterialBlur()
+    this.animatedIconsEnabled = await preferencesService.getAnimatedIconsEnabled()
+    this.personalizedConversationIconsEnabled = await preferencesService.getPersonalizedConversationIconsEnabled()
+    this.tabletSidebarShowConversationIcons = await preferencesService.getTabletSidebarShowConversationIcons()
+    this.hideNavBarLabels = await preferencesService.getHideNavBarLabels()
     const codeBlockWrapLines = await preferencesService.getCodeBlockWrapLines()
     const codeBlockShowLineNumbers = await preferencesService.getCodeBlockShowLineNumbers()
     const workspaceCodeWrapLines = await preferencesService.getWorkspaceCodeWrapLines()
     const workspaceCodeShowLineNumbers = await preferencesService.getWorkspaceCodeShowLineNumbers()
     setAppUiStateValue(AppStorageKeys.FORCE_WRAPPED_MATERIAL_BLUR, this.forceWrappedMaterialBlur)
+    setAppUiStateValue(AppStorageKeys.ANIMATED_ICONS_ENABLED, this.animatedIconsEnabled)
+    setAppUiStateValue(AppStorageKeys.PERSONALIZED_CONVERSATION_ICONS_ENABLED, this.personalizedConversationIconsEnabled)
+    setAppUiStateValue(AppStorageKeys.TABLET_SIDEBAR_SHOW_CONVERSATION_ICONS, this.tabletSidebarShowConversationIcons)
+    setAppUiStateValue(AppStorageKeys.HIDE_NAV_BAR_LABELS, this.hideNavBarLabels)
     setAppUiStateValue(AppStorageKeys.CHAT_SERIF_FONT_ENABLED, this.chatSerifFontEnabled)
     setAppUiStateValue(AppStorageKeys.VISUAL_EFFECTS_MODE, this.visualEffectsMode)
     setAppUiStateValue(AppStorageKeys.CHAT_SERIF_FONT_FAMILY, this.chatSerifFontFamily)
@@ -169,11 +181,19 @@ export class SettingsManager {
     await this.loadMaterialLevels()
     this.lightColorMode = await preferencesService.getLightColorMode()
     this.forceWrappedMaterialBlur = await preferencesService.getForceWrappedMaterialBlur()
+    this.animatedIconsEnabled = await preferencesService.getAnimatedIconsEnabled()
+    this.personalizedConversationIconsEnabled = await preferencesService.getPersonalizedConversationIconsEnabled()
+    this.tabletSidebarShowConversationIcons = await preferencesService.getTabletSidebarShowConversationIcons()
+    this.hideNavBarLabels = await preferencesService.getHideNavBarLabels()
     const codeBlockWrapLines = await preferencesService.getCodeBlockWrapLines()
     const codeBlockShowLineNumbers = await preferencesService.getCodeBlockShowLineNumbers()
     const workspaceCodeWrapLines = await preferencesService.getWorkspaceCodeWrapLines()
     const workspaceCodeShowLineNumbers = await preferencesService.getWorkspaceCodeShowLineNumbers()
     setAppUiStateValue(AppStorageKeys.FORCE_WRAPPED_MATERIAL_BLUR, this.forceWrappedMaterialBlur)
+    setAppUiStateValue(AppStorageKeys.ANIMATED_ICONS_ENABLED, this.animatedIconsEnabled)
+    setAppUiStateValue(AppStorageKeys.PERSONALIZED_CONVERSATION_ICONS_ENABLED, this.personalizedConversationIconsEnabled)
+    setAppUiStateValue(AppStorageKeys.TABLET_SIDEBAR_SHOW_CONVERSATION_ICONS, this.tabletSidebarShowConversationIcons)
+    setAppUiStateValue(AppStorageKeys.HIDE_NAV_BAR_LABELS, this.hideNavBarLabels)
     setAppUiStateValue(AppStorageKeys.CHAT_SERIF_FONT_ENABLED, this.chatSerifFontEnabled)
     setAppUiStateValue(AppStorageKeys.VISUAL_EFFECTS_MODE, this.visualEffectsMode)
     setAppUiStateValue(AppStorageKeys.CHAT_SERIF_FONT_FAMILY, this.chatSerifFontFamily)
@@ -620,6 +640,58 @@ export class SettingsManager {
     await getPreferencesService().setForceWrappedMaterialBlur(enabled)
     this.forceWrappedMaterialBlur = enabled
     setAppUiStateValue(AppStorageKeys.FORCE_WRAPPED_MATERIAL_BLUR, enabled)
+  }
+
+  getAnimatedIconsEnabled(): boolean {
+    return this.animatedIconsEnabled
+  }
+
+  async setAnimatedIconsEnabled(enabled: boolean): Promise<void> {
+    if (this.animatedIconsEnabled === enabled) {
+      return
+    }
+    await getPreferencesService().setAnimatedIconsEnabled(enabled)
+    this.animatedIconsEnabled = enabled
+    setAppUiStateValue(AppStorageKeys.ANIMATED_ICONS_ENABLED, enabled)
+  }
+
+  getPersonalizedConversationIconsEnabled(): boolean {
+    return this.personalizedConversationIconsEnabled
+  }
+
+  async setPersonalizedConversationIconsEnabled(enabled: boolean): Promise<void> {
+    if (this.personalizedConversationIconsEnabled === enabled) {
+      return
+    }
+    await getPreferencesService().setPersonalizedConversationIconsEnabled(enabled)
+    this.personalizedConversationIconsEnabled = enabled
+    setAppUiStateValue(AppStorageKeys.PERSONALIZED_CONVERSATION_ICONS_ENABLED, enabled)
+  }
+
+  getTabletSidebarShowConversationIcons(): boolean {
+    return this.tabletSidebarShowConversationIcons
+  }
+
+  async setTabletSidebarShowConversationIcons(enabled: boolean): Promise<void> {
+    if (this.tabletSidebarShowConversationIcons === enabled) {
+      return
+    }
+    await getPreferencesService().setTabletSidebarShowConversationIcons(enabled)
+    this.tabletSidebarShowConversationIcons = enabled
+    setAppUiStateValue(AppStorageKeys.TABLET_SIDEBAR_SHOW_CONVERSATION_ICONS, enabled)
+  }
+
+  getHideNavBarLabels(): boolean {
+    return this.hideNavBarLabels
+  }
+
+  async setHideNavBarLabels(enabled: boolean): Promise<void> {
+    if (this.hideNavBarLabels === enabled) {
+      return
+    }
+    await getPreferencesService().setHideNavBarLabels(enabled)
+    this.hideNavBarLabels = enabled
+    setAppUiStateValue(AppStorageKeys.HIDE_NAV_BAR_LABELS, enabled)
   }
 
   async setMaterialType(materialType: number): Promise<void> {

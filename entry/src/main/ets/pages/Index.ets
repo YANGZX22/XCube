@@ -39,7 +39,7 @@ import {
   ProviderType
 } from '../models/ChatModels'
 import { Assistant, DEFAULT_ASSISTANT_ID } from '../models/AssistantModels'
-import { ChatViewModel } from '../viewmodels/ChatViewModel'
+import { ChatViewModel, TitleUpdateDetails } from '../viewmodels/ChatViewModel'
 import { SettingsChangeCallback } from '../viewmodels/SettingsManager'
 import {
   ThemeMode,
@@ -55,6 +55,8 @@ import { dismissActiveSnackBarOnBack, showSnackBar, SnackBarDisplayOptions, Snac
 import { MultiSelectToolbar } from '../components/MultiSelectToolbar'
 import { SharePreviewSheet } from '../components/SharePreviewSheet'
 import { WhatsNewSheet, WHATS_NEW_TARGET_VERSION } from '../components/WhatsNewSheet'
+import { OperationIconKind } from '../config/OperationIconConfig'
+import { OperationIcon } from '../components/OperationIcon'
 import { THEME_SETTINGS_TAB_FONT, ThemeModeSettingsRouteParams } from './ThemeModeSettingsPage'
 import { ProviderBalanceSheet, BalanceSheetState } from '../components/ProviderBalanceSheet'
 import { ColorTheme, ThemeColorConfig, VisualEffectsMode } from '../models/ThemeColors'
@@ -89,7 +91,12 @@ import {
   parseOpenSessionPayload
 } from '../utils/TaskAlertUtils'
 import { IndexBottomTabItem } from '../components/index/IndexBottomTabItem'
-import { getDrawnNavigationBorder, PlainNavigationButtonModifier, shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
+import { DRAWN_TITLE_ACTION_SIZE, getDrawnNavigationBorder, PlainNavigationButtonModifier, shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
+import { NavIcon } from '../components/NavIcon'
+import { TitleActionNavButton } from '../components/TitleActionNavButton'
+import { NavIconKey, resolveNavIconKeyByTabIndex } from '../config/NavIconConfig'
+import { preloadConversationIcons } from '../utils/ConversationIconPreloadCache'
+import { preloadKnowledgeIcons } from '../utils/KnowledgeIconPreloadCache'
 import { IndexEmptyStateCard } from '../components/index/IndexEmptyStateCard'
 import { IndexSettingsPanel } from '../components/index/IndexSettingsPanel'
 import { IndexSettingsSheetContent } from '../components/index/IndexSettingsSheetContent'
@@ -126,6 +133,7 @@ import {
   refreshAssistantAvatarCache
 } from '../components/AssistantAvatar'
 import { AssistantAvatarEditorSheet } from '../components/AssistantAvatarEditorSheet'
+import { ConversationIconPickerSheet } from '../components/ConversationIconPickerSheet'
 import { SettingsSheetType, SessionFilterType, SessionGroupData } from './index/IndexPageTypes'
 import { getFilteredSessionsForIndex, buildSessionGroupsForIndex, getSessionGroupTitle } from './index/IndexSessionGroupHelper'
 import {
@@ -181,7 +189,16 @@ import {
   getDefaultSystemPromptTemplate
 } from '../utils/SystemPromptTemplateUtils'
 import { SettingsPagePresentationMode } from '../config/SettingsDetailPresentation'
-import { getAppUiState, observeAppUiState, setAppUiStateValue } from '../state/AppUiState'
+import {
+  bumpConversationIconPlayEpoch,
+  bumpKnowledgeIconPlayEpoch,
+  bumpNavIconPlayEpoch,
+  bumpSettingsIconPlayEpoch,
+  closeSettingsIconMountWindow,
+  getAppUiState,
+  observeAppUiState,
+  setAppUiStateValue
+} from '../state/AppUiState'
 import { tryHandleProviderDetailInternalBack } from '../components/ProviderDetailSheet'
 import { tryHandleModelManageInternalBack } from './ModelManagePage'
 import { TRANSPARENT_BG_COLOR } from '../utils/IconGeneratorUtils'
@@ -275,6 +292,14 @@ struct Index {
   @Local private knowledgeUpdateIconX: number = -1
   @Local private knowledgeUsageIconX: number = -1
   @Local private knowledgeActionCenterY: number = -1
+  @Local private balanceIconPlayTick: number = 0
+  @Local private archiveIconPlayTick: number = 0
+  @Local private searchIconPlayTick: number = 0
+  @Local private embeddingIconPlayTick: number = 0
+  @Local private rerankIconPlayTick: number = 0
+  @Local private knowledgeRefreshIconPlayTick: number = 0
+  @Local private knowledgeInfoIconPlayTick: number = 0
+  @Local private addIconPlayTick: number = 0
   @Local showKnowledgeEmbeddingSheet: boolean = false
   @Local knowledgeEmbeddingProviders: ModelProvider[] = []
   @Local knowledgeEmbeddingSelection: KnowledgeEmbeddingSelection =
@@ -324,6 +349,9 @@ struct Index {
   @Local private assistantSwipeOverlayHeight: number = 76
   @Local private assistantSwipeOverlayTranslateX: number = 0
   @Local private assistantSwipeOverlayOpacity: number = 0
+  @Local private assistantDeleteSwipeActiveId: string = ''
+  @Local private assistantDeleteSwipePlayTick: number = 0
+  private assistantEndSwipeOpenIds: Set<string> = new Set()
   private assistantHostWindowY: number = -1
   private assistantHostWidthVp: number = 0
   private assistantSwipeAnimTimerId: number = -1
@@ -452,6 +480,9 @@ struct Index {
   @Local private assistantSessionCount: number = 0
   @Local filteredSessionCount: number = 0
   @Local sessionListGroups: SessionGroupData[] = []
+  @Local showConversationIconPickerSheet: boolean = false
+  @Local iconPickerTargetSession: ChatSession | null = null
+  @Local regeneratingSessionId: string = ''
   // 监听会话列表刷新信号（标题更新、创建、删除等）
   @Computed
   get sessionListRefreshAt(): number {
@@ -795,10 +826,15 @@ struct Index {
       this.clearAssistantSwipeOverlay()
       this.assistantListScroller.closeAllSwipeActions()
     }
+    const nextCollapsed = !getAppUiState().expandedSidebarCollapsed
     this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, (): void => {
-      getAppUiState().expandedSidebarCollapsed = !getAppUiState().expandedSidebarCollapsed
+      getAppUiState().expandedSidebarCollapsed = nextCollapsed
       this.syncExpandedBrowserSidePaneWidth()
     })
+    if (!nextCollapsed && getAppUiState().tabletSidebarShowConversationIcons) {
+      bumpConversationIconPlayEpoch()
+    }
+    bumpNavIconPlayEpoch()
   }
 
   private closeExpandedWorkspacePane(): void {
@@ -932,7 +968,11 @@ struct Index {
     this.settingsNavPathStack.pushPath({ name: routeName })
   }
 
-  private switchToTab(index: number, shouldEnsureSettingsSplitLanding: boolean = true): void {
+  private switchToTab(
+    index: number,
+    shouldEnsureSettingsSplitLanding: boolean = true,
+    replayListIcons: boolean = true
+  ): void {
     if (index !== Index.TAB_CHAT && this.isExpandedLayout()) {
       this.expandedWorkspacePaneOpen = false
       this.expandedBrowserPaneOpen = false
@@ -952,6 +992,12 @@ struct Index {
     if (index === Index.TAB_CHAT) {
       this.loadSessions()
       this.syncChatDetailPlaceholder()
+      if (replayListIcons && !this.isExpandedLayout() && !this.isChatDetailRouteActive()) {
+        bumpConversationIconPlayEpoch()
+        this.balanceIconPlayTick += 1
+        this.archiveIconPlayTick += 1
+        this.searchIconPlayTick += 1
+      }
       return
     }
     if (index === Index.TAB_ASSISTANTS) {
@@ -959,12 +1005,27 @@ struct Index {
       this.loadSessions()
       return
     }
-    if (index === Index.TAB_SETTINGS && shouldEnsureSettingsSplitLanding) {
-      setAppUiStateValue(
-        AppStorageKeys.SETTINGS_DETAIL_PRESENTATION_MODE,
-        this.isSettingsSplitMode() ? SettingsPagePresentationMode.DETAIL_PANE : SettingsPagePresentationMode.PAGE
-      )
-      this.ensureSettingsSplitLandingRoute()
+    if (index === Index.TAB_KNOWLEDGE) {
+      if (replayListIcons) {
+        bumpKnowledgeIconPlayEpoch()
+        this.embeddingIconPlayTick += 1
+        this.rerankIconPlayTick += 1
+        this.knowledgeRefreshIconPlayTick += 1
+        this.knowledgeInfoIconPlayTick += 1
+      }
+      return
+    }
+    if (index === Index.TAB_SETTINGS) {
+      if (shouldEnsureSettingsSplitLanding) {
+        setAppUiStateValue(
+          AppStorageKeys.SETTINGS_DETAIL_PRESENTATION_MODE,
+          this.isSettingsSplitMode() ? SettingsPagePresentationMode.DETAIL_PANE : SettingsPagePresentationMode.PAGE
+        )
+        this.ensureSettingsSplitLandingRoute()
+      }
+      if (replayListIcons) {
+        bumpSettingsIconPlayEpoch()
+      }
     }
   }
 
@@ -996,7 +1057,7 @@ struct Index {
   }
 
   private openChatRoute(params: ChatPageRouteParams): void {
-    this.switchToTab(Index.TAB_CHAT)
+    this.switchToTab(Index.TAB_CHAT, true, false)
     if (this.isSearchExpanded) {
       this.collapseSearchBeforeRouteChange((): void => {
         this.openChatRouteAfterSearchReset(params)
@@ -1178,7 +1239,12 @@ struct Index {
         (): void => this.onAssistantAvatarRefreshMonitor()),
       observeAppUiState(AppStorageKeys.TASK_EVENT_TICK, (): void => this.onTaskEventTickChanged()),
       observeAppUiState(AppStorageKeys.SETTINGS_HAND_ADAPTIVE_CHANGED_AT,
-        (): void => this.onHandAdaptiveSettingsTickChanged())
+        (): void => this.onHandAdaptiveSettingsTickChanged()),
+      observeAppUiState([AppStorageKeys.IS_DARK_MODE, AppStorageKeys.THEME_PRIMARY], (): void => {
+        const hostContext = this.getUIContext().getHostContext()
+        preloadConversationIcons(hostContext, this.isDarkMode, this.themePrimary)
+        preloadKnowledgeIcons(hostContext, this.isDarkMode)
+      })
     ]
   }
 
@@ -1190,6 +1256,9 @@ struct Index {
   }
 
   aboutToAppear(): void {
+    const hostContext = this.getUIContext().getHostContext()
+    preloadConversationIcons(hostContext, this.isDarkMode, this.themePrimary)
+    preloadKnowledgeIcons(hostContext, this.isDarkMode)
     try {
       if (this.settingsManager.getChatSerifFontEnabled()) {
         detectAndRegisterChatSerifFonts(this.getUIContext())
@@ -1207,6 +1276,8 @@ struct Index {
           this.chatTabTopSessionId = ''
           this.refreshSessionListProjection()
           this.loadSessions()
+          bumpConversationIconPlayEpoch()
+          bumpNavIconPlayEpoch()
           this.processInAppTaskAlertPayload(this.inAppTaskAlertPayload)
           return
         }
@@ -1234,6 +1305,10 @@ struct Index {
           this.settingsReturnTabIndex = Index.TAB_SETTINGS
           if (returnTabIndex !== Index.TAB_SETTINGS) {
             this.switchToTab(returnTabIndex, false)
+            bumpNavIconPlayEpoch()
+          } else {
+            bumpSettingsIconPlayEpoch()
+            bumpNavIconPlayEpoch()
           }
         }
       }
@@ -1256,11 +1331,23 @@ struct Index {
     this.registerSettingsCallback()
     this.handleInAppTaskAlertPayload(this.inAppTaskAlertPayload)
     this.checkAndPresentWhatsNewSheet()
+    bumpNavIconPlayEpoch(true)
   }
 
   onPageShow(): void {
     this.loadAssistants()
     this.loadSessions()
+    if ((!this.isExpandedLayout() && this.currentTabIndex === Index.TAB_CHAT && !this.isChatDetailRouteActive()) ||
+      (this.isExpandedLayout() && !this.isExpandedSidebarCollapsed && getAppUiState().tabletSidebarShowConversationIcons)) {
+      bumpConversationIconPlayEpoch()
+    }
+    if (this.currentTabIndex === Index.TAB_KNOWLEDGE) {
+      bumpKnowledgeIconPlayEpoch()
+    }
+    if (this.currentTabIndex === Index.TAB_SETTINGS) {
+      bumpSettingsIconPlayEpoch()
+    }
+    bumpNavIconPlayEpoch()
     this.refreshSettingsState()
     this.loadHandAdaptiveSettings()
     this.refreshKnowledgeEmbeddingSelection()
@@ -2046,7 +2133,13 @@ struct Index {
       console.error('Index', `Failed to load sessions: ${JSON.stringify(error)}`)
     } finally {
       if (loadSeq === this.sessionLoadSeq) {
+        const wasReady = this.sessionListLoadState === 'ready'
         this.sessionListLoadState = 'ready'
+        if (!wasReady &&
+          ((!this.isExpandedLayout() && this.currentTabIndex === Index.TAB_CHAT && !this.isChatDetailRouteActive()) ||
+            (this.isExpandedLayout() && !this.isExpandedSidebarCollapsed && getAppUiState().tabletSidebarShowConversationIcons))) {
+          bumpConversationIconPlayEpoch(true)
+        }
       }
     }
   }
@@ -2076,6 +2169,7 @@ struct Index {
           const existing = oldMap.get(fresh.id)
           if (existing !== undefined) {
             existing.title = fresh.title
+            existing.iconCategory = fresh.iconCategory
             existing.updatedAt = fresh.updatedAt
             existing.lastMessagePreview = fresh.lastMessagePreview
             existing.messageCount = fresh.messageCount
@@ -2388,6 +2482,23 @@ struct Index {
       Column()
         .width(0)
         .height(0)
+        .bindSheet($$this.showConversationIconPickerSheet, this.ConversationIconPickerSheetBuilder(), withAdaptiveSheetOptions({
+          height: SheetSize.LARGE,
+          dragBar: true,
+          showClose: false,
+          backgroundColor: Color.Transparent,
+          blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
+          systemMaterial: getStaticSheetMaterial(),
+          preferType: SheetType.BOTTOM,
+          onDisappear: () => {
+            this.showConversationIconPickerSheet = false
+            this.iconPickerTargetSession = null
+          }
+        }, AdaptiveBindSheetSize.STANDARD))
+
+      Column()
+        .width(0)
+        .height(0)
         .bindSheet($$this.showWhatsNewSheet, this.WhatsNewSheetBuilder(), withAdaptiveSheetOptions({
           height: SheetSize.FIT_CONTENT,
           dragBar: true,
@@ -2577,6 +2688,12 @@ struct Index {
           },
           onDeleteSession: (sessionId: string): void => {
             this.confirmDeleteSession(sessionId)
+          },
+          onRegenerateTitle: (session: ChatSession): void => {
+            void this.handleRegenerateSessionTitle(session)
+          },
+          onCustomizeIcon: (session: ChatSession): void => {
+            this.openSessionIconPicker(session)
           }
         })
 
@@ -2764,6 +2881,7 @@ struct Index {
       IndexBottomTabItem({
         active: this.isTabActive(index),
         bounceTrigger: this.navigationTabBounceTriggers[index],
+        navIconKey: resolveNavIconKeyByTabIndex(index),
         activeIcon: activeIcon,
         inactiveIcon: inactiveIcon,
         label: label,
@@ -3208,9 +3326,12 @@ struct Index {
       })
     } else if (shouldUseDrawnNavigation()) {
       Button({ type: ButtonType.Circle, stateEffect: false }) {
-        SymbolGlyph($r('sys.symbol.plus'))
-          .fontSize(28)
-          .fontColor([this.themePrimary])
+        NavIcon({
+          iconKey: NavIconKey.ADD,
+          iconSize: 24,
+          active: true,
+          playTick: this.addIconPlayTick
+        })
       }
       .width(Index.COMPACT_MINI_BAR_WIDTH)
       .height(Index.COMPACT_TABS_BAR_HEIGHT)
@@ -3223,6 +3344,7 @@ struct Index {
       .clip(false)
       .attributeModifier(new PlainNavigationButtonModifier())
       .onClick(() => {
+        this.addIconPlayTick += 1
         this.handleCompactBottomMiniBarClick()
       })
     } else {
@@ -3240,16 +3362,21 @@ struct Index {
         shadowColor: this.fabShadowColor,
         shadowOffsetY: 7,
         onButtonClick: (): void => {
+          this.addIconPlayTick += 1
           this.handleCompactBottomMiniBarClick()
         }
       }) {
         Stack({ alignContent: Alignment.Center }) {
-          SymbolGlyph($r('sys.symbol.plus'))
-            .fontSize(28)
-            .fontColor([this.themePrimary])
+          NavIcon({
+            iconKey: NavIconKey.ADD,
+            iconSize: 24,
+            active: true,
+            playTick: this.addIconPlayTick
+          })
         }
         .width(Index.COMPACT_MINI_BAR_WIDTH)
         .height(Index.COMPACT_TABS_BAR_HEIGHT)
+        .clip(false)
       }
     }
   }
@@ -3351,6 +3478,7 @@ struct Index {
       navigationTransitionId: inBottomBar ? `index-bottom-tab-${tab.index}` : '',
       bounceTrigger: inBottomBar ? this.navigationTabBounceTriggers[tab.index] : -1,
       disablePressScale: shouldUseDrawnNavigation(),
+      navIconKey: resolveNavIconKeyByTabIndex(tab.index),
       activeIcon: tab.activeIcon,
       inactiveIcon: tab.icon,
       label: tab.label,
@@ -3650,7 +3778,9 @@ struct Index {
     options.maskExtraHeightVp = this.getCompactChatTitleBarMaskExtraHeight()
     options.blurEffectiveEndOffsetVp = getHdsTopNavigationBlurEffectiveEndOffset(this.windowWidthVp,
       this.windowHeightVp)
-    options.menuItems = this.isManuscriptMode() ? [] : this.getCompactChatTitleBarMenuItems()
+    options.menuItems = (this.isManuscriptMode() || !this.isMultiSelectMode)
+      ? []
+      : this.getCompactChatTitleBarMenuItems()
     options.stackBuilder = (): void => this.CompactChatTitleStackBuilder()
     return buildHdsTopNavigationTitleBarOptions(options, this)
   }
@@ -3687,6 +3817,7 @@ struct Index {
     .width('100%')
     .height(Index.TAB_TITLE_BAR_HEIGHT)
     .translate({ y: Index.TAB_TITLE_VERTICAL_OFFSET })
+    .clip(false)
     .renderGroup(false)
   }
 
@@ -4081,10 +4212,19 @@ struct Index {
   }
 
   private handleAssistantSwipeOffsetChange(assistant: Assistant, offset: number): void {
+    const assistantId = assistant.id
+    if (offset < -12 && this.canDeleteAssistant(assistant)) {
+      if (!this.assistantEndSwipeOpenIds.has(assistantId)) {
+        this.assistantEndSwipeOpenIds.add(assistantId)
+        this.assistantDeleteSwipeActiveId = assistantId
+        this.assistantDeleteSwipePlayTick += 1
+      }
+    } else if (offset >= -4) {
+      this.assistantEndSwipeOpenIds.delete(assistantId)
+    }
     if (!this.isExpandedLayout()) {
       return
     }
-    const assistantId = assistant.id
     const previousOffset = this.assistantSwipeLastOffsetById.get(assistantId) ?? 0
     this.assistantSwipeLastOffsetById.set(assistantId, offset)
     const isStart = offset > 6
@@ -4196,7 +4336,10 @@ struct Index {
             if (target !== null) {
               this.deleteAssistantFromTab(target)
             }
-          })
+          }, OperationIconKind.DELETE,
+            this.assistantSwipeOverlayTarget !== null &&
+              this.assistantDeleteSwipeActiveId === this.assistantSwipeOverlayTarget.id
+              ? this.assistantDeleteSwipePlayTick : 0)
         }
       }
       .width(Index.ASSISTANT_SWIPE_ACTION_WIDTH)
@@ -4863,6 +5006,153 @@ struct Index {
     return this.getTabTitleHorizontalPadding() + this.getKnowledgeTitleMenuMaxCount() * 48 + 4
   }
 
+  private recordKnowledgeTrailingActionArea(area: Area, isLast: boolean): void {
+    const width = Number(area.width)
+    const height = Number(area.height)
+    const x = Number(area.globalPosition.x) + width / 2
+    const y = Number(area.globalPosition.y) + height / 2
+    if (width <= 0 || height <= 0 || !Number.isFinite(x) || !Number.isFinite(y)) return
+    if (isLast) {
+      this.knowledgeUsageIconX = x
+      this.knowledgeActionCenterY = y
+    } else {
+      this.knowledgeUpdateIconX = x
+    }
+  }
+
+  @Builder
+  private TitleActionSymbolButton(
+    symbol: Resource,
+    color: ResourceColor,
+    label: ResourceStr,
+    action: () => void
+  ) {
+    if (shouldUseWrappedMaterial()) {
+      InteractiveMaterialButton({
+        surfaceWidth: DRAWN_TITLE_ACTION_SIZE,
+        surfaceHeight: DRAWN_TITLE_ACTION_SIZE,
+        buttonType: ButtonType.Circle,
+        materialColor: Color.Transparent,
+        interactive: true,
+        applyShadow: true,
+        accessibilityLabel: label,
+        onActivate: (): void => action()
+      }) {
+        SymbolGlyph(symbol)
+          .fontSize(20)
+          .fontColor([color])
+      }
+    } else {
+      Button({ type: ButtonType.Circle, stateEffect: false }) {
+        SymbolGlyph(symbol)
+          .fontSize(20)
+          .fontColor([color])
+      }
+      .width(DRAWN_TITLE_ACTION_SIZE)
+      .height(DRAWN_TITLE_ACTION_SIZE)
+      .padding(0)
+      .backgroundColor(withColorAlpha(this.themePrimary, '12'))
+      .borderRadius(DRAWN_TITLE_ACTION_SIZE / 2)
+      .border({ width: 0.5, color: getAppUiState().isDarkMode ? '#40FFFFFF' : '#35FFFFFF' })
+      .attributeModifier(new PlainNavigationButtonModifier())
+      .accessibilityText(typeof label === 'string' ? label : '')
+      .onClick((): void => action())
+    }
+  }
+
+  @Builder
+  private StandardKnowledgeHeaderActions() {
+    Row({ space: 8 }) {
+      TitleActionNavButton({
+        iconKey: NavIconKey.EMBEDDING,
+        active: this.knowledgeEmbeddingSelection.isApi(),
+        busy: this.knowledgeEmbeddingApplying,
+        playTick: this.embeddingIconPlayTick,
+        label: pickLocalizedText('选择向量模型', 'Select embedding model'),
+        onActivate: (): void => {
+          this.embeddingIconPlayTick += 1
+          this.openKnowledgeEmbeddingSelector()
+        }
+      })
+
+      if (this.getKnowledgeTitleMenuMaxCount() >= 3) {
+        TitleActionNavButton({
+          iconKey: NavIconKey.RERANK,
+          active: this.knowledgeRerankSelection.isEnabled(),
+          busy: this.knowledgeRerankApplying,
+          playTick: this.rerankIconPlayTick,
+          label: pickLocalizedText('选择重排序模型', 'Select rerank model'),
+          onActivate: (): void => {
+            this.rerankIconPlayTick += 1
+            this.openKnowledgeRerankSelector()
+          }
+        })
+      }
+
+      if (this.getKnowledgeTitleMenuMaxCount() >= 4) {
+        Stack({ alignContent: Alignment.Center }) {
+          TitleActionNavButton({
+            iconKey: NavIconKey.REFRESH,
+            active: false,
+            busy: false,
+            playTick: this.knowledgeRefreshIconPlayTick,
+            label: pickLocalizedText('更新知识库', 'Update knowledge base'),
+            onActivate: (): void => {
+              this.knowledgeRefreshIconPlayTick += 1
+              this.requestKnowledgeRefresh()
+            }
+          })
+        }
+        .width(DRAWN_TITLE_ACTION_SIZE)
+        .height(DRAWN_TITLE_ACTION_SIZE)
+        .clip(false)
+        .onAreaChange((_previous: Area, area: Area): void => {
+          this.recordKnowledgeTrailingActionArea(area, false)
+        })
+
+        Stack({ alignContent: Alignment.Center }) {
+          TitleActionNavButton({
+            iconKey: NavIconKey.INFO,
+            active: false,
+            busy: false,
+            playTick: this.knowledgeInfoIconPlayTick,
+            label: $r('app.string.knowledge_usage_label'),
+            onActivate: (): void => {
+              this.knowledgeInfoIconPlayTick += 1
+              this.showKnowledgeUsageInfo()
+            }
+          })
+        }
+        .width(DRAWN_TITLE_ACTION_SIZE)
+        .height(DRAWN_TITLE_ACTION_SIZE)
+        .clip(false)
+        .onAreaChange((_previous: Area, area: Area): void => {
+          this.recordKnowledgeTrailingActionArea(area, true)
+        })
+      } else {
+        Stack({ alignContent: Alignment.Center }) {
+          this.TitleActionSymbolButton(
+            $r('sys.symbol.more'),
+            $r('app.color.text_primary'),
+            pickLocalizedText('更多', 'More'),
+            (): void => {
+              this.showKnowledgeTitleOverflowMenu = true
+            }
+          )
+        }
+        .width(DRAWN_TITLE_ACTION_SIZE)
+        .height(DRAWN_TITLE_ACTION_SIZE)
+        .clip(false)
+        .onAreaChange((_previous: Area, area: Area): void => {
+          this.recordKnowledgeTrailingActionArea(area, true)
+        })
+      }
+    }
+    .height(DRAWN_TITLE_ACTION_SIZE)
+    .alignItems(VerticalAlign.Center)
+    .clip(false)
+  }
+
   @Builder
   private KnowledgeTitleStackBuilder() {
     if (this.isManuscriptMode()) {
@@ -4879,7 +5169,7 @@ struct Index {
         .alignItems(VerticalAlign.Center)
         .translate({ y: Index.TAB_TITLE_VERTICAL_OFFSET })
     } else {
-      Row() {
+      Row({ space: 8 }) {
         Text($r('app.string.tab_knowledge'))
           .fontSize(Index.TAB_TITLE_FONT_SIZE)
           .fontWeight(FontWeight.Bold)
@@ -4888,16 +5178,19 @@ struct Index {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
+
+        this.StandardKnowledgeHeaderActions()
       }
       .width('100%')
       .height(Index.TAB_TITLE_BAR_HEIGHT)
       .padding({
         left: this.getTabTitleHorizontalPadding() +
           (this.isExpandedLayout() ? this.getExpandedCollapsedSidebarGuardWidth() : 0),
-        right: this.getKnowledgeTitleRightSafePadding()
+        right: this.getTabTitleHorizontalPadding()
       })
       .alignItems(VerticalAlign.Center)
       .translate({ y: Index.TAB_TITLE_VERTICAL_OFFSET })
+      .clip(false)
       .renderGroup(false)
     }
   }
@@ -4913,83 +5206,8 @@ struct Index {
     options.maskExtraHeightVp = 0
     options.blurEffectiveEndOffsetVp = getHdsTopNavigationBlurEffectiveEndOffset(this.windowWidthVp,
       this.windowHeightVp)
-    // 向量模型与重排序模型是一对配置入口，和更新/用量一起平铺展示；
-    // 分栏拖窄时按可用宽度自动收敛，溢出项通过自定义沉浸光感菜单承接（接入全局材质档位）。
     options.menuMaxCount = 4
-    if (!this.isManuscriptMode()) {
-      const allMenuItems: Array<HdsNavigationMenuItemOptions> = [
-        {
-          content: {
-            label: pickLocalizedText('选择向量模型', 'Select embedding model'),
-            icon: this.buildCompactChatTitleBarMenuIcon(
-              this.knowledgeEmbeddingSelection.isApi()
-                ? $r('sys.symbol.square_stack_3d_fill')
-                : $r('sys.symbol.square_stack_3d'),
-              this.knowledgeEmbeddingSelection.isApi()
-                ? this.themePrimary
-                : $r('app.color.text_primary')
-            ),
-            action: () => {
-              this.openKnowledgeEmbeddingSelector()
-            }
-          }
-        },
-        {
-          content: {
-            label: pickLocalizedText('选择重排序模型', 'Select rerank model'),
-            icon: this.buildCompactChatTitleBarMenuIcon(
-              this.knowledgeRerankSelection.isEnabled()
-                ? $r('sys.symbol.ranking_fill')
-                : $r('sys.symbol.ranking'),
-              this.knowledgeRerankSelection.isEnabled()
-                ? this.themePrimary
-                : $r('app.color.text_primary')
-            ),
-            action: () => {
-              this.openKnowledgeRerankSelector()
-            }
-          }
-        },
-        {
-          content: {
-            label: pickLocalizedText('更新知识库', 'Update knowledge base'),
-            icon: this.knowledgeTrailingActionIcon($r('sys.symbol.doc_text_badge_leaf'), false),
-            action: () => {
-              this.requestKnowledgeRefresh()
-            }
-          }
-        },
-        {
-          content: {
-            label: $r('app.string.knowledge_usage_label'),
-            icon: this.knowledgeTrailingActionIcon($r('sys.symbol.info_circle'), true),
-            action: () => {
-              this.showKnowledgeUsageInfo()
-            }
-          }
-        }
-      ]
-      const slotCount = this.getKnowledgeTitleMenuMaxCount()
-      if (slotCount >= allMenuItems.length) {
-        options.menuItems = allMenuItems
-      } else {
-        const directCount = Math.max(0, slotCount - 1)
-        const visibleItems: Array<HdsNavigationMenuItemOptions> = allMenuItems.slice(0, directCount)
-        visibleItems.push({
-          content: {
-            label: pickLocalizedText('更多', 'More'),
-            icon: this.buildCompactChatTitleBarMenuIcon(
-              $r('sys.symbol.more'),
-              $r('app.color.text_primary')
-            ),
-            action: () => {
-              this.showKnowledgeTitleOverflowMenu = true
-            }
-          }
-        })
-        options.menuItems = visibleItems
-      }
-    }
+    options.menuItems = []
     options.stackBuilder = (): void => this.KnowledgeTitleStackBuilder()
     return buildHdsTopNavigationTitleBarOptions(options, this)
   }
@@ -5066,12 +5284,16 @@ struct Index {
           accessibilityLabel: $r('app.string.knowledge_import_local'),
           onActivate: (): void => {
             this.fabPressed = false
+            this.addIconPlayTick += 1
             this.showKnowledgeImportMenu = true
           }
         }) {
-          SymbolGlyph($r('sys.symbol.plus'))
-            .fontSize(26)
-            .fontColor([this.themePrimary])
+          NavIcon({
+            iconKey: NavIconKey.ADD,
+            iconSize: 24,
+            active: true,
+            playTick: this.addIconPlayTick
+          })
         }
       }
     }
@@ -5585,7 +5807,8 @@ struct Index {
       this.AssistantSwipeButton($r('sys.symbol.trash'), $r('app.string.delete'), '#EF4444', (): void => {
         this.assistantListScroller.closeAllSwipeActions()
         this.deleteAssistantFromTab(assistant)
-      })
+      }, OperationIconKind.DELETE,
+        this.assistantDeleteSwipeActiveId === assistant.id ? this.assistantDeleteSwipePlayTick : 0)
     }
     .width(Index.ASSISTANT_SWIPE_ACTION_WIDTH + Index.ASSISTANT_SWIPE_ACTION_GAP)
     .height('100%')
@@ -5601,7 +5824,7 @@ struct Index {
 
   @Builder
   private AssistantSwipeButton(symbol: Resource, label: ResourceStr, surfaceColor: string,
-    onTap: () => void) {
+    onTap: () => void, operationKind?: OperationIconKind, playTick: number = 0) {
     Stack({ alignContent: Alignment.TopStart }) {
       ImmersiveButtonSurface({
         materialFactory: () => (createAppImmersiveMaterial({
@@ -5615,9 +5838,19 @@ struct Index {
       }) {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           Column({ space: 6 }) {
-            SymbolGlyph(symbol)
-              .fontSize(20)
-              .fontColor([Color.White])
+            if (operationKind !== undefined) {
+              OperationIcon({
+                kind: operationKind,
+                iconSize: 22,
+                white: true,
+                playOnAppear: true,
+                playTick: playTick
+              })
+            } else {
+              SymbolGlyph(symbol)
+                .fontSize(20)
+                .fontColor([Color.White])
+            }
 
             Text(label)
               .fontSize(12.5)
@@ -5662,9 +5895,12 @@ struct Index {
         cornerRadius: INDEX_NEW_CHAT_FAB_SIZE / 2
       }) {
         Button() {
-          SymbolGlyph($r('sys.symbol.plus'))
-            .fontSize(24)
-            .fontColor([Color.White])
+          NavIcon({
+            iconKey: NavIconKey.ADD,
+            iconSize: 24,
+            white: true,
+            playTick: this.addIconPlayTick
+          })
         }
         .width(INDEX_NEW_CHAT_FAB_SIZE)
         .height(INDEX_NEW_CHAT_FAB_SIZE)
@@ -7051,15 +7287,65 @@ struct Index {
   }
 
   @Builder
+  private StandardChatHeaderActions() {
+    Row({ space: 8 }) {
+      TitleActionNavButton({
+        iconKey: NavIconKey.BALANCE,
+        active: this.showBalanceSheet,
+        busy: this.balanceSheetState.loading,
+        playTick: this.balanceIconPlayTick,
+        label: $r('app.string.balance_query'),
+        onActivate: (): void => {
+          this.balanceIconPlayTick += 1
+          this.openBalanceSheet()
+        }
+      })
+
+      TitleActionNavButton({
+        iconKey: NavIconKey.ARCHIVE,
+        active: this.isFavoriteFilterActive(),
+        busy: false,
+        playTick: this.archiveIconPlayTick,
+        label: $r('app.string.filter_favorite'),
+        onActivate: (): void => {
+          this.archiveIconPlayTick += 1
+          this.toggleFavoriteFilter()
+        }
+      })
+
+      TitleActionNavButton({
+        iconKey: NavIconKey.SEARCH,
+        active: this.isSearchExpanded,
+        busy: false,
+        playTick: this.searchIconPlayTick,
+        label: $r('app.string.search_sessions_placeholder'),
+        onActivate: (): void => {
+          this.searchIconPlayTick += 1
+          if (this.isSearchExpanded) {
+            this.collapseSearch()
+          } else {
+            this.expandSearch()
+          }
+        }
+      })
+    }
+    .height(DRAWN_TITLE_ACTION_SIZE)
+    .alignItems(VerticalAlign.Center)
+    .clip(false)
+  }
+
+  @Builder
   private ChatListHeaderMainRow() {
     if (!this.isMultiSelectMode) {
-      Row() {
+      Row({ space: 8 }) {
         this.AssistantSwitchPill()
 
         Blank()
 
         if (this.isManuscriptMode()) {
           this.ManuscriptChatHeaderActions()
+        } else {
+          this.StandardChatHeaderActions()
         }
       }
       .width('100%')
@@ -7069,6 +7355,7 @@ struct Index {
         right: this.getTabTitleHorizontalPadding()
       })
       .alignItems(VerticalAlign.Center)
+      .clip(false)
     } else {
       Row() {
         Text($r('app.string.select_conversations'))
@@ -7209,6 +7496,12 @@ struct Index {
             },
             onToggleFavorite: (session: ChatSession): void => {
               this.handleToggleFavoriteSession(session)
+            },
+            onRegenerateTitle: (session: ChatSession): void => {
+              void this.handleRegenerateSessionTitle(session)
+            },
+            onCustomizeIcon: (session: ChatSession): void => {
+              this.openSessionIconPicker(session)
             }
           })
           .width('100%')
@@ -7341,12 +7634,16 @@ struct Index {
         buttonShadow: this.getFabShadow(14),
         onActivate: () => {
           this.fabPressed = false
+          this.addIconPlayTick += 1
           this.openChatRoute({} as ChatPageRouteParams)
         }
       }) {
-        SymbolGlyph($r('sys.symbol.plus'))
-          .fontSize(24)
-          .fontColor([Color.White])
+        NavIcon({
+          iconKey: NavIconKey.ADD,
+          iconSize: 24,
+          white: true,
+          playTick: this.addIconPlayTick
+        })
       }
     }
     .width(INDEX_NEW_CHAT_FAB_SIZE)
@@ -7464,6 +7761,9 @@ struct Index {
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
     .backgroundColor(this.themeBackground)
+    .onScrollStart((): void => {
+      closeSettingsIconMountWindow()
+    })
   }
 
   @Builder
@@ -7896,6 +8196,83 @@ struct Index {
       this.selectedSessionIds = removeCandidateIds(this.selectedSessionIds, filteredIds)
     } else {
       this.selectedSessionIds = mergeSelectAllIds(this.selectedSessionIds, filteredIds)
+    }
+  }
+
+  @Builder
+  private ConversationIconPickerSheetBuilder() {
+    ConversationIconPickerSheet({
+      sessionTitle: this.iconPickerTargetSession !== null ? this.iconPickerTargetSession.title : '',
+      initialIconCategory: this.iconPickerTargetSession !== null ? this.iconPickerTargetSession.iconCategory : '',
+      onConfirm: (iconCategory: string): void => {
+        void this.handleConfirmCustomSessionIcon(iconCategory)
+      },
+      onClose: (): void => {
+        this.showConversationIconPickerSheet = false
+        this.iconPickerTargetSession = null
+      }
+    })
+  }
+
+  private openSessionIconPicker(session: ChatSession): void {
+    this.iconPickerTargetSession = session
+    this.showConversationIconPickerSheet = true
+  }
+
+  private async handleConfirmCustomSessionIcon(iconCategory: string): Promise<void> {
+    const target = this.iconPickerTargetSession
+    this.showConversationIconPickerSheet = false
+    this.iconPickerTargetSession = null
+    if (target === null) {
+      return
+    }
+    try {
+      await this.chatViewModel.updateSessionIconCategory(target.id, iconCategory)
+      target.iconCategory = iconCategory
+      this.refreshSessionListProjection()
+      this.showIndexSnack(pickLocalizedText('对话图标已更新', 'Conversation icon updated'), 2000, SnackBarTone.SUCCESS)
+    } catch (_error) {
+      this.showIndexSnack(pickLocalizedText('更新图标失败，请重试', 'Failed to update icon. Try again.'), 2000, SnackBarTone.ERROR)
+    }
+  }
+
+  private async handleRegenerateSessionTitle(session: ChatSession): Promise<void> {
+    if (this.regeneratingSessionId !== '') {
+      this.showIndexSnack($r('app.string.generating_title'), 1800)
+      return
+    }
+    this.regeneratingSessionId = session.id
+    this.showIndexSnack($r('app.string.generating_title'), 2000)
+    try {
+      const details: TitleUpdateDetails = await this.chatViewModel.regenerateTitleForSession(session.id)
+      session.title = details.title
+      session.iconCategory = details.iconCategory
+      this.refreshSessionListProjection()
+      if (getAppUiState().personalizedConversationIconsEnabled) {
+        const titleStatus = details.titleChanged
+          ? pickLocalizedText('标题已更新', 'Title updated')
+          : pickLocalizedText('标题未变化', 'Title unchanged')
+        const iconStatus = details.iconChanged
+          ? pickLocalizedText('图标已更新', 'icon updated')
+          : pickLocalizedText('图标未变化', 'icon unchanged')
+        const sep = pickLocalizedText('，', ', ')
+        const tone = details.titleChanged || details.iconChanged ? SnackBarTone.SUCCESS : SnackBarTone.DEFAULT
+        this.showIndexSnack(`${titleStatus}${sep}${iconStatus}`, 2500, tone)
+      } else {
+        const titleMsg = details.titleChanged
+          ? pickLocalizedText('标题已更新', 'Title updated')
+          : pickLocalizedText('标题未变化', 'Title unchanged')
+        this.showIndexSnack(titleMsg, 2000, details.titleChanged ? SnackBarTone.SUCCESS : SnackBarTone.DEFAULT)
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : ''
+      if (msg.includes('No chat messages')) {
+        this.showIndexSnack($r('app.string.chat_empty'), 2000, SnackBarTone.ERROR)
+      } else {
+        this.showIndexSnack($r('app.string.title_generate_failed_config'), 2500, SnackBarTone.ERROR)
+      }
+    } finally {
+      this.regeneratingSessionId = ''
     }
   }
 

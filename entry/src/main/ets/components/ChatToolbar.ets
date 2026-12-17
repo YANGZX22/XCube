@@ -115,7 +115,7 @@ export struct ChatToolbar {
 
   @Computed
   private get allowEffortMotion(): boolean {
-    return !this.reduceEffortMotion && !getAppUiState().appInBackground
+    return !this.reduceEffortMotion && getAppUiState().animatedIconsEnabled && !getAppUiState().appInBackground
   }
 
   @Computed

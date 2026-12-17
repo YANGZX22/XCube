@@ -222,6 +222,7 @@ interface SessionData {
   modelId: string
   providerId: string
   assistantId?: string
+  iconCategory?: string
   conversationGoal?: string
   reasoningLevel?: string
   createdAt: number
@@ -659,6 +660,7 @@ export class ImportExportService {
         modelId: s.modelId,
         providerId: s.providerId,
         assistantId: s.assistantId !== '' ? s.assistantId : DEFAULT_ASSISTANT_ID,
+        iconCategory: s.iconCategory,
         conversationGoal: s.conversationGoal,
         reasoningLevel: s.reasoningLevel,
         createdAt: s.createdAt,
@@ -1072,6 +1074,7 @@ export class ImportExportService {
       session.isFavorite = sessionData.isFavorite || false
       session.lastMessagePreview = sessionData.lastMessagePreview || ''
       session.messageCount = sessionData.messageCount || 0
+      session.iconCategory = typeof sessionData.iconCategory === 'string' ? sessionData.iconCategory : ''
       session.conversationGoal = sessionData.conversationGoal || ''
       session.reasoningLevel = typeof sessionData.reasoningLevel === 'string' ? sessionData.reasoningLevel : ''
       session.syncVersion = sessionData.syncVersion

@@ -33,6 +33,8 @@ export class PreferenceKeys {
 
   // Prompt 配置
   static readonly TITLE_PROMPT_TEMPLATE: string = 'title_prompt_template'
+  static readonly ARCHIVED_TITLE_PROMPT_TEMPLATE: string = 'archived_title_prompt_template'
+  static readonly TITLE_PROMPT_ICON_MIGRATED: string = 'title_prompt_icon_migrated'
   static readonly CUSTOM_SYSTEM_PROMPT: string = 'custom_system_prompt'
   static readonly SYSTEM_PROMPT_ENABLED: string = 'system_prompt_enabled'
 
@@ -151,6 +153,10 @@ export class PreferenceKeys {
   static readonly CARD_MATERIAL_PRESET: string = 'card_material_preset'
   static readonly LIGHT_COLOR_MODE: string = 'light_color_mode'
   static readonly FORCE_WRAPPED_MATERIAL_BLUR: string = 'force_wrapped_material_blur'
+  static readonly ANIMATED_ICONS_ENABLED: string = 'animated_icons_enabled'
+  static readonly PERSONALIZED_CONVERSATION_ICONS_ENABLED: string = 'personalized_conversation_icons_enabled'
+  static readonly TABLET_SIDEBAR_SHOW_CONVERSATION_ICONS: string = 'tablet_sidebar_show_conversation_icons'
+  static readonly HIDE_NAV_BAR_LABELS: string = 'hide_nav_bar_labels'
 
   // 版本引导
   static readonly WHATS_NEW_SHOWN_VERSION: string = 'whats_new_shown_version'
@@ -820,6 +826,38 @@ export class PreferencesService {
 
   async setForceWrappedMaterialBlur(enabled: boolean): Promise<void> {
     await this.setBoolean(PreferenceKeys.FORCE_WRAPPED_MATERIAL_BLUR, enabled, true)
+  }
+
+  async getAnimatedIconsEnabled(): Promise<boolean> {
+    return await this.getBoolean(PreferenceKeys.ANIMATED_ICONS_ENABLED, true)
+  }
+
+  async setAnimatedIconsEnabled(enabled: boolean): Promise<void> {
+    await this.setBoolean(PreferenceKeys.ANIMATED_ICONS_ENABLED, enabled, true)
+  }
+
+  async getPersonalizedConversationIconsEnabled(): Promise<boolean> {
+    return await this.getBoolean(PreferenceKeys.PERSONALIZED_CONVERSATION_ICONS_ENABLED, true)
+  }
+
+  async setPersonalizedConversationIconsEnabled(enabled: boolean): Promise<void> {
+    await this.setBoolean(PreferenceKeys.PERSONALIZED_CONVERSATION_ICONS_ENABLED, enabled, true)
+  }
+
+  async getTabletSidebarShowConversationIcons(): Promise<boolean> {
+    return await this.getBoolean(PreferenceKeys.TABLET_SIDEBAR_SHOW_CONVERSATION_ICONS, false)
+  }
+
+  async setTabletSidebarShowConversationIcons(enabled: boolean): Promise<void> {
+    await this.setBoolean(PreferenceKeys.TABLET_SIDEBAR_SHOW_CONVERSATION_ICONS, enabled, true)
+  }
+
+  async getHideNavBarLabels(): Promise<boolean> {
+    return await this.getBoolean(PreferenceKeys.HIDE_NAV_BAR_LABELS, false)
+  }
+
+  async setHideNavBarLabels(enabled: boolean): Promise<void> {
+    await this.setBoolean(PreferenceKeys.HIDE_NAV_BAR_LABELS, enabled, true)
   }
 
   async getCodeBlockWrapLines(): Promise<boolean> {

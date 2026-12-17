@@ -6,7 +6,6 @@ import {
   WrappedMaterialModifier
 } from '../utils/WrappedMaterialSupport'
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
-import { buildPointLightBorderEffect } from '../utils/HdsVisualEffectUtil'
 import { LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
 import { ChatSession } from '../models/ChatModels'
 import {
@@ -17,6 +16,27 @@ import {
 } from '../utils/ChatSessionDisplayHelper'
 import { getAppUiState } from '../state/AppUiState'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
+import { ConversationIcon } from './ConversationIcon'
+import { pickLocalizedText } from '../utils/LocalizedTextUtils'
+
+let cachedSessionCardMaterialKey: string = ''
+let cachedSessionCardMaterial: WrappedMaterialModifier | undefined = undefined
+
+function getSharedSessionCardMaterial(): WrappedMaterialModifier {
+  const state = getAppUiState()
+  const key = `${state.cardMaterialPreset}:${state.visualEffectsMode}:${state.isDarkMode ? 'd' : 'l'}:${state.forceWrappedMaterialBlur ? '1' : '0'}`
+  if (cachedSessionCardMaterial === undefined || key !== cachedSessionCardMaterialKey) {
+    cachedSessionCardMaterialKey = key
+    cachedSessionCardMaterial = new WrappedMaterialModifier(createAppImmersiveMaterial({
+      materialColor: Color.Transparent,
+      preferRegularInBalanced: true,
+      applyShadow: true,
+      interactive: false,
+      lightEffect: null
+    }), true)
+  }
+  return cachedSessionCardMaterial
+}
 
 @ComponentV2
 export struct SessionCard {
@@ -53,6 +73,8 @@ export struct SessionCard {
   @Event onMultiSelect: () => void = () => {}
   @Event onShare: () => void = () => {}
   @Event onToggleFavorite: () => void = () => {}
+  @Event onRegenerateTitle: () => void = () => {}
+  @Event onCustomizeIcon: () => void = () => {}
 
   private getFavoriteMenuText(): Resource {
     if (this.session.isFavorite) {
@@ -68,12 +90,12 @@ export struct SessionCard {
 
   @Computed
   private get cardMaterial(): WrappedMaterialModifier {
-    return new WrappedMaterialModifier(createAppImmersiveMaterial({
-      materialColor: Color.Transparent,
-      applyShadow: true,
-      interactive: false,
-      lightEffect: null
-    }), true)
+    return getSharedSessionCardMaterial()
+  }
+
+  @Computed
+  private get contextMenuOptions(): MenuOptions {
+    return getAppMenuOptions({ preview: this.SessionPreview.bind(this) })
   }
 
   @Builder
@@ -115,6 +137,22 @@ export struct SessionCard {
         .contentFont(APP_MENU_ITEM_FONT)
         .onClick(() => {
           this.onMultiSelect()
+        })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.arrow_clockwise')),
+        content: pickLocalizedText('重新生成标题', 'Regenerate Title')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick(() => {
+          this.onRegenerateTitle()
+        })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.paintbrush_pointed_waveform')),
+        content: pickLocalizedText('自定义图标', 'Customize Icon')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick(() => {
+          this.onCustomizeIcon()
         })
       MenuItem({
         symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.share')),
@@ -179,17 +217,12 @@ export struct SessionCard {
 
   @Builder
   private PrefixContent() {
-    Column() {
-      SymbolGlyph($r('sys.symbol.ellipsis_message_fill'))
-        .fontSize(18)
-        .fontColor([this.themePrimary])
-    }
-    .width(36)
-    .height(36)
-    .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-    .backgroundColor(withColorAlpha(this.themePrimary, this.isDarkMode ? '2E' : '1A'))
-    .justifyContent(FlexAlign.Center)
-    .alignItems(HorizontalAlign.Center)
+    ConversationIcon({
+      ownerId: this.session.id,
+      iconCategory: this.session.iconCategory,
+      fallbackTitle: this.session.title,
+      iconSize: 36
+    })
   }
 
   @Builder
@@ -280,7 +313,7 @@ export struct SessionCard {
       this.onTap()
     })
     .bindContextMenu(this.enableContextMenu ? this.SessionContextMenu : undefined, ResponseType.LongPress,
-      getAppMenuOptions({ preview: this.SessionPreview.bind(this) }))
+      this.contextMenuOptions)
   }
 
   build() {
@@ -289,42 +322,41 @@ export struct SessionCard {
     }
     .width('100%')
     .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-    .visualEffect(buildPointLightBorderEffect())
     .clip(false)
     .hitTestBehavior(HitTestMode.Transparent)
     .accessibilityLevel('no')
   }
 
+  @Computed
+  private get relativeTimeParts(): [string, Resource | undefined] {
+    const timestamp = this.session.updatedAt
+    const now = Date.now()
+    const diff = now > timestamp ? now - timestamp : 0
+    if (diff < 60 * 1000) {
+      return ['', $r('app.string.time_just_now')]
+    }
+    if (diff < 60 * 60 * 1000) {
+      return [`${Math.floor(diff / (60 * 1000))}`, $r('app.string.time_minutes_ago_suffix')]
+    }
+    if (diff < 24 * 60 * 60 * 1000) {
+      return [`${Math.floor(diff / (60 * 60 * 1000))}`, $r('app.string.time_hours_ago_suffix')]
+    }
+    if (diff < 7 * 24 * 60 * 60 * 1000) {
+      return [`${Math.floor(diff / (24 * 60 * 60 * 1000))}`, $r('app.string.time_days_ago_suffix')]
+    }
+    return [this.formatDateMMDD(timestamp), undefined]
+  }
+
   @Builder
   RelativeTimeText() {
     Row({ space: 0 }) {
-      if (this.isJustNow(this.session.updatedAt)) {
-        Text($r('app.string.time_just_now'))
+      if (this.relativeTimeParts[0] !== '') {
+        Text(this.relativeTimeParts[0])
           .fontSize(11)
           .fontColor(this.getMetaTextColor())
-      } else if (this.isMinutesAgo(this.session.updatedAt)) {
-        Text(this.getMinutesAgoValue(this.session.updatedAt))
-          .fontSize(11)
-          .fontColor(this.getMetaTextColor())
-        Text($r('app.string.time_minutes_ago_suffix'))
-          .fontSize(11)
-          .fontColor(this.getMetaTextColor())
-      } else if (this.isHoursAgo(this.session.updatedAt)) {
-        Text(this.getHoursAgoValue(this.session.updatedAt))
-          .fontSize(11)
-          .fontColor(this.getMetaTextColor())
-        Text($r('app.string.time_hours_ago_suffix'))
-          .fontSize(11)
-          .fontColor(this.getMetaTextColor())
-      } else if (this.isDaysAgo(this.session.updatedAt)) {
-        Text(this.getDaysAgoValue(this.session.updatedAt))
-          .fontSize(11)
-          .fontColor(this.getMetaTextColor())
-        Text($r('app.string.time_days_ago_suffix'))
-          .fontSize(11)
-          .fontColor(this.getMetaTextColor())
-      } else {
-        Text(this.formatDateMMDD(this.session.updatedAt))
+      }
+      if (this.relativeTimeParts[1] !== undefined) {
+        Text(this.relativeTimeParts[1]!)
           .fontSize(11)
           .fontColor(this.getMetaTextColor())
       }
@@ -337,41 +369,5 @@ export struct SessionCard {
     const month = (date.getMonth() + 1).toString().padStart(2, '0')
     const dayNum = date.getDate().toString().padStart(2, '0')
     return `${month}-${dayNum}`
-  }
-
-  private getRelativeDiff(timestamp: number): number {
-    const now = Date.now()
-    return now > timestamp ? now - timestamp : 0
-  }
-
-  private isJustNow(timestamp: number): boolean {
-    return this.getRelativeDiff(timestamp) < 60 * 1000
-  }
-
-  private isMinutesAgo(timestamp: number): boolean {
-    const diff = this.getRelativeDiff(timestamp)
-    return diff >= 60 * 1000 && diff < 60 * 60 * 1000
-  }
-
-  private isHoursAgo(timestamp: number): boolean {
-    const diff = this.getRelativeDiff(timestamp)
-    return diff >= 60 * 60 * 1000 && diff < 24 * 60 * 60 * 1000
-  }
-
-  private isDaysAgo(timestamp: number): boolean {
-    const diff = this.getRelativeDiff(timestamp)
-    return diff >= 24 * 60 * 60 * 1000 && diff < 7 * 24 * 60 * 60 * 1000
-  }
-
-  private getMinutesAgoValue(timestamp: number): string {
-    return `${Math.floor(this.getRelativeDiff(timestamp) / (60 * 1000))}`
-  }
-
-  private getHoursAgoValue(timestamp: number): string {
-    return `${Math.floor(this.getRelativeDiff(timestamp) / (60 * 60 * 1000))}`
-  }
-
-  private getDaysAgoValue(timestamp: number): string {
-    return `${Math.floor(this.getRelativeDiff(timestamp) / (24 * 60 * 60 * 1000))}`
   }
 }

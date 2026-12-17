@@ -3,6 +3,7 @@ import { decodeWorkspaceText } from '../../utils/WorkspaceFileCodec'
 import { computeSha1Hex } from './TerminalDevToolsEngine'
 import { ShellCommandOutput } from './PosixShellEngine'
 import {
+  encodeUtf8Bytes,
   globPatternToRegExp,
   readSessionGitStateJson,
   TerminalVirtualFs,
@@ -136,7 +137,7 @@ class GitEngineRuntime {
   }
 
   storeBlob(bytes: Uint8Array): string {
-    const header = new util.TextEncoder().encodeInto(`blob ${bytes.byteLength}\0`)
+    const header = encodeUtf8Bytes(`blob ${bytes.byteLength}\0`)
     const full = new Uint8Array(header.byteLength + bytes.byteLength)
     full.set(header, 0)
     full.set(bytes, header.byteLength)
@@ -160,7 +161,7 @@ class GitEngineRuntime {
   }
 
   computeBlobHashOnly(bytes: Uint8Array): string {
-    const header = new util.TextEncoder().encodeInto(`blob ${bytes.byteLength}\0`)
+    const header = encodeUtf8Bytes(`blob ${bytes.byteLength}\0`)
     const full = new Uint8Array(header.byteLength + bytes.byteLength)
     full.set(header, 0)
     full.set(bytes, header.byteLength)
@@ -175,7 +176,7 @@ class GitEngineRuntime {
     if (b.encoding === 'base64') {
       return new util.Base64Helper().decodeSync(b.data)
     }
-    return new util.TextEncoder().encodeInto(b.data)
+    return encodeUtf8Bytes(b.data)
   }
 
   readBlobText(hash: string): string | null {
@@ -1114,7 +1115,7 @@ export function executeGitCommand(
 
       const treeFingerprint = commit.tree.map((e: GitTreeEntryJson): string => `${e.mode} ${e.blobHash} ${e.path}`).join('\n')
       const rawCommitPayload = `tree ${treeFingerprint}\nparents ${commit.parents.join(',')}\nauthor ${commit.authorName} <${commit.authorEmail}> ${commit.timestampSec}\n\n${commit.message}`
-      commit.hash = computeSha1Hex(new util.TextEncoder().encodeInto(rawCommitPayload))
+      commit.hash = computeSha1Hex(encodeUtf8Bytes(rawCommitPayload))
 
       rt.state.commits.push(commit)
       if (rt.state.headSymbolic !== '') {
@@ -1804,7 +1805,7 @@ export function executeGitCommand(
         const oTxt = oHash !== '' ? (rt.readBlobText(oHash) ?? '') : ''
         const tTxt = tHash !== '' ? (rt.readBlobText(tHash) ?? '') : ''
         const mergeRes = mergeThreeWayLines(bTxt, oTxt, tTxt, 'HEAD', targetSpec)
-        const newBlobHash = rt.storeBlob(new util.TextEncoder().encodeInto(mergeRes.mergedText))
+        const newBlobHash = rt.storeBlob(encodeUtf8Bytes(mergeRes.mergedText))
         const mode = oEntry !== undefined ? oEntry.mode : (tEntry !== undefined ? tEntry.mode : 0o644)
         mergedTree.set(p, new GitTreeEntryJson(p, newBlobHash, mode))
         if (mergeRes.hasConflict) {
@@ -1841,7 +1842,7 @@ export function executeGitCommand(
         new GitTreeEntryJson(e.path, e.blobHash, e.mode)
       )
       const rawPayload = `merge ${oursHash},${theirsHash} ${mergeCommit.timestampSec} ${mergeCommit.message}`
-      mergeCommit.hash = computeSha1Hex(new util.TextEncoder().encodeInto(rawPayload))
+      mergeCommit.hash = computeSha1Hex(encodeUtf8Bytes(rawPayload))
       rt.state.commits.push(mergeCommit)
       if (rt.state.headSymbolic !== '') rt.state.branches[rt.state.headSymbolic] = mergeCommit.hash
       else rt.state.headDetachedHash = mergeCommit.hash

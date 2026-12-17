@@ -26,9 +26,13 @@ import {
   getHdsStatusBarContentColor
 } from '../utils/HdsVisualEffectUtil'
 import { createStaticMaterial, getStaticSheetMaterial, shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
+import { pickLocalizedText } from '../utils/LocalizedTextUtils'
+import { showToast } from '../utils/ToastUtil'
+import { withColorAlpha } from '../utils/ColorAlphaUtils'
 
 let defaultModelPagePathStack: NavPathStack | null = null
 const TITLE_PROMPT_VARIABLES: PromptVariable[] = [
+  { label: $r('app.string.default_model_variable_icon_category'), token: DefaultPrompts.TITLE_ICON_CATEGORY_TOKEN },
   { label: $r('app.string.default_model_variable_content'), token: '{content}' },
   { label: $r('app.string.default_model_variable_locale'), token: '{locale}' }
 ]
@@ -71,7 +75,10 @@ struct DefaultModelPage {
   @Local showModelSheet: boolean = false
   @Local currentEditRole: ModelRole = ModelRole.CHAT
   @Local showPromptSheet: boolean = false
+  @Local showArchivedPromptSheet: boolean = false
   @Local currentPrompt: string = ''
+  @Local archivedTitlePrompt: string = ''
+  @Local isDefaultTitlePrompt: boolean = true
   private defaultModelService: DefaultModelService = ServiceRegistry.defaultModel()
   private providerViewModel: ProviderViewModel = ServiceRegistry.provider()
   private compactScroller: Scroller = new Scroller()
@@ -119,6 +126,8 @@ struct DefaultModelPage {
     this.chatModel = this.defaultModelService.getModel(ModelRole.CHAT)
     this.titleModel = this.defaultModelService.getModel(ModelRole.TITLE)
     this.searchOptimizationModel = this.defaultModelService.getModel(ModelRole.SEARCH_OPTIMIZATION)
+    this.archivedTitlePrompt = this.defaultModelService.getArchivedTitlePrompt()
+    this.isDefaultTitlePrompt = this.defaultModelService.isDefaultTitlePrompt()
   }
 
   async loadProviders(): Promise<void> {
@@ -248,8 +257,28 @@ struct DefaultModelPage {
           blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
           systemMaterial: getStaticSheetMaterial(),
           preferType: SheetType.BOTTOM,
-          keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE
+          keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
+          onDisappear: () => {
+            this.showPromptSheet = false
+            this.showArchivedPromptSheet = false
+          }
         }, AdaptiveBindSheetSize.WIDE))
+
+      Column()
+        .width(0)
+        .height(0)
+        .bindSheet($$this.showArchivedPromptSheet, this.ArchivedPromptSheet(), withAdaptiveSheetOptions({
+          height: SheetSize.MEDIUM,
+          dragBar: true,
+          showClose: false,
+          backgroundColor: Color.Transparent,
+          blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
+          systemMaterial: getStaticSheetMaterial(),
+          preferType: SheetType.BOTTOM,
+          onDisappear: () => {
+            this.showArchivedPromptSheet = false
+          }
+        }, AdaptiveBindSheetSize.STANDARD))
     }
     .width('100%')
     .height('100%')
@@ -323,7 +352,7 @@ struct DefaultModelPage {
         showPromptEdit: true,
         isConfigured: this.titleModel.isConfigured(),
         displayName: this.titleModel.getDisplayName(),
-        isDefaultPrompt: this.defaultModelService.isDefaultTitlePrompt(),
+        isDefaultPrompt: this.isDefaultTitlePrompt,
         onCardClick: () => {
           this.showPromptSheet = false
           this.currentEditRole = ModelRole.TITLE
@@ -380,6 +409,29 @@ struct DefaultModelPage {
     })
   }
 
+  private get requireIconCategoryToken(): boolean {
+    return getAppUiState().personalizedConversationIconsEnabled
+  }
+
+  private isCurrentPromptValid(): boolean {
+    if (!this.requireIconCategoryToken) {
+      return true
+    }
+    return DefaultModelService.hasRequiredIconCategoryToken(this.currentPrompt)
+  }
+
+  private appendRequiredIconCategoryToken(): void {
+    if (this.isCurrentPromptValid()) {
+      return
+    }
+    const separator = this.currentPrompt.endsWith('\n') || this.currentPrompt === '' ? '' : '\n\n'
+    const addition = pickLocalizedText(
+      `可选图标分类（仅限以下标识之一）：\n${DefaultPrompts.TITLE_ICON_CATEGORY_TOKEN}\n请严格按 "<icon_category>|<标题>" 格式输出。`,
+      `Allowed icon categories (pick one):\n${DefaultPrompts.TITLE_ICON_CATEGORY_TOKEN}\nOutput strictly as "<icon_category>|<title>".`
+    )
+    this.currentPrompt = `${this.currentPrompt}${separator}${addition}`
+  }
+
   @Builder
   PromptEditSheet() {
     HdsSheetContainer({
@@ -387,12 +439,56 @@ struct DefaultModelPage {
       titleFont: getSettingsTypography().pageTitle,
       titleColor: getAppUiState().themeTextPrimary,
       showTrailing: true,
-      trailingColor: this.themePrimary,
+      trailingColor: this.isCurrentPromptValid() ? this.themePrimary : $r('app.color.text_tertiary'),
+      showSecondaryTrailing: this.archivedTitlePrompt.trim() !== '',
+      secondaryTrailingSymbol: $r('sys.symbol.archivebox'),
+      secondaryTrailingColor: this.themePrimary,
+      secondaryTrailingLabel: pickLocalizedText('原提示词存档', 'Archived Prompt'),
       fillHeight: true,
-      onBack: (): void => { this.showPromptSheet = false },
-      onTrailingClick: (): void => { this.savePrompt() }
+      onBack: (): void => {
+        this.showArchivedPromptSheet = false
+        this.showPromptSheet = false
+      },
+      onTrailingClick: (): void => { this.savePrompt() },
+      onSecondaryTrailingClick: (): void => {
+        this.showArchivedPromptSheet = true
+      }
     }) {
       Column() {
+        if (!this.isCurrentPromptValid()) {
+          Row({ space: 10 }) {
+            SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+              .fontSize(16)
+              .fontColor([$r('app.color.status_warning')])
+
+            Text(pickLocalizedText(
+              '必须包含 {{icon_category}} 变量后才能保存。',
+              'Must include {{icon_category}} before saving.'
+            ))
+              .fontSize(13)
+              .lineHeight(18)
+              .fontColor(getAppUiState().themeTextPrimary)
+              .layoutWeight(1)
+
+            Text(pickLocalizedText('补充变量', 'Insert'))
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.themePrimary)
+              .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+              .borderRadius(999)
+              .backgroundColor(withColorAlpha(this.themePrimary, '18'))
+              .onClick(() => {
+                this.appendRequiredIconCategoryToken()
+              })
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+          .margin({ bottom: 10 })
+          .borderRadius(12)
+          .backgroundColor(withColorAlpha('#F59E0B', '1A'))
+          .alignItems(VerticalAlign.Center)
+        }
+
         PromptTemplateEditor({
           editorId: 'default_model_prompt_editor',
           text: this.currentPrompt,
@@ -424,10 +520,89 @@ struct DefaultModelPage {
     }
   }
 
+  @Builder
+  ArchivedPromptSheet() {
+    HdsSheetContainer({
+      title: pickLocalizedText('原提示词存档', 'Archived Prompt'),
+      titleFont: getSettingsTypography().pageTitle,
+      titleColor: getAppUiState().themeTextPrimary,
+      showTrailing: false,
+      fillHeight: true,
+      onBack: (): void => { this.showArchivedPromptSheet = false }
+    }) {
+      Column({ space: 12 }) {
+        Text(pickLocalizedText(
+          '系统已切换至带图标分类的标题提示词，并为您保留了升级前的原提示词。导入后需编辑并补充 {{icon_category}} 变量才能保存。',
+          'Your previous title prompt has been archived after switching to icon-aware title generation. After importing, add {{icon_category}} before saving.'
+        ))
+          .fontSize(13)
+          .lineHeight(19)
+          .fontColor($r('app.color.text_secondary'))
+          .width('100%')
+
+        Scroll() {
+          Text(this.archivedTitlePrompt)
+            .fontSize(14)
+            .lineHeight(21)
+            .fontColor(getAppUiState().themeTextPrimary)
+            .width('100%')
+            .copyOption(CopyOptions.LocalDevice)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .padding(14)
+        .borderRadius(14)
+        .backgroundColor($r('app.color.surface'))
+        .align(Alignment.TopStart)
+        .scrollBar(BarState.Auto)
+
+        Button(pickLocalizedText('导入到编辑器', 'Import to Editor'), { type: ButtonType.Capsule, stateEffect: true })
+          .width('100%')
+          .height(44)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Color.White)
+          .backgroundColor(this.themePrimary)
+          .onClick(() => {
+            this.importArchivedPrompt()
+          })
+      }
+      .width('100%')
+      .height('100%')
+      .padding({ left: 16, right: 16, top: 8, bottom: 16 })
+      .alignItems(HorizontalAlign.Start)
+    }
+  }
+
   private openPromptEditor(): void {
     this.showModelSheet = false
+    this.showArchivedPromptSheet = false
     this.currentPrompt = this.defaultModelService.getTitlePromptTemplate()
+    this.archivedTitlePrompt = this.defaultModelService.getArchivedTitlePrompt()
     this.showPromptSheet = true
+  }
+
+  private importArchivedPrompt(): void {
+    if (this.archivedTitlePrompt.trim() === '') {
+      this.showArchivedPromptSheet = false
+      return
+    }
+    this.currentPrompt = this.archivedTitlePrompt
+    this.showArchivedPromptSheet = false
+    if (!this.isCurrentPromptValid()) {
+      showToast(
+        this.getUIContext(),
+        pickLocalizedText(
+          '已导入原提示词，请编辑并添加 {{icon_category}} 后保存',
+          'Archived prompt imported. Add {{icon_category}} before saving.'
+        )
+      )
+    } else {
+      showToast(
+        this.getUIContext(),
+        pickLocalizedText('已导入原提示词', 'Archived prompt imported')
+      )
+    }
   }
 
   private getSheetTitle(): Resource {
@@ -511,11 +686,34 @@ struct DefaultModelPage {
   private async resetPrompt(): Promise<void> {
     await this.defaultModelService.resetTitlePrompt()
     this.currentPrompt = DefaultPrompts.TITLE_PROMPT
+    this.isDefaultTitlePrompt = this.defaultModelService.isDefaultTitlePrompt()
   }
 
   private async savePrompt(): Promise<void> {
-    await this.defaultModelService.setTitlePromptTemplate(this.currentPrompt)
-    this.showPromptSheet = false
+    if (!this.isCurrentPromptValid()) {
+      showToast(
+        this.getUIContext(),
+        pickLocalizedText(
+          '保存失败：提示词必须包含 {{icon_category}}',
+          'Cannot save: prompt must include {{icon_category}}'
+        )
+      )
+      return
+    }
+    try {
+      await this.defaultModelService.setTitlePromptTemplate(this.currentPrompt, this.requireIconCategoryToken)
+      this.isDefaultTitlePrompt = this.defaultModelService.isDefaultTitlePrompt()
+      this.showArchivedPromptSheet = false
+      this.showPromptSheet = false
+    } catch (_error) {
+      showToast(
+        this.getUIContext(),
+        pickLocalizedText(
+          '保存失败：提示词必须包含 {{icon_category}}',
+          'Cannot save: prompt must include {{icon_category}}'
+        )
+      )
+    }
   }
 
 }

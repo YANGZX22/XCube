@@ -38,7 +38,20 @@ import { SettingsCompactTitleBarContent } from '../components/settings/SettingsC
 import { getSettingsPageContentMaxWidth, getSettingsPageCompactTabsTotalInset } from '../utils/SettingsPageLayoutHelper'
 import { SettingsPagePresentationMode } from '../config/SettingsDetailPresentation'
 import { LayoutSizeClass } from '../config/LayoutProfile'
-import { getAppUiState } from '../state/AppUiState'
+import {
+  bumpConversationIconPlayEpoch,
+  bumpKnowledgeIconPlayEpoch,
+  bumpNavIconPlayEpoch,
+  bumpSettingsIconPlayEpoch,
+  getAppUiState,
+  setAppUiStateValue
+} from '../state/AppUiState'
+import { NavIconKey } from '../config/NavIconConfig'
+import { NavIcon } from '../components/NavIcon'
+import { AppStorageKeys } from '../config/AppStorageKeys'
+import { DefaultModelService } from '../services/DefaultModelService'
+import { BatchIconUpdateProgress, getAITaskService } from '../services/AITaskService'
+import { getDatabaseService } from '../services/DatabaseService'
 import {
   buildHdsTopNavigationTitleBarOptionsForPage,
   getHdsTopNavigationMaskExtraHeight,
@@ -69,8 +82,9 @@ import {
 let themeModeSettingsPathStack: NavPathStack | null = null
 
 const TAB_INDEX_THEME = 0
-const TAB_INDEX_FONT = 1
-const TAB_INDEX_MATERIAL = 2
+const TAB_INDEX_COMPONENTS = 1
+const TAB_INDEX_FONT = 2
+const TAB_INDEX_MATERIAL = 3
 
 export const THEME_SETTINGS_TAB_FONT: number = TAB_INDEX_FONT
 
@@ -89,8 +103,8 @@ const PREVIEW_TAB_INDEX_CHAT = 1
 const PREVIEW_TAB_INDEX_KNOWLEDGE = 2
 const PREVIEW_TAB_INDEX_SETTINGS = 3
 const APPEARANCE_BLOCK_GAP = 16
-const APPEARANCE_FLOATING_TAB_BAR_HEIGHT = 60
-const APPEARANCE_FLOATING_TAB_BAR_WIDTH = 280
+const APPEARANCE_FLOATING_TAB_BAR_HEIGHT = 52
+const APPEARANCE_FLOATING_TAB_BAR_WIDTH = 316
 const APPEARANCE_FLOATING_TAB_BAR_SIDE_MARGIN = 16
 const APPEARANCE_FLOATING_TAB_BAR_BOTTOM_MARGIN = 12
 const APPEARANCE_FLOATING_TAB_BAR_SAFE_BOTTOM_MARGIN = 24
@@ -193,12 +207,77 @@ export struct ThemeAppearanceSettingsView {
     { text: $r('app.string.card_material_weak') }
   ])
   @Local pendingForceBlur: boolean | undefined = undefined
+  @Local checkingPersonalizedPrompt: boolean = false
+  @Local animatedIconsToggleOn: boolean = true
+  @Local hideNavBarLabelsToggleOn: boolean = false
+  @Local tabletSidebarIconsExpanded: boolean = false
+  @Local personalizedIconsToggleOn: boolean = true
+  @Local batchUpdatingIcons: boolean = false
+  @Local batchIconUpdateCompleted: number = 0
+  @Local batchIconUpdateTotal: number = 0
 
   private get materialLevel(): number {
     return getAppUiState().materialLevel
   }
   private get forceWrappedMaterialBlur(): boolean {
     return this.pendingForceBlur ?? getAppUiState().forceWrappedMaterialBlur
+  }
+  @Computed
+  private get animatedIconsEnabled(): boolean {
+    return getAppUiState().animatedIconsEnabled
+  }
+  @Computed
+  private get hideNavBarLabels(): boolean {
+    return getAppUiState().hideNavBarLabels
+  }
+  @Computed
+  private get personalizedConversationIconsEnabled(): boolean {
+    return getAppUiState().personalizedConversationIconsEnabled
+  }
+  @Computed
+  private get tabletSidebarShowConversationIcons(): boolean {
+    return getAppUiState().tabletSidebarShowConversationIcons
+  }
+
+  @Monitor('animatedIconsEnabled')
+  private onAnimatedIconsStateChanged(): void {
+    const target = this.animatedIconsEnabled
+    if (this.animatedIconsToggleOn !== target) {
+      this.getUIContext().animateTo({ duration: 280, curve: curves.springMotion(0.38, 0.86) }, () => {
+        this.animatedIconsToggleOn = target
+      })
+    }
+  }
+
+  @Monitor('hideNavBarLabels')
+  private onHideNavBarLabelsStateChanged(): void {
+    const target = this.hideNavBarLabels
+    if (this.hideNavBarLabelsToggleOn !== target) {
+      this.getUIContext().animateTo({ duration: 280, curve: curves.springMotion(0.38, 0.86) }, () => {
+        this.hideNavBarLabelsToggleOn = target
+      })
+    }
+  }
+
+  @Monitor('tabletSidebarShowConversationIcons')
+  private onTabletSidebarIconsStateChanged(): void {
+    const target = this.tabletSidebarShowConversationIcons
+    if (this.tabletSidebarIconsExpanded === target) {
+      return
+    }
+    this.getUIContext().animateTo({ duration: 300, curve: curves.springMotion(0.38, 0.86) }, () => {
+      this.tabletSidebarIconsExpanded = target
+    })
+  }
+
+  @Monitor('personalizedConversationIconsEnabled')
+  private onPersonalizedIconsStateChanged(): void {
+    const target = this.personalizedConversationIconsEnabled
+    if (this.personalizedIconsToggleOn !== target) {
+      this.getUIContext().animateTo({ duration: 280, curve: curves.springMotion(0.38, 0.86) }, () => {
+        this.personalizedIconsToggleOn = target
+      })
+    }
   }
 
   @Local currentTabIndex: number = TAB_INDEX_THEME
@@ -224,6 +303,10 @@ export struct ThemeAppearanceSettingsView {
     this.customSerifName = getImportedChatSerifFontName()
     this.currentThemeMode = this.settingsManager.getThemeMode()
     this.visualEffectsMode = this.settingsManager.getVisualEffectsMode()
+    this.animatedIconsToggleOn = this.settingsManager.getAnimatedIconsEnabled()
+    this.hideNavBarLabelsToggleOn = this.settingsManager.getHideNavBarLabels()
+    this.tabletSidebarIconsExpanded = this.settingsManager.getTabletSidebarShowConversationIcons()
+    this.personalizedIconsToggleOn = this.settingsManager.getPersonalizedConversationIconsEnabled()
     this.chatFontSize = this.settingsManager.getChatFontSize()
     this.chatSerifFontEnabled = this.settingsManager.getChatSerifFontEnabled()
     this.markdownRenderer = this.settingsManager.getMarkdownRenderer()
@@ -236,7 +319,9 @@ export struct ThemeAppearanceSettingsView {
         CHAT_SERIF_FONT_CUSTOM : CHAT_SERIF_FONT_COMMON
     }
     this.materialType = this.settingsManager.getMaterialType()
-    if (this.initialTabIndex === TAB_INDEX_FONT || this.initialTabIndex === TAB_INDEX_MATERIAL) {
+    if (this.initialTabIndex === TAB_INDEX_COMPONENTS ||
+      this.initialTabIndex === TAB_INDEX_FONT ||
+      this.initialTabIndex === TAB_INDEX_MATERIAL) {
       this.currentTabIndex = this.initialTabIndex
       this.preparePreviewTab(this.currentTabIndex)
     }
@@ -286,7 +371,7 @@ export struct ThemeAppearanceSettingsView {
 
   private async warmAppearanceTabs(): Promise<void> {
     const version = ++this.tabWarmupVersion
-    for (const tab of [TAB_INDEX_THEME, TAB_INDEX_FONT, TAB_INDEX_MATERIAL]) {
+    for (const tab of [TAB_INDEX_THEME, TAB_INDEX_COMPONENTS, TAB_INDEX_FONT, TAB_INDEX_MATERIAL]) {
       if (version !== this.tabWarmupVersion) return
       if (tab === this.currentTabIndex) continue
       await new Promise<void>((resolve: () => void): void => {
@@ -598,6 +683,490 @@ export struct ThemeAppearanceSettingsView {
         `Failed to update Markdown renderer: ${JSON.stringify(error)}`)
       this.markdownRenderer = previous
     }
+  }
+
+  private shouldShowTabletSidebarIconToggle(): boolean {
+    return this.layoutSizeClass === LayoutSizeClass.EXPANDED || this.windowWidthVp >= 840
+  }
+
+  private async handleAnimatedIconsChanged(enabled: boolean): Promise<void> {
+    if (enabled === this.animatedIconsEnabled && enabled === this.animatedIconsToggleOn) {
+      return
+    }
+    this.getUIContext().animateTo({ duration: 280, curve: curves.springMotion(0.38, 0.86) }, () => {
+      this.animatedIconsToggleOn = enabled
+    })
+    try {
+      await this.settingsManager.setAnimatedIconsEnabled(enabled)
+      if (enabled) {
+        bumpConversationIconPlayEpoch(true)
+        bumpKnowledgeIconPlayEpoch(true)
+        bumpSettingsIconPlayEpoch(true)
+        bumpNavIconPlayEpoch(true)
+      }
+    } catch (_error) {
+      this.getUIContext().animateTo({ duration: 260, curve: Curve.EaseOut }, () => {
+        this.animatedIconsToggleOn = this.animatedIconsEnabled
+      })
+      showToast(this.getUIContext(), pickLocalizedText('设置保存失败，请重试', 'Could not save setting. Try again.'))
+    }
+  }
+
+  private async handleHideNavBarLabelsChanged(enabled: boolean): Promise<void> {
+    if (enabled === this.hideNavBarLabels && enabled === this.hideNavBarLabelsToggleOn) {
+      return
+    }
+    this.getUIContext().animateTo({ duration: 280, curve: curves.springMotion(0.38, 0.86) }, () => {
+      this.hideNavBarLabelsToggleOn = enabled
+    })
+    try {
+      await this.settingsManager.setHideNavBarLabels(enabled)
+    } catch (_error) {
+      this.getUIContext().animateTo({ duration: 260, curve: Curve.EaseOut }, () => {
+        this.hideNavBarLabelsToggleOn = this.hideNavBarLabels
+      })
+      showToast(this.getUIContext(), pickLocalizedText('设置保存失败，请重试', 'Could not save setting. Try again.'))
+    }
+  }
+
+  private async handleTabletSidebarIconsChanged(enabled: boolean): Promise<void> {
+    if (enabled === this.tabletSidebarShowConversationIcons && enabled === this.tabletSidebarIconsExpanded) {
+      return
+    }
+    this.getUIContext().animateTo({ duration: 300, curve: curves.springMotion(0.38, 0.86) }, () => {
+      this.tabletSidebarIconsExpanded = enabled
+    })
+    try {
+      await this.settingsManager.setTabletSidebarShowConversationIcons(enabled)
+      if (enabled && this.animatedIconsEnabled) {
+        bumpConversationIconPlayEpoch()
+      }
+    } catch (_error) {
+      this.getUIContext().animateTo({ duration: 260, curve: Curve.EaseOut }, () => {
+        this.tabletSidebarIconsExpanded = this.tabletSidebarShowConversationIcons
+      })
+      showToast(this.getUIContext(), pickLocalizedText('设置保存失败，请重试', 'Could not save setting. Try again.'))
+    }
+  }
+
+  private async handlePersonalizedIconsChanged(enabled: boolean): Promise<void> {
+    if (this.checkingPersonalizedPrompt || enabled === this.personalizedConversationIconsEnabled) {
+      return
+    }
+    this.getUIContext().animateTo({ duration: 280, curve: curves.springMotion(0.38, 0.86) }, () => {
+      this.personalizedIconsToggleOn = enabled
+    })
+    if (!enabled) {
+      try {
+        await this.settingsManager.setPersonalizedConversationIconsEnabled(false)
+      } catch (_error) {
+        this.getUIContext().animateTo({ duration: 260, curve: Curve.EaseOut }, () => {
+          this.personalizedIconsToggleOn = true
+        })
+        showToast(this.getUIContext(), pickLocalizedText('设置保存失败，请重试', 'Could not save setting. Try again.'))
+      }
+      return
+    }
+
+    // 开启个性化对话图标前必须先检验标题提示词是否包含 {{icon_category}}
+    this.checkingPersonalizedPrompt = true
+    try {
+      const defaultModelService = ServiceRegistry.defaultModel()
+      await defaultModelService.initialize()
+      const currentPrompt = defaultModelService.getTitlePromptTemplate()
+      if (DefaultModelService.hasRequiredIconCategoryToken(currentPrompt)) {
+        await this.settingsManager.setPersonalizedConversationIconsEnabled(true)
+        bumpConversationIconPlayEpoch()
+        return
+      }
+
+      // 校验未通过：平滑回弹开关并弹出沉浸光感确认弹窗，引导用户更新提示词或取消
+      this.getUIContext().animateTo({ duration: 260, curve: Curve.EaseOut }, () => {
+        this.personalizedIconsToggleOn = false
+      })
+      this.getUIContext().showAlertDialog({
+        systemMaterial: createAppImmersiveMaterial(),
+        title: pickLocalizedText('需校验标题提示词', 'Title Prompt Check Required'),
+        message: pickLocalizedText(
+          '当前标题提示词未包含 {{icon_category}} 变量，无法开启个性化对话图标。是否自动切换为包含 {{icon_category}} 的默认提示词（当前提示词将被存档）并开启？',
+          'Your current title prompt does not include {{icon_category}}, which is required for personalized conversation icons. Switch to the default icon prompt (archiving your current prompt) and enable it?'
+        ),
+        autoCancel: true,
+        alignment: DialogAlignment.Center,
+        primaryButton: {
+          value: $r('app.string.cancel'),
+          action: (): void => {
+            this.personalizedIconsToggleOn = false
+          }
+        },
+        secondaryButton: {
+          value: pickLocalizedText('更新并开启', 'Update & Enable'),
+          fontColor: this.themePrimary,
+          action: (): void => {
+            void this.confirmUpdatePromptAndEnablePersonalizedIcons()
+          }
+        }
+      })
+    } catch (_error) {
+      this.personalizedIconsToggleOn = false
+      showToast(this.getUIContext(), pickLocalizedText('提示词校验失败，请重试', 'Prompt validation failed. Try again.'))
+    } finally {
+      this.checkingPersonalizedPrompt = false
+    }
+  }
+
+  private async confirmUpdatePromptAndEnablePersonalizedIcons(): Promise<void> {
+    try {
+      const defaultModelService = ServiceRegistry.defaultModel()
+      await defaultModelService.archiveCurrentAndResetToIconPrompt()
+      this.personalizedIconsToggleOn = true
+      await this.settingsManager.setPersonalizedConversationIconsEnabled(true)
+      bumpConversationIconPlayEpoch()
+      showToast(
+        this.getUIContext(),
+        pickLocalizedText('已存档原提示词并开启个性化对话图标', 'Previous prompt archived and personalized icons enabled')
+      )
+    } catch (_error) {
+      this.personalizedIconsToggleOn = false
+      showToast(this.getUIContext(), pickLocalizedText('开启失败，请重试', 'Failed to enable. Try again.'))
+    }
+  }
+
+  private async requestBatchUpdateAllConversationIcons(): Promise<void> {
+    if (this.batchUpdatingIcons) {
+      return
+    }
+    try {
+      const sessions = await getDatabaseService().getAllSessions(false)
+      const eligibleCount = sessions.filter(s => s.title.trim() !== '').length
+      if (eligibleCount === 0) {
+        showToast(this.getUIContext(), pickLocalizedText('暂无可更新图标的对话', 'No conversations available to update'))
+        return
+      }
+      this.getUIContext().showAlertDialog({
+        systemMaterial: createAppImmersiveMaterial(),
+        title: pickLocalizedText('一键更新所有对话图标', 'Update All Conversation Icons'),
+        message: pickLocalizedText(
+          `将向标题生成模型发送全部 ${eligibleCount} 个对话的当前标题（仅发送标题，不发送聊天正文），要求模型返回对应图标名。\n\n注意：批量调用模型可能消耗大量 Token；所有对话标题均保持不变。确定继续吗？`,
+          `This will send the current titles of ${eligibleCount} conversations (titles only, no chat content) to the title model to assign icon names.\n\nWarning: Batch model calls may consume significant tokens. Conversation titles will remain unchanged. Continue?`
+        ),
+        autoCancel: true,
+        alignment: DialogAlignment.Center,
+        primaryButton: {
+          value: $r('app.string.cancel'),
+          action: (): void => {}
+        },
+        secondaryButton: {
+          value: pickLocalizedText('确认更新', 'Continue'),
+          fontColor: this.themePrimary,
+          action: (): void => {
+            void this.executeBatchUpdateAllConversationIcons()
+          }
+        }
+      })
+    } catch (_error) {
+      showToast(this.getUIContext(), pickLocalizedText('读取对话列表失败，请重试', 'Failed to load conversations. Try again.'))
+    }
+  }
+
+  private async executeBatchUpdateAllConversationIcons(): Promise<void> {
+    if (this.batchUpdatingIcons) {
+      return
+    }
+    this.batchUpdatingIcons = true
+    this.batchIconUpdateCompleted = 0
+    this.batchIconUpdateTotal = 0
+    try {
+      const sessions = await getDatabaseService().getAllSessions(false)
+      const eligible = sessions.filter(s => s.title.trim() !== '')
+      this.batchIconUpdateTotal = eligible.length
+      if (eligible.length === 0) {
+        showToast(this.getUIContext(), pickLocalizedText('暂无可更新图标的对话', 'No conversations available to update'))
+        return
+      }
+      const summary = await getAITaskService().batchUpdateSessionIconsByTitles(
+        eligible,
+        (progress: BatchIconUpdateProgress): void => {
+          this.batchIconUpdateCompleted = progress.completed
+          this.batchIconUpdateTotal = progress.total
+        }
+      )
+      setAppUiStateValue(AppStorageKeys.SESSION_LIST_REFRESH_AT, Date.now())
+      bumpConversationIconPlayEpoch()
+      if (summary.failed === 0) {
+        showToast(
+          this.getUIContext(),
+          pickLocalizedText(
+            `更新完成：${summary.updated} 个图标已更新，${summary.unchanged} 个保持不变`,
+            `Done: ${summary.updated} icons updated, ${summary.unchanged} unchanged`
+          )
+        )
+      } else {
+        showToast(
+          this.getUIContext(),
+          pickLocalizedText(
+            `更新完成：${summary.updated} 个已更新，${summary.unchanged} 个未变，${summary.failed} 个失败`,
+            `Done: ${summary.updated} updated, ${summary.unchanged} unchanged, ${summary.failed} failed`
+          )
+        )
+      }
+    } catch (_error) {
+      showToast(this.getUIContext(), pickLocalizedText('批量更新失败，请检查标题模型配置', 'Batch update failed. Check your title model settings.'))
+    } finally {
+      this.batchUpdatingIcons = false
+    }
+  }
+
+  @Builder
+  private ConversationIconsSettingsSection() {
+    Column() {
+      SettingsSectionHeading({
+        title: pickLocalizedText('图标', 'Icons'),
+        subtitle: pickLocalizedText(
+          '管理全局动态图标播放与对话图标个性化定制',
+          'Control animated icons across the app and personalized conversation icons'
+        )
+      })
+
+      ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+        Column() {
+          Row({ space: 12 }) {
+            Column({ space: 4 }) {
+              Text(pickLocalizedText('动态图标', 'Animated Icons'))
+                .font(getSettingsTypography().itemTitle)
+                .fontColor(getAppUiState().themeTextPrimary)
+                .width('100%')
+
+              Text(pickLocalizedText(
+                '开启后播放对话、文件库、设置、滑动操作与执行状态等图标动效；关闭后全部静态展示',
+                'Play animations for conversation, library, settings, action, and status icons. Show static icons when off'
+              ))
+                .font(getSettingsTypography().subtitle)
+                .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                .fontColor($r('app.color.text_caption'))
+                .width('100%')
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+
+            Toggle({ type: ToggleType.Switch, isOn: this.animatedIconsToggleOn })
+              .selectedColor(this.themePrimary)
+              .systemMaterial(createAppImmersiveMaterial())
+              .switchPointColor(Color.White)
+              .animation({ duration: 280, curve: curves.springMotion(0.35, 0.8) })
+              .onChange((enabled: boolean) => {
+                void this.handleAnimatedIconsChanged(enabled)
+              })
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+          .alignItems(VerticalAlign.Center)
+
+          if (this.shouldShowTabletSidebarIconToggle()) {
+            Divider()
+              .strokeWidth(0.5)
+              .color(getAppUiState().themeDivider)
+              .margin({ left: 16, right: 16 })
+
+            Row({ space: 12 }) {
+              Column({ space: 4 }) {
+                Text(pickLocalizedText('侧边栏列表展示图标', 'Show Icons in Sidebar List'))
+                  .font(getSettingsTypography().itemTitle)
+                  .fontColor(getAppUiState().themeTextPrimary)
+                  .width('100%')
+
+                Text(pickLocalizedText(
+                  '在平板端左侧会话列表中展示对话图标',
+                  'Display conversation icons in the tablet sidebar list'
+                ))
+                  .font(getSettingsTypography().subtitle)
+                  .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                  .fontColor($r('app.color.text_caption'))
+                  .width('100%')
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              Toggle({ type: ToggleType.Switch, isOn: this.tabletSidebarIconsExpanded })
+                .selectedColor(this.themePrimary)
+                .systemMaterial(createAppImmersiveMaterial())
+                .switchPointColor(Color.White)
+                .animation({ duration: 280, curve: curves.springMotion(0.35, 0.8) })
+                .onChange((enabled: boolean) => {
+                  void this.handleTabletSidebarIconsChanged(enabled)
+                })
+            }
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+            .alignItems(VerticalAlign.Center)
+          }
+
+          if (!this.shouldShowTabletSidebarIconToggle() || this.tabletSidebarIconsExpanded) {
+            Column() {
+              Divider()
+                .strokeWidth(0.5)
+                .color(getAppUiState().themeDivider)
+                .margin({ left: 16, right: 16 })
+
+              Row({ space: 12 }) {
+                Column({ space: 4 }) {
+                  Text(pickLocalizedText('个性化对话图标', 'Personalized Conversation Icons'))
+                    .font(getSettingsTypography().itemTitle)
+                    .fontColor(getAppUiState().themeTextPrimary)
+                    .width('100%')
+
+                  Text(pickLocalizedText(
+                    '开启后按对话主题定制专属图标（提示词需包含图标分类变量）；关闭后统一使用默认主题气泡图标',
+                    'Assign topic-matched icons to conversations (requires icon category variable in title prompt). Use the default chat icon when off'
+                  ))
+                    .font(getSettingsTypography().subtitle)
+                    .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                    .fontColor($r('app.color.text_caption'))
+                    .width('100%')
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+
+                Toggle({ type: ToggleType.Switch, isOn: this.personalizedIconsToggleOn })
+                  .selectedColor(this.themePrimary)
+                  .systemMaterial(createAppImmersiveMaterial())
+                  .switchPointColor(Color.White)
+                  .animation({ duration: 280, curve: curves.springMotion(0.35, 0.8) })
+                  .onChange((enabled: boolean) => {
+                    void this.handlePersonalizedIconsChanged(enabled)
+                  })
+              }
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+              .alignItems(VerticalAlign.Center)
+
+              if (this.personalizedIconsToggleOn) {
+                Column() {
+                  Divider()
+                    .strokeWidth(0.5)
+                    .color(getAppUiState().themeDivider)
+                    .margin({ left: 16, right: 16 })
+
+                  Row({ space: 12 }) {
+                    Column({ space: 4 }) {
+                      Text(pickLocalizedText('更新所有对话图标', 'Update All Conversation Icons'))
+                        .font(getSettingsTypography().itemTitle)
+                        .fontColor(getAppUiState().themeTextPrimary)
+                        .width('100%')
+
+                      Text(this.batchUpdatingIcons
+                        ? pickLocalizedText(
+                          `正在匹配图标（${this.batchIconUpdateCompleted}/${this.batchIconUpdateTotal}）...`,
+                          `Matching icons (${this.batchIconUpdateCompleted}/${this.batchIconUpdateTotal})...`
+                        )
+                        : pickLocalizedText(
+                          '向指定的模型发送现有标题生成模型匹配图标，对话标题保持不变',
+                          'Match icons from all existing titles; titles stay unchanged'
+                        ))
+                        .font(getSettingsTypography().subtitle)
+                        .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                        .fontColor($r('app.color.text_caption'))
+                        .width('100%')
+                    }
+                    .layoutWeight(1)
+                    .alignItems(HorizontalAlign.Start)
+
+                    if (this.batchUpdatingIcons) {
+                      LoadingProgress()
+                        .width(22)
+                        .height(22)
+                        .color(this.themePrimary)
+                    } else {
+                      SymbolGlyph($r('sys.symbol.chevron_right'))
+                        .fontSize(18)
+                        .fontColor([$r('app.color.text_tertiary')])
+                    }
+                  }
+                  .width('100%')
+                  .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+                  .alignItems(VerticalAlign.Center)
+                  .enabled(!this.batchUpdatingIcons)
+                  .onClick((): void => {
+                    void this.requestBatchUpdateAllConversationIcons()
+                  })
+                }
+                .width('100%')
+                .transition(
+                  TransitionEffect.OPACITY
+                    .combine(TransitionEffect.translate({ y: -8 }))
+                    .animation({ duration: 240, curve: Curve.EaseOut })
+                )
+              }
+            }
+            .width('100%')
+            .transition(
+              TransitionEffect.OPACITY
+                .combine(TransitionEffect.translate({ y: -8 }))
+                .animation({ duration: 260, curve: Curve.EaseOut })
+            )
+          }
+        }
+        .width('100%')
+        .backgroundColor(Color.Transparent)
+        .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+        .clip(true)
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
+  private NavigationBarSettingsSection() {
+    Column() {
+      SettingsSectionHeading({
+        title: pickLocalizedText('导航栏', 'Navigation Bar'),
+        subtitle: pickLocalizedText(
+          '自定义底部导航栏与侧边导轨的展示方式',
+          'Customize how the bottom bar and navigation rail are displayed'
+        )
+      })
+
+      ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+        Column() {
+          Row({ space: 12 }) {
+            Column({ space: 4 }) {
+              Text(pickLocalizedText('隐藏导航栏文字', 'Hide Navigation Labels'))
+                .font(getSettingsTypography().itemTitle)
+                .fontColor(getAppUiState().themeTextPrimary)
+                .width('100%')
+
+              Text(pickLocalizedText(
+                '导航栏仅显示图标，隐藏底部与侧边导轨文字标签',
+                'Show icons only on the navigation bar and hide text labels'
+              ))
+                .font(getSettingsTypography().subtitle)
+                .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                .fontColor($r('app.color.text_caption'))
+                .width('100%')
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+
+            Toggle({ type: ToggleType.Switch, isOn: this.hideNavBarLabelsToggleOn })
+              .selectedColor(this.themePrimary)
+              .systemMaterial(createAppImmersiveMaterial())
+              .switchPointColor(Color.White)
+              .animation({ duration: 280, curve: curves.springMotion(0.35, 0.8) })
+              .onChange((enabled: boolean) => {
+                void this.handleHideNavBarLabelsChanged(enabled)
+              })
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+          .alignItems(VerticalAlign.Center)
+        }
+        .width('100%')
+        .backgroundColor(Color.Transparent)
+        .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+        .clip(true)
+      }
+    }
+    .width('100%')
   }
 
   private async handleWrappedMaterialFallbackChanged(enabled: boolean): Promise<void> {
@@ -981,6 +1550,7 @@ export struct ThemeAppearanceSettingsView {
     IndexBottomTabItem({
       disablePressScale: shouldUseDrawnNavigation(),
       active: this.previewTabIndex === PREVIEW_TAB_INDEX_ASSISTANTS,
+      navIconKey: NavIconKey.ASSISTANTS,
       activeIcon: $r('sys.symbol.person_fill'),
       inactiveIcon: $r('sys.symbol.person'),
       label: $r('app.string.tab_assistants'),
@@ -993,6 +1563,7 @@ export struct ThemeAppearanceSettingsView {
     IndexBottomTabItem({
       disablePressScale: shouldUseDrawnNavigation(),
       active: this.previewTabIndex === PREVIEW_TAB_INDEX_CHAT,
+      navIconKey: NavIconKey.CHATS,
       activeIcon: $r('sys.symbol.ellipsis_message_fill'),
       inactiveIcon: $r('sys.symbol.ellipsis_message'),
       label: $r('app.string.tab_chat'),
@@ -1005,6 +1576,7 @@ export struct ThemeAppearanceSettingsView {
     IndexBottomTabItem({
       disablePressScale: shouldUseDrawnNavigation(),
       active: this.previewTabIndex === PREVIEW_TAB_INDEX_SETTINGS,
+      navIconKey: NavIconKey.SETTINGS,
       activeIcon: $r('sys.symbol.gearshape_fill'),
       inactiveIcon: $r('sys.symbol.gearshape'),
       label: $r('app.string.tab_settings'),
@@ -1017,6 +1589,7 @@ export struct ThemeAppearanceSettingsView {
     IndexBottomTabItem({
       disablePressScale: shouldUseDrawnNavigation(),
       active: this.previewTabIndex === PREVIEW_TAB_INDEX_KNOWLEDGE,
+      navIconKey: NavIconKey.KNOWLEDGE,
       activeIcon: $r('sys.symbol.externaldrive_fill'),
       inactiveIcon: $r('sys.symbol.externaldrive'),
       label: $r('app.string.tab_knowledge'),
@@ -1079,9 +1652,11 @@ export struct ThemeAppearanceSettingsView {
           cornerRadius: 26
         }) {
           Button({ type: ButtonType.Circle, stateEffect: false }) {
-            SymbolGlyph($r('sys.symbol.plus'))
-              .fontSize(23)
-              .fontColor([this.themePrimary])
+            NavIcon({
+              iconKey: NavIconKey.ADD,
+              iconSize: 22,
+              active: true
+            })
           }
           .width(52)
           .height(52)
@@ -1388,13 +1963,17 @@ export struct ThemeAppearanceSettingsView {
 
   @Builder
   private AppearanceFloatingTab(index: number, icon: Resource, label: Resource) {
-    Column({ space: 2 }) {
+    Column({ space: this.hideNavBarLabels ? 0 : 2 }) {
       SymbolGlyph(icon)
-        .fontSize(22)
+        .fontSize(this.hideNavBarLabels ? 24 : 21)
         .fontColor([this.currentTabIndex === index ? (shouldUseDrawnNavigation() ? Color.White : this.themePrimary) : $r('app.color.text_secondary')])
 
       Text(label)
+        .height(this.hideNavBarLabels ? 0 : undefined)
+        .opacity(this.hideNavBarLabels ? 0 : 1)
         .fontSize(10)
+        .minFontSize(8)
+        .maxFontSize(10)
         .fontWeight(this.currentTabIndex === index ? FontWeight.Bold : FontWeight.Medium)
         .fontColor(this.currentTabIndex === index ? (shouldUseDrawnNavigation() ? Color.White : this.themePrimary) : $r('app.color.text_secondary'))
         .maxLines(1)
@@ -1445,6 +2024,33 @@ export struct ThemeAppearanceSettingsView {
             .alignItems(VerticalAlign.Top)
             .margin({ top: startIndex === 0 ? 0 : APPEARANCE_BLOCK_GAP })
           }, (startIndex: number) => `theme_row_${startIndex}`)
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: this.getContentMaxWidth() })
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.Center)
+      .padding({
+        left: 16,
+        right: 16,
+        top: this.getCompactContentTopPadding() + 16,
+        bottom: this.getScrollBottomPadding()
+      })
+    }
+    .width('100%')
+    .height('100%')
+    .scrollBar(BarState.Off)
+    .align(Alignment.Top)
+  }
+
+  @Builder
+  private ComponentsTabContent() {
+    Scroll() {
+      Row() {
+        Column({ space: APPEARANCE_BLOCK_GAP }) {
+          this.LivePreviewSection(TAB_INDEX_COMPONENTS)
+          this.ConversationIconsSettingsSection()
+          this.NavigationBarSettingsSection()
         }
         .width('100%')
         .constraintSize({ maxWidth: this.getContentMaxWidth() })
@@ -1774,17 +2380,21 @@ export struct ThemeAppearanceSettingsView {
 
   @Builder
   private DrawnAppearanceTab(index: number) {
-    if (index === 0) {
-      this.AppearanceFloatingTab(0, $r('sys.symbol.paintbrush_pointed_waveform'),
-          $r('app.string.appearance_tab_theme'))
+    if (index === TAB_INDEX_THEME) {
+      this.AppearanceFloatingTab(TAB_INDEX_THEME, $r('sys.symbol.paintbrush_pointed_waveform'),
+        $r('app.string.appearance_tab_theme'))
     }
-    else if (index === 1) {
-      this.AppearanceFloatingTab(1, $r('sys.symbol.textformat'),
-          $r('app.string.appearance_tab_font'))
+    else if (index === TAB_INDEX_COMPONENTS) {
+      this.AppearanceFloatingTab(TAB_INDEX_COMPONENTS, $r('sys.symbol.square_grid_2x2'),
+        $r('app.string.appearance_tab_components'))
+    }
+    else if (index === TAB_INDEX_FONT) {
+      this.AppearanceFloatingTab(TAB_INDEX_FONT, $r('sys.symbol.textformat'),
+        $r('app.string.appearance_tab_font'))
     }
     else {
-      this.AppearanceFloatingTab(2, $r('sys.symbol.circle_on_square'),
-          $r('app.string.appearance_tab_material'))
+      this.AppearanceFloatingTab(TAB_INDEX_MATERIAL, $r('sys.symbol.circle_on_square'),
+        $r('app.string.appearance_tab_material'))
     }
   }
 
@@ -1798,15 +2408,23 @@ export struct ThemeAppearanceSettingsView {
           }
           .width('100%')
           .height('100%')
-          .tabBar(this.AppearanceFloatingTab(0, $r('sys.symbol.paintbrush_pointed_waveform'),
+          .tabBar(this.AppearanceFloatingTab(TAB_INDEX_THEME, $r('sys.symbol.paintbrush_pointed_waveform'),
             $r('app.string.appearance_tab_theme')))
+
+          TabContent() {
+            this.ComponentsTabContent()
+          }
+          .width('100%')
+          .height('100%')
+          .tabBar(this.AppearanceFloatingTab(TAB_INDEX_COMPONENTS, $r('sys.symbol.square_grid_2x2'),
+            $r('app.string.appearance_tab_components')))
 
           TabContent() {
             this.FontTabContent()
           }
           .width('100%')
           .height('100%')
-          .tabBar(this.AppearanceFloatingTab(1, $r('sys.symbol.textformat'),
+          .tabBar(this.AppearanceFloatingTab(TAB_INDEX_FONT, $r('sys.symbol.textformat'),
             $r('app.string.appearance_tab_font')))
 
           TabContent() {
@@ -1814,7 +2432,7 @@ export struct ThemeAppearanceSettingsView {
           }
           .width('100%')
           .height('100%')
-          .tabBar(this.AppearanceFloatingTab(2, $r('sys.symbol.circle_on_square'),
+          .tabBar(this.AppearanceFloatingTab(TAB_INDEX_MATERIAL, $r('sys.symbol.circle_on_square'),
             $r('app.string.appearance_tab_material')))
         }
         .width('100%')
@@ -1825,7 +2443,7 @@ export struct ThemeAppearanceSettingsView {
         .barPosition(BarPosition.End)
         .vertical(false)
         .scrollable(true)
-        .cachedMaxCount(2, TabsCacheMode.CACHE_BOTH_SIDE)
+        .cachedMaxCount(3, TabsCacheMode.CACHE_BOTH_SIDE)
         .animationDuration(280)
         .barFloatingStyle(shouldUseDrawnNavigation() ? undefined : this.buildAppearanceFloatingStyle())
         .attributeModifier(shouldUseDrawnNavigation() ? new DrawnTabsContentModifier() : new HdsTabsBlurModifier())
@@ -1843,7 +2461,7 @@ export struct ThemeAppearanceSettingsView {
         })
         if (shouldUseDrawnNavigation()) {
           DrawnFloatingTabBar({
-            tabCount: 3,
+            tabCount: 4,
             selectedIndex: this.currentTabIndex,
             barWidth: APPEARANCE_FLOATING_TAB_BAR_WIDTH,
             barHeight: APPEARANCE_FLOATING_TAB_BAR_HEIGHT,

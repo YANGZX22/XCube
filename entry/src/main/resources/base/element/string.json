@@ -90,7 +90,7 @@
     },
     {
       "name": "knowledge_empty_hint",
-      "value": "Tap + to upload DOCX, XLSX, PDF, TXT, Markdown, or image files."
+      "value": "Tap + to upload DOCX, XLSX, PPTX, PDF, TXT, Markdown, or image files."
     },
     {
       "name": "knowledge_search_files",
@@ -107,6 +107,10 @@
     {
       "name": "knowledge_spreadsheets",
       "value": "Spreadsheets"
+    },
+    {
+      "name": "knowledge_presentations",
+      "value": "Presentations"
     },
     {
       "name": "knowledge_text_files",
@@ -186,7 +190,7 @@
     },
     {
       "name": "knowledge_usage_message",
-      "value": "The knowledge base lets the AI answer questions using your own files, such as lecture notes, documents, or manuals.\n\n1. Add files: tap + in the corner to upload DOCX, XLSX, PDF, TXT, Markdown, or image files. The app parses Office files locally, builds a searchable index on this device, and recognizes text in images or scanned PDFs automatically.\n\n2. Manage files. Search by filename or filter by type, then tap a file to preview it. Open its menu to rebuild the index or delete the file. You can also swipe right to update or left to delete. Use Import email to add messages from a linked mailbox.\n\n3. Start using it: turn on the knowledge-base switch on the chat page and ask questions as usual. When the AI thinks your files can help, it searches them by keywords and by meaning, so related passages are found even if your wording differs from the original text (the selected model must support tool calling).\n\nYour files are read only when the AI actually runs a search, and only the few most relevant snippets are shared with it — never the whole file."
+      "value": "The knowledge base lets the AI answer questions using your own files, such as lecture notes, documents, or manuals.\n\n1. Add files: tap + in the corner to upload DOCX, XLSX, PPTX, PDF, TXT, Markdown, or image files. The app parses Office files locally, builds a searchable index on this device, and recognizes text in images or scanned PDFs automatically.\n\n2. Manage files. Search by filename or filter by type, then tap a file to preview it. Open its menu to rebuild the index or delete the file. You can also swipe right to update or left to delete. Use Import email to add messages from a linked mailbox.\n\n3. Start using it: turn on the knowledge-base switch on the chat page and ask questions as usual. When the AI thinks your files can help, it searches them by keywords and by meaning, so related passages are found even if your wording differs from the original text (the selected model must support tool calling).\n\nYour files are read only when the AI actually runs a search, and only the few most relevant snippets are shared with it — never the whole file."
     },
     {
       "name": "knowledge_usage_label",
@@ -602,7 +606,7 @@
     },
     {
       "name": "settings_appearance_desc",
-      "value": "Display mode, color theme, and font size"
+      "value": "Dark mode, color theme and text size"
     },
     {
       "name": "appearance_display_mode_title",
@@ -653,6 +657,10 @@
       "value": "Theme"
     },
     {
+      "name": "appearance_tab_components",
+      "value": "Components"
+    },
+    {
       "name": "appearance_tab_font",
       "value": "Font"
     },
@@ -694,7 +702,7 @@
     },
     {
       "name": "settings_language_desc",
-      "value": "Choose the app display language"
+      "value": "The language the app uses"
     },
     {
       "name": "settings_model_config",
@@ -706,7 +714,7 @@
     },
     {
       "name": "settings_model_manage_desc",
-      "value": "Configure AI service providers"
+      "value": "Connect AI providers and API keys"
     },
     {
       "name": "settings_app_settings",
@@ -718,7 +726,7 @@
     },
     {
       "name": "settings_tools_center_desc",
-      "value": "View built-in tools and configure web search service"
+      "value": "Built-in tools and their services"
     },
     {
       "name": "settings_hand_adaptive",
@@ -726,7 +734,7 @@
     },
     {
       "name": "settings_hand_adaptive_desc",
-      "value": "Adapt controls to your holding hand for easier one-handed use"
+      "value": "Moves controls to the side you hold"
     },
     {
       "name": "hand_adaptive_title",
@@ -770,7 +778,7 @@
     },
     {
       "name": "settings_notifications_desc",
-      "value": "Manage reply completion and failure alerts"
+      "value": "Alerts when a reply finishes or fails"
     },
     {
       "name": "notification_enabled_title",
@@ -846,7 +854,7 @@
     },
     {
       "name": "settings_export_data_desc",
-      "value": "Export chats, attachments and settings"
+      "value": "Save chats, attachments and settings"
     },
     {
       "name": "settings_import_data",
@@ -854,7 +862,7 @@
     },
     {
       "name": "settings_import_data_desc",
-      "value": "Restore data from backup file"
+      "value": "Restore from a backup file"
     },
     {
       "name": "settings_usage_stats_group",
@@ -866,7 +874,7 @@
     },
     {
       "name": "settings_usage_stats_desc",
-      "value": "View sessions, model usage, and estimated billing"
+      "value": "Sessions, models and estimated cost"
     },
     {
       "name": "usage_stats_range_all",
@@ -1066,7 +1074,7 @@
     },
     {
       "name": "settings_default_model_desc",
-      "value": "Chat, title generation, and search optimization"
+      "value": "Models for chat, titles and search"
     },
     {
       "name": "edit_chat_title",
@@ -2061,6 +2069,10 @@
       "value": "Language"
     },
     {
+      "name": "default_model_variable_icon_category",
+      "value": "Icon Category"
+    },
+    {
       "name": "default_model_reset_prompt",
       "value": "Reset to default"
     },
@@ -2138,7 +2150,7 @@
     },
     {
       "name": "settings_system_prompt_desc",
-      "value": "Set the tone and format of replies"
+      "value": "Instructions that shape every reply"
     },
     {
       "name": "settings_chat_input",
@@ -2146,7 +2158,7 @@
     },
     {
       "name": "settings_chat_input_desc",
-      "value": "Input and message display"
+      "value": "How you type and how messages look"
     },
     {
       "name": "chat_input_independent_send_button_title",
@@ -2914,7 +2926,7 @@
     },
     {
       "name": "settings_webdav_sync_desc",
-      "value": "Upload / download backup via WebDAV"
+      "value": "Sync backups with a WebDAV server"
     },
     {
       "name": "webdav_section_config",
@@ -3082,7 +3094,7 @@
     },
     {
       "name": "settings_tts_desc",
-      "value": "System offline provider and settings"
+      "value": "Voice engine, including offline voices"
     },
     {
       "name": "tts_enabled_title",

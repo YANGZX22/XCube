@@ -1679,6 +1679,347 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
     return { kind: 'file', mimeType: 'application/octet-stream' };
   }
 
+  function stripVmLeadingUseStrict(src) {
+    return src.replace(
+      /^(\\s*(?:\\/\\/[^\\n]*\\n|\\/\\*[\\s\\S]*?\\*\\/\\s*)*)(["']use strict["']\\s*;?)/,
+      '$1'
+    );
+  }
+
+  function collectVmTopLevelDecls(src) {
+    const varNames = [];
+    const lexNames = [];
+    const varSet = new Set();
+    const lexSet = new Set();
+    const len = src.length;
+    const BACKTICK = String.fromCharCode(96);
+    const SQUOTE = String.fromCharCode(39);
+    const DQUOTE = '"';
+    let i = 0;
+    let braceDepth = 0;
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    const tplBraceStack = [];
+    let prevTok = '';
+
+    const isIdentStart = (c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_' || c === '$';
+    const isIdentPart = (c) => isIdentStart(c) || (c >= '0' && c <= '9');
+    const isSpace = (c) => c === ' ' || c === '\\t' || c === '\\r' || c === '\\n' || c === '\\f' || c === '\\v';
+    const regexPrevKw = new Set([
+      'return', 'throw', 'case', 'typeof', 'void', 'delete',
+      'in', 'instanceof', 'new', 'yield', 'await', 'of', 'else', 'do'
+    ]);
+    const canStartRegex = () => {
+      if (prevTok === '' || regexPrevKw.has(prevTok)) return true;
+      return /^[(\\[{,;:=!?&|^~+\\-*%<>]$/.test(prevTok);
+    };
+
+    const skipWsAndComments = () => {
+      while (i < len) {
+        const ch = src[i];
+        if (isSpace(ch)) { i++; continue; }
+        if (ch === '/' && src[i + 1] === '/') {
+          i += 2;
+          while (i < len && src[i] !== '\\n') i++;
+          continue;
+        }
+        if (ch === '/' && src[i + 1] === '*') {
+          i += 2;
+          while (i < len && !(src[i] === '*' && src[i + 1] === '/')) i++;
+          i += 2;
+          continue;
+        }
+        break;
+      }
+    };
+
+    const readIdent = () => {
+      const start = i;
+      if (i < len && isIdentStart(src[i])) {
+        i++;
+        while (i < len && isIdentPart(src[i])) i++;
+      }
+      return src.slice(start, i);
+    };
+
+    const skipString = (quote) => {
+      i++;
+      while (i < len) {
+        if (src[i] === '\\\\') { i += 2; continue; }
+        if (src[i] === quote) { i++; break; }
+        i++;
+      }
+    };
+
+    const skipTemplateBody = () => {
+      while (i < len) {
+        if (src[i] === '\\\\') { i += 2; continue; }
+        if (src[i] === BACKTICK) { i++; return; }
+        if (src[i] === '$' && src[i + 1] === '{') {
+          i += 2;
+          tplBraceStack.push(braceDepth);
+          braceDepth++;
+          return;
+        }
+        i++;
+      }
+    };
+
+    const skipRegex = () => {
+      i++;
+      let inClass = false;
+      while (i < len) {
+        const ch = src[i];
+        if (ch === '\\\\') { i += 2; continue; }
+        if (ch === '[') inClass = true;
+        else if (ch === ']') inClass = false;
+        else if (ch === '/' && !inClass) {
+          i++;
+          while (i < len && isIdentPart(src[i])) i++;
+          break;
+        } else if (ch === '\\n') break;
+        i++;
+      }
+    };
+
+    const addName = (name, isVar) => {
+      if (!name || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)) return;
+      if (isVar) {
+        if (!varSet.has(name)) { varSet.add(name); varNames.push(name); }
+      } else {
+        if (!lexSet.has(name)) { lexSet.add(name); lexNames.push(name); }
+      }
+    };
+
+    const skipInitializerUntil = (stopChars, allowNewlineStop) => {
+      let b = 0, p = 0, k = 0;
+      let lastNonWs = '=';
+      let sawValue = false;
+      while (i < len) {
+        const ch = src[i];
+        if (ch === DQUOTE || ch === SQUOTE) { skipString(ch); lastNonWs = '"'; sawValue = true; continue; }
+        if (ch === BACKTICK) {
+          i++;
+          let td = 0;
+          while (i < len) {
+            if (src[i] === '\\\\') { i += 2; continue; }
+            if (src[i] === BACKTICK && td === 0) { i++; break; }
+            if (src[i] === '$' && src[i + 1] === '{') { td++; i += 2; continue; }
+            if (src[i] === '}' && td > 0) { td--; i++; continue; }
+            i++;
+          }
+          lastNonWs = BACKTICK;
+          sawValue = true;
+          continue;
+        }
+        if (ch === '/' && src[i + 1] === '/') {
+          while (i < len && src[i] !== '\\n') i++;
+          continue;
+        }
+        if (ch === '/' && src[i + 1] === '*') {
+          i += 2;
+          while (i < len && !(src[i] === '*' && src[i + 1] === '/')) i++;
+          i += 2;
+          continue;
+        }
+        if (b === 0 && p === 0 && k === 0) {
+          if (stopChars.indexOf(ch) !== -1) return;
+          if (allowNewlineStop && ch === '\\n' && sawValue && !/^[=+\\-*\\/?:&|^.,(]$/.test(lastNonWs)) {
+            let j = i + 1;
+            while (j < len && (src[j] === ' ' || src[j] === '\\t' || src[j] === '\\r')) j++;
+            const nextCh = j < len ? src[j] : '';
+            if (nextCh === '' || !/^[.?:&|^+\\-*\\/]$/.test(nextCh)) {
+              return;
+            }
+          }
+        }
+        if (ch === '{') b++;
+        else if (ch === '}') { if (b === 0) return; b--; }
+        else if (ch === '(') p++;
+        else if (ch === ')') { if (p === 0) return; p--; }
+        else if (ch === '[') k++;
+        else if (ch === ']') { if (k === 0) return; k--; }
+        if (!isSpace(ch)) { lastNonWs = ch; sawValue = true; }
+        i++;
+      }
+    };
+
+    const parseBindingPattern = (isVar) => {
+      skipWsAndComments();
+      if (i >= len) return;
+      const ch = src[i];
+      if (isIdentStart(ch)) {
+        addName(readIdent(), isVar);
+        return;
+      }
+      if (ch === '{') {
+        i++;
+        while (i < len) {
+          skipWsAndComments();
+          if (src[i] === '}') { i++; break; }
+          if (src[i] === '.' && src[i + 1] === '.' && src[i + 2] === '.') {
+            i += 3;
+            parseBindingPattern(isVar);
+          } else {
+            let key = '';
+            if (isIdentStart(src[i])) key = readIdent();
+            else if (src[i] === DQUOTE || src[i] === SQUOTE) skipString(src[i]);
+            else if (src[i] === '[') {
+              let d = 1; i++;
+              while (i < len && d > 0) {
+                if (src[i] === '[') d++;
+                else if (src[i] === ']') d--;
+                i++;
+              }
+            }
+            skipWsAndComments();
+            if (src[i] === ':') {
+              i++;
+              parseBindingPattern(isVar);
+            } else if (key) {
+              addName(key, isVar);
+            }
+          }
+          skipWsAndComments();
+          if (src[i] === '=') {
+            i++;
+            skipInitializerUntil(',}', false);
+          }
+          skipWsAndComments();
+          if (src[i] === ',') { i++; continue; }
+          if (src[i] === '}') { i++; break; }
+          break;
+        }
+        return;
+      }
+      if (ch === '[') {
+        i++;
+        while (i < len) {
+          skipWsAndComments();
+          if (src[i] === ']') { i++; break; }
+          if (src[i] === ',') { i++; continue; }
+          if (src[i] === '.' && src[i + 1] === '.' && src[i + 2] === '.') i += 3;
+          parseBindingPattern(isVar);
+          skipWsAndComments();
+          if (src[i] === '=') {
+            i++;
+            skipInitializerUntil(',]', false);
+          }
+          skipWsAndComments();
+          if (src[i] === ',') { i++; continue; }
+          if (src[i] === ']') { i++; break; }
+          break;
+        }
+      }
+    };
+
+    while (i < len) {
+      const ch = src[i];
+      if (isSpace(ch)) { i++; continue; }
+      if (ch === '/' && src[i + 1] === '/') {
+        i += 2;
+        while (i < len && src[i] !== '\\n') i++;
+        continue;
+      }
+      if (ch === '/' && src[i + 1] === '*') {
+        i += 2;
+        while (i < len && !(src[i] === '*' && src[i + 1] === '/')) i++;
+        i += 2;
+        continue;
+      }
+      if (ch === DQUOTE || ch === SQUOTE) { skipString(ch); prevTok = 'str'; continue; }
+      if (ch === BACKTICK) { i++; skipTemplateBody(); prevTok = 'str'; continue; }
+      if (ch === '/' && canStartRegex()) { skipRegex(); prevTok = 're'; continue; }
+
+      if (ch === '{') { braceDepth++; i++; prevTok = '{'; continue; }
+      if (ch === '}') {
+        braceDepth = Math.max(0, braceDepth - 1);
+        i++;
+        if (tplBraceStack.length > 0 && tplBraceStack[tplBraceStack.length - 1] === braceDepth) {
+          tplBraceStack.pop();
+          skipTemplateBody();
+          prevTok = 'str';
+        } else {
+          prevTok = '}';
+        }
+        continue;
+      }
+      if (ch === '(') { parenDepth++; i++; prevTok = '('; continue; }
+      if (ch === ')') { parenDepth = Math.max(0, parenDepth - 1); i++; prevTok = ')'; continue; }
+      if (ch === '[') { bracketDepth++; i++; prevTok = '['; continue; }
+      if (ch === ']') { bracketDepth = Math.max(0, bracketDepth - 1); i++; prevTok = ']'; continue; }
+
+      if (isIdentStart(ch)) {
+        const word = readIdent();
+        if (braceDepth === 0 && parenDepth === 0 && bracketDepth === 0 && prevTok !== '.') {
+          if (word === 'function') {
+            skipWsAndComments();
+            if (src[i] === '*') { i++; skipWsAndComments(); }
+            if (i < len && isIdentStart(src[i])) {
+              addName(readIdent(), true);
+            }
+            prevTok = 'ident';
+            continue;
+          }
+          if (word === 'class') {
+            skipWsAndComments();
+            if (i < len && isIdentStart(src[i])) {
+              addName(readIdent(), false);
+            }
+            prevTok = 'ident';
+            continue;
+          }
+          if (word === 'var' || word === 'let' || word === 'const') {
+            const isVar = word === 'var';
+            while (i < len) {
+              parseBindingPattern(isVar);
+              skipWsAndComments();
+              if (src[i] === '=') {
+                i++;
+                skipInitializerUntil(',;', true);
+              }
+              skipWsAndComments();
+              if (src[i] === ',') { i++; continue; }
+              break;
+            }
+            prevTok = 'ident';
+            continue;
+          }
+        }
+        prevTok = word;
+        continue;
+      }
+      prevTok = ch;
+      i++;
+    }
+    return { varNames: varNames, lexNames: lexNames };
+  }
+
+  function runVmIsolatedEval(scopeProxy, targetObj, lexicalsObj, evalSource, varNames, lexNames) {
+    const runner = new Function(
+      '__vmScope', '__vmCode',
+      'var __vmRes; with (__vmScope) { __vmRes = eval(__vmCode); } ' +
+      'var __vmExp = typeof __vmExport === "function" ? __vmExport() : null; ' +
+      'return { res: __vmRes, exp: __vmExp };'
+    );
+    const out = runner.call(targetObj, scopeProxy, evalSource);
+    if (out && out.exp) {
+      for (let i = 0; i < varNames.length; i++) {
+        const k = varNames[i];
+        if (Object.prototype.hasOwnProperty.call(out.exp, k)) {
+          targetObj[k] = out.exp[k];
+        }
+      }
+      for (let i = 0; i < lexNames.length; i++) {
+        const k = lexNames[i];
+        if (Object.prototype.hasOwnProperty.call(out.exp, k)) {
+          lexicalsObj[k] = out.exp[k];
+        }
+      }
+    }
+    return out ? out.res : undefined;
+  }
+
   async function executeNodeRequest(req) {
     const result = {
       ok: true,
@@ -2120,22 +2461,6 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
         unescape: decodeURIComponent
       };
 
-      const builtinModules = {
-        fs: fsMod,
-        'fs/promises': fsPromises,
-        path: pathMod,
-        'path/posix': pathMod,
-        os: osMod,
-        util: utilMod,
-        assert: assertMod,
-        'assert/strict': assertMod,
-        events: EventEmitter,
-        crypto: cryptoMod,
-        url: urlMod,
-        querystring: qsMod,
-        buffer: { Buffer: SandboxBuffer }
-      };
-
       const processObj = {
         version: 'v20.16.0',
         versions: { node: '20.16.0', v8: '11.8.172', modules: '115' },
@@ -2207,6 +2532,215 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
           timers.delete(key);
           if (t0 !== undefined) stdoutBuf += key + ': ' + (performance.now() - t0).toFixed(3) + 'ms\\n';
         }
+      };
+
+      const sharedGlobalShim = { process: processObj, Buffer: SandboxBuffer, console: sandboxConsole };
+      sharedGlobalShim.global = sharedGlobalShim;
+      sharedGlobalShim.globalThis = sharedGlobalShim;
+
+      const vmContexts = new WeakSet();
+      const vmContextLexicals = new WeakMap();
+      const vmSafeGlobals = {
+        Object: Object, Function: Function, Array: Array, Number: Number, String: String,
+        Boolean: Boolean, Symbol: Symbol, BigInt: BigInt, Math: Math, Date: Date, RegExp: RegExp,
+        Error: Error, EvalError: EvalError, RangeError: RangeError, ReferenceError: ReferenceError,
+        SyntaxError: SyntaxError, TypeError: TypeError, URIError: URIError,
+        AggregateError: typeof AggregateError !== 'undefined' ? AggregateError : Error,
+        JSON: JSON, Promise: Promise, Map: Map, Set: Set, WeakMap: WeakMap, WeakSet: WeakSet,
+        Proxy: Proxy, Reflect: Reflect, Intl: typeof Intl !== 'undefined' ? Intl : undefined,
+        ArrayBuffer: ArrayBuffer, DataView: DataView,
+        Int8Array: Int8Array, Uint8Array: Uint8Array, Uint8ClampedArray: Uint8ClampedArray,
+        Int16Array: Int16Array, Uint16Array: Uint16Array,
+        Int32Array: Int32Array, Uint32Array: Uint32Array,
+        Float32Array: Float32Array, Float64Array: Float64Array,
+        BigInt64Array: typeof BigInt64Array !== 'undefined' ? BigInt64Array : undefined,
+        BigUint64Array: typeof BigUint64Array !== 'undefined' ? BigUint64Array : undefined,
+        parseInt: parseInt, parseFloat: parseFloat, isNaN: isNaN, isFinite: isFinite,
+        NaN: NaN, Infinity: Infinity, undefined: undefined,
+        encodeURI: encodeURI, decodeURI: decodeURI,
+        encodeURIComponent: encodeURIComponent, decodeURIComponent: decodeURIComponent,
+        escape: typeof escape !== 'undefined' ? escape : undefined,
+        unescape: typeof unescape !== 'undefined' ? unescape : undefined,
+        TextEncoder: TextEncoder, TextDecoder: TextDecoder,
+        URL: URL, URLSearchParams: URLSearchParams,
+        atob: atob, btoa: btoa,
+        structuredClone: typeof structuredClone !== 'undefined' ? structuredClone : undefined,
+        queueMicrotask: typeof queueMicrotask !== 'undefined' ? queueMicrotask : undefined,
+        setTimeout: setTimeout, clearTimeout: clearTimeout,
+        setInterval: setInterval, clearInterval: clearInterval,
+        performance: performance,
+        console: sandboxConsole
+      };
+      const vmBlockedGlobals = new Set([
+        'self', 'postMessage', 'onmessage', 'onerror', 'close',
+        'fetch', 'importScripts', 'XMLHttpRequest', 'WebSocket', 'EventSource',
+        'Worker', 'SharedWorker', 'indexedDB', 'caches', 'location', 'navigator',
+        'global', 'Buffer', 'process', 'require', 'module', 'exports', '__filename', '__dirname'
+      ]);
+
+      function getVmLexicals(ctxObj) {
+        let lex = vmContextLexicals.get(ctxObj);
+        if (!lex) {
+          lex = Object.create(null);
+          vmContextLexicals.set(ctxObj, lex);
+        }
+        return lex;
+      }
+
+      function createVmScopeProxy(targetObj, lexicalsObj) {
+        return new Proxy(targetObj, {
+          has: function (target, prop) {
+            if (prop === Symbol.unscopables) return false;
+            if (typeof prop === 'string' && prop.indexOf('__vm') === 0) return false;
+            if (prop === 'eval') return Object.prototype.hasOwnProperty.call(target, 'eval');
+            if (prop in target) return true;
+            if (Object.prototype.hasOwnProperty.call(lexicalsObj, prop)) return true;
+            if (prop === 'globalThis') return true;
+            if (Object.prototype.hasOwnProperty.call(vmSafeGlobals, prop)) return true;
+            if (vmBlockedGlobals.has(prop)) return true;
+            return false;
+          },
+          get: function (target, prop) {
+            if (prop in target) return target[prop];
+            if (Object.prototype.hasOwnProperty.call(lexicalsObj, prop)) return lexicalsObj[prop];
+            if (prop === 'globalThis') return target;
+            if (Object.prototype.hasOwnProperty.call(vmSafeGlobals, prop)) return vmSafeGlobals[prop];
+            if (vmBlockedGlobals.has(prop)) return undefined;
+            return undefined;
+          },
+          set: function (target, prop, value) {
+            if (Object.prototype.hasOwnProperty.call(lexicalsObj, prop) && !(prop in target)) {
+              lexicalsObj[prop] = value;
+              return true;
+            }
+            target[prop] = value;
+            return true;
+          }
+        });
+      }
+
+      function executeVmCodeInObject(code, targetObj, options) {
+        const src = String(code === undefined ? '' : code);
+        const lexicalsObj = getVmLexicals(targetObj);
+        const decls = collectVmTopLevelDecls(src);
+        const allNames = decls.varNames.concat(decls.lexNames);
+        let evalSrc = allNames.length > 0 ? stripVmLeadingUseStrict(src) : src;
+        if (allNames.length > 0) {
+          const lines = [];
+          for (let i = 0; i < allNames.length; i++) {
+            const n = allNames[i];
+            lines.push('try { __o[' + JSON.stringify(n) + '] = ' + n + '; } catch (__e) {}');
+          }
+          evalSrc = evalSrc + '\\n;function __vmExport() { var __o = Object.create(null); ' + lines.join(' ') + ' return __o; }';
+        }
+        const filename = typeof options === 'string'
+          ? options
+          : (options && typeof options.filename === 'string' ? options.filename : '');
+        if (filename !== '') {
+          evalSrc = evalSrc + '\\n//# sourceURL=' + filename.replace(/[\\r\\n]/g, '_');
+        }
+        const scopeProxy = createVmScopeProxy(targetObj, lexicalsObj);
+        const hostGlobal = typeof globalThis !== 'undefined' ? globalThis : self;
+        const prevGlobalKeys = new Set(Object.getOwnPropertyNames(hostGlobal));
+        try {
+          return runVmIsolatedEval(scopeProxy, targetObj, lexicalsObj, evalSrc, decls.varNames, decls.lexNames);
+        } finally {
+          const curKeys = Object.getOwnPropertyNames(hostGlobal);
+          for (let i = 0; i < curKeys.length; i++) {
+            const k = curKeys[i];
+            if (!prevGlobalKeys.has(k)) {
+              targetObj[k] = hostGlobal[k];
+              try { delete hostGlobal[k]; } catch (_delErr) {}
+            }
+          }
+        }
+      }
+
+      class VmScript {
+        constructor(code, options) {
+          this._code = String(code === undefined ? '' : code);
+          this._options = options;
+          // Eagerly validate syntax like Node.js vm.Script
+          new Function(this._code);
+        }
+        runInContext(contextifiedObject, options) {
+          return vmMod.runInContext(this._code, contextifiedObject, options !== undefined ? options : this._options);
+        }
+        runInNewContext(contextObject, options) {
+          return vmMod.runInNewContext(this._code, contextObject, options !== undefined ? options : this._options);
+        }
+        runInThisContext(options) {
+          return vmMod.runInThisContext(this._code, options !== undefined ? options : this._options);
+        }
+        createCachedData() {
+          return SandboxBuffer.alloc(0);
+        }
+      }
+
+      const vmMod = {
+        Script: VmScript,
+        constants: {
+          USE_MAIN_CONTEXT_DEFAULT_LOADER: Symbol('vm.USE_MAIN_CONTEXT_DEFAULT_LOADER')
+        },
+        createContext: function (contextObject) {
+          const obj = contextObject === undefined ? {} : contextObject;
+          if (obj === null || (typeof obj !== 'object' && typeof obj !== 'function')) {
+            throw new TypeError('The "contextObject" argument must be of type object.');
+          }
+          vmContexts.add(obj);
+          getVmLexicals(obj);
+          return obj;
+        },
+        isContext: function (obj) {
+          return Boolean(obj && (typeof obj === 'object' || typeof obj === 'function') && vmContexts.has(obj));
+        },
+        runInContext: function (code, contextifiedObject, options) {
+          if (contextifiedObject === null || (typeof contextifiedObject !== 'object' && typeof contextifiedObject !== 'function')) {
+            throw new TypeError('The "contextifiedObject" argument must be an vm.Context.');
+          }
+          return executeVmCodeInObject(code, contextifiedObject, options);
+        },
+        runInNewContext: function (code, contextObject, options) {
+          const ctx = vmMod.createContext(contextObject === undefined ? {} : contextObject);
+          return executeVmCodeInObject(code, ctx, options);
+        },
+        runInThisContext: function (code, options) {
+          return executeVmCodeInObject(code, sharedGlobalShim, options);
+        },
+        compileFunction: function (code, params, options) {
+          const argNames = Array.isArray(params) ? params.map((p) => String(p)) : [];
+          const bodySrc = String(code === undefined ? '' : code);
+          const opts = options && typeof options === 'object' ? options : {};
+          const ctxObj = opts.parsingContext || sharedGlobalShim;
+          const extensions = Array.isArray(opts.contextExtensions) ? opts.contextExtensions : [];
+          let targetObj = ctxObj;
+          if (extensions.length > 0) {
+            targetObj = Object.assign(Object.create(ctxObj), ...extensions);
+          }
+          const scopeProxy = createVmScopeProxy(targetObj, getVmLexicals(ctxObj));
+          const wrapped = new Function(
+            '__vmScope',
+            'return function(' + argNames.join(', ') + ') { with (__vmScope) {\\n' + bodySrc + '\\n} };'
+          );
+          return wrapped(scopeProxy);
+        }
+      };
+
+      const builtinModules = {
+        fs: fsMod,
+        'fs/promises': fsPromises,
+        path: pathMod,
+        'path/posix': pathMod,
+        os: osMod,
+        util: utilMod,
+        assert: assertMod,
+        'assert/strict': assertMod,
+        events: EventEmitter,
+        crypto: cryptoMod,
+        url: urlMod,
+        querystring: qsMod,
+        buffer: { Buffer: SandboxBuffer },
+        vm: vmMod
       };
 
       const moduleCache = new Map();
@@ -2288,10 +2822,7 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
           'exports', 'require', 'module', '__filename', '__dirname', 'process', 'Buffer', 'console', 'global',
           stripShebang(srcText)
         );
-        const globalShim = { process: processObj, Buffer: SandboxBuffer, console: sandboxConsole };
-        globalShim.global = globalShim;
-        globalShim.globalThis = globalShim;
-        fn.call(mod.exports, mod.exports, localReq, mod, fullPath, dir, processObj, SandboxBuffer, sandboxConsole, globalShim);
+        fn.call(mod.exports, mod.exports, localReq, mod, fullPath, dir, processObj, SandboxBuffer, sandboxConsole, sharedGlobalShim);
         mod.loaded = true;
         return mod.exports;
       }
@@ -2314,9 +2845,6 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
       } else {
         const entryMod = { exports: {}, id: entryFilename, filename: entryFilename, loaded: false };
         const entryReq = makeRequire(entryDir);
-        const globalShim = { process: processObj, Buffer: SandboxBuffer, console: sandboxConsole };
-        globalShim.global = globalShim;
-        globalShim.globalThis = globalShim;
 
         try {
           if (payload.mode === 'print') {
@@ -2334,7 +2862,7 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
             }
             const val = await fn(
               entryMod.exports, entryReq, entryMod, entryFilename, entryDir,
-              processObj, SandboxBuffer, sandboxConsole, globalShim
+              processObj, SandboxBuffer, sandboxConsole, sharedGlobalShim
             );
             stdoutBuf += formatInspect(val, 0) + '\\n';
           } else {
@@ -2345,7 +2873,7 @@ export function buildPyodideHostHtml(fullAccess: boolean, generation: number): s
             );
             await fn(
               entryMod.exports, entryReq, entryMod, entryFilename, entryDir,
-              processObj, SandboxBuffer, sandboxConsole, globalShim
+              processObj, SandboxBuffer, sandboxConsole, sharedGlobalShim
             );
           }
         } catch (runErr) {

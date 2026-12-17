@@ -149,7 +149,8 @@ export struct ExecutionWritingIcon {
   }
 
   private get shouldAnimate(): boolean {
-    return this.isActive && this.visible && !this.reduceMotion && !getAppUiState().appInBackground
+    return this.isActive && this.visible && !this.reduceMotion &&
+      getAppUiState().animatedIconsEnabled && !getAppUiState().appInBackground
   }
 
   build() {

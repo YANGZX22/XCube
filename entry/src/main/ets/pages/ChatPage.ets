@@ -5,6 +5,7 @@ import { MAX_REPLY_ANNOTATIONS, ReplyAnnotation } from '../models/ReplyAnnotatio
 import { ReplyAnnotationEditor } from '../components/chat/ReplyAnnotationEditor'
 import { ContextWindowDialog } from '../components/chat/ContextWindowDialog'
 import { ChatSessionSidebar } from '../components/chat/ChatSessionSidebar'
+import { ConversationIconPickerSheet } from '../components/ConversationIconPickerSheet'
 import {
   CLOSE_WORKSPACE_SPLIT_PANE,
   OPEN_TAB_FROM_CHAT_SIDEBAR,
@@ -53,7 +54,7 @@ import { ChatPageOverlayState, ChatWindowOverlays } from '../components/chat/Cha
 import { buildChatImageGallery } from '../utils/ChatImageGallery'
 import { enterImagePreviewWindow } from '../utils/ImagePreviewWindow'
 import { SharePreviewSheet } from '../components/SharePreviewSheet'
-import { ChatViewModel, TitleGenerationCallbacks } from '../viewmodels/ChatViewModel'
+import { ChatViewModel, TitleGenerationCallbacks, TitleUpdateDetails } from '../viewmodels/ChatViewModel'
 import { ProviderViewModel } from '../viewmodels/ProviderViewModel'
 import { AppStateManager } from '../viewmodels/AppStateManager'
 import { WebSearchService } from '../services/WebSearchService'
@@ -278,6 +279,8 @@ export struct ChatPage {
   private readonly overlayState: ChatPageOverlayState = new ChatPageOverlayState()
   private get sessionSidebarVisible(): boolean { return this.overlayState.sidebarVisible }
   @Local private sessionSidebarSearchExpanded: boolean = false
+  @Local private showSidebarIconPickerSheet: boolean = false
+  @Local private sidebarIconPickerSession: ChatSession | null = null
   private releaseToolCallbacks?: () => void
   @Local taskAlertVisible: boolean = false
   @Local taskAlertMessage: string = ''
@@ -355,6 +358,7 @@ export struct ChatPage {
   @Local pendingInitialBottomAlignment: boolean = false
   // 会话标题相关状态
   @Local sessionTitle: string = ''
+  @Local sessionIconCategory: string = ''
   @Local isTitleGenerating: boolean = false
   @Local titleGenerateFailed: boolean = false
   private isManualTitleRegeneration: boolean = false
@@ -718,12 +722,37 @@ export struct ChatPage {
 
     // 设置标题生成回调
     const titleCallbacks: TitleGenerationCallbacks = {
-      onTitleUpdated: (title: string): void => {
+      onTitleUpdated: (title: string, details?: TitleUpdateDetails): void => {
         this.sessionTitle = title
+        if (details !== undefined) {
+          this.sessionIconCategory = details.iconCategory
+        } else {
+          const current = this.chatViewModel.getCurrentSession()
+          if (current !== null) {
+            this.sessionIconCategory = current.iconCategory
+          }
+        }
         this.titleGenerateFailed = false
         if (this.isManualTitleRegeneration) {
           this.isManualTitleRegeneration = false
-          this.showChatSnack($r('app.string.title_updated'), 2000, SnackBarTone.SUCCESS)
+          if (details !== undefined && getAppUiState().personalizedConversationIconsEnabled) {
+            const titleStatus = details.titleChanged
+              ? pickLocalizedText('标题已更新', 'Title updated')
+              : pickLocalizedText('标题未变化', 'Title unchanged')
+            const iconStatus = details.iconChanged
+              ? pickLocalizedText('图标已更新', 'icon updated')
+              : pickLocalizedText('图标未变化', 'icon unchanged')
+            const separator = pickLocalizedText('，', ', ')
+            const tone = details.titleChanged || details.iconChanged ? SnackBarTone.SUCCESS : SnackBarTone.DEFAULT
+            this.showChatSnack(`${titleStatus}${separator}${iconStatus}`, 2500, tone)
+          } else if (details !== undefined) {
+            const titleMessage = details.titleChanged
+              ? pickLocalizedText('标题已更新', 'Title updated')
+              : pickLocalizedText('标题未变化', 'Title unchanged')
+            this.showChatSnack(titleMessage, 2000, details.titleChanged ? SnackBarTone.SUCCESS : SnackBarTone.DEFAULT)
+          } else {
+            this.showChatSnack($r('app.string.title_updated'), 2000, SnackBarTone.SUCCESS)
+          }
         }
       },
       onTitleGenerating: (isGenerating: boolean): void => {
@@ -1019,6 +1048,7 @@ export struct ChatPage {
     this.sessionId = loadResult.sessionId
     this.bindBrowserSession()
     this.sessionTitle = loadResult.sessionTitle
+    this.sessionIconCategory = loadResult.sessionIconCategory
     this.branchIndex = loadResult.branchIndex
     this.branchCount = loadResult.branchCount
     this.branchPointIndex = loadResult.branchPointIndex
@@ -2016,6 +2046,7 @@ export struct ChatPage {
     const sessionChanged = this.sessionId !== session.id
     this.sessionId = session.id
     this.sessionTitle = session.title
+    this.sessionIconCategory = session.iconCategory
     this.branchIndex = session.branchIndex
     this.branchCount = session.branchCount
     this.branchPointIndex = session.branchPointIndex
@@ -4386,6 +4417,7 @@ export struct ChatPage {
   private ChatTitleStackBuilder() {
     ChatNavigationTitleContent({
       sessionTitle: this.sessionTitle !== '' ? this.sessionTitle : this.getDefaultSessionTitle(),
+      sessionIconCategory: this.sessionIconCategory,
       currentModelId: this.currentModelId,
       currentProviderId: this.currentProvider?.id ?? '',
       currentModelName: this.currentModel,
@@ -4459,6 +4491,8 @@ export struct ChatPage {
         onToggleFavorite: (session: ChatSession, onToggled: (archived: boolean) => void): void =>
           this.handleToggleArchiveChat(session, onToggled),
         onDelete: (session: ChatSession, onDeleted: () => void): void => this.handleDeleteChat(session.id, session.title, onDeleted),
+        onRegenerateTitle: (session: ChatSession): void => { void this.handleRegenerateSidebarSessionTitle(session) },
+        onCustomizeIcon: (session: ChatSession): void => { this.openSidebarSessionIconPicker(session) },
         onSelect: (session: ChatSession): void => this.selectSidebarSession(session)
       }) {
         this.ChatMainContent()
@@ -4900,6 +4934,23 @@ export struct ChatPage {
               })
             }
           }, AdaptiveBindSheetSize.COMPACT))
+
+        Column()
+          .width(0)
+          .height(0)
+          .bindSheet($$this.showSidebarIconPickerSheet, this.SidebarIconPickerSheetBuilder(), withAdaptiveSheetOptions({
+            height: SheetSize.LARGE,
+            dragBar: true,
+            showClose: false,
+            backgroundColor: Color.Transparent,
+            blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
+            systemMaterial: getStaticSheetMaterial(),
+            preferType: SheetType.BOTTOM,
+            onDisappear: () => {
+              this.showSidebarIconPickerSheet = false
+              this.sidebarIconPickerSession = null
+            }
+          }, AdaptiveBindSheetSize.STANDARD))
 
         Column()
           .width(0)
@@ -6355,6 +6406,7 @@ export struct ChatPage {
     }
     this.sessionId = session.id
     this.sessionTitle = session.title
+    this.sessionIconCategory = session.iconCategory
     this.branchIndex = session.branchIndex
     this.branchCount = session.branchCount
     this.branchPointIndex = session.branchPointIndex
@@ -6384,6 +6436,7 @@ export struct ChatPage {
     if (this.sessionId === deletingSessionId) {
       this.sessionId = ''
       this.sessionTitle = ''
+      this.sessionIconCategory = ''
       this.branchIndex = 0
       this.branchCount = 1
       this.branchPointIndex = -1
@@ -7639,6 +7692,81 @@ export struct ChatPage {
     if (session.id !== this.sessionId) {
       this.switchChat({ sessionId: session.id, sessionTitle: session.title,
         modelId: session.modelId, providerId: session.providerId })
+    }
+  }
+
+  @Builder
+  private SidebarIconPickerSheetBuilder() {
+    ConversationIconPickerSheet({
+      sessionTitle: this.sidebarIconPickerSession !== null ? this.sidebarIconPickerSession.title : '',
+      initialIconCategory: this.sidebarIconPickerSession !== null ? this.sidebarIconPickerSession.iconCategory : '',
+      onConfirm: (iconCategory: string): void => {
+        void this.handleConfirmSidebarSessionIcon(iconCategory)
+      },
+      onClose: (): void => {
+        this.showSidebarIconPickerSheet = false
+        this.sidebarIconPickerSession = null
+      }
+    })
+  }
+
+  private openSidebarSessionIconPicker(session: ChatSession): void {
+    this.sidebarIconPickerSession = session
+    this.showSidebarIconPickerSheet = true
+  }
+
+  private async handleConfirmSidebarSessionIcon(iconCategory: string): Promise<void> {
+    const target = this.sidebarIconPickerSession
+    this.showSidebarIconPickerSheet = false
+    this.sidebarIconPickerSession = null
+    if (target === null) {
+      return
+    }
+    try {
+      await this.chatViewModel.updateSessionIconCategory(target.id, iconCategory)
+      target.iconCategory = iconCategory
+      if (target.id === this.sessionId) {
+        this.sessionIconCategory = iconCategory
+      }
+      this.showChatSnack(pickLocalizedText('对话图标已更新', 'Conversation icon updated'), 2000, SnackBarTone.SUCCESS)
+    } catch (_error) {
+      this.showChatSnack(pickLocalizedText('更新图标失败，请重试', 'Failed to update icon. Try again.'), 2000, SnackBarTone.ERROR)
+    }
+  }
+
+  private async handleRegenerateSidebarSessionTitle(session: ChatSession): Promise<void> {
+    if (session.id === this.sessionId) {
+      await this.handleRegenerateTitle()
+      return
+    }
+    this.showChatSnack($r('app.string.generating_title'), 2000)
+    try {
+      const details: TitleUpdateDetails = await this.chatViewModel.regenerateTitleForSession(session.id)
+      session.title = details.title
+      session.iconCategory = details.iconCategory
+      if (getAppUiState().personalizedConversationIconsEnabled) {
+        const titleStatus = details.titleChanged
+          ? pickLocalizedText('标题已更新', 'Title updated')
+          : pickLocalizedText('标题未变化', 'Title unchanged')
+        const iconStatus = details.iconChanged
+          ? pickLocalizedText('图标已更新', 'icon updated')
+          : pickLocalizedText('图标未变化', 'icon unchanged')
+        const sep = pickLocalizedText('，', ', ')
+        const tone = details.titleChanged || details.iconChanged ? SnackBarTone.SUCCESS : SnackBarTone.DEFAULT
+        this.showChatSnack(`${titleStatus}${sep}${iconStatus}`, 2500, tone)
+      } else {
+        const titleMsg = details.titleChanged
+          ? pickLocalizedText('标题已更新', 'Title updated')
+          : pickLocalizedText('标题未变化', 'Title unchanged')
+        this.showChatSnack(titleMsg, 2000, details.titleChanged ? SnackBarTone.SUCCESS : SnackBarTone.DEFAULT)
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : ''
+      if (msg.includes('No chat messages')) {
+        this.showChatSnack($r('app.string.chat_empty'), 2000, SnackBarTone.ERROR)
+      } else {
+        this.showChatSnack($r('app.string.title_generate_failed_config'), 2500, SnackBarTone.ERROR)
+      }
     }
   }
 

@@ -2,15 +2,45 @@
 import { AIApiService, AIApiConfig, applyModelRequestSettings, RequestMessage } from './AIApiService'
 import { getDefaultModelService, DefaultModelService } from './DefaultModelService'
 import { getProviderViewModel, ProviderViewModel } from '../viewmodels/ProviderViewModel'
-import { ModelRole, ReasoningLevel } from '../models/ChatModels'
+import { ChatSession, ModelRole, ReasoningLevel } from '../models/ChatModels'
 import { getEffectiveApiKey } from '../config/PresetProviders'
+import { ReasoningRequestStrategy } from './ProviderCompatibilityRegistry'
+import { getDatabaseService } from './DatabaseService'
+import {
+  CONVERSATION_ICON_CATEGORY_LIST_TEXT,
+  ConversationIconKey,
+  normalizeConversationIconCategory,
+  parseRawIconCategoryOutput,
+  parseRawTitleAndIconOutput,
+  resolveConversationIconKey
+} from '../config/ConversationIconConfig'
+
+export interface GeneratedTitleResult {
+  title: string
+  iconCategory: string
+}
+
+export interface BatchIconUpdateProgress {
+  completed: number
+  total: number
+}
+
+export interface BatchIconUpdateSummary {
+  total: number
+  updated: number
+  unchanged: number
+  failed: number
+}
 
 // AI 任务服务 - 单例模式
 export class AITaskService {
   private static instance: AITaskService | null = null
   private defaultModelService: DefaultModelService
   private providerViewModel: ProviderViewModel
-  private readonly TITLE_REQUEST_TIMEOUT_MS: number = 20000
+  private readonly TITLE_REQUEST_TIMEOUT_MS: number = 30000
+  private readonly TITLE_RETRY_TIMEOUT_MS: number = 45000
+  private readonly TITLE_PRIMARY_MAX_TOKENS: number = 2048
+  private readonly TITLE_RETRY_MAX_TOKENS: number = 4096
 
   private constructor() {
     this.defaultModelService = getDefaultModelService()
@@ -193,12 +223,61 @@ export class AITaskService {
     return title
   }
 
-  // 生成对话标题
+  private parseTitleAndIcon(rawOutput: string): GeneratedTitleResult {
+    const parsed = parseRawTitleAndIconOutput(rawOutput)
+    const cleanedTitle = this.cleanTitle(parsed.title)
+    const normalizedCategory = normalizeConversationIconCategory(parsed.iconCategory)
+    const resolvedCategory = normalizedCategory !== '' ? normalizedCategory : ConversationIconKey.CHAT
+    return {
+      title: cleanedTitle,
+      iconCategory: resolvedCategory
+    }
+  }
+
+  private buildFallbackResult(content: string, locale: string): GeneratedTitleResult {
+    const fallbackTitle = this.extractFallbackTitle(content, locale)
+    return {
+      title: fallbackTitle,
+      iconCategory: ConversationIconKey.CHAT
+    }
+  }
+
+  private cloneConfigForCompatibleRetry(config: AIApiConfig): AIApiConfig {
+    return {
+      providerId: config.providerId,
+      providerType: config.providerType,
+      apiStyle: config.apiStyle,
+      apiKey: config.apiKey,
+      baseUrl: config.baseUrl,
+      apiPath: config.apiPath,
+      openaiTransport: config.openaiTransport,
+      customHeadersJson: config.customHeadersJson,
+      modelReasoningStrategyOverride: ReasoningRequestStrategy.NONE,
+      modelSupportsReasoning: false,
+      modelSupportsVision: config.modelSupportsVision,
+      modelSupportsDocuments: config.modelSupportsDocuments,
+      modelParameters: config.modelParameters,
+      modelReasoningEfforts: []
+    }
+  }
+
+  // 生成对话标题（仅返回标题，保留向后兼容）
   async generateTitle(
     conversationContent: string,
     locale?: string,
     allowFallback: boolean = true
   ): Promise<string> {
+    const generated = await this.generateTitleWithIcon(conversationContent, locale, allowFallback)
+    return generated.title
+  }
+
+  // 生成对话标题与图标分类
+  async generateTitleWithIcon(
+    conversationContent: string,
+    locale?: string,
+    allowFallback: boolean = true
+  ): Promise<GeneratedTitleResult> {
+    await this.defaultModelService.initialize()
     const titleModel = this.defaultModelService.getModel(ModelRole.TITLE)
 
     // 获取供应商信息（使用异步方法，确保缓存已加载）
@@ -207,7 +286,7 @@ export class AITaskService {
     if (provider === null) {
       console.error('AITaskService', 'Provider not found: ' + titleModel.providerId)
       if (allowFallback) {
-        return this.extractFallbackTitle(conversationContent, locale || 'Chinese')
+        return this.buildFallbackResult(conversationContent, locale || 'Chinese')
       }
       throw new Error('Title model provider is unavailable')
     }
@@ -217,7 +296,7 @@ export class AITaskService {
     if (effectiveApiKey === '') {
       console.error('AITaskService', 'No API Key configured for provider: ' + provider.id)
       if (allowFallback) {
-        return this.extractFallbackTitle(conversationContent, locale || 'Chinese')
+        return this.buildFallbackResult(conversationContent, locale || 'Chinese')
       }
       throw new Error('Title model API key is missing')
     }
@@ -255,39 +334,197 @@ export class AITaskService {
         messages,
         titleModel.modelId,
         0.3, // 低温度以获得更稳定的输出
-        512, // 为可能包含内部推理的模型预留空间，最终仍只提取标题正文
+        this.TITLE_PRIMARY_MAX_TOKENS, // 为可能包含内部推理的模型预留充足空间，最终只提取图标分类与标题正文
         ReasoningLevel.OFF,
         this.TITLE_REQUEST_TIMEOUT_MS
       )
+      let primaryErrorMessage = result.errorMessage
       if (result.success) {
-        // 清理标题
-        const title = this.cleanTitle(result.content)
-
-        // 验证标题有效性
-        if (this.isValidTitle(title)) {
-          return title
-        } else {
-          console.warn('AITaskService', 'Generated title invalid: ' + title)
-          if (allowFallback) {
-            return this.extractFallbackTitle(conversationContent, effectiveLocale)
-          }
-          throw new Error('Title model returned no valid title')
+        const parsed = this.parseTitleAndIcon(result.content)
+        if (this.isValidTitle(parsed.title)) {
+          return parsed
         }
+        console.warn('AITaskService', 'Primary generated title invalid, retrying with compatible payload: ' + result.content)
+        primaryErrorMessage = 'Title model returned no valid title'
       } else {
-        console.error('AITaskService', 'Failed to generate title: ' + result.errorMessage)
-        if (allowFallback) {
-          return this.extractFallbackTitle(conversationContent, effectiveLocale)
-        }
-        throw new Error(result.errorMessage !== '' ? result.errorMessage : 'Title generation request failed')
+        console.warn('AITaskService', 'Primary title request failed, retrying with compatible payload: ' + result.errorMessage)
       }
+
+      // 兼容重试：部分推理模型（如 MiMo Token Plan / 强制思考模型）可能拒绝 thinking.disabled、
+      // 限制自定义温度，或在低配额下将输出预算全部消耗在推理阶段。重试时移除推理参数并放大输出上限。
+      const retryApiService = AIApiService.createIsolated()
+      const retryResult = await retryApiService.sendChatRequest(
+        this.cloneConfigForCompatibleRetry(apiConfig),
+        messages,
+        titleModel.modelId,
+        0.3,
+        this.TITLE_RETRY_MAX_TOKENS,
+        ReasoningLevel.AUTO,
+        this.TITLE_RETRY_TIMEOUT_MS
+      )
+      if (retryResult.success) {
+        const parsedRetry = this.parseTitleAndIcon(retryResult.content)
+        if (this.isValidTitle(parsedRetry.title)) {
+          return parsedRetry
+        }
+        console.warn('AITaskService', 'Retry generated title invalid: ' + parsedRetry.title)
+        if (allowFallback) {
+          return this.buildFallbackResult(conversationContent, effectiveLocale)
+        }
+        throw new Error('Title model returned no valid title')
+      }
+
+      const finalError = retryResult.errorMessage !== '' ? retryResult.errorMessage : primaryErrorMessage
+      console.error('AITaskService', 'Failed to generate title: ' + finalError)
+      if (allowFallback) {
+        return this.buildFallbackResult(conversationContent, effectiveLocale)
+      }
+      throw new Error(finalError !== '' ? finalError : 'Title generation request failed')
     } catch (error) {
       console.error('AITaskService', 'Error generating title: ' + JSON.stringify(error))
       if (allowFallback) {
-        return this.extractFallbackTitle(conversationContent, effectiveLocale)
+        return this.buildFallbackResult(conversationContent, effectiveLocale)
       }
       const errorMessage = error instanceof Error ? error.message : JSON.stringify(error)
       throw new Error(errorMessage !== '' ? errorMessage : 'Title generation request failed')
     }
+  }
+
+  // 仅向模型发送当前对话标题，要求返回图标分类名（不改动对话标题）
+  async classifyIconCategoryForTitle(title: string): Promise<string> {
+    await this.defaultModelService.initialize()
+    const titleModel = this.defaultModelService.getModel(ModelRole.TITLE)
+    const provider = await this.providerViewModel.getProviderByIdAsync(titleModel.providerId)
+    if (provider === null) {
+      throw new Error('Title model provider is unavailable')
+    }
+    const effectiveApiKey = getEffectiveApiKey(provider.id, provider.apiKey)
+    if (effectiveApiKey === '') {
+      throw new Error('Title model API key is missing')
+    }
+    const trimmedTitle = title.trim()
+    if (trimmedTitle === '') {
+      return ConversationIconKey.CHAT
+    }
+
+    const apiConfig: AIApiConfig = {
+      providerId: provider.id,
+      providerType: provider.type,
+      apiStyle: provider.apiStyle,
+      apiKey: effectiveApiKey,
+      baseUrl: provider.baseUrl,
+      apiPath: provider.apiPath !== '' ? provider.apiPath : undefined,
+      openaiTransport: provider.openaiTransport,
+      customHeadersJson: provider.customHeadersJson || undefined
+    }
+    applyModelRequestSettings(apiConfig, provider.models.find(model => model.id === titleModel.modelId))
+
+    const messages: RequestMessage[] = [
+      new RequestMessage(
+        'system',
+        `你是对话图标分类器。根据给定的对话标题，从以下可选图标名中选择最贴合的一个英文标识：\n${CONVERSATION_ICON_CATEGORY_LIST_TEXT}\n\n规则：\n1. 只能从上述列表中选择一个英文标识；无法确定时输出 chat\n2. 只输出这一个英文标识，不要输出标题、标点或任何解释`
+      ),
+      new RequestMessage('user', `对话标题：${trimmedTitle}\n请仅输出图标名：`)
+    ]
+
+    const primaryService = AIApiService.createIsolated()
+    const primaryResult = await primaryService.sendChatRequest(
+      apiConfig,
+      messages,
+      titleModel.modelId,
+      0.1,
+      512,
+      ReasoningLevel.OFF,
+      this.TITLE_REQUEST_TIMEOUT_MS
+    )
+    if (primaryResult.success) {
+      const cat = parseRawIconCategoryOutput(primaryResult.content)
+      if (cat !== '') {
+        return cat
+      }
+    }
+
+    const retryService = AIApiService.createIsolated()
+    const retryResult = await retryService.sendChatRequest(
+      this.cloneConfigForCompatibleRetry(apiConfig),
+      messages,
+      titleModel.modelId,
+      0.1,
+      2048,
+      ReasoningLevel.AUTO,
+      this.TITLE_RETRY_TIMEOUT_MS
+    )
+    if (retryResult.success) {
+      const retryCat = parseRawIconCategoryOutput(retryResult.content)
+      if (retryCat !== '') {
+        return retryCat
+      }
+      throw new Error('Model returned no valid icon category')
+    }
+    const finalError = retryResult.errorMessage !== '' ? retryResult.errorMessage : primaryResult.errorMessage
+    throw new Error(finalError !== '' ? finalError : 'Icon classification request failed')
+  }
+
+  // 一键批量更新所有对话图标（仅发送标题，对话标题保持不变）
+  async batchUpdateSessionIconsByTitles(
+    sessions: ChatSession[],
+    onProgress?: (progress: BatchIconUpdateProgress) => void
+  ): Promise<BatchIconUpdateSummary> {
+    const targets: ChatSession[] = []
+    for (let i = 0; i < sessions.length; i++) {
+      if (sessions[i].title.trim() !== '') {
+        targets.push(sessions[i])
+      }
+    }
+    const summary: BatchIconUpdateSummary = {
+      total: targets.length,
+      updated: 0,
+      unchanged: 0,
+      failed: 0
+    }
+    if (targets.length === 0) {
+      return summary
+    }
+
+    const dbService = getDatabaseService()
+    let nextIndex = 0
+    let completed = 0
+    const workerCount = Math.min(2, targets.length)
+
+    const runWorker = async (): Promise<void> => {
+      while (nextIndex < targets.length) {
+        const currentIndex = nextIndex
+        nextIndex += 1
+        const session = targets[currentIndex]
+        try {
+          const nextCategory = await this.classifyIconCategoryForTitle(session.title)
+          const previousKey = resolveConversationIconKey(session.iconCategory)
+          const nextKey = resolveConversationIconKey(nextCategory)
+          await dbService.updateSessionIconCategory(session.id, nextKey)
+          session.iconCategory = nextKey
+          if (nextKey !== previousKey) {
+            summary.updated += 1
+          } else {
+            summary.unchanged += 1
+          }
+        } catch (error) {
+          console.warn('AITaskService', `Batch icon update failed for session ${session.id}: ${JSON.stringify(error)}`)
+          summary.failed += 1
+        } finally {
+          completed += 1
+          if (onProgress !== undefined) {
+            onProgress({ completed: completed, total: targets.length })
+          }
+        }
+      }
+    }
+
+    const workers: Promise<void>[] = []
+    for (let w = 0; w < workerCount; w++) {
+      workers.push(runWorker())
+    }
+    await Promise.all(workers)
+    return summary
   }
 }
 

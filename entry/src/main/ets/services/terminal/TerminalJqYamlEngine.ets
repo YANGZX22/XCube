@@ -1,7 +1,7 @@
 import { util } from '@kit.ArkTS'
 import { formatJsonStringToYaml, parseYamlDocsToJsonStrings } from '../../utils/TerminalCodecBridge'
 import { ShellCommandOutput } from './PosixShellEngine'
-import { TerminalVirtualFs } from './TerminalVirtualFs'
+import { encodeUtf8Bytes, TerminalVirtualFs } from './TerminalVirtualFs'
 
 export type JqJson = null | boolean | number | string | JqJson[] | Record<string, Object>
 
@@ -1319,7 +1319,7 @@ function applyJqFormat(fmt: string, val: JqJson): string {
   if (fmt === '@uri') return encodeURIComponent(str)
   if (fmt === '@sh') return `'${str.replace(/'/g, `'\\''`)}'`
   if (fmt === '@base64') {
-    const bytes = new util.TextEncoder().encodeInto(str)
+    const bytes = encodeUtf8Bytes(str)
     return new util.Base64Helper().encodeToStringSync(bytes)
   }
   if (fmt === '@base64d') {
@@ -1383,7 +1383,7 @@ function evalJqBuiltin(
   }
   if (name === 'utf8bytelength') {
     if (typeof input !== 'string') throw new Error('jq: utf8bytelength 需要字符串')
-    return [new util.TextEncoder().encodeInto(input).byteLength]
+    return [encodeUtf8Bytes(input).byteLength]
   }
   if (name === 'keys' || name === 'keys_unsorted') {
     if (Array.isArray(input)) {

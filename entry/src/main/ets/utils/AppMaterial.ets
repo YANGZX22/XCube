@@ -79,6 +79,7 @@ export interface AppMaterialOptions {
   lightEffect?: uiMaterial.LightEffectOptions | null
   keepLightInWeakMode?: boolean
   presetOverride?: MaterialEffectPreset
+  preferRegularInBalanced?: boolean
 }
 
 export function getCardMaterialStyle(preset: MaterialEffectPreset): uiMaterial.ImmersiveStyle {
@@ -101,8 +102,11 @@ export function createAppImmersiveMaterial(options: AppMaterialOptions = {}): ui
     typeof color === 'string' && OPAQUE_HEX_COLOR.test(color)) {
     color = withColorAlpha(color, weak ? 'A6' : 'BF')
   }
+  const effectiveStyle = options.preferRegularInBalanced && preset === MaterialEffectPreset.BALANCED
+    ? uiMaterial.ImmersiveStyle.REGULAR
+    : getCardMaterialStyle(preset)
   return new uiMaterial.ImmersiveMaterial({
-    style: getCardMaterialStyle(preset),
+    style: effectiveStyle,
     materialColor: color,
     colorInvert: weak ? undefined : options.colorInvert,
     interactive: options.interactive,

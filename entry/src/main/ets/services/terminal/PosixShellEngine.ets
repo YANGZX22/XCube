@@ -2594,28 +2594,29 @@ export class PosixShellEngine {
           fd1Append = fd2Append
         } else if (r.op === '>' || r.op === '>|' || r.op === '>>') {
           const target = await this.expandSingleScalar(r.targetRaw, state)
+          if (fd1Target !== '@stdout' && fd1Target !== '@stderr' && fd1Target !== target && !fd1Append) {
+            state.vfs.writeText(fd1Target, state.cwd, '', false)
+          }
           fd1Target = target
           fd1Append = r.op === '>>'
-          if (!fd1Append) {
-            state.vfs.writeText(target, state.cwd, '', false)
-            fd1Append = true
-          }
         } else if (r.op === '2>' || r.op === '2>>') {
           const target = await this.expandSingleScalar(r.targetRaw, state)
+          if (fd2Target !== '@stdout' && fd2Target !== '@stderr' && fd2Target !== target && !fd2Append) {
+            state.vfs.writeText(fd2Target, state.cwd, '', false)
+          }
           fd2Target = target
           fd2Append = r.op === '2>>'
-          if (!fd2Append) {
-            state.vfs.writeText(target, state.cwd, '', false)
-            fd2Append = true
-          }
         } else if (r.op === '&>' || r.op === '&>>') {
           const target = await this.expandSingleScalar(r.targetRaw, state)
           const isAppend = r.op === '&>>'
-          if (!isAppend) {
-            state.vfs.writeText(target, state.cwd, '', false)
+          if (fd1Target !== '@stdout' && fd1Target !== '@stderr' && fd1Target !== target && !fd1Append) {
+            state.vfs.writeText(fd1Target, state.cwd, '', false)
+          }
+          if (fd2Target !== '@stdout' && fd2Target !== '@stderr' && fd2Target !== target && !fd2Append) {
+            state.vfs.writeText(fd2Target, state.cwd, '', false)
           }
           fd1Target = target
-          fd1Append = true
+          fd1Append = isAppend
           fd2Target = target
           fd2Append = true
         }
@@ -2628,7 +2629,7 @@ export class PosixShellEngine {
         finalOut += raw.stdout
       } else if (fd1Target === '@stderr') {
         finalErr += raw.stdout
-      } else if (raw.stdout !== '') {
+      } else if (!fd1Append || raw.stdout !== '') {
         state.vfs.writeText(fd1Target, state.cwd, raw.stdout, fd1Append)
       }
 
@@ -2636,8 +2637,11 @@ export class PosixShellEngine {
         finalOut += raw.stderr
       } else if (fd2Target === '@stderr') {
         finalErr += raw.stderr
-      } else if (raw.stderr !== '') {
-        state.vfs.writeText(fd2Target, state.cwd, raw.stderr, fd2Append || fd2Target === fd1Target)
+      } else {
+        const appendErr = fd2Append || fd2Target === fd1Target
+        if (!appendErr || raw.stderr !== '') {
+          state.vfs.writeText(fd2Target, state.cwd, raw.stderr, appendErr)
+        }
       }
 
       return new ShellCommandOutput(raw.exitCode, finalOut, finalErr)

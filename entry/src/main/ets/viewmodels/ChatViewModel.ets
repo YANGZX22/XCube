@@ -145,9 +145,18 @@ import {
   sleepWithCancel
 } from '../utils/NetworkRetryUtils'
 
+import { resolveConversationIconKey } from '../config/ConversationIconConfig'
+
+export interface TitleUpdateDetails {
+  title: string
+  iconCategory: string
+  titleChanged: boolean
+  iconChanged: boolean
+}
+
 // 标题生成状态
 export interface TitleGenerationCallbacks {
-  onTitleUpdated?: (title: string) => void
+  onTitleUpdated?: (title: string, details?: TitleUpdateDetails) => void
   onTitleGenerating?: (isGenerating: boolean) => void
   onTitleFailed?: (reason?: string) => void
 }
@@ -7257,17 +7266,30 @@ ${context !== '' ? context : '(无历史对话)'}
         content += `${msg.role}: ${msg.content}\n`
       }
 
-      // 调用 AI 任务服务生成标题（自动检测语言）
-      const title = await this.aiTaskService.generateTitle(content, undefined, allowFallback)
+      // 调用 AI 任务服务生成标题与图标分类（自动检测语言）
+      const generated = await this.aiTaskService.generateTitleWithIcon(content, undefined, allowFallback)
+      const title = generated.title
+      const iconCategory = generated.iconCategory
       if (title !== '' && this.currentSession !== null && this.currentSession.id === session.id) {
+        const previousTitle = this.currentSession.title
+        const previousIconKey = resolveConversationIconKey(this.currentSession.iconCategory)
+        const nextIconKey = resolveConversationIconKey(iconCategory)
+        const titleChanged = title !== previousTitle
+        const iconChanged = nextIconKey !== previousIconKey
         this.currentSession.title = title
-        await this.databaseService.updateSessionTitle(this.currentSession.id, title)
+        this.currentSession.iconCategory = iconCategory
+        await this.databaseService.updateSessionTitle(this.currentSession.id, title, iconCategory)
         this.notifySessionListChanged()
-        console.info('ChatViewModel', 'Smart title generated: ' + title)
+        console.info('ChatViewModel', `Smart title generated: [${iconCategory}] ${title} (titleChanged=${titleChanged}, iconChanged=${iconChanged})`)
 
         // 通知标题更新成功
         if (this.titleCallbacks !== null && this.titleCallbacks.onTitleUpdated !== undefined) {
-          this.titleCallbacks.onTitleUpdated(title)
+          this.titleCallbacks.onTitleUpdated(title, {
+            title: title,
+            iconCategory: iconCategory,
+            titleChanged: titleChanged,
+            iconChanged: iconChanged
+          })
         }
       } else if (title === '') {
         // 生成失败（配置问题或 API 返回空），通知失败
@@ -7341,6 +7363,80 @@ ${context !== '' ? context : '(无历史对话)'}
     if (this.titleCallbacks !== null && this.titleCallbacks.onTitleUpdated !== undefined) {
       this.titleCallbacks.onTitleUpdated(title)
     }
+  }
+
+  // 自定义指定会话图标（不改动标题与排序时间）
+  async updateSessionIconCategory(sessionId: string, iconCategory: string): Promise<void> {
+    const normalizedKey = resolveConversationIconKey(iconCategory)
+    await this.databaseService.updateSessionIconCategory(sessionId, normalizedKey)
+    if (this.currentSession !== null && this.currentSession.id === sessionId) {
+      const iconChanged = this.currentSession.iconCategory !== normalizedKey
+      this.currentSession.iconCategory = normalizedKey
+      if (this.titleCallbacks !== null && this.titleCallbacks.onTitleUpdated !== undefined) {
+        const details: TitleUpdateDetails = {
+          title: this.currentSession.title,
+          iconCategory: normalizedKey,
+          titleChanged: false,
+          iconChanged: iconChanged
+        }
+        this.titleCallbacks.onTitleUpdated(this.currentSession.title, details)
+      }
+    }
+    this.notifySessionListChanged()
+  }
+
+  // 为任意指定会话重新生成标题与图标（支持列表长按菜单直接触发）
+  async regenerateTitleForSession(sessionId: string): Promise<TitleUpdateDetails> {
+    const session: ChatSession | null = this.currentSession !== null && this.currentSession.id === sessionId
+      ? this.currentSession
+      : await this.databaseService.getSession(sessionId)
+    if (session === null) {
+      throw new Error('Conversation not found')
+    }
+    const messages = this.currentSession !== null && this.currentSession.id === sessionId &&
+      this.currentSession.messages.length > 0
+      ? this.currentSession.messages
+      : await this.databaseService.getMessages(sessionId)
+    if (messages.length === 0) {
+      throw new Error('No chat messages are available for title generation')
+    }
+
+    let content = ''
+    for (let i = 0; i < messages.length; i++) {
+      const msg = messages[i]
+      content += `${msg.role}: ${msg.content}\n`
+    }
+
+    const generated = await this.aiTaskService.generateTitleWithIcon(content, undefined, false)
+    if (generated.title === '') {
+      throw new Error('Title model returned no valid title')
+    }
+    const previousTitle = session.title
+    const previousIconKey = resolveConversationIconKey(session.iconCategory)
+    const nextIconKey = resolveConversationIconKey(generated.iconCategory)
+    const titleChanged = generated.title !== previousTitle
+    const iconChanged = nextIconKey !== previousIconKey
+
+    await this.databaseService.updateSessionTitle(sessionId, generated.title, nextIconKey)
+    session.title = generated.title
+    session.iconCategory = nextIconKey
+    if (this.currentSession !== null && this.currentSession.id === sessionId) {
+      this.currentSession.title = generated.title
+      this.currentSession.iconCategory = nextIconKey
+    }
+    this.notifySessionListChanged()
+
+    const details: TitleUpdateDetails = {
+      title: generated.title,
+      iconCategory: nextIconKey,
+      titleChanged: titleChanged,
+      iconChanged: iconChanged
+    }
+    if (this.currentSession !== null && this.currentSession.id === sessionId &&
+      this.titleCallbacks !== null && this.titleCallbacks.onTitleUpdated !== undefined) {
+      this.titleCallbacks.onTitleUpdated(generated.title, details)
+    }
+    return details
   }
 
   // 获取当前会话标题

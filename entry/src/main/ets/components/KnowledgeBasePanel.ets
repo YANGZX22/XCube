@@ -13,6 +13,8 @@ import { KNOWLEDGE_FILE_TYPES, KnowledgeFileCatalog, KnowledgeFileEntry, Knowled
   KnowledgeFileType } from '../utils/KnowledgeFileCatalog'
 import { MANUSCRIPT_HEADING_FONT } from '../utils/ManuscriptVisualUtils'
 import { KnowledgeFileRow } from './KnowledgeFileRow'
+import { NavIcon } from './NavIcon'
+import { NavIconKey } from '../config/NavIconConfig'
 import { getListCardMargin } from './ImmersiveListSurface'
 import { IMMERSIVE_MATERIAL_SHADOW_OUTSET } from './ImmersiveMaterialBackdrop'
 import { ListMaterialScope } from './ListMaterialScope'
@@ -26,12 +28,17 @@ import { pdfService, pdfViewManager, PdfView } from '@kit.PDFKit'
 import {
   KnowledgeDocument,
   KnowledgeDocumentService,
+  KnowledgeDocumentStatus,
   KnowledgeImportResult,
   KnowledgeTextPreview
 } from '../services/KnowledgeDocumentService'
 import { ServiceRegistry } from '../services/ServiceRegistry'
 import { getPreferencesService } from '../services/PreferencesService'
-import { getAppUiState } from '../state/AppUiState'
+import {
+  bumpKnowledgeIconPlayEpoch,
+  closeKnowledgeIconMountWindow,
+  getAppUiState
+} from '../state/AppUiState'
 import { VisualEffectsMode } from '../models/ThemeColors'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { showSnackBar, SnackBarDisplayOptions, SnackBarTone } from '../utils/ToastUtil'
@@ -44,6 +51,13 @@ import { HdsSheetContainer } from './HdsSheetContainer'
 import { EmailKnowledgeCategory } from './EmailKnowledgeCategory'
 import { ManuscriptPageTitle } from './index/ManuscriptPageTitle'
 import { MANUSCRIPT_TOP_ACTION_SIZE } from './index/ManuscriptTopArcButton'
+import {
+  OperationIconKind,
+  resolveOperationAccentColor,
+  resolveOperationIconResource
+} from '../config/OperationIconConfig'
+import { OperationIcon } from './OperationIcon'
+import { preloadKnowledgeIcons } from '../utils/KnowledgeIconPreloadCache'
 
 const FILE_TOOLBAR_ROW_GAP: number = 8
 const FILE_TOOLBAR_ITEM_GAP: number = 4
@@ -51,7 +65,6 @@ const FILE_LIST_TOP_GAP: number = 8
 const FILTER_CHIP_HEIGHT: number = 32
 const FILTER_FONT_SIZE: number = 13
 const FILTER_END_FADE: number = 16
-const IMPORT_PROGRESS_ROW_HEIGHT: number = 20
 const SWIPE_ACTION_BUTTON_SIZE: number = 52
 
 interface SwipeRowVerticalBounds {
@@ -74,10 +87,10 @@ export struct KnowledgeBasePanel {
   @Param leadingInsetVp: number = 0
   @Param splitTitleBarOptions: HdsNavigationTitleBarOptions | undefined = undefined
   @Local files: KnowledgeFileEntry[] = []
-  @Local importProgress: string = ''
   @Local isLoading: boolean = true
   @Local isWorking: boolean = false
   @Local processingDocumentId: string = ''
+  @Local recentlyReadyDocIds: string[] = []
   @Local showPreviewSheet: boolean = false
   @Local previewTitle: string = ''
   @Local previewKind: string = ''
@@ -98,7 +111,14 @@ export struct KnowledgeBasePanel {
   @Local private swipeOverlayTopY: number = 0
   @Local private swipeOverlayTranslateX: number = -SWIPE_ACTION_BUTTON_SIZE - 8
   @Local private swipeOverlayOpacity: number = 0
+  @Local private swipeStartActiveId: string = ''
+  @Local private swipeStartPlayTick: number = 0
+  @Local private swipeEndActiveId: string = ''
+  @Local private swipeEndPlayTick: number = 0
+  private swipeStartOpenIds: Set<string> = new Set()
+  private swipeEndOpenIds: Set<string> = new Set()
   private swipeAnimTimerId: number = -1
+  private readyBadgeTimers: Map<string, number> = new Map()
   private swipeLastOffsetByDocId: Map<string, number> = new Map()
   private rowVerticalBoundsByDocId: Map<string, SwipeRowVerticalBounds> = new Map()
 
@@ -152,9 +172,7 @@ export struct KnowledgeBasePanel {
   }
 
   private get headerHeight(): number {
-    const importExtra = this.importProgress !== ''
-      ? (FILE_TOOLBAR_ROW_GAP + IMPORT_PROGRESS_ROW_HEIGHT) : 0
-    return this.baseHeaderHeight + importExtra
+    return this.baseHeaderHeight
   }
 
   private get toolbarTop(): number {
@@ -259,7 +277,21 @@ export struct KnowledgeBasePanel {
     return new WrappedMaterialModifier(createInteractiveControlMaterial(), true)
   }
 
+  private readonly handleOpenFile = (file: KnowledgeFileEntry): void => {
+    this.openDocumentPreview(file)
+  }
+
+  private readonly handleRebuildDocument = (document: KnowledgeDocument): void => {
+    this.rebuildDocument(document)
+  }
+
+  private readonly handleDeleteDocument = (document: KnowledgeDocument): void => {
+    this.requestDeleteDocument(document)
+  }
+
   aboutToAppear(): void {
+    preloadKnowledgeIcons(this.getUIContext().getHostContext(), this.isDarkMode)
+    bumpKnowledgeIconPlayEpoch()
     this.loadHeaderCollapsedPreference()
     this.loadKnowledgeBase()
   }
@@ -279,7 +311,29 @@ export struct KnowledgeBasePanel {
       clearTimeout(this.swipeAnimTimerId)
       this.swipeAnimTimerId = -1
     }
+    this.readyBadgeTimers.forEach((timerId: number): void => {
+      clearTimeout(timerId)
+    })
+    this.readyBadgeTimers.clear()
     this.closePreviewResources()
+  }
+
+  private markDocumentRecentlyReady(documentId: string): void {
+    if (documentId === '') {
+      return
+    }
+    const existingTimer = this.readyBadgeTimers.get(documentId)
+    if (existingTimer !== undefined) {
+      clearTimeout(existingTimer)
+    }
+    if (!this.recentlyReadyDocIds.includes(documentId)) {
+      this.recentlyReadyDocIds = [...this.recentlyReadyDocIds, documentId]
+    }
+    const timerId = setTimeout((): void => {
+      this.readyBadgeTimers.delete(documentId)
+      this.recentlyReadyDocIds = this.recentlyReadyDocIds.filter((id: string): boolean => id !== documentId)
+    }, 3000)
+    this.readyBadgeTimers.set(documentId, timerId)
   }
 
   @Monitor('uploadRequestTick')
@@ -320,6 +374,9 @@ export struct KnowledgeBasePanel {
     }
     await this.reloadDocuments()
     this.isLoading = false
+    if (this.files.length > 0) {
+      bumpKnowledgeIconPlayEpoch(true)
+    }
   }
 
   private async reloadDocuments(): Promise<void> {
@@ -359,6 +416,7 @@ export struct KnowledgeBasePanel {
     options.fileSuffixFilters = [
       '.docx',
       '.xlsx',
+      '.pptx',
       '.pdf',
       '.txt',
       '.md',
@@ -381,18 +439,49 @@ export struct KnowledgeBasePanel {
     let vectorReady = 0
     let lastMessage = ''
     let lastVectorMessage = ''
+    const baseTimestamp = Date.now()
+    const pendingEntries: KnowledgeFileEntry[] = []
+    for (let i = 0; i < uris.length; i++) {
+      const name = this.getFileNameFromUri(uris[i])
+      const pendingDoc = new KnowledgeDocument(
+        `__pending_import_${baseTimestamp}_${i}`,
+        name,
+        name,
+        '',
+        '',
+        0
+      )
+      pendingDoc.status = KnowledgeDocumentStatus.INDEXING
+      pendingDoc.createdAt = baseTimestamp + (uris.length - i)
+      pendingDoc.updatedAt = pendingDoc.createdAt
+      pendingEntries.push(new KnowledgeFileEntry(pendingDoc, true))
+    }
+    if (this.selectedType !== KnowledgeFileType.All || this.fileQuery.trim() !== '') {
+      this.selectedType = KnowledgeFileType.All
+      this.fileQuery = ''
+    }
+    this.files = [...pendingEntries, ...this.files]
     try {
       for (let i = 0; i < uris.length; i++) {
         const uri = uris[i]
         const name = this.getFileNameFromUri(uri)
-        this.importProgress = pickLocalizedText(`正在导入 ${i + 1}/${uris.length} · ${name}`,
-          `Importing ${i + 1}/${uris.length} · ${name}`)
+        const pendingId = pendingEntries[i].document.id
         const result = await this.service.importDocument(uri, name)
         const imported = result.document
+        const remaining = this.files.filter((file: KnowledgeFileEntry): boolean => file.document.id !== pendingId)
         if (imported !== null) {
-          const existing = this.files.find((file: KnowledgeFileEntry): boolean => file.document.id === imported.id)
-          if (existing) existing.updateIndex(imported)
-          else this.files.push(new KnowledgeFileEntry(imported))
+          const existing = remaining.find((file: KnowledgeFileEntry): boolean => file.document.id === imported.id)
+          if (existing) {
+            existing.updateIndex(imported)
+            this.files = remaining
+          } else {
+            this.files = [new KnowledgeFileEntry(imported), ...remaining]
+          }
+          if (result.ok && imported.status === KnowledgeDocumentStatus.READY) {
+            this.markDocumentRecentlyReady(imported.id)
+          }
+        } else {
+          this.files = remaining
         }
         lastMessage = result.message
         if (result.ok) {
@@ -407,7 +496,6 @@ export struct KnowledgeBasePanel {
         }
       }
     } finally {
-      this.importProgress = ''
       await this.reloadDocuments()
       this.isWorking = false
     }
@@ -470,6 +558,9 @@ export struct KnowledgeBasePanel {
     await this.reloadDocuments()
     this.processingDocumentId = ''
     this.isWorking = false
+    if (result.ok) {
+      this.markDocumentRecentlyReady(document.id)
+    }
     this.showKnowledgeSnack(
       result.message,
       result.ok ? SnackBarTone.SUCCESS : SnackBarTone.ERROR
@@ -551,6 +642,7 @@ export struct KnowledgeBasePanel {
           lastMessage = result.message
           if (result.ok) {
             succeeded += 1
+            this.markDocumentRecentlyReady(document.id)
             if (result.vectorReady) {
               vectorReady += 1
             } else if (result.vectorMessage.trim() !== '') {
@@ -795,6 +887,7 @@ export struct KnowledgeBasePanel {
       case KnowledgeFileType.PDF: return 'PDF'
       case KnowledgeFileType.Word: return 'Word'
       case KnowledgeFileType.Spreadsheet: return $r('app.string.knowledge_spreadsheets')
+      case KnowledgeFileType.Presentation: return $r('app.string.knowledge_presentations')
       case KnowledgeFileType.Text: return $r('app.string.knowledge_text_files')
       case KnowledgeFileType.Image: return $r('app.string.knowledge_images')
       case KnowledgeFileType.Email: return $r('app.string.knowledge_email_files')
@@ -838,11 +931,18 @@ export struct KnowledgeBasePanel {
   @Builder
   private HeaderToggleButton() {
     Button({ type: ButtonType.Circle }) {
-      SymbolGlyph(this.headerCollapsed ? $r('sys.symbol.magnifyingglass') : $r('sys.symbol.chevron_up'))
-        .fontSize(this.headerCollapsed ? 16 : 15)
-        .fontColor([this.headerCollapsed && this.hasActiveHeaderFilter
-          ? this.themePrimary
-          : $r('sys.color.icon_secondary')])
+      if (this.headerCollapsed) {
+        NavIcon({
+          iconKey: NavIconKey.SEARCH,
+          iconSize: 18,
+          active: this.hasActiveHeaderFilter,
+          syncWithEntryPlayEpoch: !this.hasToggledHeaderCollapsed
+        })
+      } else {
+        SymbolGlyph($r('sys.symbol.chevron_up'))
+          .fontSize(15)
+          .fontColor([$r('sys.color.icon_secondary')])
+      }
     }
     .width(this.toolbarHeight)
     .height(this.toolbarHeight)
@@ -915,26 +1015,11 @@ export struct KnowledgeBasePanel {
       .height(this.baseHeaderHeight)
       .clip(false)
       .hitTestBehavior(this.headerCollapsed ? HitTestMode.None : HitTestMode.Default)
-
-      if (this.importProgress !== '') {
-        Row({ space: 8 }) {
-          LoadingProgress().width(16).height(16).color(this.themePrimary)
-          Text(this.importProgress)
-            .fontSize(12)
-            .fontColor(getAppUiState().themeTextSecondary)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-        }
-        .width('100%')
-        .height(IMPORT_PROGRESS_ROW_HEIGHT)
-        .alignItems(VerticalAlign.Center)
-      }
     }
     .width('100%')
     .padding({ left: this.listLeadingPadding, right: this.listHorizontalPadding })
     .clip(false)
-    .hitTestBehavior(this.headerCollapsed && this.importProgress === '' ? HitTestMode.None : HitTestMode.Default)
+    .hitTestBehavior(this.headerCollapsed ? HitTestMode.None : HitTestMode.Default)
   }
 
   @Builder
@@ -1074,6 +1159,9 @@ export struct KnowledgeBasePanel {
   }
 
   private recordRowVerticalBounds(docId: string, area: Area): void {
+    if (!this.splitPreviewMode) {
+      return
+    }
     const y = Number(area.globalPosition.y)
     const height = Number(area.height)
     if (!Number.isFinite(y) || !Number.isFinite(height) || height <= 0) {
@@ -1096,11 +1184,36 @@ export struct KnowledgeBasePanel {
   }
 
   private handleFileSwipeOffsetChange(document: KnowledgeDocument, offset: number): void {
+    const docId = document.id
+    if (offset > 12) {
+      if (!this.swipeStartOpenIds.has(docId)) {
+        this.swipeStartOpenIds.add(docId)
+        this.swipeStartActiveId = docId
+        this.swipeStartPlayTick += 1
+      }
+    } else if (offset <= 4) {
+      this.swipeStartOpenIds.delete(docId)
+      if (this.swipeStartActiveId === docId) {
+        this.swipeStartActiveId = ''
+      }
+    }
+    if (offset < -12) {
+      if (!this.swipeEndOpenIds.has(docId)) {
+        this.swipeEndOpenIds.add(docId)
+        this.swipeEndActiveId = docId
+        this.swipeEndPlayTick += 1
+      }
+    } else if (offset >= -4) {
+      this.swipeEndOpenIds.delete(docId)
+      if (this.swipeEndActiveId === docId) {
+        this.swipeEndActiveId = ''
+      }
+    }
+
     // 仅在平板宽屏分栏模式下使用跨层滑入动画，竖屏保持原生 swipeAction 动画不变。
     if (!this.splitPreviewMode) {
       return
     }
-    const docId = document.id
     const previousOffset = this.swipeLastOffsetByDocId.get(docId) ?? 0
     this.swipeLastOffsetByDocId.set(docId, offset)
     if (offset > 6) {
@@ -1183,12 +1296,17 @@ export struct KnowledgeBasePanel {
           }
         }) {
           Column({ space: 2 }) {
-            SymbolGlyph($r('sys.symbol.doc_text_badge_leaf'))
-              .fontSize(18)
-              .fontColor([this.themePrimary])
+            OperationIcon({
+              kind: OperationIconKind.REFRESH,
+              iconSize: 20,
+              busy: this.isWorking,
+              playOnAppear: true,
+              playTick: this.swipeOverlayDoc !== null && this.swipeStartActiveId === this.swipeOverlayDoc.id
+                ? this.swipeStartPlayTick : 0
+            })
             Text(pickLocalizedText('更新', 'Update'))
               .fontSize(11)
-              .fontColor(this.themePrimary)
+              .fontColor(resolveOperationAccentColor(OperationIconKind.REFRESH, this.isDarkMode))
               .maxLines(1)
           }
           .justifyContent(FlexAlign.Center)
@@ -1241,12 +1359,32 @@ export struct KnowledgeBasePanel {
     Row() {
       Button({ type: ButtonType.Circle }) {
         Column({ space: 2 }) {
-          SymbolGlyph(remove ? $r('sys.symbol.trash') : $r('sys.symbol.doc_text_badge_leaf'))
-            .fontSize(18)
-            .fontColor([remove ? $r('app.color.status_error') : this.themePrimary])
+          if (remove
+            ? (this.swipeEndActiveId === row.item.document.id)
+            : (this.swipeStartActiveId === row.item.document.id || this.processingDocumentId === row.item.document.id)) {
+            OperationIcon({
+              kind: remove ? OperationIconKind.DELETE : OperationIconKind.REFRESH,
+              iconSize: 20,
+              busy: !remove && this.processingDocumentId === row.item.document.id,
+              playOnAppear: true,
+              playTick: remove ? this.swipeEndPlayTick : this.swipeStartPlayTick
+            })
+          } else {
+            Image(resolveOperationIconResource(remove ? OperationIconKind.DELETE : OperationIconKind.REFRESH, false))
+              .width(20)
+              .height(20)
+              .objectFit(ImageFit.Contain)
+              .syncLoad(true)
+              .draggable(false)
+              .hitTestBehavior(HitTestMode.None)
+              .accessibilityLevel('no')
+          }
           Text(remove ? $r('app.string.delete') : pickLocalizedText('更新', 'Update'))
             .fontSize(11)
-            .fontColor(remove ? $r('app.color.status_error') : this.themePrimary)
+            .fontColor(resolveOperationAccentColor(
+              remove ? OperationIconKind.DELETE : OperationIconKind.REFRESH,
+              this.isDarkMode
+            ))
             .maxLines(1)
         }
       }
@@ -1415,7 +1553,7 @@ export struct KnowledgeBasePanel {
       .width('100%')
       .margin({ top: this.toolbarTop })
       .clip(false)
-      .hitTestBehavior(this.headerCollapsed && this.importProgress === '' ? HitTestMode.None : HitTestMode.Default)
+      .hitTestBehavior(this.headerCollapsed ? HitTestMode.None : HitTestMode.Default)
     }
     .width('100%')
     .height('100%')
@@ -1457,14 +1595,12 @@ export struct KnowledgeBasePanel {
         }
       } else {
         if (this.visibleFiles.length === 0) {
-          if (this.importProgress === '') {
-            ListItem() {
-              Column() {
-                this.EmptyFileList()
-              }
-              .width('100%')
-              .padding({ left: this.leadingInsetVp })
+          ListItem() {
+            Column() {
+              this.EmptyFileList()
             }
+            .width('100%')
+            .padding({ left: this.leadingInsetVp })
           }
         } else {
           Repeat<KnowledgeFileEntry>(this.visibleFiles)
@@ -1475,11 +1611,12 @@ export struct KnowledgeBasePanel {
                     row: row,
                     working: this.isWorking,
                     processing: this.processingDocumentId === row.item.document.id,
+                    justCompleted: this.recentlyReadyDocIds.includes(row.item.document.id),
                     selected: this.splitPreviewMode && this.previewDocumentId === row.item.document.id,
                     compactMetadata: this.splitPreviewMode,
-                    onOpen: (file: KnowledgeFileEntry): void => this.openDocumentPreview(file),
-                    onRebuild: (document: KnowledgeDocument): void => this.rebuildDocument(document),
-                    onDelete: (document: KnowledgeDocument): void => this.requestDeleteDocument(document)
+                    onOpen: this.handleOpenFile,
+                    onRebuild: this.handleRebuildDocument,
+                    onDelete: this.handleDeleteDocument
                   })
                 }
                 .width('100%')
@@ -1489,7 +1626,7 @@ export struct KnowledgeBasePanel {
               .onAreaChange((_oldArea: Area, newArea: Area): void => {
                 this.recordRowVerticalBounds(row.item.document.id, newArea)
               })
-              .swipeAction({
+              .swipeAction(row.item.isPendingImport ? undefined : {
                 start: this.FileSwipeStartAction(row),
                 end: this.FileSwipeAction(row, true),
                 onOffsetChange: (offset: number): void =>
@@ -1498,7 +1635,38 @@ export struct KnowledgeBasePanel {
               .clip(false)
             })
             .key((file: KnowledgeFileEntry): string => file.document.id)
-            .virtualScroll()
+            .templateId((): string => 'file')
+            .template('file', (row: RepeatItem<KnowledgeFileEntry>) => {
+              ListItem({ style: ListItemStyle.NONE }) {
+                Column() {
+                  KnowledgeFileRow({
+                    row: row,
+                    working: this.isWorking,
+                    processing: this.processingDocumentId === row.item.document.id,
+                    justCompleted: this.recentlyReadyDocIds.includes(row.item.document.id),
+                    selected: this.splitPreviewMode && this.previewDocumentId === row.item.document.id,
+                    compactMetadata: this.splitPreviewMode,
+                    onOpen: this.handleOpenFile,
+                    onRebuild: this.handleRebuildDocument,
+                    onDelete: this.handleDeleteDocument
+                  })
+                }
+                .width('100%')
+                .padding({ left: this.listLeadingPadding, right: this.listHorizontalPadding })
+              }
+              .margin(getListCardMargin(this.isManuscriptMode, row.index))
+              .onAreaChange((_oldArea: Area, newArea: Area): void => {
+                this.recordRowVerticalBounds(row.item.document.id, newArea)
+              })
+              .swipeAction(row.item.isPendingImport ? undefined : {
+                start: this.FileSwipeStartAction(row),
+                end: this.FileSwipeAction(row, true),
+                onOffsetChange: (offset: number): void =>
+                  this.handleFileSwipeOffsetChange(row.item.document, offset)
+              })
+              .clip(false)
+            }, { cachedCount: 6 })
+            .virtualScroll({ reusable: true })
         }
       }
       if (this.bottomSpacerHeight > 0) {
@@ -1512,6 +1680,9 @@ export struct KnowledgeBasePanel {
     .scrollBar(BarState.Auto)
     .edgeEffect(EdgeEffect.Spring)
     .cachedCount(4)
+    .onScrollStart((): void => {
+      closeKnowledgeIconMountWindow()
+    })
     .onDidScroll((): void => {
       if (this.swipeOverlayDoc !== null) {
         this.syncSwipeOverlayTopY(this.swipeOverlayDoc.id)
@@ -1607,9 +1778,12 @@ export struct KnowledgeBasePanel {
             }
           }
         }) {
-          SymbolGlyph($r('sys.symbol.doc_text_badge_leaf'))
-            .fontSize(17)
-            .fontColor([getAppUiState().themeTextPrimary])
+          OperationIcon({
+            kind: OperationIconKind.REFRESH,
+            iconSize: 20,
+            busy: this.processingDocumentId === this.previewDocumentId && this.previewDocumentId !== '',
+            playOnAppear: false
+          })
         }
       }
     }

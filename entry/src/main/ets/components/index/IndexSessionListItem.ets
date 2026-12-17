@@ -12,7 +12,7 @@ import {
 
 @ComponentV2
 export struct IndexSessionListItem {
-  @Require @Param row: RepeatItem<ChatSession>
+  @Require @Param session: ChatSession
   @Param ordinal: number = 1
   @Param isSelected: boolean = false
   @Param isActive: boolean = false
@@ -23,9 +23,29 @@ export struct IndexSessionListItem {
   @Event onEnterMultiSelect: (sessionId: string) => void = (_sessionId: string): void => {}
   @Event onShareSession: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onToggleFavorite: (session: ChatSession) => void = (_session: ChatSession): void => {}
+  @Event onRegenerateTitle: (session: ChatSession) => void = (_session: ChatSession): void => {}
+  @Event onCustomizeIcon: (session: ChatSession) => void = (_session: ChatSession): void => {}
 
-  private get session(): ChatSession {
-    return this.row.item
+  private readonly handleCardTap = (): void => {
+    this.handleTap()
+  }
+  private readonly handleCardDelete = (): void => {
+    this.onDeleteSession(this.session.id)
+  }
+  private readonly handleCardMultiSelect = (): void => {
+    this.onEnterMultiSelect(this.session.id)
+  }
+  private readonly handleCardShare = (): void => {
+    this.onShareSession(this.session)
+  }
+  private readonly handleCardToggleFavorite = (): void => {
+    this.onToggleFavorite(this.session)
+  }
+  private readonly handleCardRegenerateTitle = (): void => {
+    this.onRegenerateTitle(this.session)
+  }
+  private readonly handleCardCustomizeIcon = (): void => {
+    this.onCustomizeIcon(this.session)
   }
 
   private get themePrimary(): string {
@@ -143,33 +163,25 @@ export struct IndexSessionListItem {
         session: this.session,
         enableAnimation: false,
         enableContextMenu: !this.isMultiSelectMode,
-        onTap: (): void => {
-          this.handleTap()
-        },
-        onDelete: (): void => {
-          this.onDeleteSession(this.session.id)
-        },
-        onMultiSelect: (): void => {
-          this.onEnterMultiSelect(this.session.id)
-        },
-        onShare: (): void => {
-          this.onShareSession(this.session)
-        },
-        onToggleFavorite: (): void => {
-          this.onToggleFavorite(this.session)
-        }
+        onTap: this.handleCardTap,
+        onDelete: this.handleCardDelete,
+        onMultiSelect: this.handleCardMultiSelect,
+        onShare: this.handleCardShare,
+        onToggleFavorite: this.handleCardToggleFavorite,
+        onRegenerateTitle: this.handleCardRegenerateTitle,
+        onCustomizeIcon: this.handleCardCustomizeIcon
       })
       .width('100%')
       .borderRadius(LIST_MATERIAL_CARD_RADIUS)
       .clip(false)
       // 选中描边不参与布局，卡片与知识库列表同样占满左右 16vp 边距内的宽度。
-      .outline({
+      .outline(this.isSelected || this.isActive ? {
         width: 2,
         radius: LIST_MATERIAL_CARD_RADIUS,
-        color: this.isSelected || this.isActive ? this.themePrimary : Color.Transparent
-      })
+        color: this.themePrimary
+      } : undefined)
       .opacity(this.isMultiSelectMode && !this.isSelected ? 0.5 : 1)
-      .animation({ duration: 200 })
+      .animation(this.isMultiSelectMode ? { duration: 200 } : undefined)
     }
   }
 }

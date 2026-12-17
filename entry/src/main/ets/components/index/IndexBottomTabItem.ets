@@ -1,6 +1,8 @@
 import { getAppUiState } from '../../state/AppUiState'
 import { createButtonTouchHandler, getButtonAnimation, getButtonScale } from '../../utils/ButtonAnimationUtils'
 import { VisualEffectsMode } from '../../models/ThemeColors'
+import { NavIconKey, resolveNavIconActiveColor } from '../../config/NavIconConfig'
+import { NavIcon } from '../NavIcon'
 import {
   ensureManuscriptFonts,
   getManuscriptAccent,
@@ -13,6 +15,7 @@ export struct IndexBottomTabItem {
   @Param collapsed: boolean = false
   @Param bounceTrigger: number = -1
   @Param navigationTransitionId: string = ''
+  @Param navIconKey: NavIconKey | undefined = undefined
   @Param activeIcon: Resource = $r('sys.symbol.circle')
   @Param inactiveIcon: Resource = $r('sys.symbol.circle')
   @Param label: Resource = $r('app.string.tab_chat')
@@ -23,8 +26,17 @@ export struct IndexBottomTabItem {
   private get themePrimary(): string {
     return getAppUiState().themePrimary
   }
+  private get activeColor(): string {
+    if (this.navIconKey !== undefined) {
+      return resolveNavIconActiveColor(this.navIconKey, getAppUiState().isDarkMode)
+    }
+    return this.themePrimary
+  }
   private get isManuscriptMode(): boolean {
     return getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT
+  }
+  private get hideLabel(): boolean {
+    return this.collapsed || getAppUiState().hideNavBarLabels
   }
 
   aboutToAppear(): void {
@@ -80,15 +92,30 @@ export struct IndexBottomTabItem {
         this.pressed = pressed
       }))
     } else {
-      Column({ space: this.collapsed ? 0 : 1 }) {
+      Column({ space: this.hideLabel ? 0 : 1 }) {
       Stack({ alignContent: Alignment.Center }) {
-        SymbolGlyph(this.active ? this.activeIcon : this.inactiveIcon)
-          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-          .fontSize(this.collapsed ? 24 : 22)
-          .fontColor(this.active ? [this.themePrimary] : [$r('app.color.text_secondary')])
-          .symbolEffect(new BounceSymbolEffect(EffectScope.WHOLE), this.bounceTrigger)
+        if (this.navIconKey !== undefined) {
+          Stack({ alignContent: Alignment.Center }) {
+            NavIcon({
+              iconKey: this.navIconKey,
+              iconSize: this.hideLabel ? 24 : 22,
+              active: this.active
+            })
+          }
+          .width(this.hideLabel ? 24 : 22)
+          .height(this.hideLabel ? 24 : 22)
+          .clip(false)
           .geometryTransition(this.navigationTransitionId)
           .transition(this.navigationTransitionId ? TransitionEffect.OPACITY : undefined)
+        } else {
+          SymbolGlyph(this.active ? this.activeIcon : this.inactiveIcon)
+            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+            .fontSize(this.hideLabel ? 24 : 22)
+            .fontColor(this.active ? [this.themePrimary] : [$r('app.color.text_secondary')])
+            .symbolEffect(new BounceSymbolEffect(EffectScope.WHOLE), this.bounceTrigger)
+            .geometryTransition(this.navigationTransitionId)
+            .transition(this.navigationTransitionId ? TransitionEffect.OPACITY : undefined)
+        }
 
         if (this.badgeCount > 0) {
           Row() {
@@ -106,11 +133,12 @@ export struct IndexBottomTabItem {
       }
       .width(28)
       .height(24)
+      .clip(false)
 
       Text(this.label)
         .width('100%')
-        .height(this.collapsed ? 0 : undefined)
-        .opacity(this.collapsed ? 0 : 1)
+        .height(this.hideLabel ? 0 : undefined)
+        .opacity(this.hideLabel ? 0 : 1)
         .transition(this.navigationTransitionId ? TransitionEffect.OPACITY : undefined)
         .textAlign(TextAlign.Center)
         .fontSize(10)
@@ -118,7 +146,7 @@ export struct IndexBottomTabItem {
         .maxFontSize(10)
         .heightAdaptivePolicy(TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST)
         .fontWeight(FontWeight.Medium)
-        .fontColor(this.active ? this.themePrimary : $r('app.color.text_secondary'))
+        .fontColor(this.active ? this.activeColor : $r('app.color.text_secondary'))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }

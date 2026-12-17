@@ -85,4 +85,8 @@ export class AppStorageKeys {
   static readonly CARD_MATERIAL_PRESET: string = 'card_material_preset'
   static readonly LIGHT_COLOR_MODE: string = 'light_color_mode'
   static readonly FORCE_WRAPPED_MATERIAL_BLUR: string = 'force_wrapped_material_blur'
+  static readonly ANIMATED_ICONS_ENABLED: string = 'animated_icons_enabled'
+  static readonly PERSONALIZED_CONVERSATION_ICONS_ENABLED: string = 'personalized_conversation_icons_enabled'
+  static readonly TABLET_SIDEBAR_SHOW_CONVERSATION_ICONS: string = 'tablet_sidebar_show_conversation_icons'
+  static readonly HIDE_NAV_BAR_LABELS: string = 'hide_nav_bar_labels'
 }

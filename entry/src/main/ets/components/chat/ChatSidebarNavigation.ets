@@ -1,7 +1,9 @@
 import { VisualEffectsMode } from '../../models/ThemeColors'
+import { NavIconKey, resolveNavIconActiveColor, resolveNavIconKeyByTabIndex } from '../../config/NavIconConfig'
 import { INDEX_NAVIGATION_TABS, IndexNavigationTab } from '../../pages/index/IndexNavigationTabs'
 import { INDEX_TAB_CHAT } from '../../pages/index/IndexTabsVisibilityHelper'
 import { getAppUiState } from '../../state/AppUiState'
+import { NavIcon } from '../NavIcon'
 import { getSettingsTypography } from '../settings/SettingsTypography'
 
 export const SIDEBAR_TAB_HEIGHT: number = 44
@@ -34,9 +36,15 @@ export struct ChatSidebarNavigation {
 
   private tabColor(index: number): string {
     if (index === INDEX_TAB_CHAT) {
-      return this.isManuscriptMode ? this.manuscriptAccentDeep : getAppUiState().themePrimary
+      return this.isManuscriptMode
+        ? this.manuscriptAccentDeep
+        : resolveNavIconActiveColor(NavIconKey.CHATS, getAppUiState().isDarkMode)
     }
     return getAppUiState().themeTextPrimary
+  }
+
+  private resolveTabNavIconKey(index: number): NavIconKey {
+    return resolveNavIconKeyByTabIndex(index) ?? NavIconKey.CHATS
   }
 
   @Builder
@@ -44,12 +52,21 @@ export struct ChatSidebarNavigation {
     Button({ type: ButtonType.Normal, stateEffect: !this.isManuscriptMode }) {
       Row({ space: 8 }) {
         Stack() {
-          SymbolGlyph(tab.index === INDEX_TAB_CHAT ? tab.activeIcon : tab.icon)
-            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-            .fontSize(this.isManuscriptMode ? 18 : 21)
-            .fontColor([this.tabColor(tab.index)])
+          if (this.isManuscriptMode) {
+            SymbolGlyph(tab.index === INDEX_TAB_CHAT ? tab.activeIcon : tab.icon)
+              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+              .fontSize(18)
+              .fontColor([this.tabColor(tab.index)])
+          } else {
+            NavIcon({
+              iconKey: this.resolveTabNavIconKey(tab.index),
+              iconSize: 21,
+              active: tab.index === INDEX_TAB_CHAT,
+              animated: false
+            })
+          }
         }
-        .width(ICON_WIDTH).height(ICON_WIDTH)
+        .width(ICON_WIDTH).height(ICON_WIDTH).clip(false)
         if (this.spread < 1) {
           Text(tab.label)
             .font(getSettingsTypography().itemTitle)

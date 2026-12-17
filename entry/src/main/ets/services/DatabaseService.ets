@@ -205,6 +205,7 @@ export class DatabaseService {
         active_leaf_id TEXT DEFAULT '',
         conversation_goal TEXT DEFAULT '',
         reasoning_level TEXT DEFAULT '',
+        icon_category TEXT DEFAULT '',
         sync_version INTEGER DEFAULT 0,
         last_modified INTEGER DEFAULT 0,
         sync_status TEXT DEFAULT 'synced',
@@ -361,6 +362,8 @@ export class DatabaseService {
 	      await this.addSessionContextCompactionColumnsIfNeeded()
 	      // 尝试添加会话持久目标字段（用于 /goal）
 	      await this.addSessionConversationGoalColumnIfNeeded()
+	      // 尝试添加会话图标分类字段（用于 24 类默认对话图标）
+	      await this.addSessionIconCategoryColumnIfNeeded()
 	      // 尝试添加搜索引用相关字段（用于联网搜索）
 	      await this.addSearchColumnsIfNeeded()
       // 尝试添加工具事件元数据字段（用于通用 tools/MCP）
@@ -839,6 +842,20 @@ export class DatabaseService {
 	      )
 	    } catch (error) {
 	      console.info('DatabaseService', 'conversation_goal column may already exist')
+	    }
+	  }
+
+	  // 添加会话默认图标分类字段
+	  private async addSessionIconCategoryColumnIfNeeded(): Promise<void> {
+	    if (this.rdbStore === null) {
+	      return
+	    }
+	    try {
+	      await this.rdbStore.executeSql(
+	        `ALTER TABLE ${TableNames.SESSIONS} ADD COLUMN icon_category TEXT DEFAULT ''`
+	      )
+	    } catch (error) {
+	      console.info('DatabaseService', 'icon_category column may already exist')
 	    }
 	  }
 
@@ -1424,7 +1441,8 @@ export class DatabaseService {
       branch_point_index: session.branchPointIndex,
       active_leaf_id: session.activeLeafId,
       conversation_goal: session.conversationGoal,
-      reasoning_level: session.reasoningLevel
+      reasoning_level: session.reasoningLevel,
+      icon_category: session.iconCategory
     }
     try {
       await this.rdbStore.insert(TableNames.SESSIONS, valueBucket)
@@ -1452,7 +1470,8 @@ export class DatabaseService {
 	      branch_point_index: session.branchPointIndex,
 	      active_leaf_id: session.activeLeafId,
 	      conversation_goal: session.conversationGoal,
-	      reasoning_level: session.reasoningLevel
+	      reasoning_level: session.reasoningLevel,
+	      icon_category: session.iconCategory
     }
     const predicates = new relationalStore.RdbPredicates(TableNames.SESSIONS)
     predicates.equalTo('id', session.id)
@@ -1534,21 +1553,39 @@ export class DatabaseService {
     }
   }
 
-  // 仅更新会话标题（不修改 updated_at，避免改变会话时间排序）
-  async updateSessionTitle(sessionId: string, title: string): Promise<void> {
+  // 仅更新会话标题与图标分类（不修改 updated_at，避免改变会话时间排序）
+  async updateSessionTitle(sessionId: string, title: string, iconCategory?: string): Promise<void> {
     await this.waitForInitialization()
     if (this.rdbStore === null) {
       return
     }
-    const valueBucket: relationalStore.ValuesBucket = {
-      title: title
-    }
+    const valueBucket: relationalStore.ValuesBucket = iconCategory !== undefined
+      ? { title: title, icon_category: iconCategory }
+      : { title: title }
     const predicates = new relationalStore.RdbPredicates(TableNames.SESSIONS)
     predicates.equalTo('id', sessionId)
     try {
       await this.rdbStore.update(valueBucket, predicates)
     } catch (error) {
       console.error('DatabaseService', `Failed to update session title: ${JSON.stringify(error)}`)
+    }
+  }
+
+  // 仅更新会话图标分类（不改动标题与 updated_at）
+  async updateSessionIconCategory(sessionId: string, iconCategory: string): Promise<void> {
+    await this.waitForInitialization()
+    if (this.rdbStore === null || sessionId === '') {
+      return
+    }
+    const valueBucket: relationalStore.ValuesBucket = {
+      icon_category: iconCategory
+    }
+    const predicates = new relationalStore.RdbPredicates(TableNames.SESSIONS)
+    predicates.equalTo('id', sessionId)
+    try {
+      await this.rdbStore.update(valueBucket, predicates)
+    } catch (error) {
+      console.error('DatabaseService', `Failed to update session icon category: ${JSON.stringify(error)}`)
     }
   }
 
@@ -2438,6 +2475,7 @@ export class DatabaseService {
         session.activeLeafId = this.safeGetString(resultSet, 'active_leaf_id')
         session.conversationGoal = this.safeGetString(resultSet, 'conversation_goal')
         session.reasoningLevel = this.safeGetString(resultSet, 'reasoning_level')
+        session.iconCategory = this.safeGetString(resultSet, 'icon_category')
         sessions.push(session)
       }
       resultSet.close()
@@ -2527,6 +2565,7 @@ export class DatabaseService {
         session.activeLeafId = this.safeGetString(resultSet, 'active_leaf_id')
         session.conversationGoal = this.safeGetString(resultSet, 'conversation_goal')
         session.reasoningLevel = this.safeGetString(resultSet, 'reasoning_level')
+        session.iconCategory = this.safeGetString(resultSet, 'icon_category')
         // 压缩摘要只在打开会话时读取；会话列表不需要它，避免首屏多读长文本
         session.contextSummary = this.safeGetString(resultSet, 'context_summary')
         session.contextSummaryAnchorId = this.safeGetString(resultSet, 'context_summary_anchor_id')

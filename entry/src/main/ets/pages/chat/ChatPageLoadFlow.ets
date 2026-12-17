@@ -21,6 +21,7 @@ export class ChatPageLoadResult {
   initialPromptAutoSent: boolean = false
   sessionId: string = ''
   sessionTitle: string = ''
+  sessionIconCategory: string = ''
   messages: ChatMessage[] = []
   draftText: string = ''
   draftAttachments: MessageAttachment[] = []
@@ -83,6 +84,7 @@ export class ChatPageLoadFlow {
       const session = await this.deps.chatViewModel.loadSession(routeParams.sessionId)
       if (session !== null) {
         result.sessionTitle = formatSessionTitleForDisplay(session.title)
+        result.sessionIconCategory = session.iconCategory
         result.reasoningLevel = normalizeStoredChatReasoningLevel(session.reasoningLevel)
         // 展示当前活跃路径（对话树），而非全部消息（含非活跃版本）
         result.messages = this.deps.chatViewModel.getActivePathForSession(session)
@@ -110,6 +112,7 @@ export class ChatPageLoadFlow {
     result.draftText = routeParams?.initialDraft ?? ''
     result.sessionId = pendingSession.id
     result.sessionTitle = formatSessionTitleForDisplay(pendingSession.title)
+    result.sessionIconCategory = pendingSession.iconCategory
     result.messages = []
     result.isNewChatTransition = true
     result.isNewEmptySession = true

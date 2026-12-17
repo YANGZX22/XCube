@@ -8,6 +8,7 @@ import {
 } from '../../utils/TerminalCodecBridge'
 import { ShellCommandOutput } from './PosixShellEngine'
 import {
+  encodeUtf8Bytes,
   formatPosixMode,
   globPatternToRegExp,
   TerminalVirtualFs,
@@ -48,7 +49,7 @@ export function latin1PipeToBytes(data: string): Uint8Array {
     }
   }
   if (!allByteRange) {
-    return new util.TextEncoder().encodeInto(data)
+    return encodeUtf8Bytes(data)
   }
   const out = new Uint8Array(data.length)
   for (let i = 0; i < data.length; i++) {
@@ -97,7 +98,7 @@ function sanitizeArchiveMemberPath(rawPath: string, stripComponents: number): st
 }
 
 function writeAsciiField(buf: Uint8Array, offset: number, length: number, text: string): void {
-  const bytes = new util.TextEncoder().encodeInto(text)
+  const bytes = encodeUtf8Bytes(text)
   const limit = Math.min(length, bytes.byteLength)
   for (let i = 0; i < limit; i++) {
     buf[offset + i] = bytes[i]
@@ -166,7 +167,6 @@ function buildTarHeaderBlock(
 export function encodeTarArchive(entries: TarEntryRecord[]): Uint8Array {
   const blocks: Uint8Array[] = []
   let totalBytes = 0
-  const encoder = new util.TextEncoder()
 
   const pushBlock = (blk: Uint8Array): void => {
     totalBytes += blk.byteLength
@@ -185,7 +185,7 @@ export function encodeTarArchive(entries: TarEntryRecord[]): Uint8Array {
     if (entry.isDirectory && !fullPath.endsWith('/')) {
       fullPath = `${fullPath}/`
     }
-    const pathBytes = encoder.encodeInto(fullPath)
+    const pathBytes = encodeUtf8Bytes(fullPath)
     let shortName = fullPath
     let prefix = ''
 
@@ -196,8 +196,8 @@ export function encodeTarArchive(entries: TarEntryRecord[]): Uint8Array {
         const candidatePrefix = fullPath.substring(0, slashPos)
         const candidateName = fullPath.substring(slashPos + 1)
         if (
-          encoder.encodeInto(candidatePrefix).byteLength <= 155 &&
-          encoder.encodeInto(candidateName).byteLength <= 100 &&
+          encodeUtf8Bytes(candidatePrefix).byteLength <= 155 &&
+          encodeUtf8Bytes(candidateName).byteLength <= 100 &&
           candidateName.length > 0
         ) {
           prefix = candidatePrefix

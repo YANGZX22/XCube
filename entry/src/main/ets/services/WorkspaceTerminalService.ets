@@ -52,6 +52,7 @@ import {
 } from '../utils/WorkspaceFileCodec'
 import {
   clearVirtualSessionMemory,
+  encodeUtf8Bytes,
   formatPosixMode,
   globPatternToRegExp,
   listSessionVirtualAttachments,
@@ -3290,7 +3291,7 @@ export class WorkspaceTerminalService {
     }
 
     if (files.length === 0) {
-      const bLen = new util.TextEncoder().encodeInto(stdinData).byteLength
+      const bLen = encodeUtf8Bytes(stdinData).byteLength
       const m = measure(stdinData, bLen)
       return new ShellCommandOutput(0, `${formatStats(m[0], m[1], m[2], m[3], m[4], '')}\n`, '')
     }
@@ -3304,7 +3305,7 @@ export class WorkspaceTerminalService {
     for (let i = 0; i < files.length; i++) {
       try {
         const bytes = files[i] === '-'
-          ? new util.TextEncoder().encodeInto(stdinData)
+          ? encodeUtf8Bytes(stdinData)
           : vfs.readBytes(files[i], cwd)
         const text = files[i] === '-' ? stdinData : (decodeWorkspaceText(bytes, files[i]) ?? '')
         const m = measure(text, bytes.byteLength)
@@ -4914,7 +4915,7 @@ export class WorkspaceTerminalService {
         continue
       }
       if ((a === '-u' || a === '--user') && i + 1 < args.length) {
-        const b64 = new util.Base64Helper().encodeToStringSync(new util.TextEncoder().encodeInto(args[i + 1]))
+        const b64 = new util.Base64Helper().encodeToStringSync(encodeUtf8Bytes(args[i + 1]))
         headers['Authorization'] = `Basic ${b64}`
         i += 2
         continue
@@ -4985,7 +4986,7 @@ export class WorkspaceTerminalService {
       reqOpts.headers = headers
       if (dataParts.length > 0) {
         const joinedBody = dataParts.join('&')
-        reqOpts.bodyBytes = new util.TextEncoder().encodeInto(joinedBody)
+        reqOpts.bodyBytes = encodeUtf8Bytes(joinedBody)
         if (headers['Content-Type'] === undefined && headers['content-type'] === undefined) {
           const trimmedBody = joinedBody.trim()
           headers['Content-Type'] = (trimmedBody.startsWith('{') || trimmedBody.startsWith('['))
@@ -5025,7 +5026,7 @@ export class WorkspaceTerminalService {
         if (headOnly) {
           vfs.writeText(outPath, cwd, headerBlock, false)
         } else if (includeHeaders) {
-          const hdrBytes = new util.TextEncoder().encodeInto(headerBlock)
+          const hdrBytes = encodeUtf8Bytes(headerBlock)
           const merged = new Uint8Array(hdrBytes.byteLength + resp.bodyBytes.byteLength)
           merged.set(hdrBytes, 0)
           merged.set(resp.bodyBytes, hdrBytes.byteLength)

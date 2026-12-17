@@ -1,4 +1,5 @@
 import { SymbolGlyphModifier, uiMaterial } from '@kit.ArkUI'
+import { getAppUiState } from '../state/AppUiState'
 import { createAppImmersiveMaterial, getArkUiHardwareLevel, isAppMaterialEnabled,
   isWrappedMaterialApiAvailable } from './AppMaterial'
 import { getBlurBottomShadow } from './BlurShadowUtils'
@@ -61,12 +62,25 @@ function getThinMenuBlurEffect(): BackgroundEffectOptions {
   }
 }
 
+let cachedMenuMaterialKey: string = ''
+let cachedMenuMaterial: uiMaterial.Material | undefined = undefined
+
+function getCachedMenuSystemMaterial(): uiMaterial.Material | undefined {
+  const state = getAppUiState()
+  const key = `${state.cardMaterialPreset}:${state.visualEffectsMode}:${state.isDarkMode ? 'd' : 'l'}:${state.forceWrappedMaterialBlur ? '1' : '0'}`
+  if (key !== cachedMenuMaterialKey) {
+    cachedMenuMaterialKey = key
+    cachedMenuMaterial = createAppImmersiveMaterial({
+      materialColor: Color.Transparent,
+      applyShadow: true
+    })
+  }
+  return cachedMenuMaterial
+}
+
 export function getAppMenuOptions(options: MenuOptions = {}): MenuOptions {
   const useMaterial = shouldUseWrappedMaterial()
-  options.systemMaterial = createAppImmersiveMaterial({
-    materialColor: Color.Transparent,
-    applyShadow: true
-  })
+  options.systemMaterial = getCachedMenuSystemMaterial()
   options.backgroundColor = useMaterial ? undefined : Color.Transparent
   options.backgroundBlurStyle = useMaterial ? undefined : BlurStyle.NONE
   options.backgroundEffect = useMaterial ? undefined : getThinMenuBlurEffect()

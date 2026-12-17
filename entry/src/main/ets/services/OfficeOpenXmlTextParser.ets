@@ -8,6 +8,18 @@ export class OfficeWorksheetSource {
   }
 }
 
+export class OfficeSlideSource {
+  path: string = ''
+  slideXml: string = ''
+  notesXml: string = ''
+
+  constructor(path: string, slideXml: string, notesXml: string = '') {
+    this.path = path
+    this.slideXml = slideXml
+    this.notesXml = notesXml
+  }
+}
+
 export class OfficeOpenXmlParseResult {
   text: string = ''
   truncated: boolean = false
@@ -327,6 +339,11 @@ class XlsxWorksheetResult {
   truncated: boolean = false
 }
 
+class PptxSlideContent {
+  title: string = ''
+  blocks: string[] = []
+}
+
 export class OfficeOpenXmlTextParser {
   private static readonly XLSX_MAX_CELLS: number = 100000
   private static readonly XLSX_MAX_TABLE_COLUMNS: number = 64
@@ -536,6 +553,373 @@ export class OfficeOpenXmlTextParser {
     limited.cellCount = totalCells
     limited.truncated = limited.truncated || truncated
     return limited
+  }
+
+  parsePptx(
+    presentationXml: string,
+    presentationRelationshipsXml: string,
+    slides: OfficeSlideSource[],
+    maxCharacters: number = 2 * 1024 * 1024
+  ): OfficeOpenXmlParseResult {
+    const orderedSlides = this.orderPresentationSlides(
+      presentationXml,
+      presentationRelationshipsXml,
+      slides
+    )
+    const blocks: string[] = []
+    for (let index = 0; index < orderedSlides.length; index++) {
+      const slide = orderedSlides[index]
+      const content = this.parsePptxSlide(slide.slideXml)
+      const notes = slide.notesXml === '' ? [] : this.parsePptxNotes(slide.notesXml)
+      if (content.title === '' && content.blocks.length === 0 && notes.length === 0) {
+        continue
+      }
+      const slideNumber = index + 1
+      if (content.title !== '') {
+        blocks.push(`## 幻灯片 ${slideNumber}：${this.sanitizeHeading(content.title)}`)
+      } else {
+        blocks.push(`## 幻灯片 ${slideNumber}`)
+      }
+      for (let blockIndex = 0; blockIndex < content.blocks.length; blockIndex++) {
+        blocks.push(content.blocks[blockIndex])
+      }
+      if (notes.length > 0) {
+        blocks.push(`### 演讲者备注\n${notes.join('\n')}`)
+      }
+    }
+    return this.limitResult(this.normalizeBlocks(blocks), maxCharacters)
+  }
+
+  resolveSlideNotesPath(slideRelationshipsXml: string): string {
+    if (slideRelationshipsXml === '') {
+      return ''
+    }
+    let notesTarget = ''
+    this.tokenizer.parse(slideRelationshipsXml, (token: OfficeXmlToken): void => {
+      if (notesTarget !== '' || token.kind !== OfficeXmlTokenKind.START || token.name !== 'Relationship') {
+        return
+      }
+      const type = token.attribute('Type').toLowerCase()
+      const target = token.attribute('Target')
+      if (target === '') {
+        return
+      }
+      if (type.endsWith('/notesslide') || target.toLowerCase().indexOf('notesslides/') >= 0) {
+        notesTarget = target
+      }
+    })
+    if (notesTarget === '') {
+      return ''
+    }
+    const normalized = this.normalizePackagePath('ppt/slides', notesTarget)
+    if (!normalized.startsWith('ppt/') || !normalized.toLowerCase().endsWith('.xml')) {
+      return ''
+    }
+    return normalized
+  }
+
+  private orderPresentationSlides(
+    presentationXml: string,
+    presentationRelationshipsXml: string,
+    slides: OfficeSlideSource[]
+  ): OfficeSlideSource[] {
+    const sourceByPath: Map<string, OfficeSlideSource> = new Map()
+    for (let index = 0; index < slides.length; index++) {
+      sourceByPath.set(this.normalizePackagePath('', slides[index].path), slides[index])
+    }
+    const relationships = this.parseRelationships(presentationRelationshipsXml)
+    const slideRelationshipIds = this.parsePresentationSlideIds(presentationXml)
+    const ordered: OfficeSlideSource[] = []
+    const usedPaths: Set<string> = new Set()
+    for (let index = 0; index < slideRelationshipIds.length; index++) {
+      const target = relationships.get(slideRelationshipIds[index])
+      if (target === undefined) {
+        continue
+      }
+      const normalizedPath = this.normalizePackagePath('ppt', target)
+      const source = sourceByPath.get(normalizedPath)
+      if (source !== undefined && !usedPaths.has(normalizedPath)) {
+        ordered.push(source)
+        usedPaths.add(normalizedPath)
+      }
+    }
+    for (let index = 0; index < slides.length; index++) {
+      const normalizedPath = this.normalizePackagePath('', slides[index].path)
+      if (!usedPaths.has(normalizedPath)) {
+        ordered.push(slides[index])
+        usedPaths.add(normalizedPath)
+      }
+    }
+    return ordered
+  }
+
+  private parsePresentationSlideIds(presentationXml: string): string[] {
+    const ids: string[] = []
+    if (presentationXml === '') {
+      return ids
+    }
+    this.tokenizer.parse(presentationXml, (token: OfficeXmlToken): void => {
+      if (token.kind === OfficeXmlTokenKind.START && token.name === 'sldId') {
+        const relationshipId = token.attribute('id')
+        if (relationshipId !== '') {
+          ids.push(relationshipId)
+        }
+      }
+    })
+    return ids
+  }
+
+  private parsePptxSlide(slideXml: string): PptxSlideContent {
+    const result = new PptxSlideContent()
+    const titleParts: string[] = []
+    let fallbackDepth = 0
+    let shapeDepth = 0
+    let shapePlaceholderType = ''
+    let inSlideNumberField = false
+    let inParagraph = false
+    let captureText = false
+    let paragraphText = ''
+    let paragraphLevel = 0
+    let paragraphHasBullet = false
+    let tableDepth = 0
+    let currentRows: string[][] = []
+    let currentRow: string[] | null = null
+    let currentCellParagraphs: string[] | null = null
+
+    this.tokenizer.parse(slideXml, (token: OfficeXmlToken): void => {
+      if (token.kind === OfficeXmlTokenKind.START && token.name === 'Fallback') {
+        fallbackDepth += 1
+        return
+      }
+      if (token.kind === OfficeXmlTokenKind.END && token.name === 'Fallback') {
+        if (fallbackDepth > 0) {
+          fallbackDepth -= 1
+        }
+        return
+      }
+      if (fallbackDepth > 0) {
+        return
+      }
+      if (token.kind === OfficeXmlTokenKind.TEXT) {
+        if (captureText && inParagraph && !inSlideNumberField) {
+          paragraphText += token.text
+        }
+        return
+      }
+      if (token.kind === OfficeXmlTokenKind.START) {
+        if (token.name === 'sp') {
+          shapeDepth += 1
+          if (shapeDepth === 1) {
+            shapePlaceholderType = ''
+          }
+          return
+        }
+        if (token.name === 'ph' && shapeDepth === 1) {
+          shapePlaceholderType = token.attribute('type').toLowerCase()
+          return
+        }
+        if (token.name === 'tbl') {
+          if (tableDepth === 0) {
+            currentRows = []
+          }
+          tableDepth += 1
+          return
+        }
+        if (token.name === 'tr' && tableDepth === 1) {
+          currentRow = []
+          return
+        }
+        if (token.name === 'tc' && tableDepth === 1) {
+          currentCellParagraphs = []
+          return
+        }
+        if (token.name === 'p') {
+          inParagraph = true
+          captureText = false
+          inSlideNumberField = false
+          paragraphText = ''
+          paragraphLevel = 0
+          paragraphHasBullet = false
+          return
+        }
+        if (!inParagraph) {
+          return
+        }
+        if (token.name === 'pPr') {
+          paragraphLevel = Math.max(0, this.parseInteger(token.attribute('lvl'), 0))
+        } else if (token.name === 'buChar' || token.name === 'buAutoNum' || token.name === 'buBlip') {
+          paragraphHasBullet = true
+        } else if (token.name === 'buNone') {
+          paragraphHasBullet = false
+        } else if (token.name === 'fld') {
+          if (token.attribute('type').toLowerCase() === 'slidenum') {
+            inSlideNumberField = true
+          }
+        } else if (token.name === 't') {
+          captureText = true
+        } else if (token.name === 'tab') {
+          paragraphText += '    '
+        } else if (token.name === 'br') {
+          paragraphText += '\n'
+        }
+        return
+      }
+
+      if (token.name === 't') {
+        captureText = false
+        return
+      }
+      if (token.name === 'fld') {
+        inSlideNumberField = false
+        return
+      }
+      if (token.name === 'p' && inParagraph) {
+        const normalized = this.normalizeParagraphText(paragraphText)
+        if (normalized !== '') {
+          if (tableDepth > 0 && currentCellParagraphs !== null) {
+            currentCellParagraphs.push(normalized)
+          } else if (shapePlaceholderType !== 'sldnum') {
+            if (shapePlaceholderType === 'title' || shapePlaceholderType === 'ctrtitle') {
+              titleParts.push(normalized.replace(/\n+/g, ' '))
+            } else if (paragraphLevel > 0 || paragraphHasBullet) {
+              result.blocks.push(`${this.repeat('  ', Math.min(8, paragraphLevel))}- ${normalized}`)
+            } else {
+              result.blocks.push(normalized)
+            }
+          }
+        }
+        inParagraph = false
+        captureText = false
+        inSlideNumberField = false
+        return
+      }
+      if (token.name === 'tc' && tableDepth === 1 && currentRow !== null) {
+        currentRow.push(currentCellParagraphs === null ? '' : currentCellParagraphs.join('<br>'))
+        currentCellParagraphs = null
+        return
+      }
+      if (token.name === 'tr' && tableDepth === 1 && currentRow !== null) {
+        currentRows.push(currentRow)
+        currentRow = null
+        return
+      }
+      if (token.name === 'tbl' && tableDepth > 0) {
+        tableDepth -= 1
+        if (tableDepth === 0) {
+          const table = this.renderDocxTable(currentRows)
+          if (table !== '') {
+            result.blocks.push(table)
+          }
+          currentRows = []
+        }
+        return
+      }
+      if (token.name === 'sp' && shapeDepth > 0) {
+        shapeDepth -= 1
+        if (shapeDepth === 0) {
+          shapePlaceholderType = ''
+        }
+      }
+    })
+
+    if (titleParts.length > 0) {
+      result.title = titleParts.join(' ').trim()
+    }
+    return result
+  }
+
+  private parsePptxNotes(notesXml: string): string[] {
+    const notes: string[] = []
+    let fallbackDepth = 0
+    let shapeDepth = 0
+    let shapePlaceholderType = ''
+    let inSlideNumberField = false
+    let inParagraph = false
+    let captureText = false
+    let paragraphText = ''
+
+    this.tokenizer.parse(notesXml, (token: OfficeXmlToken): void => {
+      if (token.kind === OfficeXmlTokenKind.START && token.name === 'Fallback') {
+        fallbackDepth += 1
+        return
+      }
+      if (token.kind === OfficeXmlTokenKind.END && token.name === 'Fallback') {
+        if (fallbackDepth > 0) {
+          fallbackDepth -= 1
+        }
+        return
+      }
+      if (fallbackDepth > 0) {
+        return
+      }
+      if (token.kind === OfficeXmlTokenKind.TEXT) {
+        if (captureText && inParagraph && !inSlideNumberField) {
+          paragraphText += token.text
+        }
+        return
+      }
+      if (token.kind === OfficeXmlTokenKind.START) {
+        if (token.name === 'sp') {
+          shapeDepth += 1
+          if (shapeDepth === 1) {
+            shapePlaceholderType = ''
+          }
+          return
+        }
+        if (token.name === 'ph' && shapeDepth === 1) {
+          shapePlaceholderType = token.attribute('type').toLowerCase()
+          return
+        }
+        if (token.name === 'p') {
+          inParagraph = true
+          captureText = false
+          inSlideNumberField = false
+          paragraphText = ''
+          return
+        }
+        if (!inParagraph) {
+          return
+        }
+        if (token.name === 'fld') {
+          if (token.attribute('type').toLowerCase() === 'slidenum') {
+            inSlideNumberField = true
+          }
+        } else if (token.name === 't') {
+          captureText = true
+        } else if (token.name === 'tab') {
+          paragraphText += '    '
+        } else if (token.name === 'br') {
+          paragraphText += '\n'
+        }
+        return
+      }
+
+      if (token.name === 't') {
+        captureText = false
+        return
+      }
+      if (token.name === 'fld') {
+        inSlideNumberField = false
+        return
+      }
+      if (token.name === 'p' && inParagraph) {
+        const normalized = this.normalizeParagraphText(paragraphText)
+        if (normalized !== '' && shapePlaceholderType !== 'sldnum') {
+          notes.push(normalized)
+        }
+        inParagraph = false
+        captureText = false
+        inSlideNumberField = false
+        return
+      }
+      if (token.name === 'sp' && shapeDepth > 0) {
+        shapeDepth -= 1
+        if (shapeDepth === 0) {
+          shapePlaceholderType = ''
+        }
+      }
+    })
+    return notes
   }
 
   private parseDocxHeadingLevels(stylesXml: string): Map<string, number> {

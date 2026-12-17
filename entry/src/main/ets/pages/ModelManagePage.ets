@@ -52,7 +52,7 @@ import {
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 
-const MODEL_MANAGE_FLOATING_TAB_BAR_HEIGHT = 60
+const MODEL_MANAGE_FLOATING_TAB_BAR_HEIGHT = 52
 const MODEL_MANAGE_FLOATING_TAB_BAR_WIDTH = 280
 const MODEL_MANAGE_FLOATING_TAB_BAR_SIDE_MARGIN = 20
 const MODEL_MANAGE_FLOATING_TAB_BAR_BOTTOM_MARGIN = 12
@@ -956,12 +956,14 @@ struct ModelManagePage {
 
   @Builder
   private FloatingStatusTabBuilder(tabKey: ProviderManageTabKey, icon: Resource, title: Resource) {
-    Column({ space: 2 }) {
+    Column({ space: getAppUiState().hideNavBarLabels ? 0 : 2 }) {
       SymbolGlyph(icon)
-        .fontSize(22)
+        .fontSize(getAppUiState().hideNavBarLabels ? 24 : 21)
         .fontColor([this.currentTabKey === tabKey ? (shouldUseDrawnNavigation() ? Color.White : this.themePrimary) : $r('app.color.text_secondary')])
 
       Text(title)
+        .height(getAppUiState().hideNavBarLabels ? 0 : undefined)
+        .opacity(getAppUiState().hideNavBarLabels ? 0 : 1)
         .fontSize(10)
         .fontWeight(this.currentTabKey === tabKey ? FontWeight.Bold : FontWeight.Medium)
         .fontColor(this.currentTabKey === tabKey ? (shouldUseDrawnNavigation() ? Color.White : this.themePrimary) : $r('app.color.text_secondary'))

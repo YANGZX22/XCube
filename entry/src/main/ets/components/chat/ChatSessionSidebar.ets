@@ -17,7 +17,9 @@ import {
 } from '../../utils/WrappedMaterialSupport'
 import { ChatSessionSidebarHeader, SIDEBAR_HEADER_HEIGHT } from './ChatSessionSidebarHeader'
 import { ChatSidebarNavigation, SIDEBAR_DIVIDER_HEIGHT, SIDEBAR_TAB_HEIGHT, SIDEBAR_TAB_TRAVEL } from './ChatSidebarNavigation'
+import { ConversationIcon } from '../ConversationIcon'
 import { getSettingsTypography } from '../settings/SettingsTypography'
+import { pickLocalizedText } from '../../utils/LocalizedTextUtils'
 
 const SESSION_ROW_HEIGHT: number = 58
 const GROUP_HEADING_MIN_HEIGHT: number = 36
@@ -39,6 +41,8 @@ export struct ChatSessionSidebar {
   @Event onOpenTab: (index: number) => void = () => {}
   @Event onToggleFavorite: (session: ChatSession, onToggled: (archived: boolean) => void) => void = () => {}
   @Event onDelete: (session: ChatSession, onDeleted: () => void) => void = () => {}
+  @Event onRegenerateTitle: (session: ChatSession) => void = () => {}
+  @Event onCustomizeIcon: (session: ChatSession) => void = () => {}
   @Local private searchText: string = ''
   @Local private filter: SessionFilterType = SessionFilterType.ALL
   @Local private menuSessionId: string = ''
@@ -49,6 +53,7 @@ export struct ChatSessionSidebar {
   @Local private listHeight: number = 0
   private readonly listScroller: ListScroller = new ListScroller()
   private loadVersion: number = 0
+  private deferredRefreshTimer: number = -1
   private sessions: ChatSession[] = []
   private menuAnchor: Position | undefined = undefined
 
@@ -70,13 +75,45 @@ export struct ChatSessionSidebar {
   }
 
   aboutToDisappear(): void {
+    this.clearDeferredRefreshTimer()
     this.loadVersion++
+  }
+
+  private clearDeferredRefreshTimer(): void {
+    if (this.deferredRefreshTimer !== -1) {
+      clearTimeout(this.deferredRefreshTimer)
+      this.deferredRefreshTimer = -1
+    }
+  }
+
+  @Computed
+  private get sessionListRefreshAt(): number {
+    return getAppUiState().sessionListRefreshAt
+  }
+
+  @Monitor('sessionListRefreshAt')
+  private onSessionListRefreshChanged(): void {
+    if (this.visible && this.sessionListRefreshAt > 0) {
+      void this.refreshSessions()
+    }
   }
 
   @Monitor('visible')
   private onSidebarVisibilityChanged(): void {
-    if (this.visible) void this.refreshSessions()
-    else {
+    this.clearDeferredRefreshTimer()
+    if (this.visible) {
+      if (this.groups.length === 0) {
+        void this.refreshSessions()
+      } else {
+        // 已有缓存列表时直接复用，待侧栏滑出动画结束后静默刷新，避免二次打开时整表拆建卡顿。
+        this.deferredRefreshTimer = setTimeout((): void => {
+          this.deferredRefreshTimer = -1
+          if (this.visible) {
+            void this.refreshSessions()
+          }
+        }, 240)
+      }
+    } else {
       this.loadVersion++
       this.menuSessionId = ''
     }
@@ -124,7 +161,10 @@ export struct ChatSessionSidebar {
 
   private async refreshSessions(): Promise<void> {
     const version = ++this.loadVersion
-    this.loading = true
+    const showLoadingSpinner = this.groups.length === 0
+    if (showLoadingSpinner) {
+      this.loading = true
+    }
     this.loadFailed = false
     try {
       const sessions = await this.loadSessions()
@@ -135,9 +175,11 @@ export struct ChatSessionSidebar {
     } catch (error) {
       if (version === this.loadVersion) {
         console.error('ChatSessionSidebar', `Failed to load conversations: ${JSON.stringify(error)}`)
-        this.sessions = []
-        this.groups = []
-        this.loadFailed = true
+        if (showLoadingSpinner) {
+          this.sessions = []
+          this.groups = []
+          this.loadFailed = true
+        }
       }
     } finally {
       if (version === this.loadVersion) this.loading = false
@@ -153,6 +195,24 @@ export struct ChatSessionSidebar {
       })
         .contentFont(APP_MENU_ITEM_FONT)
         .onClick((): void => this.onSelect(session))
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.arrow_clockwise')),
+        content: pickLocalizedText('重新生成标题', 'Regenerate Title')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick((): void => {
+          this.menuSessionId = ''
+          this.onRegenerateTitle(session)
+        })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.paintbrush_pointed_waveform')),
+        content: pickLocalizedText('自定义图标', 'Customize Icon')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick((): void => {
+          this.menuSessionId = ''
+          this.onCustomizeIcon(session)
+        })
       MenuItem({
         symbolStartIcon: createMenuSymbolIcon(
           session.isFavorite ? $r('sys.symbol.archivebox_fill') : $r('sys.symbol.archivebox')
@@ -182,6 +242,13 @@ export struct ChatSessionSidebar {
             .height(28)
             .backgroundColor(this.manuscriptAccentDeep)
         }
+        ConversationIcon({
+          ownerId: session.id,
+          iconCategory: session.iconCategory,
+          fallbackTitle: session.title,
+          iconSize: 30,
+          animated: false
+        })
         Column({ space: 3 }) {
           Text(formatSessionTitleForDisplay(session.title))
             .font(getSettingsTypography().itemTitle)
@@ -350,6 +417,7 @@ export struct ChatSessionSidebar {
     }
     .width('100%').height('100%').padding({ left: 12, right: 12 })
     .contentEndOffset(this.listEndInset)
+    .cachedCount(6)
     .edgeEffect(EdgeEffect.Spring).scrollBar(BarState.Auto)
     .onSizeChange((_previous: SizeOptions, current: SizeOptions): void => { this.listHeight = Number(current.height) })
     .onDidScroll((): void => {

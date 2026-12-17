@@ -646,5 +646,15 @@ export default function pythonSandboxRuntimeTest() {
 
       runtime.detachHost(host)
     })
+
+    it('registers_node_vm_builtin_module_in_sandbox_worker_host_html', 0, () => {
+      expect(PYODIDE_HOST_HTML.includes('vm: vmMod')).assertTrue()
+      expect(PYODIDE_HOST_HTML.includes('class VmScript')).assertTrue()
+      expect(PYODIDE_HOST_HTML.includes('createContext:')).assertTrue()
+      expect(PYODIDE_HOST_HTML.includes('runInContext:')).assertTrue()
+      expect(PYODIDE_HOST_HTML.includes('runInNewContext:')).assertTrue()
+      expect(PYODIDE_HOST_HTML.includes('runInThisContext:')).assertTrue()
+      expect(PYODIDE_HOST_HTML.includes('compileFunction:')).assertTrue()
+    })
   })
 }

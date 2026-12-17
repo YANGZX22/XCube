@@ -10,6 +10,8 @@ import { createAppImmersiveMaterial } from '../../utils/AppMaterial'
 import { withColorAlpha } from '../../utils/ColorAlphaUtils'
 import { pickLocalizedText } from '../../utils/LocalizedTextUtils'
 import { shouldUseWrappedMaterial, WrappedMaterialModifier } from '../../utils/WrappedMaterialSupport'
+import { NavIconKey, resolveNavIconActiveColor } from '../../config/NavIconConfig'
+import { NavIcon } from '../NavIcon'
 import { IMMERSIVE_MATERIAL_SHADOW_OUTSET } from '../ImmersiveMaterialBackdrop'
 
 const RAIL_CAPSULE_WIDTH_VP: number = 44
@@ -35,6 +37,7 @@ export struct ExpandedCollapsedSidebarRail {
   @Event onSelectTab: (tabIndex: number) => void = (_tabIndex: number): void => {}
 
   @Local private appState: AppUiState = getAppUiState()
+  @Local private newChatPlayTick: number = 0
 
   private get isManuscriptMode(): boolean {
     return this.appState.visualEffectsMode === VisualEffectsMode.MANUSCRIPT
@@ -86,19 +89,22 @@ export struct ExpandedCollapsedSidebarRail {
   @Builder
   private RailTabButton(
     tabIndex: number,
-    icon: Resource,
-    activeIcon: Resource,
+    navIconKey: NavIconKey,
     label: ResourceStr
   ) {
     Button({ type: ButtonType.Circle, stateEffect: true }) {
-      SymbolGlyph(this.currentTabIndex === tabIndex ? activeIcon : icon)
-        .fontSize(18)
-        .fontColor([this.currentTabIndex === tabIndex ? this.appState.themePrimary : this.appState.themeTextPrimary])
+      NavIcon({
+        iconKey: navIconKey,
+        iconSize: 20,
+        active: this.currentTabIndex === tabIndex
+      })
     }
     .width(RAIL_BUTTON_SIZE_VP)
     .height(RAIL_BUTTON_SIZE_VP)
     .padding(0)
-    .backgroundColor(this.currentTabIndex === tabIndex ? this.activeHighlightColor : Color.Transparent)
+    .backgroundColor(this.currentTabIndex === tabIndex
+      ? withColorAlpha(resolveNavIconActiveColor(navIconKey, this.appState.isDarkMode), this.appState.isDarkMode ? '28' : '18')
+      : Color.Transparent)
     .accessibilityText(typeof label === 'string' ? label : '')
     .onClick((): void => this.onSelectTab(tabIndex))
   }
@@ -125,25 +131,33 @@ export struct ExpandedCollapsedSidebarRail {
 
       this.RailTabButton(
         INDEX_TAB_ASSISTANTS,
-        $r('sys.symbol.person'),
-        $r('sys.symbol.person_fill'),
+        NavIconKey.ASSISTANTS,
         $r('app.string.tab_assistants')
       )
-      this.RailActionButton(
-        $r('sys.symbol.plus'),
-        $r('app.string.chat_new_conversation'),
-        (): void => this.onNewChat()
-      )
+      Button({ type: ButtonType.Circle, stateEffect: true }) {
+        NavIcon({
+          iconKey: NavIconKey.ADD,
+          iconSize: 20,
+          playTick: this.newChatPlayTick
+        })
+      }
+      .width(RAIL_BUTTON_SIZE_VP)
+      .height(RAIL_BUTTON_SIZE_VP)
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .accessibilityText($r('app.string.chat_new_conversation'))
+      .onClick((): void => {
+        this.newChatPlayTick += 1
+        this.onNewChat()
+      })
       this.RailTabButton(
         INDEX_TAB_KNOWLEDGE,
-        $r('sys.symbol.externaldrive'),
-        $r('sys.symbol.externaldrive_fill'),
+        NavIconKey.KNOWLEDGE,
         $r('app.string.tab_knowledge')
       )
       this.RailTabButton(
         INDEX_TAB_SETTINGS,
-        $r('sys.symbol.gearshape'),
-        $r('sys.symbol.gearshape_fill'),
+        NavIconKey.SETTINGS,
         $r('app.string.tab_settings')
       )
     }

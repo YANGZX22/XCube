@@ -2,8 +2,10 @@ import { SETTINGS_HEADING_CONTENT_GAP } from '../settings/SettingsTypography'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../ImmersiveListSurface'
 import { bundleManager } from '@kit.AbilityKit'
 import { SettingsRouteName } from '../../config/SettingsRouteName'
+import { resolveSettingsIconKeyByRoute } from '../../config/SettingsIconConfig'
+import { SettingsIcon } from '../SettingsIcon'
 import { VisualEffectsMode } from '../../models/ThemeColors'
-import { getAppUiState } from '../../state/AppUiState'
+import { bumpSettingsIconPlayEpoch, getAppUiState } from '../../state/AppUiState'
 import {
   MANUSCRIPT_BODY_FONT,
   MANUSCRIPT_HEADING_FONT,
@@ -43,6 +45,8 @@ export struct IndexSettingsPanel {
     return getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT
   }
   @Local versionName: string = ''
+  @Local private lastTappedRouteName: string = ''
+  @Local private rowTapPlayTick: number = 0
 
   @Param sidebarMode: boolean = false
   @Param selectedRouteName: string = ''
@@ -64,6 +68,7 @@ export struct IndexSettingsPanel {
   @Event onOpenAbout: () => void = () => {}
 
   aboutToAppear(): void {
+    bumpSettingsIconPlayEpoch()
     try {
       const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT)
       this.versionName = info.versionName
@@ -261,18 +266,12 @@ export struct IndexSettingsPanel {
   }
 
   @Builder
-  private PrefixIcon(icon: Resource) {
-    Column() {
-      SymbolGlyph(icon)
-        .fontSize(this.sidebarMode ? 18 : 17)
-        .fontColor([this.themePrimary])
-    }
-    .width(this.sidebarMode ? 32 : 30)
-    .height(this.sidebarMode ? 32 : 30)
-    .borderRadius(this.sidebarMode ? 11 : 10)
-    .backgroundColor(this.themePrimaryLight)
-    .justifyContent(FlexAlign.Center)
-    .alignItems(HorizontalAlign.Center)
+  private PrefixIcon(routeKey: string) {
+    SettingsIcon({
+      iconKey: resolveSettingsIconKeyByRoute(routeKey),
+      iconSize: 36,
+      tapPlayTick: this.lastTappedRouteName === routeKey ? this.rowTapPlayTick : 0
+    })
   }
 
   @Builder
@@ -328,7 +327,7 @@ export struct IndexSettingsPanel {
     } else {
       Column() {
         Row({ space: 12 }) {
-          this.PrefixIcon(item.icon)
+          this.PrefixIcon(item.key)
           this.ItemText(item)
           if (this.hasRowAction(item)) {
             this.ChevronSuffix()
@@ -344,6 +343,8 @@ export struct IndexSettingsPanel {
         .backgroundColor(this.isSelectedItem(item) ? this.themePrimaryLight : Color.Transparent)
         .borderRadius(this.sidebarMode ? 16 : 14)
         .onClick(() => {
+          this.lastTappedRouteName = item.key
+          this.rowTapPlayTick += 1
           const rowAction = item.action
           if (rowAction !== null && rowAction !== undefined) {
             rowAction()
@@ -353,7 +354,7 @@ export struct IndexSettingsPanel {
         if (!isLast) {
           Divider()
             .color(this.themeDivider)
-            .margin({ left: this.sidebarMode ? 62 : 58, right: 12 })
+            .margin({ left: this.sidebarMode ? 66 : 64, right: 12 })
         }
       }
     }

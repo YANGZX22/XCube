@@ -6,6 +6,7 @@ import {
   resolveAgentStatusIconResource
 } from '../config/AgentStatusConfig'
 import { getAppUiState } from '../state/AppUiState'
+import { AgentStatusGpuIcon } from './AgentStatusGpuRenderer'
 
 const OUTCOME_SETTLE_BUFFER_MS: number = 120
 // 在循环 SMIL 动画回绕到第 0 帧前预留 40ms 提前切换为静态结束态，避免定时器抖动导致闪回第一帧。
@@ -32,10 +33,10 @@ export struct AgentStatusIcon {
   @Local private outcomeSettled: boolean = false
   @Local private outcomePlaying: boolean = false
   @Local private finishingCycle: boolean = false
+  @Local private playingOnceOnAppear: boolean = false
   private settleTimer: number = -1
   private cycleTimer: number = -1
   private cycleStartedAtMs: number = 0
-  private playingOnceOnAppear: boolean = false
   private hasSyncedActiveDecode: boolean = false
   private wasAnimated: boolean = false
 
@@ -47,7 +48,7 @@ export struct AgentStatusIcon {
   }
 
   private get motionBlocked(): boolean {
-    return this.reduceMotion || getAppUiState().appInBackground
+    return this.reduceMotion || !getAppUiState().animatedIconsEnabled || getAppUiState().appInBackground
   }
 
   aboutToAppear(): void {
@@ -254,28 +255,34 @@ export struct AgentStatusIcon {
   }
 
   @Computed
+  private get isSingleShotGpuPlayback(): boolean {
+    return isAgentStatusOutcome(this.status) || this.playingOnceOnAppear
+  }
+
+  @Computed
   private get imageKey(): string {
-    return `${this.status}:${this.shouldAnimate ? 'a' : 's'}:${getAppUiState().isDarkMode ? 'd' : 'l'}`
+    return `${this.status}:s:${getAppUiState().isDarkMode ? 'd' : 'l'}`
   }
 
   build() {
-    ForEach([this.imageKey], (_key: string) => {
-      Image(resolveAgentStatusIconResource(this.status, this.shouldAnimate))
-        .width(this.iconSize)
-        .height(this.iconSize)
-        .objectFit(ImageFit.Contain)
-        // 动态 SMIL 图标走 SVG2 管线；静态结束态图标走标准 Skia SVG 管线以确保多色与描边 100% 稳定。
-        .supportSvg2(this.shouldAnimate)
-        .syncLoad(true)
-        .draggable(false)
-        .flexShrink(0)
-        .hitTestBehavior(HitTestMode.None)
-        .accessibilityLevel('no')
-        .onComplete((event) => {
-          if (event !== undefined && event.loadingStatus === 1) {
-            this.handleActiveImageComplete()
-          }
-        })
-    }, (key: string) => key)
+    if (this.shouldAnimate) {
+      AgentStatusGpuIcon({
+        status: this.status,
+        iconSize: this.iconSize,
+        iterations: this.isSingleShotGpuPlayback ? 1 : -1
+      })
+    } else {
+      ForEach([this.imageKey], (_key: string) => {
+        Image(resolveAgentStatusIconResource(this.status, false))
+          .width(this.iconSize)
+          .height(this.iconSize)
+          .objectFit(ImageFit.Contain)
+          .syncLoad(true)
+          .draggable(false)
+          .flexShrink(0)
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no')
+      }, (key: string) => key)
+    }
   }
 }

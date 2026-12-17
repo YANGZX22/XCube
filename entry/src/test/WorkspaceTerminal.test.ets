@@ -15,6 +15,7 @@ import {
   sanitizeAttachmentWorkspaceFileName,
   WorkspaceTerminalExecutionOptions
 } from '../main/ets/services/WorkspaceTerminalService'
+import { encodeUtf8Bytes } from '../main/ets/services/terminal/TerminalVirtualFs'
 import {
   buildSplitDiffRows,
   computeUnifiedTextDiff,
@@ -486,6 +487,51 @@ export default function workspaceTerminalTest() {
         expect(roRes.stderr.includes('只读')).assertTrue()
       } finally {
         fontRegistry.clearTestSystemFonts()
+        terminal.resetSessionEnvironment(sessionId)
+      }
+    })
+
+    it('writes_heredoc_and_redirection_files_safely_including_empty_strings', 0, async () => {
+      const emptyBytes = encodeUtf8Bytes('')
+      expect(emptyBytes.byteLength).assertEqual(0)
+      expect(encodeUtf8Bytes('hello').byteLength).assertEqual(5)
+
+      const terminal = getWorkspaceTerminalService()
+      const sessionId = 'test_session_redir_and_heredoc_writes'
+      terminal.resetSessionEnvironment(sessionId)
+      try {
+        const opts = new WorkspaceTerminalExecutionOptions()
+        opts.sessionId = sessionId
+        opts.command = [
+          'set -e',
+          "cat > /tmp/verify.py << 'EOF'",
+          'def add(a, b):',
+          '    return a + b',
+          'print(add(1, 2))',
+          'EOF',
+          "echo 'print(42)' > /tmp/t1.py",
+          'printf "line1\\nline2\\n" > /tmp/p.txt',
+          'printf "" > /tmp/empty.txt',
+          'echo "extra" >> /tmp/p.txt',
+          'wc -c /tmp/verify.py /tmp/t1.py /tmp/p.txt /tmp/empty.txt'
+        ].join('\n')
+
+        const res = await terminal.executeCommand(opts)
+        expect(res.ok).assertTrue()
+        expect(res.stderr).assertEqual('')
+        expect(res.stdout.includes('def add')).assertFalse()
+        expect(res.stdout.includes('/tmp/verify.py')).assertTrue()
+        expect(res.stdout.includes('0 /tmp/empty.txt')).assertTrue()
+
+        const readOpts = new WorkspaceTerminalExecutionOptions()
+        readOpts.sessionId = sessionId
+        readOpts.command = 'cat /tmp/verify.py && echo "---" && cat /tmp/t1.py && echo "---" && cat /tmp/p.txt'
+        const readRes = await terminal.executeCommand(readOpts)
+        expect(readRes.ok).assertTrue()
+        expect(readRes.stdout).assertEqual(
+          'def add(a, b):\n    return a + b\nprint(add(1, 2))\n---\nprint(42)\n---\nline1\nline2\nextra\n'
+        )
+      } finally {
         terminal.resetSessionEnvironment(sessionId)
       }
     })

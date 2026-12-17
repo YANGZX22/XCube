@@ -117,7 +117,7 @@ struct PlanActiveDotsIndicator {
   @Param reduceMotion: boolean = false
 
   private get animateDots(): boolean {
-    return !this.reduceMotion && !getAppUiState().appInBackground
+    return !this.reduceMotion && getAppUiState().animatedIconsEnabled && !getAppUiState().appInBackground
   }
 
   private get resolvedColor(): ResourceColor {
@@ -175,6 +175,7 @@ export struct PlanPanel {
   @Param steps: PlanStep[] = []
   @Event onClosePanel: () => void = (): void => {}
   @Local private reduceMotion: boolean = false
+  @Local private hasObservedIncomplete: boolean = false
 
   private readonly onReducedMotionChange = (enabled: boolean): void => {
     this.reduceMotion = enabled
@@ -183,6 +184,16 @@ export struct PlanPanel {
   aboutToAppear(): void {
     this.reduceMotion = accessibility.isAnimationReduceEnabledSync()
     accessibility.onAnimationReduceStateChange(this.onReducedMotionChange)
+    if (this.getPlanHeaderStatusKey() === AgentStatusKey.PLANNING) {
+      this.hasObservedIncomplete = true
+    }
+  }
+
+  @Monitor('steps')
+  onPlanStepsChange(): void {
+    if (this.getPlanHeaderStatusKey() === AgentStatusKey.PLANNING) {
+      this.hasObservedIncomplete = true
+    }
   }
 
   aboutToDisappear(): void {
@@ -373,6 +384,7 @@ export struct PlanPanel {
         AgentStatusIcon({
           status: this.getPlanHeaderStatusKey(),
           animated: this.getActiveCount() > 0,
+          playOutcomeAnimation: this.hasObservedIncomplete && this.getPlanHeaderStatusKey() === AgentStatusKey.DONE,
           iconSize: 18
         })
 

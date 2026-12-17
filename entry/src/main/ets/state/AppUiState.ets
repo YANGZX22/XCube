@@ -1,3 +1,4 @@
+import { accessibility } from '@kit.AccessibilityKit'
 import { AppStorageV2, UIUtils } from '@kit.ArkUI'
 import { AppStorageKeys } from '../config/AppStorageKeys'
 import { MaterialEffectPreset } from '../config/MaterialEffectPreset'
@@ -89,7 +90,46 @@ export class AppUiState {
   @Trace cardMaterialPreset: number = MaterialEffectPreset.BALANCED
   @Trace lightColorMode: string = 'default'
   @Trace forceWrappedMaterialBlur: boolean = false
+  @Trace animatedIconsEnabled: boolean = true
+  @Trace reduceMotion: boolean = false
+  @Trace personalizedConversationIconsEnabled: boolean = true
+  @Trace tabletSidebarShowConversationIcons: boolean = false
+  @Trace hideNavBarLabels: boolean = false
   @Trace suppressInitialChatAutoFocus: boolean = false
+  @Trace conversationIconPlayEpoch: number = 1
+  @Trace conversationIconCacheVersion: number = 0
+  @Trace knowledgeIconPlayEpoch: number = 1
+  @Trace knowledgeIconCacheVersion: number = 0
+  @Trace settingsIconPlayEpoch: number = 1
+  @Trace navIconPlayEpoch: number = 1
+}
+
+let reduceMotionObserverInitialized: boolean = false
+
+function ensureReduceMotionObserver(state: AppUiState): void {
+  try {
+    state.reduceMotion = accessibility.isAnimationReduceEnabledSync()
+  } catch (_error) {
+    state.reduceMotion = false
+  }
+  if (reduceMotionObserverInitialized) {
+    return
+  }
+  reduceMotionObserverInitialized = true
+  try {
+    accessibility.onAnimationReduceStateChange((enabled: boolean): void => {
+      getAppUiState().reduceMotion = enabled
+    })
+  } catch (_error) {
+  }
+}
+
+export function notifyConversationIconCacheUpdated(): void {
+  getAppUiState().conversationIconCacheVersion += 1
+}
+
+export function notifyKnowledgeIconCacheUpdated(): void {
+  getAppUiState().knowledgeIconCacheVersion += 1
 }
 
 function readStorageValue<T>(key: string, fallback: T): T {
@@ -300,6 +340,18 @@ function applyAppUiStateValue<T extends string | number | boolean>(state: AppUiS
     case AppStorageKeys.FORCE_WRAPPED_MATERIAL_BLUR:
       state.forceWrappedMaterialBlur = value as boolean
       return
+    case AppStorageKeys.ANIMATED_ICONS_ENABLED:
+      state.animatedIconsEnabled = value as boolean
+      return
+    case AppStorageKeys.PERSONALIZED_CONVERSATION_ICONS_ENABLED:
+      state.personalizedConversationIconsEnabled = value as boolean
+      return
+    case AppStorageKeys.TABLET_SIDEBAR_SHOW_CONVERSATION_ICONS:
+      state.tabletSidebarShowConversationIcons = value as boolean
+      return
+    case AppStorageKeys.HIDE_NAV_BAR_LABELS:
+      state.hideNavBarLabels = value as boolean
+      return
     default:
       return
   }
@@ -430,6 +482,15 @@ function createAppUiStateFromStorage(): AppUiState {
     readStorageValue<string>(AppStorageKeys.LIGHT_COLOR_MODE, 'default'))
   applyAppUiStateValue(state, AppStorageKeys.FORCE_WRAPPED_MATERIAL_BLUR,
     readStorageValue<boolean>(AppStorageKeys.FORCE_WRAPPED_MATERIAL_BLUR, false))
+  applyAppUiStateValue(state, AppStorageKeys.ANIMATED_ICONS_ENABLED,
+    readStorageValue<boolean>(AppStorageKeys.ANIMATED_ICONS_ENABLED, true))
+  applyAppUiStateValue(state, AppStorageKeys.PERSONALIZED_CONVERSATION_ICONS_ENABLED,
+    readStorageValue<boolean>(AppStorageKeys.PERSONALIZED_CONVERSATION_ICONS_ENABLED, true))
+  applyAppUiStateValue(state, AppStorageKeys.TABLET_SIDEBAR_SHOW_CONVERSATION_ICONS,
+    readStorageValue<boolean>(AppStorageKeys.TABLET_SIDEBAR_SHOW_CONVERSATION_ICONS, false))
+  applyAppUiStateValue(state, AppStorageKeys.HIDE_NAV_BAR_LABELS,
+    readStorageValue<boolean>(AppStorageKeys.HIDE_NAV_BAR_LABELS, false))
+  ensureReduceMotionObserver(state)
   return state
 }
 
@@ -511,6 +572,10 @@ export function syncAppUiStateFromStorage(): void {
   state.cardMaterialPreset = freshState.cardMaterialPreset
   state.lightColorMode = freshState.lightColorMode
   state.forceWrappedMaterialBlur = freshState.forceWrappedMaterialBlur
+  state.animatedIconsEnabled = freshState.animatedIconsEnabled
+  state.personalizedConversationIconsEnabled = freshState.personalizedConversationIconsEnabled
+  state.tabletSidebarShowConversationIcons = freshState.tabletSidebarShowConversationIcons
+  state.hideNavBarLabels = freshState.hideNavBarLabels
 }
 
 export function applyThemeToAppUiState(themeId: string, colors: ThemeColorConfig): void {
@@ -673,6 +738,14 @@ function resolveAppUiStatePath(path: string): string {
       return 'lightColorMode'
     case AppStorageKeys.FORCE_WRAPPED_MATERIAL_BLUR:
       return 'forceWrappedMaterialBlur'
+    case AppStorageKeys.ANIMATED_ICONS_ENABLED:
+      return 'animatedIconsEnabled'
+    case AppStorageKeys.PERSONALIZED_CONVERSATION_ICONS_ENABLED:
+      return 'personalizedConversationIconsEnabled'
+    case AppStorageKeys.TABLET_SIDEBAR_SHOW_CONVERSATION_ICONS:
+      return 'tabletSidebarShowConversationIcons'
+    case AppStorageKeys.HIDE_NAV_BAR_LABELS:
+      return 'hideNavBarLabels'
     default:
       return path
   }
@@ -689,4 +762,146 @@ export function observeAppUiState(paths: string | string[], callback: () => void
   return (): void => {
     UIUtils.clearMonitor(getAppUiState(), monitorPaths, monitorCallback)
   }
+}
+
+const CONVERSATION_ICON_TRANSITION_DEFER_MS: number = 360
+const CONVERSATION_ICON_MOUNT_GRACE_MS: number = 60
+let lastConversationIconBumpAtMs: number = 0
+let conversationIconPlayTargetAtMs: number = 0
+let conversationIconMountWindowOpen: boolean = false
+
+export function bumpConversationIconPlayEpoch(force: boolean = false): void {
+  const now = Date.now()
+  if (!force && now - lastConversationIconBumpAtMs < 400) {
+    return
+  }
+  lastConversationIconBumpAtMs = now
+  conversationIconPlayTargetAtMs = now + CONVERSATION_ICON_TRANSITION_DEFER_MS
+  conversationIconMountWindowOpen = true
+  getAppUiState().conversationIconPlayEpoch += 1
+}
+
+export function closeConversationIconMountWindow(): void {
+  conversationIconMountWindowOpen = false
+}
+
+export function getConversationIconEntryPlayDelayMs(): number {
+  if (!conversationIconMountWindowOpen) {
+    return -1
+  }
+  const remaining = conversationIconPlayTargetAtMs - Date.now()
+  if (remaining < -CONVERSATION_ICON_MOUNT_GRACE_MS) {
+    conversationIconMountWindowOpen = false
+    return -1
+  }
+  return Math.max(0, remaining)
+}
+
+export function getConversationIconEpochPlayDelayMs(): number {
+  const remaining = conversationIconPlayTargetAtMs - Date.now()
+  return remaining > 0 ? remaining : CONVERSATION_ICON_TRANSITION_DEFER_MS
+}
+
+let lastKnowledgeIconBumpAtMs: number = 0
+let knowledgeIconPlayTargetAtMs: number = 0
+let knowledgeIconMountWindowOpen: boolean = false
+
+export function bumpKnowledgeIconPlayEpoch(force: boolean = false): void {
+  const now = Date.now()
+  if (!force && now - lastKnowledgeIconBumpAtMs < 400) {
+    return
+  }
+  lastKnowledgeIconBumpAtMs = now
+  knowledgeIconPlayTargetAtMs = now + CONVERSATION_ICON_TRANSITION_DEFER_MS
+  knowledgeIconMountWindowOpen = true
+  getAppUiState().knowledgeIconPlayEpoch += 1
+}
+
+export function closeKnowledgeIconMountWindow(): void {
+  knowledgeIconMountWindowOpen = false
+}
+
+export function getKnowledgeIconEntryPlayDelayMs(): number {
+  if (!knowledgeIconMountWindowOpen) {
+    return -1
+  }
+  const remaining = knowledgeIconPlayTargetAtMs - Date.now()
+  if (remaining < -CONVERSATION_ICON_MOUNT_GRACE_MS) {
+    knowledgeIconMountWindowOpen = false
+    return -1
+  }
+  return Math.max(0, remaining)
+}
+
+export function getKnowledgeIconEpochPlayDelayMs(): number {
+  const remaining = knowledgeIconPlayTargetAtMs - Date.now()
+  return remaining > 0 ? remaining : CONVERSATION_ICON_TRANSITION_DEFER_MS
+}
+
+let lastSettingsIconBumpAtMs: number = 0
+let settingsIconPlayTargetAtMs: number = 0
+let settingsIconMountWindowOpen: boolean = false
+
+export function bumpSettingsIconPlayEpoch(force: boolean = false): void {
+  const now = Date.now()
+  if (!force && now - lastSettingsIconBumpAtMs < 400) {
+    return
+  }
+  lastSettingsIconBumpAtMs = now
+  settingsIconPlayTargetAtMs = now + CONVERSATION_ICON_TRANSITION_DEFER_MS
+  settingsIconMountWindowOpen = true
+  getAppUiState().settingsIconPlayEpoch += 1
+}
+
+export function closeSettingsIconMountWindow(): void {
+  settingsIconMountWindowOpen = false
+}
+
+export function getSettingsIconEntryPlayDelayMs(): number {
+  if (!settingsIconMountWindowOpen) {
+    return -1
+  }
+  const remaining = settingsIconPlayTargetAtMs - Date.now()
+  if (remaining < -CONVERSATION_ICON_MOUNT_GRACE_MS) {
+    settingsIconMountWindowOpen = false
+    return -1
+  }
+  return Math.max(0, remaining)
+}
+
+export function getSettingsIconEpochPlayDelayMs(): number {
+  const remaining = settingsIconPlayTargetAtMs - Date.now()
+  return remaining > 0 ? remaining : CONVERSATION_ICON_TRANSITION_DEFER_MS
+}
+
+let lastNavIconBumpAtMs: number = 0
+let navIconPlayTargetAtMs: number = 0
+let navIconMountWindowOpen: boolean = false
+
+export function bumpNavIconPlayEpoch(force: boolean = false): void {
+  const now = Date.now()
+  if (!force && now - lastNavIconBumpAtMs < 400) {
+    return
+  }
+  lastNavIconBumpAtMs = now
+  navIconPlayTargetAtMs = now + CONVERSATION_ICON_TRANSITION_DEFER_MS
+  navIconMountWindowOpen = true
+  getAppUiState().navIconPlayEpoch += 1
+}
+
+export function getNavIconEntryPlayDelayMs(): number {
+  if (!navIconMountWindowOpen) {
+    return -1
+  }
+  const remaining = navIconPlayTargetAtMs - Date.now()
+  if (remaining < -CONVERSATION_ICON_MOUNT_GRACE_MS) {
+    navIconMountWindowOpen = false
+    return -1
+  }
+  return Math.max(0, remaining)
+}
+
+export function getNavIconEpochPlayDelayMs(): number {
+  const remaining = navIconPlayTargetAtMs - Date.now()
+  return remaining > 0 ? remaining : CONVERSATION_ICON_TRANSITION_DEFER_MS
 }

@@ -90,7 +90,7 @@
     },
     {
       "name": "knowledge_empty_hint",
-      "value": "点击 + 上传 DOCX、XLSX、PDF、TXT、Markdown 或图片文件。"
+      "value": "点击 + 上传 DOCX、XLSX、PPTX、PDF、TXT、Markdown 或图片文件。"
     },
     {
       "name": "knowledge_search_files",
@@ -107,6 +107,10 @@
     {
       "name": "knowledge_spreadsheets",
       "value": "表格"
+    },
+    {
+      "name": "knowledge_presentations",
+      "value": "演示文稿"
     },
     {
       "name": "knowledge_text_files",
@@ -186,7 +190,7 @@
     },
     {
       "name": "knowledge_usage_message",
-      "value": "知识库可以让 AI 参考文件来回答问题，例如课程资料、笔记或产品说明。\n\n① 添加文件：点击右下角的加号，上传 DOCX、XLSX、PDF、TXT、Markdown 或图片。应用会在本机解析 Office 文档并建立可检索的索引；图片和扫描版 PDF 中的文字会自动识别。\n\n② 管理文件：按文件名搜索或按类型筛选，点文件名可预览。点文件右侧的更多按钮可重建索引或删除文件，也可以右滑更新、左滑删除。已授权的邮箱可通过“导入邮件”添加内容。\n\n③ 开始使用：在聊天页打开“知识库”开关，像平常一样提问即可。AI 认为有帮助时，会自动在你的文件里查找——既按关键词匹配，也按含义匹配，所以就算你的用词和原文不完全一样，也能找到相关段落（需所选模型支持工具调用）。\n\n只有 AI 实际发起查找时才会读取文件内容，并且每次只把最相关的少量片段提供给 AI，不会发送整份文件。"
+      "value": "知识库可以让 AI 参考文件来回答问题，例如课程资料、笔记或产品说明。\n\n① 添加文件：点击右下角的加号，上传 DOCX、XLSX、PPTX、PDF、TXT、Markdown 或图片。应用会在本机解析 Office 文档并建立可检索的索引；图片和扫描版 PDF 中的文字会自动识别。\n\n② 管理文件：按文件名搜索或按类型筛选，点文件名可预览。点文件右侧的更多按钮可重建索引或删除文件，也可以右滑更新、左滑删除。已授权的邮箱可通过“导入邮件”添加内容。\n\n③ 开始使用：在聊天页打开“知识库”开关，像平常一样提问即可。AI 认为有帮助时，会自动在你的文件里查找——既按关键词匹配，也按含义匹配，所以就算你的用词和原文不完全一样，也能找到相关段落（需所选模型支持工具调用）。\n\n只有 AI 实际发起查找时才会读取文件内容，并且每次只把最相关的少量片段提供给 AI，不会发送整份文件。"
     },
     {
       "name": "knowledge_usage_label",
@@ -602,7 +606,7 @@
     },
     {
       "name": "settings_appearance_desc",
-      "value": "显示模式、主题配色和字体大小"
+      "value": "深色模式、主题配色与字号"
     },
     {
       "name": "appearance_display_mode_title",
@@ -653,6 +657,10 @@
       "value": "主题"
     },
     {
+      "name": "appearance_tab_components",
+      "value": "组件"
+    },
+    {
       "name": "appearance_tab_font",
       "value": "字体"
     },
@@ -694,7 +702,7 @@
     },
     {
       "name": "settings_language_desc",
-      "value": "选择应用界面的显示语言"
+      "value": "应用界面的显示语言"
     },
     {
       "name": "settings_model_config",
@@ -706,7 +714,7 @@
     },
     {
       "name": "settings_model_manage_desc",
-      "value": "配置 AI 服务商"
+      "value": "连接 AI 服务商与 API 密钥"
     },
     {
       "name": "settings_app_settings",
@@ -718,7 +726,7 @@
     },
     {
       "name": "settings_tools_center_desc",
-      "value": "查看内置工具并配置联网搜索服务"
+      "value": "内置工具与配套服务"
     },
     {
       "name": "settings_hand_adaptive",
@@ -726,7 +734,7 @@
     },
     {
       "name": "settings_hand_adaptive_desc",
-      "value": "根据握持手调整控件位置，方便单手操作"
+      "value": "自动将控件贴近握持手一侧"
     },
     {
       "name": "hand_adaptive_title",
@@ -746,11 +754,11 @@
     },
     {
       "name": "hand_adaptive_follow_target_desc",
-      "value": "所选控件靠近握持手，另一控件位于另一侧。关闭后保留选择，恢复默认位置。"
+      "value": "选择靠近握持手的组件。关闭则恢复默认位置。"
     },
     {
       "name": "hand_adaptive_follow_taskbar",
-      "value": "任务栏"
+      "value": "导航栏"
     },
     {
       "name": "hand_adaptive_follow_plus",
@@ -762,7 +770,7 @@
     },
     {
       "name": "hand_adaptive_unsupported_tip",
-      "value": "当前设备可能不支持握持手感知（801），底部栏与按钮将保持默认位置。"
+      "value": "当前设备不支持握持手感知"
     },
     {
       "name": "settings_notifications",
@@ -770,7 +778,7 @@
     },
     {
       "name": "settings_notifications_desc",
-      "value": "管理回复完成与失败提醒"
+      "value": "回复完成或失败时的消息提醒"
     },
     {
       "name": "notification_enabled_title",
@@ -846,7 +854,7 @@
     },
     {
       "name": "settings_export_data_desc",
-      "value": "导出对话、附件和配置"
+      "value": "保存对话、附件与各项配置"
     },
     {
       "name": "settings_import_data",
@@ -854,7 +862,7 @@
     },
     {
       "name": "settings_import_data_desc",
-      "value": "从备份文件恢复数据"
+      "value": "从备份文件恢复本地数据"
     },
     {
       "name": "settings_usage_stats_group",
@@ -866,7 +874,7 @@
     },
     {
       "name": "settings_usage_stats_desc",
-      "value": "查看会话、模型调用与预估计费"
+      "value": "会话、模型用量与预估费用"
     },
     {
       "name": "usage_stats_range_all",
@@ -1066,7 +1074,7 @@
     },
     {
       "name": "settings_default_model_desc",
-      "value": "聊天、标题生成、搜索优化"
+      "value": "聊天、标题与搜索所用的默认模型"
     },
     {
       "name": "edit_chat_title",
@@ -2025,6 +2033,10 @@
       "value": "语言"
     },
     {
+      "name": "default_model_variable_icon_category",
+      "value": "图标分类"
+    },
+    {
       "name": "default_model_reset_prompt",
       "value": "重置为默认"
     },
@@ -2102,7 +2114,7 @@
     },
     {
       "name": "settings_system_prompt_desc",
-      "value": "设置助手回复的语气和格式"
+      "value": "规范每次回复风格的全局指令"
     },
     {
       "name": "settings_chat_input",
@@ -2110,7 +2122,7 @@
     },
     {
       "name": "settings_chat_input_desc",
-      "value": "输入与消息展示设置"
+      "value": "输入方式与消息显示效果"
     },
     {
       "name": "chat_input_independent_send_button_title",
@@ -2878,7 +2890,7 @@
     },
     {
       "name": "settings_webdav_sync_desc",
-      "value": "通过 WebDAV 上传/下载备份"
+      "value": "与 WebDAV 服务器同步备份"
     },
     {
       "name": "webdav_section_config",
@@ -3046,7 +3058,7 @@
     },
     {
       "name": "settings_tts_desc",
-      "value": "播报服务商与音色"
+      "value": "语音引擎与离线播报音色"
     },
     {
       "name": "tts_enabled_title",

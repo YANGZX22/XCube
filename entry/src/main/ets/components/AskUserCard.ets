@@ -41,6 +41,7 @@ export struct AskUserCard {
   // 合并进条目块时由外层统一提供边框、材质与投影，卡片自身只出内容
   @Param embedded: boolean = false
   @Param surfaceProvided: boolean = false
+  @Param playIntroAnimation: boolean = false
   @Param resultContent: string = ''
   @Param resultContents: string[] = []
   @Param pendingCount: number = 1
@@ -370,6 +371,7 @@ export struct AskUserCard {
           status: this.isAnswered ? AgentStatusKey.DONE : AgentStatusKey.AWAITING,
           animated: !this.isAnswered,
           playOutcomeAnimation: this.hasObservedPending && this.isAnswered,
+          playOnceOnAppear: this.playIntroAnimation && this.isAnswered,
           iconSize: this.compactMode ? 16 : 18
         })
         Row() {
