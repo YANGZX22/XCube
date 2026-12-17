@@ -83,6 +83,7 @@ export struct KnowledgeBasePanel {
   @Param titleActionPitch: number = 0
   @Param bottomSpacerHeight: number = 100
   @Param splitPreviewMode: boolean = false
+  @Param useCrossLayerSwipeUpdate: boolean = false
   @Param splitListPaneWidth: number = 340
   @Param leadingInsetVp: number = 0
   @Param splitTitleBarOptions: HdsNavigationTitleBarOptions | undefined = undefined
@@ -1154,12 +1155,16 @@ export struct KnowledgeBasePanel {
     this.swipeOverlayOpacity = 0
   }
 
+  private shouldUseCrossLayerSwipeUpdate(): boolean {
+    return this.splitPreviewMode || this.useCrossLayerSwipeUpdate
+  }
+
   private getSwipeUpdateTargetX(): number {
     return this.leadingInsetVp + this.listHorizontalPadding
   }
 
   private recordRowVerticalBounds(docId: string, area: Area): void {
-    if (!this.splitPreviewMode) {
+    if (!this.shouldUseCrossLayerSwipeUpdate()) {
       return
     }
     const y = Number(area.globalPosition.y)
@@ -1210,8 +1215,8 @@ export struct KnowledgeBasePanel {
       }
     }
 
-    // 仅在平板宽屏分栏模式下使用跨层滑入动画，竖屏保持原生 swipeAction 动画不变。
-    if (!this.splitPreviewMode) {
+    // 在宽屏扩展布局（双折叠/三折叠/平板）下使用跨层滑入动画，竖屏保持原生 swipeAction 动画不变。
+    if (!this.shouldUseCrossLayerSwipeUpdate()) {
       return
     }
     const previousOffset = this.swipeLastOffsetByDocId.get(docId) ?? 0
@@ -1269,7 +1274,7 @@ export struct KnowledgeBasePanel {
 
   @Builder
   private FileSwipeStartAction(row: RepeatItem<KnowledgeFileEntry>) {
-    if (this.splitPreviewMode) {
+    if (this.shouldUseCrossLayerSwipeUpdate()) {
       this.FileSwipeStartPlaceholder()
     } else {
       this.FileSwipeAction(row, false)
@@ -1278,7 +1283,7 @@ export struct KnowledgeBasePanel {
 
   @Builder
   private SwipeUpdateOverlayButton() {
-    if (this.splitPreviewMode && this.swipeOverlayDoc !== null) {
+    if (this.shouldUseCrossLayerSwipeUpdate() && this.swipeOverlayDoc !== null) {
       Column() {
         InteractiveMaterialButton({
           surfaceWidth: SWIPE_ACTION_BUTTON_SIZE,

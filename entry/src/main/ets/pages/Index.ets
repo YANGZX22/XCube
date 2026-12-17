@@ -84,6 +84,7 @@ import {
   resolveExpandedPaneWidths,
   resolveExpandedSplitListWidth
 } from '../config/LayoutProfile'
+import { isLandscapeExpandedLayout } from '../utils/SettingsPageLayoutHelper'
 import { createButtonTouchHandler, getButtonScale } from '../utils/ButtonAnimationUtils'
 import {
   countSelectedIdsInCandidates,
@@ -601,12 +602,21 @@ struct Index {
   }
 
   private isExpandedLayout(): boolean {
+    return isLandscapeExpandedLayout(this.layoutSizeClass, this.windowWidthVp, this.windowHeightVp)
+  }
+
+  // 仅平板/三折叠宽屏（>= 840vp 横屏）允许三栏；双折叠展开态（MEDIUM）最多同时显示左右两栏。
+  private canShowThreePaneExpandedLayout(): boolean {
     return this.layoutSizeClass === LayoutSizeClass.EXPANDED && this.isLandscapeWindow()
   }
 
   onWindowMetricsChanged(): void {
     if (!this.isExpandedLayout() && this.expandedWorkspacePaneOpen) {
       this.expandedWorkspacePaneOpen = false
+    }
+    if (this.isExpandedLayout() && !this.canShowThreePaneExpandedLayout() &&
+      !this.isExpandedSidebarCollapsed && this.hasExpandedRightPane()) {
+      getAppUiState().expandedSidebarCollapsed = true
     }
     this.syncExpandedBrowserSidePaneWidth()
     if (this.currentTabIndex === Index.TAB_SETTINGS) {
@@ -840,6 +850,11 @@ struct Index {
     }
     const nextCollapsed = !getAppUiState().expandedSidebarCollapsed
     this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, (): void => {
+      if (!nextCollapsed && !this.canShowThreePaneExpandedLayout() && this.hasExpandedRightPane()) {
+        this.expandedWorkspacePaneOpen = false
+        this.hideVisibleBuiltinBrowsers()
+        this.expandedBrowserPaneOpen = false
+      }
       getAppUiState().expandedSidebarCollapsed = nextCollapsed
       this.syncExpandedBrowserSidePaneWidth()
     })
@@ -873,8 +888,12 @@ struct Index {
 
   private readonly handleBuiltinBrowserSidePaneVisibleChange = (visible: boolean): void => {
     if (visible) {
+      if (!this.canShowThreePaneExpandedLayout() && !this.isExpandedSidebarCollapsed) {
+        getAppUiState().expandedSidebarCollapsed = true
+      }
       this.expandedWorkspacePaneOpen = false
       this.expandedBrowserPaneOpen = true
+      this.syncExpandedBrowserSidePaneWidth()
     } else {
       this.expandedBrowserPaneOpen = this.hasVisibleBuiltinBrowser()
     }
@@ -895,6 +914,9 @@ struct Index {
     this.expandedWorkspaceInitialView = nextInitialView
     this.expandedWorkspaceRequestTick += 1
     this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, (): void => {
+      if (!this.canShowThreePaneExpandedLayout() && !this.isExpandedSidebarCollapsed) {
+        getAppUiState().expandedSidebarCollapsed = true
+      }
       this.expandedBrowserPaneOpen = false
       this.expandedWorkspacePaneOpen = true
     })
@@ -933,7 +955,7 @@ struct Index {
   }
 
   private isSettingsSplitMode(): boolean {
-    return this.isExpandedLayout() && this.isLandscapeWindow()
+    return this.canShowThreePaneExpandedLayout()
   }
 
   private syncSettingsDetailPresentationMode(): void {
@@ -1407,6 +1429,10 @@ struct Index {
     }
     if (this.chatOverlays.page?.gallery) {
       if (this.chatOverlays.page.questions.length === 0) this.chatOverlays.page.onCloseGallery()
+      return true
+    }
+    if (this.chatOverlays.page?.historyWheelVisible) {
+      this.chatOverlays.page.onHistoryWheelClose()
       return true
     }
     if (this.taskAlertVisible) {
@@ -2560,7 +2586,8 @@ struct Index {
       if (this.chatOverlays.page &&
         (this.chatOverlays.page.gallery !== null ||
           this.chatOverlays.page.questions.length > 0 ||
-          this.chatOverlays.page.ttsBarVisible)) {
+          this.chatOverlays.page.ttsBarVisible ||
+          this.chatOverlays.page.historyWheelMounted)) {
         ChatWindowOverlay({
           page: this.chatOverlays.page,
           topInset: this.getUIContext().px2vp(this.topAvoidHeight),
@@ -2800,6 +2827,7 @@ struct Index {
       .layoutWeight(1)
       .height('100%')
       .backgroundColor(this.themeBackground)
+      .clip(true)
 
       // 第三栏：打开工作区或内置浏览器时自动切换为三段式
       if (this.hasExpandedRightPane()) {
@@ -2917,6 +2945,7 @@ struct Index {
     .width('100%')
     .layoutWeight(1)
     .backgroundColor(this.themeBackground)
+    .clip(true)
   }
 
   @Builder
@@ -5030,7 +5059,7 @@ struct Index {
   }
 
   private getKnowledgeTitleMenuMaxCount(): number {
-    if (!this.isExpandedLayout()) {
+    if (!this.canShowThreePaneExpandedLayout()) {
       return 4
     }
     const listWidth = this.getExpandedKnowledgeListPaneWidth()
@@ -5044,7 +5073,7 @@ struct Index {
   }
 
   private getKnowledgeTitleRightSafePadding(): number {
-    if (!this.isExpandedLayout()) {
+    if (!this.canShowThreePaneExpandedLayout()) {
       return this.getTabTitleHorizontalPadding()
     }
     return this.getTabTitleHorizontalPadding() + this.getKnowledgeTitleMenuMaxCount() * 48 + 4
@@ -5272,10 +5301,13 @@ struct Index {
       titleActionPitch: this.knowledgeUsageIconX >= 0 && this.knowledgeUpdateIconX >= 0 ?
         Math.abs(this.knowledgeUsageIconX - this.knowledgeUpdateIconX) : 0,
       bottomSpacerHeight: this.getKnowledgeTabBottomSpacerHeight(),
-      splitPreviewMode: this.isExpandedLayout(),
+      splitPreviewMode: this.canShowThreePaneExpandedLayout(),
+      useCrossLayerSwipeUpdate: this.isExpandedLayout(),
       splitListPaneWidth: this.getExpandedKnowledgeListPaneWidth(),
-      leadingInsetVp: includeSplitTitleBar ? this.getExpandedCollapsedSidebarGuardWidth() : 0,
-      splitTitleBarOptions: includeSplitTitleBar ? this.getKnowledgeTitleBarOptions() : undefined
+      leadingInsetVp: this.isExpandedLayout() ? this.getExpandedCollapsedSidebarGuardWidth() : 0,
+      splitTitleBarOptions: includeSplitTitleBar && this.canShowThreePaneExpandedLayout()
+        ? this.getKnowledgeTitleBarOptions()
+        : undefined
     })
   }
 
@@ -5347,7 +5379,7 @@ struct Index {
     .position({
       x: this.shouldPlaceFabOnLeft()
         ? this.getExpandedCollapsedSidebarGuardWidth()
-        : this.getExpandedKnowledgeSplitBoundaryX(),
+        : (this.canShowThreePaneExpandedLayout() ? this.getExpandedKnowledgeSplitBoundaryX() : '100%'),
       y: '100%'
     })
     .translate({ x: this.getFabOffsetX(), y: this.getFabOffsetY() })
@@ -5418,14 +5450,19 @@ struct Index {
     Row() {
       Stack({ alignContent: Alignment.BottomEnd }) {
         Column() {
-          this.KnowledgeTabScrollableContent(true)
+          if (this.canShowThreePaneExpandedLayout()) {
+            this.KnowledgeTabScrollableContent(true)
+          } else {
+            this.KnowledgeTab()
+          }
         }
         .width('100%')
         .height('100%')
 
         this.KnowledgeUploadFloatingActionButton()
 
-        if (!this.isManuscriptMode() && this.getKnowledgeTitleMenuMaxCount() < 4) {
+        if (this.canShowThreePaneExpandedLayout() && !this.isManuscriptMode() &&
+          this.getKnowledgeTitleMenuMaxCount() < 4) {
           Column()
             .width(1)
             .height(1)
@@ -5447,22 +5484,24 @@ struct Index {
             )
         }
 
-        Column() {
-          ExpandedPaneSplitter({
-            accessibilityLabel: pickLocalizedText('拖动调整知识库列表宽度', 'Drag to resize knowledge list'),
-            overlayMode: true,
-            onResizeStart: (): void => this.handleSplitListSplitterDragStart(),
-            onResizeDelta: (deltaX: number): void => this.handleSplitListSplitterDragDelta(deltaX),
-            onResizeEnd: (): void => this.handleSplitListSplitterDragEnd(),
-            onReset: (): void => this.resetExpandedSplitListWidth()
+        if (this.canShowThreePaneExpandedLayout()) {
+          Column() {
+            ExpandedPaneSplitter({
+              accessibilityLabel: pickLocalizedText('拖动调整知识库列表宽度', 'Drag to resize knowledge list'),
+              overlayMode: true,
+              onResizeStart: (): void => this.handleSplitListSplitterDragStart(),
+              onResizeDelta: (deltaX: number): void => this.handleSplitListSplitterDragDelta(deltaX),
+              onResizeEnd: (): void => this.handleSplitListSplitterDragEnd(),
+              onReset: (): void => this.resetExpandedSplitListWidth()
+            })
+          }
+          .height('100%')
+          .position({
+            x: this.getExpandedKnowledgeSplitBoundaryX() - EXPANDED_PANE_SPLITTER_WIDTH_VP / 2,
+            y: 0
           })
+          .zIndex(10)
         }
-        .height('100%')
-        .position({
-          x: this.getExpandedKnowledgeSplitBoundaryX() - EXPANDED_PANE_SPLITTER_WIDTH_VP / 2,
-          y: 0
-        })
-        .zIndex(10)
       }
       .width('100%')
       .height('100%')
@@ -7997,7 +8036,7 @@ struct Index {
         this.shouldIgnoreCompactSettingsTopSafeArea() ? [LayoutSafeAreaEdge.TOP] : []
       )
       .mode(NavigationMode.Stack)
-      .navBarWidth(this.windowWidthVp)
+      .navBarWidth(this.isExpandedLayout() ? '100%' : this.windowWidthVp)
       .hideBackButton(true)
       .hideToolBar(true)
     }

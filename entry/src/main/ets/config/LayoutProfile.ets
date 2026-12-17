@@ -6,6 +6,7 @@ export enum LayoutSizeClass {
 
 const COMPACT_MAX_WIDTH_VP = 600
 const EXPANDED_MIN_WIDTH_VP = 840
+const EXPANDED_MIN_HEIGHT_VP = 500
 
 export const EXPANDED_PANE_SPLITTER_WIDTH_VP: number = 8
 export const EXPANDED_SIDEBAR_MIN_WIDTH_VP: number = 200
@@ -22,7 +23,11 @@ export interface ResolvedExpandedPaneWidths {
   rightPaneWidth: number
 }
 
-export function resolveLayoutSizeClass(widthVp: number): LayoutSizeClass {
+export function resolveLayoutSizeClass(widthVp: number, heightVp: number = 0): LayoutSizeClass {
+  // 单屏手机横置或极矮分屏高度下禁止进入多栏宽屏，防止内容区与标题栏被挤压异常。
+  if (heightVp > 0 && heightVp < EXPANDED_MIN_HEIGHT_VP) {
+    return LayoutSizeClass.COMPACT
+  }
   if (widthVp < COMPACT_MAX_WIDTH_VP) {
     return LayoutSizeClass.COMPACT
   }
@@ -43,7 +48,11 @@ export function getIndexChatListPaneWidth(widthVp: number): number {
   if (widthVp >= 1120) {
     return 380
   }
-  return 340
+  if (widthVp >= 840) {
+    return 340
+  }
+  // 双折叠展开横屏分栏（600–839vp）：收窄列表宽度，为右侧对话区留出充足阅读空间。
+  return Math.max(260, Math.min(300, Math.round(widthVp * 0.40)))
 }
 
 export function getIndexPageHorizontalPadding(widthVp: number): number {
@@ -72,7 +81,11 @@ export function getExpandedSidebarWidth(widthVp: number, hasRightPane: boolean =
   if (widthVp >= 1120) {
     return 264
   }
-  return 248
+  if (widthVp >= 840) {
+    return 248
+  }
+  // 双折叠展开两栏模式（600–839vp）：侧边栏保持紧凑，为右侧对话/正文留出更宽阅读空间。
+  return Math.max(220, Math.min(248, Math.round(widthVp * 0.34)))
 }
 
 export function getExpandedRightPaneWidth(widthVp: number, sidebarExpanded: boolean): number {
@@ -198,7 +211,11 @@ export function getChatContentMaxWidth(widthVp: number): number {
   if (widthVp >= 1120) {
     return 720
   }
-  return 680
+  if (widthVp >= 840) {
+    return 680
+  }
+  // 双折叠展开单栏对话（600–839vp）：限制正文与输入区最大宽度并居中，避免拉满方屏。
+  return 640
 }
 
 export function getCenteredPageMaxWidth(widthVp: number): number {
@@ -208,5 +225,8 @@ export function getCenteredPageMaxWidth(widthVp: number): number {
   if (widthVp >= 1120) {
     return 900
   }
-  return 760
+  if (widthVp >= 840) {
+    return 760
+  }
+  return 640
 }
