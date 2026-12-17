@@ -5,6 +5,7 @@ import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/Adapti
 import { InteractiveMaterialRow } from './InteractiveMaterialRow'
 import { FileIcon } from './FileIcon'
 import { ChatRichContentSurface } from './ChatRichContentSurface'
+import { ImmersiveListSurface } from './ImmersiveListSurface'
 import { UserMessageSurface } from './UserMessageSurface'
 import { AssistantResponseSegment, AssistantResponseSegmentType, ChatMessage, MessageRole, MessageAttachment, AttachmentType, ContextCompactionUiState, ToolCall, ToolResult, ToolSourceType } from '../models/ChatModels'
 import { ReplyAnnotation } from '../models/ReplyAnnotation'
@@ -3376,7 +3377,7 @@ export struct MessageBubble {
   }
 
   @Builder
-  ContextCompactionStatusBar(state: string) {
+  private ContextCompactionStatusBarBody(state: string) {
     Row({ space: this.isManuscriptMode ? 6 : 8 }) {
       if (state === ContextCompactionUiState.COMPACTING) {
         ThinkingStatusIndicator({
@@ -3402,16 +3403,40 @@ export struct MessageBubble {
       Blank()
     }
     .width('100%')
-    .height(34)
-    .padding({ left: this.isManuscriptMode ? 0 : 11, right: this.isManuscriptMode ? 0 : 11 })
-    .margin({ bottom: 8 })
-    .backgroundColor(this.isManuscriptMode ? Color.Transparent : withColorAlpha(this.themePrimary, '12'))
-    .borderRadius(this.isManuscriptMode ? 0 : 10)
+    .height(this.isManuscriptMode ? MANUSCRIPT_COMPACT_BAR_HEIGHT : 36)
+    .padding({ left: this.isManuscriptMode ? 0 : 10, right: this.isManuscriptMode ? 0 : 10 })
+    .alignItems(VerticalAlign.Center)
+    .backgroundColor(Color.Transparent)
     .border({
-      width: this.isManuscriptMode ? { top: 1, bottom: 1 } : 0.5,
-      color: this.isManuscriptMode ? getAppUiState().themeDivider : withColorAlpha(this.themePrimary, '30')
+      width: this.isManuscriptMode ? { top: 1, bottom: 1 } : 0,
+      color: getAppUiState().themeDivider
     })
-    .transition(TransitionEffect.OPACITY.animation({ duration: 160 }))
+  }
+
+  @Builder
+  ContextCompactionStatusBar(state: string) {
+    if (this.isManuscriptMode) {
+      Column() {
+        this.ContextCompactionStatusBarBody(state)
+      }
+      .width('100%')
+      .margin({ bottom: 8 })
+      .transition(TransitionEffect.OPACITY.animation({ duration: 160 }))
+    } else {
+      Column() {
+        ImmersiveListSurface({
+          isImmersive: true,
+          receivePointLight: true,
+          cornerRadius: TIMELINE_BAR_GROUP_RADIUS,
+          content: (): void => {
+            this.ContextCompactionStatusBarBody(state)
+          }
+        })
+      }
+      .width('100%')
+      .margin({ bottom: 8 })
+      .transition(TransitionEffect.OPACITY.animation({ duration: 160 }))
+    }
   }
 
   private getTimelineRailColor(): string {
