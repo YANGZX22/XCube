@@ -56,6 +56,9 @@ export struct ChatHistoryWheelOverlay {
   @Param bottomInsetVp: number = 0
   @Param viewportWidthVp: number = 390
   @Param viewportHeightVp: number = 780
+  @Param railLeftVp: number = RAIL_LEFT_VP
+  @Param sidePillRightMarginVp: number = SIDE_PILL_RIGHT_MARGIN_VP
+  @Param expandBackdropSafeArea: boolean = false
   @Event onPreviewIndexChange: (index: number) => void = (_index: number): void => {}
   @Event onScrubEnd: (index: number) => void = (_index: number): void => {}
   @Event onStepToIndex: (index: number) => void = (_index: number): void => {}
@@ -277,8 +280,23 @@ export struct ChatHistoryWheelOverlay {
     return this.overlayWidthVp > 0 ? this.overlayWidthVp : this.viewportWidthVp
   }
 
+  private get effectiveCardLeftVp(): number {
+    return this.railLeftVp + RAIL_WIDTH_VP + 8
+  }
+
+  private get effectiveCardRightMarginVp(): number {
+    return this.sidePillRightMarginVp + CHAT_SIDE_SCROLL_PILL_WIDTH_VP + 10
+  }
+
+  private get effectiveTickTouchWidthVp(): number {
+    return Math.max(TICK_TOUCH_WIDTH_VP, this.railLeftVp + RAIL_WIDTH_VP + 6)
+  }
+
   private getPreviewCardWidthVp(): number {
-    const available = Math.max(180, this.getEffectiveWidthVp() - CARD_LEFT_VP - CARD_RIGHT_MARGIN_VP)
+    const available = Math.max(
+      180,
+      this.getEffectiveWidthVp() - this.effectiveCardLeftVp - this.effectiveCardRightMarginVp
+    )
     return Math.min(CARD_MAX_WIDTH_VP, available)
   }
 
@@ -467,6 +485,10 @@ export struct ChatHistoryWheelOverlay {
         .height('100%')
         .backgroundColor(this.isDarkMode ? 'rgba(0, 0, 0, 0.28)' : 'rgba(15, 23, 42, 0.10)')
         .opacity(this.enterProgress)
+        .expandSafeArea(
+          this.expandBackdropSafeArea ? [SafeAreaType.SYSTEM] : [],
+          this.expandBackdropSafeArea ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM] : []
+        )
         .hitTestBehavior(this.visible ? HitTestMode.Default : HitTestMode.None)
         .onClick((): void => {
           if (!this.visible || this.isScrubbing || Date.now() - this.lastScrubEndedAt < 250) {
@@ -539,22 +561,18 @@ export struct ChatHistoryWheelOverlay {
           }
           .width(RAIL_WIDTH_VP)
           .height(this.getRailHeightVp())
-          .backgroundColor(this.isManuscriptMode
-            ? getAppUiState().themeSurface
-            : (this.isDarkMode ? 'rgba(24, 26, 32, 0.34)' : 'rgba(255, 255, 255, 0.42)'))
+          .backgroundColor(this.isManuscriptMode ? getAppUiState().themeSurface : Color.Transparent)
           .borderRadius(this.isManuscriptMode ? 3 : RAIL_CORNER_RADIUS_VP)
           .border({
-            width: this.isManuscriptMode ? 1 : 0.6,
+            width: this.isManuscriptMode ? 1 : (this.isScrubbing ? 0.8 : 0),
             color: this.isManuscriptMode
               ? getAppUiState().themeDivider
-              : (this.isScrubbing
-                ? this.themePrimary
-                : (this.isDarkMode ? 'rgba(255, 255, 255, 0.16)' : 'rgba(15, 23, 42, 0.10)'))
+              : (this.isScrubbing ? this.themePrimary : Color.Transparent)
           })
         }
         .width(RAIL_WIDTH_VP)
         .height(this.getRailHeightVp())
-        .position({ x: RAIL_LEFT_VP, y: this.topInsetVp + this.getRailTopOffsetVp() })
+        .position({ x: this.railLeftVp, y: this.topInsetVp + this.getRailTopOffsetVp() })
         .translate({ x: -RAIL_SLIDE_DISTANCE_VP * (1 - this.enterProgress) })
         .scale({
           x: 0.92 + 0.08 * this.enterProgress,
@@ -569,7 +587,7 @@ export struct ChatHistoryWheelOverlay {
 
       // 覆盖左侧刻度条的宽触控滑动区（独立消费触摸与点击，松手不会穿透到底部遮罩退出）
       Column()
-        .width(TICK_TOUCH_WIDTH_VP)
+        .width(this.effectiveTickTouchWidthVp)
         .height(this.getBandHeightVp())
         .position({ x: 0, y: this.topInsetVp })
         .backgroundColor(Color.Transparent)
@@ -657,7 +675,7 @@ export struct ChatHistoryWheelOverlay {
         }
         .width(this.getPreviewCardWidthVp())
         .clip(false)
-        .position({ x: CARD_LEFT_VP, y: this.topInsetVp + this.getPreviewCardTopVp() })
+        .position({ x: this.effectiveCardLeftVp, y: this.topInsetVp + this.getPreviewCardTopVp() })
         .animation(this.isScrubbing ? undefined : { duration: 150, curve: Curve.EaseOut })
         .translate({ x: -24 * (1 - this.enterProgress) })
         .scale({
@@ -719,7 +737,7 @@ export struct ChatHistoryWheelOverlay {
         .height(CHAT_SIDE_SCROLL_PILL_HEIGHT_VP)
         .clip(false)
         .position({
-          right: SIDE_PILL_RIGHT_MARGIN_VP,
+          right: this.sidePillRightMarginVp,
           top: this.topInsetVp + this.getSidePillTopInBandVp()
         })
         .translate({ x: RAIL_SLIDE_DISTANCE_VP * (1 - this.enterProgress) })

@@ -143,7 +143,7 @@ import {
 import { ChatPageRouteParams } from './chat/ChatPageRouteTypes'
 import { resolveModelSwitchReasoningLevel } from './chat/ChatReasoningStateHelper'
 import { getChatContentMaxWidth, LayoutSizeClass } from '../config/LayoutProfile'
-import { getAppUiState, observeAppUiState, setAppUiStateValue } from '../state/AppUiState'
+import { AppUiState, getAppUiState, observeAppUiState, setAppUiStateValue } from '../state/AppUiState'
 import { applyModelDraft } from '../utils/ModelDraftUtils'
 import { ToolPreviewEntry, buildToolArgumentsPreview } from '../utils/ToolPayloadSummaryUtils'
 import { DEFAULT_PRIMARY_COLOR } from '../config/ThemeDefaults'
@@ -334,6 +334,7 @@ export struct ChatPage {
   @Local currentScrollOffsetVp: number = 0
   @Local scrollProgress: number = 0
   @Local scrollPreviewMessageIndex: number = -1
+  @Local private uiState: AppUiState = getAppUiState()
   @Local isHistoryPreviewExpanded: boolean = false
   @Local isHistoryPreviewContentVisible: boolean = false
   @Local historyWheelItems: ChatHistoryWheelItem[] = []
@@ -679,6 +680,36 @@ export struct ChatPage {
     this.overlayState.onTTSToggleCollapse = (): void => {
       this.ttsBarCollapsed = !this.ttsBarCollapsed
       this.overlayState.ttsBarCollapsed = this.ttsBarCollapsed
+    }
+    this.overlayState.onHistoryWheelPreviewIndexChange = (index: number): void => {
+      this.handleHistoryWheelPreviewMessage(index)
+    }
+    this.overlayState.onHistoryWheelScrubEnd = (index: number): void => {
+      this.handleHistoryWheelScrubEnd(index)
+    }
+    this.overlayState.onHistoryWheelStepToIndex = (index: number): void => {
+      this.handleHistoryWheelStepToMessage(index)
+    }
+    this.overlayState.onHistoryWheelScrollTop = (): void => {
+      this.clearWheelScrollThrottleTimer()
+      this.handleScrollToTopRequest()
+      this.scrollPreviewMessageIndex = 0
+    }
+    this.overlayState.onHistoryWheelScrollBottom = (): void => {
+      this.clearWheelScrollThrottleTimer()
+      this.scrollToBottomWithAnimation()
+      if (this.messages.length > 0) {
+        this.scrollPreviewMessageIndex = this.messages.length - 1
+      }
+    }
+    this.overlayState.onHistoryWheelSelectIndex = (index: number): void => {
+      this.handleHistoryPreviewJumpToMessage(index)
+    }
+    this.overlayState.onHistoryWheelClose = (): void => {
+      this.setHistoryPreviewExpanded(false)
+    }
+    this.overlayState.onHistoryWheelExitComplete = (): void => {
+      this.finishHistoryPreviewCollapse()
     }
     ensureManuscriptFonts()
     if (this.routeParams === null && this.routeParamsSeed !== null) {
@@ -2205,6 +2236,7 @@ export struct ChatPage {
     this.pendingScrollPreviewMessageIndex = -1
     this.isHistoryPreviewExpanded = false
     this.isHistoryPreviewContentVisible = false
+    this.syncHistoryWheelWindowOverlay()
     this.clearHistoryPreviewCollapseTimer()
     this.clearWheelScrollThrottleTimer()
     this.clearScrollPreviewSyncTimer()
@@ -4379,7 +4411,7 @@ export struct ChatPage {
   }
 
   private getChatContentMaxWidth(): number {
-    if (this.layoutSizeClass !== LayoutSizeClass.EXPANDED) {
+    if (this.layoutSizeClass === LayoutSizeClass.COMPACT) {
       return 0
     }
     return getChatContentMaxWidth(this.windowWidthVp)
@@ -5905,11 +5937,43 @@ export struct ChatPage {
     this.historyPreviewCollapseTimerId = -1
   }
 
+  @Monitor('uiState.expandedSidebarCollapsed', 'uiState.layoutSizeClass')
+  private onHistoryWheelHostLayoutChanged(): void {
+    if (this.isHistoryPreviewExpanded || this.isHistoryPreviewContentVisible) {
+      this.isHistoryPreviewExpanded = false
+      this.finishHistoryPreviewCollapse()
+    } else {
+      this.syncHistoryWheelWindowOverlay()
+    }
+  }
+
+  private shouldHostHistoryWheelInWindowOverlay(): boolean {
+    return this.isLandscapeExpandedMode() && getAppUiState().expandedSidebarCollapsed
+  }
+
+  private syncHistoryWheelWindowOverlay(): void {
+    const shouldMount = this.shouldHostHistoryWheelInWindowOverlay() &&
+      this.shouldShowHistoryPreviewFloatingBar() &&
+      (this.isHistoryPreviewExpanded || this.isHistoryPreviewContentVisible)
+    this.overlayState.historyWheelMounted = shouldMount
+    this.overlayState.historyWheelVisible = shouldMount && this.isHistoryPreviewExpanded
+    this.overlayState.historyWheelItems = shouldMount ? this.historyWheelItems : []
+    this.overlayState.historyWheelInitialIndex = this.historyWheelInitialIndex
+    this.overlayState.historyWheelTopInsetVp = this.getWorkspacePanelTopVp()
+    this.overlayState.historyWheelBottomInsetVp = this.getWorkspacePanelBottomOffsetVp()
+    this.overlayState.historyWheelViewportWidthVp = this.windowWidthVp
+    this.overlayState.historyWheelViewportHeightVp = this.getWorkspacePanelHostHeightVp()
+    // 平板折叠侧边栏时：左侧刻度条对齐侧边竖向胶囊（x=16, w=44），右侧控制条对齐最右上方按钮（right=16, w=40）。
+    this.overlayState.historyWheelRailLeftVp = 16
+    this.overlayState.historyWheelSidePillRightVp = HDS_NAV_TITLE_SYSTEM_MENU_END_MARGIN
+  }
+
   private finishHistoryPreviewCollapse(): void {
     this.clearHistoryPreviewCollapseTimer()
     if (!this.isHistoryPreviewExpanded) {
       this.isHistoryPreviewContentVisible = false
       this.historyWheelItems = []
+      this.syncHistoryWheelWindowOverlay()
     }
   }
 
@@ -5930,9 +5994,11 @@ export struct ChatPage {
       this.historyWheelInitialIndex = this.getInitialHistoryWheelIndex()
       this.isHistoryPreviewContentVisible = true
       this.isHistoryPreviewExpanded = true
+      this.syncHistoryWheelWindowOverlay()
       return
     }
     this.isHistoryPreviewExpanded = false
+    this.syncHistoryWheelWindowOverlay()
     // 优先由退场动画 onFinish 通知卸载；这里保留兜底定时器，避免异常中断时残留隐藏节点。
     this.historyPreviewCollapseTimerId = setTimeout(() => {
       this.finishHistoryPreviewCollapse()
@@ -5941,7 +6007,8 @@ export struct ChatPage {
 
   @Builder
   private HistoryPreviewFloatingBarBuilder() {
-    if (this.shouldShowHistoryPreviewFloatingBar() &&
+    if (!this.shouldHostHistoryWheelInWindowOverlay() &&
+      this.shouldShowHistoryPreviewFloatingBar() &&
       (this.isHistoryPreviewExpanded || this.isHistoryPreviewContentVisible)) {
       ChatHistoryWheelOverlay({
         visible: this.isHistoryPreviewExpanded,

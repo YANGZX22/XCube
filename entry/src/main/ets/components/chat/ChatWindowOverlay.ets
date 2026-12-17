@@ -4,6 +4,7 @@ import { ChatImageGallery } from '../../utils/ChatImageGallery'
 import { TTSPlaybackProgress } from '../../services/TTSService'
 import { AskUserPromptSurface } from '../AskUserPromptSurface'
 import { ImagePreview } from '../ImagePreview'
+import { ChatHistoryWheelItem, ChatHistoryWheelOverlay } from './ChatHistoryWheelOverlay'
 import { ChatTTSProgressBar } from './ChatTTSProgressBar'
 
 @ObservedV2
@@ -17,12 +18,30 @@ export class ChatPageOverlayState {
   @Trace ttsBarCollapsed: boolean = false
   @Trace ttsBarTopOffsetVp: number = 0
   @Trace ttsBarMaxWidthVp: number = 520
+  @Trace historyWheelMounted: boolean = false
+  @Trace historyWheelVisible: boolean = false
+  @Trace historyWheelItems: ChatHistoryWheelItem[] = []
+  @Trace historyWheelInitialIndex: number = 0
+  @Trace historyWheelTopInsetVp: number = 0
+  @Trace historyWheelBottomInsetVp: number = 0
+  @Trace historyWheelViewportWidthVp: number = 390
+  @Trace historyWheelViewportHeightVp: number = 780
+  @Trace historyWheelRailLeftVp: number = 16
+  @Trace historyWheelSidePillRightVp: number = 16
   onCloseGallery: () => void = () => {}
   onAnswer: (id: string, answer: string) => void = () => {}
   onTTSTogglePause: () => void = () => {}
   onTTSSeek: (ratio: number) => void = (_ratio: number) => {}
   onTTSStop: () => void = () => {}
   onTTSToggleCollapse: () => void = () => {}
+  onHistoryWheelPreviewIndexChange: (index: number) => void = (_index: number) => {}
+  onHistoryWheelScrubEnd: (index: number) => void = (_index: number) => {}
+  onHistoryWheelStepToIndex: (index: number) => void = (_index: number) => {}
+  onHistoryWheelScrollTop: () => void = () => {}
+  onHistoryWheelScrollBottom: () => void = () => {}
+  onHistoryWheelSelectIndex: (index: number) => void = (_index: number) => {}
+  onHistoryWheelClose: () => void = () => {}
+  onHistoryWheelExitComplete: () => void = () => {}
 }
 
 // Each Index window hosts overlays for its currently visible chat destination.
@@ -38,10 +57,27 @@ export struct ChatWindowOverlay {
   @Param bottomInset: number = 0
   @Local private originX: number = 0
   @Local private originY: number = 0
+  @Local private overlayWidthVp: number = 0
   @Local private originMeasured: boolean = false
 
   private get effectiveOriginY(): number {
     return this.originMeasured ? this.originY : (this.page.gallery === null ? this.topInset : 0)
+  }
+
+  private get resolvedHistoryWheelTopInsetVp(): number {
+    const chatTopOffset = this.page.chatArea
+      ? Math.max(0, Number(this.page.chatArea.globalPosition.y) - this.effectiveOriginY)
+      : 0
+    return chatTopOffset + this.page.historyWheelTopInsetVp
+  }
+
+  private get resolvedHistoryWheelSidePillRightVp(): number {
+    if (this.page.chatArea && this.overlayWidthVp > 0) {
+      const chatRight = Number(this.page.chatArea.globalPosition.x) - this.originX + Number(this.page.chatArea.width)
+      const trailingPaneWidth = Math.max(0, this.overlayWidthVp - chatRight)
+      return trailingPaneWidth + this.page.historyWheelSidePillRightVp
+    }
+    return this.page.historyWheelSidePillRightVp
   }
 
   build() {
@@ -80,6 +116,31 @@ export struct ChatWindowOverlay {
             .animation({ curve: curves.springMotion(0.35, 0.86) })
         )
       }
+      if (this.page.historyWheelMounted && !this.page.sidebarVisible && this.page.gallery === null) {
+        ChatHistoryWheelOverlay({
+          visible: this.page.historyWheelVisible,
+          items: this.page.historyWheelItems,
+          initialIndex: this.page.historyWheelInitialIndex,
+          topInsetVp: this.resolvedHistoryWheelTopInsetVp,
+          bottomInsetVp: this.page.historyWheelBottomInsetVp,
+          viewportWidthVp: this.overlayWidthVp > 0 ? this.overlayWidthVp : this.page.historyWheelViewportWidthVp,
+          viewportHeightVp: this.page.historyWheelViewportHeightVp,
+          railLeftVp: this.page.historyWheelRailLeftVp,
+          sidePillRightMarginVp: this.resolvedHistoryWheelSidePillRightVp,
+          expandBackdropSafeArea: true,
+          onPreviewIndexChange: (index: number): void => this.page.onHistoryWheelPreviewIndexChange(index),
+          onScrubEnd: (index: number): void => this.page.onHistoryWheelScrubEnd(index),
+          onStepToIndex: (index: number): void => this.page.onHistoryWheelStepToIndex(index),
+          onScrollTop: (): void => this.page.onHistoryWheelScrollTop(),
+          onScrollBottom: (): void => this.page.onHistoryWheelScrollBottom(),
+          onSelectIndex: (index: number): void => this.page.onHistoryWheelSelectIndex(index),
+          onClose: (): void => this.page.onHistoryWheelClose(),
+          onExitComplete: (): void => this.page.onHistoryWheelExitComplete()
+        })
+          .width('100%')
+          .height('100%')
+          .zIndex(70)
+      }
       if (this.page.gallery !== null) {
         ImagePreview({
           images: this.page.gallery.images, currentIndex: this.page.gallery.index,
@@ -114,6 +175,10 @@ export struct ChatWindowOverlay {
     .onAreaChange((_old: Area, area: Area): void => {
       this.originX = Number(area.globalPosition.x)
       this.originY = Number(area.globalPosition.y)
+      const measuredWidth = Number(area.width)
+      if (Number.isFinite(measuredWidth) && measuredWidth > 0) {
+        this.overlayWidthVp = measuredWidth
+      }
       this.originMeasured = true
     })
     .hitTestBehavior(this.page.gallery ? HitTestMode.BLOCK_HIERARCHY : HitTestMode.Transparent)
