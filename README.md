@@ -10,8 +10,8 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/HarmonyOS-7_(API_26)-4285F4" alt="HarmonyOS 7" />
-  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.2.16-2ea44f" alt="Version 2.2.16" /></a>
-  <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.16-2ea44f" alt="XCube public testing group" /></a>
+  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.2.20-2ea44f" alt="Version 2.2.20" /></a>
+  <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.20-2ea44f" alt="XCube public testing group" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
 </p>
 
@@ -23,7 +23,7 @@
 > Huawei AppGallery has upgraded invitation testing links to public testing group links. Join the testing group via:
 >
 > <p align="center">
-> <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.16-2ea44f" alt="XCube public testing group" /></a>
+> <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.20-2ea44f" alt="XCube public testing group" /></a>
 > </p>
 >
 > You can install `AppTest` by:
@@ -100,7 +100,7 @@ Built entirely in native ArkTS, XCube brings multi-model chat, autonomous agent 
 XCube public testing group link:
 
 <p align="center">
-<a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.16-2ea44f" alt="XCube public testing group" /></a>
+<a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.20-2ea44f" alt="XCube public testing group" /></a>
 </p>
 
 You can install `AppTest` by:

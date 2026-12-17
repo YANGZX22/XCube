@@ -10,8 +10,8 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/HarmonyOS-7_(API_26)-4285F4" alt="HarmonyOS 7" />
-  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.2.16-2ea44f" alt="版本 2.2.16" /></a>
-  <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.16-2ea44f" alt="XCube 邀测群组" /></a>
+  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.2.20-2ea44f" alt="版本 2.2.20" /></a>
+  <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.20-2ea44f" alt="XCube 邀测群组" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
 </p>
 
@@ -23,7 +23,7 @@
 > 华为应用市场已升级邀请测试链接为公开群组链接，群组链接已添加至
 > 
 > <p align="center">
-> <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.16-2ea44f" alt="XCube 邀测群组" /></a>
+> <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.20-2ea44f" alt="XCube 邀测群组" /></a>
 > </p>
 > 
 > 您可通过
@@ -100,7 +100,7 @@ XCube 完全使用原生 ArkTS 编写，将多模型对话、自主智能体工�
 XCube 测试群组链接
 
 <p align="center">
-<a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.16-2ea44f" alt="XCube 邀测群组" /></a>
+<a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.20-2ea44f" alt="XCube 邀测群组" /></a>
 </p>
 
 您可通过

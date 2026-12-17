@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Introducing XCube 2.2.16</title>
+<title>Introducing XCube 2.2.20</title>
 <style>
 @font-face {
   font-family: "Sora";
@@ -207,7 +207,10 @@ html, body {
   fill: var(--tile);
   stroke: url(#gB);
   stroke-width: 4.5;
+  stroke-linecap: round;
   stroke-linejoin: round;
+  stroke-dasharray: 102 120;
+  stroke-dashoffset: 102;
   animation: draw .75s cubic-bezier(.6, 0, .3, 1) .7s both, fillin .45s ease-out 1.15s both;
 }
 .pop { animation: pop .85s cubic-bezier(.3, 1.5, .45, 1) .25s both; }
@@ -307,7 +310,12 @@ h1 {
   12% { opacity: 1; }
   100% { transform: translate(-50%, -50%) rotate(var(--a)) translateX(var(--d)) scale(0); opacity: 1; }
 }
-@keyframes draw { from { stroke-dashoffset: 1; } }
+@keyframes draw {
+  0% { stroke-dashoffset: 102; stroke-opacity: 0; }
+  3% { stroke-opacity: 1; }
+  99% { stroke-dashoffset: 0; stroke-dasharray: 102 120; stroke-opacity: 1; }
+  100% { stroke-dashoffset: 0; stroke-dasharray: none; stroke-opacity: 1; }
+}
 @keyframes fillin { from { fill-opacity: 0; } }
 @keyframes pop { from { transform: scale(0) rotate(-135deg); } }
 @keyframes click { 0% { transform: none; } 12% { transform: scale(1.15) rotate(50deg); } 24%, 100% { transform: rotate(90deg); } }
@@ -350,14 +358,14 @@ h1 {
           <linearGradient id="gB" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22C3F5"/><stop offset=".5" stop-color="#3D7BFF"/><stop offset="1" stop-color="#7C5CFF"/></linearGradient>
           <radialGradient id="gS"><stop offset="0" stop-color="#FF4F9A"/><stop offset=".6" stop-color="#B157F2"/><stop offset="1" stop-color="#7C5CFF"/></radialGradient>
         </defs>
-        <path class="bub" pathLength="1" stroke-dasharray="1" d="M32 8H58A26 26 0 0 1 84 34V54A26 26 0 0 1 58 80H36L16 94L20 76A26 26 0 0 1 6 54V34A26 26 0 0 1 32 8Z"/>
+        <path class="bub" pathLength="100" d="M32 8H58A26 26 0 0 1 84 34V54A26 26 0 0 1 58 80H36L16 94L20 76A26 26 0 0 1 6 54V34A26 26 0 0 1 32 8Z"/>
         <g transform="translate(45 44)"><g class="pop"><g class="c"><path fill="url(#gS)" stroke="url(#gS)" stroke-width="1.2" stroke-linejoin="round" d="M0 -22Q3.3 -3.3 22 0Q3.3 3.3 0 22Q-3.3 3.3 -22 0Q-3.3 -3.3 0 -22Z"/></g></g></g>
         <g transform="translate(97 14)"><g class="s1"><path fill="#FFB23E" d="M0 -9Q1.35 -1.35 9 0Q1.35 1.35 0 9Q-1.35 1.35 -9 0Q-1.35 -1.35 0 -9Z"/></g></g>
         <g transform="translate(104 34)"><g class="s2"><path fill="#22C3F5" d="M0 -5.5Q.83 -.83 5.5 0Q.83 .83 0 5.5Q-.83 .83 -5.5 0Q-.83 -.83 0 -5.5Z"/></g></g>
       </svg>
     </div>
     <p class="eyebrow">Introducing</p>
-    <h1 id="h"><span class="sr" id="name">XCube 2.2.16</span><span class="word" aria-hidden="true"></span></h1>
+    <h1 id="h"><span class="sr" id="name">XCube 2.2.20</span><span class="word" aria-hidden="true"></span></h1>
     <div class="ask" aria-hidden="true">
       <svg class="i" viewBox="-12 -12 24 24"><path fill="url(#gS)" d="M0 -11Q1.65 -1.65 11 0Q1.65 1.65 0 11Q-1.65 1.65 -11 0Q-1.65 -1.65 0 -11Z"/></svg>
       <span class="field"><span class="line"><span class="t"></span><i class="caret"></i></span><span class="ph">Message XCube</span></span>
@@ -436,12 +444,12 @@ h1 {
 
   var W = 0, H = 0, dpr = 1, HY = 0, dark = false, paused = false, raf = 0;
   var clock = null, fallbackStart = performance.now(), pausedAtSec = 0, shown = null;
-  var displayTitle = 'XCube 2.2.16';
+  var displayTitle = 'XCube 2.2.20';
   var shortName = 'XCube';
   var isZh = false;
 
   function setName(fullTitle, shortLabel) {
-    displayTitle = (fullTitle || '').trim().slice(0, 20) || 'XCube 2.2.16';
+    displayTitle = (fullTitle || '').trim().slice(0, 20) || 'XCube 2.2.20';
     shortName = (shortLabel || 'XCube').trim();
     $('#name').textContent = displayTitle;
     h1.style.setProperty('--n', String(Math.max(displayTitle.length, 6)));
