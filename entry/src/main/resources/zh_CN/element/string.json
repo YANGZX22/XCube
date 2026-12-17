@@ -2361,6 +2361,14 @@
       "value": "无法打开系统隐私弹框，请稍后重试。"
     },
     {
+      "name": "about_user_agreement",
+      "value": "查看用户协议"
+    },
+    {
+      "name": "about_user_agreement_desc",
+      "value": "查看使用条款、免责声明与本地工具边界"
+    },
+    {
       "name": "about_open_source_licenses",
       "value": "许可证"
     },

@@ -2397,6 +2397,14 @@
       "value": "Unable to open the system privacy dialog. Please try again later."
     },
     {
+      "name": "about_user_agreement",
+      "value": "View User Agreement"
+    },
+    {
+      "name": "about_user_agreement_desc",
+      "value": "Read XCube terms of use, disclaimers, and tool boundaries"
+    },
+    {
       "name": "about_open_source_licenses",
       "value": "Licenses"
     },

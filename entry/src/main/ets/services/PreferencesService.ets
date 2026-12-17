@@ -158,9 +158,11 @@ export class PreferenceKeys {
   static readonly TABLET_SIDEBAR_SHOW_CONVERSATION_ICONS: string = 'tablet_sidebar_show_conversation_icons'
   static readonly HIDE_NAV_BAR_LABELS: string = 'hide_nav_bar_labels'
 
-  // 版本引导
+  // 版本引导与用户协议确认
   static readonly WHATS_NEW_SHOWN_VERSION: string = 'whats_new_shown_version'
   static readonly LAST_LAUNCHED_APP_VERSION: string = 'last_launched_app_version'
+  static readonly USER_AGREEMENT_ACCEPTED_VERSION: string = 'user_agreement_accepted_version'
+  static readonly USER_AGREEMENT_ACCEPTED_AT: string = 'user_agreement_accepted_at'
 
   // WebDAV 同步配置
   static readonly WEBDAV_SERVER_URL: string = 'webdav_server_url'
@@ -906,6 +908,24 @@ export class PreferencesService {
 
   async setLastLaunchedAppVersion(version: string): Promise<void> {
     await this.setString(PreferenceKeys.LAST_LAUNCHED_APP_VERSION, version)
+  }
+
+  async getUserAgreementAcceptedVersion(): Promise<string> {
+    return await this.getString(PreferenceKeys.USER_AGREEMENT_ACCEPTED_VERSION, '')
+  }
+
+  async getUserAgreementAcceptedAt(): Promise<number> {
+    return await this.getNumber(PreferenceKeys.USER_AGREEMENT_ACCEPTED_AT, 0)
+  }
+
+  async setUserAgreementAccepted(version: string, acceptedAt: number = Date.now()): Promise<void> {
+    await this.setString(PreferenceKeys.USER_AGREEMENT_ACCEPTED_VERSION, version)
+    await this.setNumber(PreferenceKeys.USER_AGREEMENT_ACCEPTED_AT, acceptedAt)
+  }
+
+  async clearUserAgreementAccepted(): Promise<void> {
+    await this.setString(PreferenceKeys.USER_AGREEMENT_ACCEPTED_VERSION, '')
+    await this.setNumber(PreferenceKeys.USER_AGREEMENT_ACCEPTED_AT, 0)
   }
 
   getKnowledgeHeaderCollapsedSync(): boolean {

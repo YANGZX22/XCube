@@ -12,6 +12,7 @@ import { IconDownloadCache } from '../services/IconDownloadCache';
 import { isExpandedLayoutClass, resolveLayoutSizeClass } from '../config/LayoutProfile';
 import { getAppUiState, setAppUiStateValue } from '../state/AppUiState';
 import { WHATS_NEW_TARGET_VERSION } from '../components/WhatsNewSheet';
+import { resolvePendingUserAgreementMode } from '../config/UserAgreementConfig';
 import { applyImagePreviewWindowBackground } from '../utils/ImagePreviewWindow';
 
 const DOMAIN = 0x0000;
@@ -88,10 +89,12 @@ export default class EntryAbility extends UIAbility {
       const prefs = getPreferencesService()
       const lastLaunchedVersion = await prefs.getLastLaunchedAppVersion()
       const whatsNewShownVersion = await prefs.getWhatsNewShownVersion()
+      const acceptedAgreementVersion = await prefs.getUserAgreementAcceptedVersion()
       const isUpgradeOrFirstLaunch = lastLaunchedVersion !== currentVersionKey
       const hasPendingWhatsNew = currentVersionName === WHATS_NEW_TARGET_VERSION &&
         whatsNewShownVersion !== WHATS_NEW_TARGET_VERSION
-      if (isUpgradeOrFirstLaunch || hasPendingWhatsNew) {
+      const hasPendingUserAgreement = resolvePendingUserAgreementMode(acceptedAgreementVersion) !== null
+      if (isUpgradeOrFirstLaunch || hasPendingWhatsNew || hasPendingUserAgreement) {
         getAppUiState().suppressInitialChatAutoFocus = true
       }
       if (isUpgradeOrFirstLaunch) {

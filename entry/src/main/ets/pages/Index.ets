@@ -55,6 +55,12 @@ import { dismissActiveSnackBarOnBack, showSnackBar, SnackBarDisplayOptions, Snac
 import { MultiSelectToolbar } from '../components/MultiSelectToolbar'
 import { SharePreviewSheet } from '../components/SharePreviewSheet'
 import { WhatsNewSheet, WHATS_NEW_TARGET_VERSION } from '../components/WhatsNewSheet'
+import { UserAgreementModal } from '../components/UserAgreementModal'
+import {
+  CURRENT_USER_AGREEMENT_VERSION,
+  resolvePendingUserAgreementMode,
+  UserAgreementPresentationMode
+} from '../config/UserAgreementConfig'
 import { OperationIconKind } from '../config/OperationIconConfig'
 import { OperationIcon } from '../components/OperationIcon'
 import { THEME_SETTINGS_TAB_FONT, ThemeModeSettingsRouteParams } from './ThemeModeSettingsPage'
@@ -338,6 +344,12 @@ struct Index {
   @Local showWhatsNewSheet: boolean = false
   @Local whatsNewVersionName: string = WHATS_NEW_TARGET_VERSION
   private whatsNewTimerId: number = -1
+  @Local showUserAgreementModal: boolean = false
+  @Local userAgreementModalMode: UserAgreementPresentationMode = UserAgreementPresentationMode.INITIAL_CONSENT
+  @Local previousAcceptedAgreementVersion: string = ''
+  private pendingUserAgreementMode: UserAgreementPresentationMode | null = null
+  private userAgreementTimerId: number = -1
+  private pendingWhatsNewAfterAgreement: boolean = false
   @Local customSystemPrompt: string = ''
   @Local searchText: string = ''
   @Local isSearchExpanded: boolean = false
@@ -1367,6 +1379,10 @@ struct Index {
       clearTimeout(this.whatsNewTimerId)
       this.whatsNewTimerId = -1
     }
+    if (this.userAgreementTimerId !== -1) {
+      clearTimeout(this.userAgreementTimerId)
+      this.userAgreementTimerId = -1
+    }
     this.clearAssistantSwipeOverlay()
     this.taskAlertVisible = false
     this.unregisterAppUiStateObservers()
@@ -1379,6 +1395,9 @@ struct Index {
 
   // 处理返回键/返回手势
   onBackPress(): boolean {
+    if (this.showUserAgreementModal) {
+      return true
+    }
     if (getBuiltinBrowserManager().dismissOnBack()) {
       return true
     }
@@ -2510,6 +2529,31 @@ struct Index {
           maskColor: '#66000000',
           onDisappear: () => {
             this.showWhatsNewSheet = false
+          }
+        }, AdaptiveBindSheetSize.STANDARD))
+
+      Column()
+        .width(0)
+        .height(0)
+        .bindSheet($$this.showUserAgreementModal, this.UserAgreementSheetBuilder(), withAdaptiveSheetOptions({
+          height: SheetSize.LARGE,
+          detents: [SheetSize.LARGE],
+          dragBar: false,
+          showClose: false,
+          backgroundColor: $r('sys.color.background_secondary'),
+          preferType: SheetType.BOTTOM,
+          maskColor: '#66000000',
+          onWillDismiss: (_dismissAction: DismissSheetAction): void => {
+            // 必须勾选同意或选择退出应用，禁止通过下滑、点击遮罩或返回键跳过。
+          },
+          onWillSpringBackWhenDismiss: (springBackAction: SpringBackAction): void => {
+            springBackAction.springBack()
+          },
+          onDisappear: (): void => {
+            this.showUserAgreementModal = false
+            if (this.pendingUserAgreementMode !== null) {
+              this.scheduleUserAgreementPresentation(this.pendingUserAgreementMode, 180)
+            }
           }
         }, AdaptiveBindSheetSize.STANDARD))
 
@@ -6880,32 +6924,108 @@ struct Index {
       }
     } catch (_error) {
     }
-    if (currentVersion !== WHATS_NEW_TARGET_VERSION) {
+    try {
+      const prefs = getPreferencesService()
+      const shownVersion = await prefs.getWhatsNewShownVersion()
+      const acceptedAgreementVersion = await prefs.getUserAgreementAcceptedVersion()
+      const pendingAgreementMode = resolvePendingUserAgreementMode(acceptedAgreementVersion)
+      this.previousAcceptedAgreementVersion = acceptedAgreementVersion
+      this.pendingUserAgreementMode = pendingAgreementMode
+
+      const shouldShowWhatsNew = currentVersion === WHATS_NEW_TARGET_VERSION &&
+        shownVersion !== WHATS_NEW_TARGET_VERSION
+      this.whatsNewVersionName = currentVersion
+
+      if (pendingAgreementMode !== null) {
+        // 先弹出用户协议确认，确认通过后再弹出新版本欢迎界面。
+        this.pendingWhatsNewAfterAgreement = shouldShowWhatsNew
+        this.scheduleUserAgreementPresentation(pendingAgreementMode, 360)
+      } else if (shouldShowWhatsNew) {
+        this.scheduleWhatsNewPresentation(450)
+      }
+    } catch (error) {
+      console.error('Index', `Failed to check startup sheets state: ${JSON.stringify(error)}`)
+    }
+  }
+
+  private scheduleWhatsNewPresentation(delayMs: number): void {
+    if (this.whatsNewTimerId !== -1) {
+      clearTimeout(this.whatsNewTimerId)
+    }
+    this.whatsNewTimerId = setTimeout((): void => {
+      this.whatsNewTimerId = -1
+      try {
+        this.getUIContext().getFocusController().clearFocus()
+      } catch (_focusErr) {
+      }
+      this.showWhatsNewSheet = true
+      getPreferencesService().setWhatsNewShownVersion(WHATS_NEW_TARGET_VERSION).catch((err: Object): void => {
+        console.error('Index', `Failed to persist whatsNew shown version: ${JSON.stringify(err)}`)
+      })
+    }, delayMs)
+  }
+
+  private scheduleUserAgreementPresentation(mode: UserAgreementPresentationMode, delayMs: number): void {
+    if (this.showUserAgreementModal || this.userAgreementTimerId !== -1) {
       return
     }
-    try {
-      const shownVersion = await getPreferencesService().getWhatsNewShownVersion()
-      if (shownVersion === WHATS_NEW_TARGET_VERSION) {
+    this.userAgreementTimerId = setTimeout((): void => {
+      this.userAgreementTimerId = -1
+      if (this.pendingUserAgreementMode === null || this.showUserAgreementModal) {
         return
       }
-      this.whatsNewVersionName = currentVersion
-      if (this.whatsNewTimerId !== -1) {
-        clearTimeout(this.whatsNewTimerId)
+      try {
+        this.getUIContext().getFocusController().clearFocus()
+      } catch (_focusErr) {
       }
-      this.whatsNewTimerId = setTimeout((): void => {
-        this.whatsNewTimerId = -1
-        try {
-          this.getUIContext().getFocusController().clearFocus()
-        } catch (_focusErr) {
-        }
-        this.showWhatsNewSheet = true
-        getPreferencesService().setWhatsNewShownVersion(WHATS_NEW_TARGET_VERSION).catch((err: Object): void => {
-          console.error('Index', `Failed to persist whatsNew shown version: ${JSON.stringify(err)}`)
-        })
-      }, 450)
-    } catch (error) {
-      console.error('Index', `Failed to check whatsNew state: ${JSON.stringify(error)}`)
+      this.userAgreementModalMode = mode
+      this.showUserAgreementModal = true
+    }, delayMs)
+  }
+
+  private async handleUserAgreementAccepted(): Promise<void> {
+    try {
+      await getPreferencesService().setUserAgreementAccepted(CURRENT_USER_AGREEMENT_VERSION)
+    } catch (err) {
+      console.error('Index', `Failed to persist user agreement consent: ${JSON.stringify(err)}`)
     }
+    this.pendingUserAgreementMode = null
+    this.showUserAgreementModal = false
+    if (this.pendingWhatsNewAfterAgreement) {
+      this.pendingWhatsNewAfterAgreement = false
+      this.scheduleWhatsNewPresentation(260)
+    }
+  }
+
+  private async handleUserAgreementDeclined(): Promise<void> {
+    try {
+      await getPreferencesService().clearUserAgreementAccepted()
+    } catch (err) {
+      console.error('Index', `Failed to clear user agreement consent: ${JSON.stringify(err)}`)
+    }
+    try {
+      const hostContext = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined
+      if (hostContext && typeof hostContext.terminateSelf === 'function') {
+        await hostContext.terminateSelf()
+      }
+    } catch (error) {
+      console.error('Index', `Failed to terminate ability: ${JSON.stringify(error)}`)
+    }
+  }
+
+  @Builder
+  private UserAgreementSheetBuilder() {
+    UserAgreementModal({
+      mode: this.userAgreementModalMode,
+      previousAcceptedVersion: this.previousAcceptedAgreementVersion,
+      bottomInsetVp: this.getUIContext().px2vp(this.bottomAvoidHeight),
+      onAccept: (): void => {
+        void this.handleUserAgreementAccepted()
+      },
+      onDeclineAndExit: (): void => {
+        void this.handleUserAgreementDeclined()
+      }
+    })
   }
 
   @Builder

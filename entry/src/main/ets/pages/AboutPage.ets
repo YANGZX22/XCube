@@ -15,6 +15,12 @@ import { HdsNavigation, HdsNavigationTitleBarOptions, HdsNavigationTitleMode } f
 import { SettingsCompactTitleBarContent } from '../components/settings/SettingsCompactPageHeader'
 import { HDS_SHEET_CONTENT_TOP_PADDING, HdsSheetContainer } from '../components/HdsSheetContainer'
 import { WhatsNewSheet } from '../components/WhatsNewSheet'
+import { UserAgreementModal } from '../components/UserAgreementModal'
+import {
+  CURRENT_USER_AGREEMENT_VERSION,
+  UserAgreementPresentationMode
+} from '../config/UserAgreementConfig'
+import { getPreferencesService } from '../services/PreferencesService'
 import { THEME_SETTINGS_TAB_FONT, ThemeModeSettingsRouteParams } from './ThemeModeSettingsPage'
 import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { showToast } from '../utils/ToastUtil'
@@ -83,6 +89,7 @@ const LOGO_APERTURE_POINTS: LogoPoint[] = [
 
 let aboutPagePathStack: NavPathStack | null = null
 let aboutPageRefreshStorageCallback: (() => void) | null = null
+let aboutPageUserAgreementOpen: boolean = false
 
 @Entry
 @ComponentV2
@@ -92,6 +99,7 @@ struct AboutPage {
   @Local isCleaningCache: boolean = false
   @Local isRequestingPrivacyConsent: boolean = false
   @Local showLicensesSheet: boolean = false
+  @Local showUserAgreementSheet: boolean = false
   @Local showWhatsNewSheet: boolean = false
   @Local isLoadingStorage: boolean = false
   @Local storageSnapshot: AppStorageSnapshot = new AppStorageSnapshot()
@@ -296,6 +304,43 @@ struct AboutPage {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  private UserAgreementSheetBuilder() {
+    UserAgreementModal({
+      mode: UserAgreementPresentationMode.INITIAL_CONSENT,
+      bottomInsetVp: this.getUIContext().px2vp(this.bottomAvoidHeight),
+      onAccept: (): void => {
+        void this.handleUserAgreementAccepted()
+      },
+      onDeclineAndExit: (): void => {
+        void this.handleUserAgreementDeclined()
+      }
+    })
+  }
+
+  private async handleUserAgreementAccepted(): Promise<void> {
+    try {
+      await getPreferencesService().setUserAgreementAccepted(CURRENT_USER_AGREEMENT_VERSION)
+    } catch (_err) {
+    }
+    aboutPageUserAgreementOpen = false
+    this.showUserAgreementSheet = false
+  }
+
+  private async handleUserAgreementDeclined(): Promise<void> {
+    try {
+      await getPreferencesService().clearUserAgreementAccepted()
+    } catch (_err) {
+    }
+    try {
+      const hostContext = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined
+      if (hostContext && typeof hostContext.terminateSelf === 'function') {
+        await hostContext.terminateSelf()
+      }
+    } catch (_err) {
+    }
   }
 
   @Builder
@@ -836,6 +881,27 @@ struct AboutPage {
                     .margin({ left: 58, right: 12 })
 
                   Row({ space: 12 }) {
+                    this.AboutPrefixIcon($r('sys.symbol.private_browsing_mode'))
+                    this.AboutRowText(
+                      $r('app.string.about_user_agreement'),
+                      $r('app.string.about_user_agreement_desc')
+                    )
+                    this.AboutRowTrailing(false)
+                  }
+                  .width('100%')
+                  .padding({ left: 16, right: 12, top: 14, bottom: 14 })
+                  .borderRadius(14)
+                  .alignItems(VerticalAlign.Center)
+                  .onClick((): void => {
+                    aboutPageUserAgreementOpen = true
+                    this.showUserAgreementSheet = true
+                  })
+
+                  Divider()
+                    .color(this.themeDivider)
+                    .margin({ left: 58, right: 12 })
+
+                  Row({ space: 12 }) {
                     this.AboutPrefixIcon($r('sys.symbol.doc_text'))
                     this.AboutRowText(
                       $r('app.string.about_open_source_licenses'),
@@ -940,6 +1006,29 @@ struct AboutPage {
         .mode(NavigationMode.Stack)
         .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
       }
+
+      Column()
+        .width(0)
+        .height(0)
+        .bindSheet($$this.showUserAgreementSheet, this.UserAgreementSheetBuilder(), withAdaptiveSheetOptions({
+          height: SheetSize.LARGE,
+          detents: [SheetSize.LARGE],
+          dragBar: false,
+          showClose: false,
+          backgroundColor: $r('sys.color.background_secondary'),
+          preferType: SheetType.BOTTOM,
+          maskColor: '#66000000',
+          onWillDismiss: (_dismissAction: DismissSheetAction): void => {
+            // 仅允许通过「同意并继续」关闭或「暂不同意并退出」退出应用，禁止下滑/点遮罩/返回跳过。
+          },
+          onWillSpringBackWhenDismiss: (springBackAction: SpringBackAction): void => {
+            springBackAction.springBack()
+          },
+          onDisappear: () => {
+            aboutPageUserAgreementOpen = false
+            this.showUserAgreementSheet = false
+          }
+        }, AdaptiveBindSheetSize.STANDARD))
 
       Column()
         .width(0)
@@ -1461,6 +1550,9 @@ export function AboutPageBuilder(name: string, param: Object) {
     }
   })
   .onBackPressed((): boolean => {
+    if (aboutPageUserAgreementOpen) {
+      return true
+    }
     if (aboutPagePathStack !== null && aboutPagePathStack.size() > 0) {
       aboutPagePathStack.pop()
     }
