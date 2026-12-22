@@ -937,6 +937,58 @@ export class EmailService {
     }
   }
 
+  // 只读批量获取收件箱最新邮件详情（使用 BODY.PEEK[]，不会改变邮件已读状态）。
+  async listRecentMessageDetails(sinceDays: number = 7, limit: number = 10): Promise<EmailMessageDetail[]> {
+    const account = await this.requireAccount()
+    const imap = new ImapSession()
+    try {
+      await imap.connect(account.config, account.password)
+      await imap.selectInbox()
+      const safeLimit = Math.min(Math.max(Math.floor(limit), 1), 20)
+      const request = new EmailListRequest()
+      request.sinceDays = sinceDays
+      request.limit = safeLimit
+      let response = await imap.execute(`UID SEARCH ${this.buildMailboxWindowCriteria(request)}`)
+      let uids = this.parseSearchUids(response)
+      if (uids.length === 0 && sinceDays > 0) {
+        response = await imap.execute('UID SEARCH ALL')
+        uids = this.parseSearchUids(response)
+      }
+      const selectedUids = uids.slice().reverse().slice(0, safeLimit)
+      if (selectedUids.length === 0) {
+        return []
+      }
+      let previews: ImapMessagePreview[] = []
+      try {
+        previews = await imap.fetchMessagePreviews(selectedUids, EMAIL_LOCAL_SEARCH_PREVIEW_BYTES)
+      } catch (_batchError) {
+        previews = await this.fetchMessagePreviewsIndividually(imap, selectedUids)
+      }
+      const details: EmailMessageDetail[] = []
+      for (let i = 0; i < selectedUids.length; i++) {
+        let preview = this.findMessagePreview(previews, selectedUids[i])
+        if (preview === null) {
+          try {
+            const raw = await imap.fetchRawMessage(selectedUids[i])
+            preview = new ImapMessagePreview(selectedUids[i], raw, false, raw.length)
+          } catch (_singleError) {
+            continue
+          }
+        }
+        try {
+          const detail = this.parseMessage(preview.uid, preview.raw)
+          detail.unread = preview.unread
+          detail.size = preview.size
+          details.push(detail)
+        } catch (_parseError) {
+        }
+      }
+      return details
+    } finally {
+      await imap.close()
+    }
+  }
+
   private async searchMessagesLocally(imap: ImapSession, newestUids: string[], request: EmailListRequest,
     limit: number): Promise<EmailMessageSummary[]> {
     const messages: EmailMessageSummary[] = []

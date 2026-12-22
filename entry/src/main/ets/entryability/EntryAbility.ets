@@ -15,6 +15,7 @@ import { getAppUiState, setAppUiStateValue } from '../state/AppUiState';
 import { WHATS_NEW_TARGET_VERSION } from '../components/WhatsNewSheet';
 import { resolvePendingUserAgreementMode } from '../config/UserAgreementConfig';
 import { applyImagePreviewWindowBackground } from '../utils/ImagePreviewWindow';
+import { DITTO_SIGNAL_APP_FOREGROUND, emitDittoSignal, requestOpenDittoDesk } from '../services/DittoSignals';
 
 const DOMAIN = 0x0000;
 
@@ -61,6 +62,9 @@ export default class EntryAbility extends UIAbility {
       if (action === 'newChat') {
         setAppUiStateValue(AppStorageKeys.OPEN_SESSION_PAYLOAD, '')
         setAppUiStateValue(AppStorageKeys.OPEN_NEW_CHAT, Date.now());
+      } else if (action === 'openDitto') {
+        const cardId = want.parameters.cardId as string
+        requestOpenDittoDesk(cardId !== undefined ? cardId : '')
       } else if (action === 'openSession') {
         const payload = want.parameters.payload as string
         const sessionId = want.parameters.sessionId as string
@@ -586,6 +590,10 @@ export default class EntryAbility extends UIAbility {
     getBuiltinBrowserManager().setForeground(true)
     this.updateWindowAppearance();
     ServiceRegistry.backgroundGuard().onAppBackgroundChanged(false)
+    // Ditto L2：回到前台时低优先级静默追赶到期的关照项（服务内部节流，必须在服务初始化完成后）。
+    void this.servicesInitPromise?.then((): void => {
+      emitDittoSignal(DITTO_SIGNAL_APP_FOREGROUND)
+    })
   }
 
   onBackground(): void {

@@ -114,6 +114,15 @@ export class CalendarWriteService {
     }
   }
 
+  async requestReadCalendarPermission(): Promise<boolean> {
+    try {
+      await this.ensureReadCalendarPermission()
+      return true
+    } catch (_error) {
+      return false
+    }
+  }
+
   async readSchedule(request: ReadScheduleRequest): Promise<ReadScheduleResult> {
     const parsed = this.parseReadRequest(request)
     await this.ensureReadCalendarPermission()

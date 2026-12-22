@@ -63,6 +63,9 @@
         "name": "ohos.permission.VIBRATE"
       },
       {
+        "name": "ohos.permission.PUBLISH_AGENT_REMINDER"
+      },
+      {
         "name": "ohos.permission.KEEP_BACKGROUND_RUNNING",
         "reason": "$string:permission_keep_background_running",
         "usedScene": {
@@ -155,6 +158,12 @@
             "resource": "$profile:form_config"
           }
         ]
+      },
+      {
+        "name": "DittoWorkSchedulerAbility",
+        "srcEntry": "./ets/workscheduler/DittoWorkSchedulerAbility.ets",
+        "type": "workScheduler",
+        "exported": false
       }
     ]
   }

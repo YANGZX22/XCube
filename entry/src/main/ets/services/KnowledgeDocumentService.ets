@@ -1,4 +1,5 @@
 import { Context } from '@kit.AbilityKit'
+import { DITTO_SIGNAL_KNOWLEDGE_CHANGED, emitDittoSignal } from './DittoSignals'
 import { relationalStore } from '@kit.ArkData'
 import { util } from '@kit.ArkTS'
 import { fileIo } from '@kit.CoreFileKit'
@@ -2070,7 +2071,11 @@ export class KnowledgeDocumentService implements
   async importDocument(uri: string, originalName: string): Promise<KnowledgeImportResult> {
     const releaseLock = await this.acquireMutationLock()
     try {
-      return await this.importDocumentLocked(uri, originalName)
+      const imported = await this.importDocumentLocked(uri, originalName)
+      if (imported.ok && !imported.duplicate) {
+        emitDittoSignal(DITTO_SIGNAL_KNOWLEDGE_CHANGED)
+      }
+      return imported
     } finally {
       releaseLock()
     }
