@@ -15,6 +15,7 @@ export class DefaultModelService {
   private chatModel: DefaultModelConfig = new DefaultModelConfig()
   private titleModel: DefaultModelConfig = new DefaultModelConfig()
   private searchOptimizationModel: DefaultModelConfig = new DefaultModelConfig()
+  private dittoModel: DefaultModelConfig = new DefaultModelConfig()
 
   // 缓存 Prompt 配置
   private titlePrompt: string = ''
@@ -91,6 +92,13 @@ export class DefaultModelService {
     )
     this.searchOptimizationModel = new DefaultModelConfig(searchOptModelId, searchOptProviderId, searchOptModelName, searchOptProviderName)
 
+    // 加载 Ditto 模型配置
+    const dittoModelId = await this.preferencesService.getString(PreferenceKeys.DEFAULT_DITTO_MODEL_ID, '')
+    const dittoProviderId = await this.preferencesService.getString(PreferenceKeys.DEFAULT_DITTO_PROVIDER_ID, '')
+    const dittoModelName = await this.preferencesService.getString(PreferenceKeys.DEFAULT_DITTO_MODEL_NAME, '')
+    const dittoProviderName = await this.preferencesService.getString(PreferenceKeys.DEFAULT_DITTO_PROVIDER_NAME, '')
+    this.dittoModel = new DefaultModelConfig(dittoModelId, dittoProviderId, dittoModelName, dittoProviderName)
+
     // 加载 Prompt 配置：开启个性化对话图标时，首次迁移或缺少 {{icon_category}} 会强制覆盖为新默认模板并存档原提示词；
     // 关闭个性化对话图标时允许保留不含 {{icon_category}} 的自定义提示词。
     const rawSavedPrompt = await this.preferencesService.getString(
@@ -139,6 +147,8 @@ export class DefaultModelService {
       return this.titleModel
     } else if (role === ModelRole.SEARCH_OPTIMIZATION) {
       return this.searchOptimizationModel
+    } else if (role === ModelRole.DITTO) {
+      return this.dittoModel
     }
     return new DefaultModelConfig()
   }
@@ -163,6 +173,12 @@ export class DefaultModelService {
       await this.preferencesService.setString(PreferenceKeys.DEFAULT_SEARCH_OPTIMIZATION_PROVIDER_ID, config.providerId)
       await this.preferencesService.setString(PreferenceKeys.DEFAULT_SEARCH_OPTIMIZATION_MODEL_NAME, config.modelName)
       await this.preferencesService.setString(PreferenceKeys.DEFAULT_SEARCH_OPTIMIZATION_PROVIDER_NAME, config.providerName)
+    } else if (role === ModelRole.DITTO) {
+      this.dittoModel = config
+      await this.preferencesService.setString(PreferenceKeys.DEFAULT_DITTO_MODEL_ID, config.modelId)
+      await this.preferencesService.setString(PreferenceKeys.DEFAULT_DITTO_PROVIDER_ID, config.providerId)
+      await this.preferencesService.setString(PreferenceKeys.DEFAULT_DITTO_MODEL_NAME, config.modelName)
+      await this.preferencesService.setString(PreferenceKeys.DEFAULT_DITTO_PROVIDER_NAME, config.providerName)
     }
   }
 

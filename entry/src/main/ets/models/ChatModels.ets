@@ -356,7 +356,8 @@ export enum ProviderIconType {
 export enum ModelRole {
   CHAT = 'chat',
   TITLE = 'title',
-  SEARCH_OPTIMIZATION = 'search_optimization'
+  SEARCH_OPTIMIZATION = 'search_optimization',
+  DITTO = 'ditto'
 }
 
 // 推理级别枚举

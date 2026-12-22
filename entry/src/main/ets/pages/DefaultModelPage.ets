@@ -69,6 +69,7 @@ struct DefaultModelPage {
   @Local chatModel: DefaultModelConfig = new DefaultModelConfig()
   @Local titleModel: DefaultModelConfig = new DefaultModelConfig()
   @Local searchOptimizationModel: DefaultModelConfig = new DefaultModelConfig()
+  @Local dittoModel: DefaultModelConfig = new DefaultModelConfig()
 
   @Local providers: ModelProvider[] = []
   @Local isProvidersLoaded: boolean = false
@@ -126,6 +127,7 @@ struct DefaultModelPage {
     this.chatModel = this.defaultModelService.getModel(ModelRole.CHAT)
     this.titleModel = this.defaultModelService.getModel(ModelRole.TITLE)
     this.searchOptimizationModel = this.defaultModelService.getModel(ModelRole.SEARCH_OPTIMIZATION)
+    this.dittoModel = this.defaultModelService.getModel(ModelRole.DITTO)
     this.archivedTitlePrompt = this.defaultModelService.getArchivedTitlePrompt()
     this.isDefaultTitlePrompt = this.defaultModelService.isDefaultTitlePrompt()
   }
@@ -291,6 +293,7 @@ struct DefaultModelPage {
       this.ChatModelSection()
       this.TitleModelSection()
       this.SearchOptimizationModelSection()
+      this.DittoModelSection()
       Column().height(40)
     }
     .width('100%')
@@ -313,7 +316,19 @@ struct DefaultModelPage {
       .width('100%')
       .alignItems(VerticalAlign.Top)
 
-      this.SearchOptimizationModelSection()
+      Row({ space: 16 }) {
+        Column() {
+          this.SearchOptimizationModelSection()
+        }
+        .layoutWeight(1)
+
+        Column() {
+          this.DittoModelSection()
+        }
+        .layoutWeight(1)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Top)
 
       Column().height(40)
     }
@@ -380,6 +395,28 @@ struct DefaultModelPage {
         onCardClick: () => {
           this.showPromptSheet = false
           this.currentEditRole = ModelRole.SEARCH_OPTIMIZATION
+          this.showModelSheet = true
+        },
+        onPromptClick: () => {}
+      })
+    }
+    .width('100%')
+  }
+
+  @Builder
+  DittoModelSection() {
+    Column() {
+      SettingsSectionHeading({ title: $r('app.string.default_model_section_ditto'), topGap: 24 })
+      ModelConfigCard({
+        roleName: $r('app.string.default_model_role_ditto'),
+        description: $r('app.string.default_model_desc_ditto'),
+        showPromptEdit: false,
+        isConfigured: this.dittoModel.isConfigured(),
+        displayName: this.dittoModel.getDisplayName(),
+        isDefaultPrompt: true,
+        onCardClick: () => {
+          this.showPromptSheet = false
+          this.currentEditRole = ModelRole.DITTO
           this.showModelSheet = true
         },
         onPromptClick: () => {}
@@ -610,6 +647,8 @@ struct DefaultModelPage {
       return $r('app.string.default_model_select_chat_model')
     } else if (this.currentEditRole === ModelRole.TITLE) {
       return $r('app.string.default_model_select_title_model')
+    } else if (this.currentEditRole === ModelRole.DITTO) {
+      return $r('app.string.default_model_select_ditto_model')
     }
     return $r('app.string.default_model_select_search_model')
   }
@@ -630,6 +669,9 @@ struct DefaultModelPage {
     }
     if (this.currentEditRole === ModelRole.TITLE) {
       return this.titleModel
+    }
+    if (this.currentEditRole === ModelRole.DITTO) {
+      return this.dittoModel
     }
     return this.searchOptimizationModel
   }
@@ -656,6 +698,8 @@ struct DefaultModelPage {
       this.chatModel = new DefaultModelConfig(config.modelId, config.providerId, config.modelName, config.providerName)
     } else if (this.currentEditRole === ModelRole.TITLE) {
       this.titleModel = new DefaultModelConfig(config.modelId, config.providerId, config.modelName, config.providerName)
+    } else if (this.currentEditRole === ModelRole.DITTO) {
+      this.dittoModel = new DefaultModelConfig(config.modelId, config.providerId, config.modelName, config.providerName)
     } else {
       this.searchOptimizationModel = new DefaultModelConfig(config.modelId, config.providerId, config.modelName, config.providerName)
     }
@@ -675,6 +719,8 @@ struct DefaultModelPage {
       this.chatModel = new DefaultModelConfig()
     } else if (this.currentEditRole === ModelRole.TITLE) {
       this.titleModel = new DefaultModelConfig()
+    } else if (this.currentEditRole === ModelRole.DITTO) {
+      this.dittoModel = new DefaultModelConfig()
     } else {
       this.searchOptimizationModel = new DefaultModelConfig()
     }

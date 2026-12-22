@@ -2037,6 +2037,18 @@
       "value": "Automatically generate conversation titles"
     },
     {
+      "name": "default_model_section_ditto",
+      "value": "Ditto Model"
+    },
+    {
+      "name": "default_model_role_ditto",
+      "value": "Ditto Model"
+    },
+    {
+      "name": "default_model_desc_ditto",
+      "value": "Model used for Ditto proactive digests and scheduled routines"
+    },
+    {
       "name": "default_model_current_selection",
       "value": "Current selection:"
     },
@@ -2087,6 +2099,10 @@
     {
       "name": "default_model_select_search_model",
       "value": "Select search optimization model"
+    },
+    {
+      "name": "default_model_select_ditto_model",
+      "value": "Select Ditto model"
     },
     {
       "name": "default_model_unconfigured",

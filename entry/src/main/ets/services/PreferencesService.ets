@@ -30,6 +30,10 @@ export class PreferenceKeys {
   static readonly DEFAULT_SEARCH_OPTIMIZATION_PROVIDER_ID: string = 'default_search_optimization_provider_id'
   static readonly DEFAULT_SEARCH_OPTIMIZATION_MODEL_NAME: string = 'default_search_optimization_model_name'
   static readonly DEFAULT_SEARCH_OPTIMIZATION_PROVIDER_NAME: string = 'default_search_optimization_provider_name'
+  static readonly DEFAULT_DITTO_MODEL_ID: string = 'default_ditto_model_id'
+  static readonly DEFAULT_DITTO_PROVIDER_ID: string = 'default_ditto_provider_id'
+  static readonly DEFAULT_DITTO_MODEL_NAME: string = 'default_ditto_model_name'
+  static readonly DEFAULT_DITTO_PROVIDER_NAME: string = 'default_ditto_provider_name'
 
   // Prompt 配置
   static readonly TITLE_PROMPT_TEMPLATE: string = 'title_prompt_template'

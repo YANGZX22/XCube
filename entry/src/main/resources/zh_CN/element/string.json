@@ -2001,6 +2001,18 @@
       "value": "自动生成对话标题"
     },
     {
+      "name": "default_model_section_ditto",
+      "value": "Ditto 模型"
+    },
+    {
+      "name": "default_model_role_ditto",
+      "value": "Ditto 模型"
+    },
+    {
+      "name": "default_model_desc_ditto",
+      "value": "用于 Ditto 主动整理与定时关照的模型"
+    },
+    {
       "name": "default_model_current_selection",
       "value": "当前选择："
     },
@@ -2051,6 +2063,10 @@
     {
       "name": "default_model_select_search_model",
       "value": "选择搜索优化模型"
+    },
+    {
+      "name": "default_model_select_ditto_model",
+      "value": "选择 Ditto 模型"
     },
     {
       "name": "default_model_unconfigured",
