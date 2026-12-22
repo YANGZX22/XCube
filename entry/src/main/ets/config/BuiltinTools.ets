@@ -113,6 +113,12 @@ import {
   EMAIL_SEND_TOOL_ID,
   EmailSendExecutor
 } from './EmailTools'
+import {
+  createDittoReminderToolConfig,
+  createDittoReminderToolDefinition,
+  DITTO_CREATE_REMINDER_TOOL_ID,
+  DittoCreateReminderExecutor
+} from './DittoReminderTool'
 
 export { KNOWLEDGE_SEARCH_TOOL_ID } from './KnowledgeSearchTool'
 export { COMPACT_TOOL_ID } from './CompactTool'
@@ -120,6 +126,7 @@ export { MAP_SEARCH_ROUTE_TOOL_ID, OPEN_MAP_ROUTE_TOOL_ID } from './MapTool'
 export { SAVED_PLACES_TOOL_ID } from './SavedPlacesTool'
 export { PLAN_MODE_TOOL_ID } from './PlanTool'
 export { EMAIL_READ_TOOL_ID, EMAIL_SEND_TOOL_ID } from './EmailTools'
+export { DITTO_CREATE_REMINDER_TOOL_ID } from './DittoReminderTool'
 export {
   SUB_AGENT_TOOL_ID,
   SUB_AGENT_RESULT_TOOL_ID,
@@ -4162,6 +4169,16 @@ export function registerBuiltinTools(): void {
     registeredNow += 1
   }
 
+  if (!registry.isToolRegistered(DITTO_CREATE_REMINDER_TOOL_ID)) {
+    registry.registerTool(new RegisteredTool(
+      DITTO_CREATE_REMINDER_TOOL_ID,
+      createDittoReminderToolConfig(),
+      createDittoReminderToolDefinition(),
+      new DittoCreateReminderExecutor()
+    ))
+    registeredNow += 1
+  }
+
   if (!registry.isToolRegistered(EMAIL_READ_TOOL_ID)) {
     registry.registerTool(new RegisteredTool(
       EMAIL_READ_TOOL_ID,
@@ -4242,6 +4259,7 @@ export function getBuiltinToolIds(): string[] {
     MATH_CHART_TOOL_ID,
     READ_SCHEDULE_TOOL_ID,
     WRITE_SCHEDULE_TOOL_ID,
+    DITTO_CREATE_REMINDER_TOOL_ID,
     EMAIL_READ_TOOL_ID,
     EMAIL_SEND_TOOL_ID,
     SAVED_PLACES_TOOL_ID,

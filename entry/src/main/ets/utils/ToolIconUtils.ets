@@ -70,6 +70,8 @@ export function resolveToolSymbolResource(toolId: string): Resource {
       return $r('sys.symbol.calendar')
     case 'write_schedule':
       return $r('sys.symbol.calendar_badge_plus')
+    case 'ditto_create_reminder':
+      return $r('sys.symbol.clock')
     case 'map_search_route':
       return $r('sys.symbol.map')
     case 'saved_places':

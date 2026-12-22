@@ -68,6 +68,8 @@ import { HDS_SHEET_CONTENT_TOP_PADDING, HdsSheetContainer } from './HdsSheetCont
 import { SETTINGS_FORM_VALUE_FONT_SIZE, SettingsFormSelect } from './settings/SettingsFormSelect'
 import { SavedPlacesCard } from './SavedPlacesCard'
 import { EmailAccountSettingsCard } from './EmailAccountSettingsCard'
+import { DittoAvatar } from './ditto/DittoAvatar'
+import { DittoMood } from '../models/DittoModels'
 import { getLocalizedBuiltinToolDescription, getLocalizedBuiltinToolName } from '../utils/ToolDisplayTextUtils'
 import {
   buildCustomHeadersJson,
@@ -3820,6 +3822,14 @@ struct BuiltinToolCardItem {
         .width(size)
         .height(size)
         .fillColor(this.themePrimary)
+    } else if (toolId === 'ditto_create_reminder') {
+      DittoAvatar({
+        avatarSize: size,
+        mood: DittoMood.AWAKE,
+        circle: true,
+        animateOnAppear: false,
+        blink: false
+      })
     } else {
       SymbolGlyph(this.getToolSymbolResource(toolId))
         .renderingStrategy(SymbolRenderingStrategy.SINGLE)

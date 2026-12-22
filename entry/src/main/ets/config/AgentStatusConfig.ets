@@ -240,6 +240,7 @@ export function resolveExecutingStatusForToolId(toolId: string): AgentStatusKey 
     case 'saved_places':
       return AgentStatusKey.ROUTING
     case 'sub_agent':
+    case 'ditto_create_reminder':
       return AgentStatusKey.DELEGATING
     case 'canvas_document':
       return AgentStatusKey.DRAFTING

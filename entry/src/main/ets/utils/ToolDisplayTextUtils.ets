@@ -163,6 +163,8 @@ export function getLocalizedBuiltinToolName(toolId: string, fallback: string = '
       return pickLocalizedText('读取日程', 'Read Calendar')
     case 'write_schedule':
       return pickLocalizedText('写入日程', 'Write Calendar')
+    case 'ditto_create_reminder':
+      return pickLocalizedText('Ditto 伙伴', 'Ditto')
     case 'email_read':
       return pickLocalizedText('读取邮件', 'Read Email')
     case 'email_send':
@@ -241,6 +243,9 @@ export function getLocalizedBuiltinToolDescription(toolId: string, fallback: str
     case 'write_schedule':
       return pickLocalizedText('添加日程和提醒。',
         'Add calendar events and reminders.')
+    case 'ditto_create_reminder':
+      return pickLocalizedText('召唤 Ditto 创建 AI 关照、定时提醒或倒计时。',
+        'Summon Ditto for AI routines, reminders, or timers.')
     case 'email_read':
       return pickLocalizedText('查看邮箱中的邮件。',
         'Read messages in your mailbox.')

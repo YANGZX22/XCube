@@ -25,6 +25,7 @@ import { BUILTIN_BROWSER_TOOL_ID, parseBrowserRequest } from '../services/Builti
 import { sortToolsForDisplay } from '../utils/ToolDisplayOrderUtils'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
 import { ChatHistoryWheelItem, ChatHistoryWheelOverlay } from '../components/chat/ChatHistoryWheelOverlay'
+import { DittoSummonCelebrationOverlay } from '../components/ditto/DittoSummonCelebrationOverlay'
 import { curves, KeyboardAvoidMode, LengthMetrics, promptAction, SymbolGlyphModifier } from '@kit.ArkUI'
 import { getPopupMaterial, getStaticSheetMaterial, shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { common } from '@kit.AbilityKit'
@@ -87,9 +88,11 @@ import {
   SUB_AGENT_RESULT_TOOL_ID,
   USE_SKILL_TOOL_ID,
   WRITE_SCHEDULE_TOOL_ID,
+  DITTO_CREATE_REMINDER_TOOL_ID,
   XLSX_TOOLKIT_TOOL_ID,
   registerBuiltinTools
 } from '../config/BuiltinTools'
+import { resolveDittoToolCallMode } from '../config/DittoReminderTool'
 import { AppStorageKeys } from '../config/AppStorageKeys'
 import { CHAT_ANNOTATION_BAR_HEIGHT_VP, getChatAiNoticeExtraInsetVp } from '../config/ChatLayout'
 import { inputMethod } from '@kit.IMEKit'
@@ -418,6 +421,7 @@ export struct ChatPage {
   @Local isRefreshingMcpToolAvailability: boolean = false
   @Local showToolPickerSheet: boolean = false
   @Local showToolExecutionApprovalSheet: boolean = false
+  @Local toolExecutionApprovalToolId: string = ''
   @Local toolExecutionApprovalSourceLabel: string = ''
   @Local toolExecutionApprovalName: string = ''
   @Local toolExecutionApprovalArgumentSummary: string = ''
@@ -429,6 +433,7 @@ export struct ChatPage {
   @Local showToolExecutionApprovalRiskNotice: boolean = true
   @Local toolExecutionApprovalTitle: string = ''
   @Local toolExecutionApprovalMessage: string = ''
+  @Local toolExecutionApprovalConfirmLabel: string = ''
   @Local showReadScheduleRangeUi: boolean = false
   @Local readScheduleDaysBeforeText: string = '0'
   @Local readScheduleDaysAfterText: string = '7'
@@ -3350,6 +3355,7 @@ export struct ChatPage {
       !this.toolRegistry.isToolRegistered(OPEN_MAP_ROUTE_TOOL_ID) ||
       !this.toolRegistry.isToolRegistered(READ_SCHEDULE_TOOL_ID) ||
       !this.toolRegistry.isToolRegistered(WRITE_SCHEDULE_TOOL_ID) ||
+      !this.toolRegistry.isToolRegistered(DITTO_CREATE_REMINDER_TOOL_ID) ||
       !this.toolRegistry.isToolRegistered(EMAIL_READ_TOOL_ID) ||
       !this.toolRegistry.isToolRegistered(EMAIL_SEND_TOOL_ID)) {
       registerBuiltinTools()
@@ -4952,7 +4958,7 @@ export struct ChatPage {
             dragBar: true,
             showClose: false,
             backgroundColor: Color.Transparent,
-            systemMaterial: createAppImmersiveMaterial(),
+            systemMaterial: getStaticSheetMaterial(),
             preferType: SheetType.BOTTOM,
             maskColor: '#66000000',
             onWillDismiss: (dismissAction: DismissSheetAction) => {
@@ -5066,6 +5072,7 @@ export struct ChatPage {
     HdsNavDestination() {
       Stack() {
         this.ChatWithSidebar()
+        DittoSummonCelebrationOverlay()
       }.width('100%').height('100%')
         .onAreaChange((_old: Area, area: Area): void => {
           this.overlayState.chatArea = area
@@ -5398,10 +5405,12 @@ export struct ChatPage {
   @Builder
   ToolExecutionApprovalSheetBuilder() {
     ChatToolExecutionApprovalSheetContent({
+      toolId: this.toolExecutionApprovalToolId,
       sourceLabel: this.toolExecutionApprovalSourceLabel,
       toolName: this.toolExecutionApprovalName,
       titleText: this.toolExecutionApprovalTitle,
       approvalMessage: this.toolExecutionApprovalMessage,
+      confirmLabel: this.toolExecutionApprovalConfirmLabel,
       argumentSummary: this.toolExecutionApprovalArgumentSummary,
       argumentEntries: this.toolExecutionApprovalArgumentEntries,
       argumentsPreview: this.toolExecutionApprovalArgumentsPreview,
@@ -7308,6 +7317,7 @@ export struct ChatPage {
   }
 
   private resetToolExecutionApprovalState(): void {
+    this.toolExecutionApprovalToolId = ''
     this.toolExecutionApprovalSourceLabel = ''
     this.toolExecutionApprovalName = ''
     this.toolExecutionApprovalArgumentSummary = this.getNoToolArgumentsText()
@@ -7319,6 +7329,7 @@ export struct ChatPage {
     this.showToolExecutionApprovalRiskNotice = true
     this.toolExecutionApprovalTitle = ''
     this.toolExecutionApprovalMessage = ''
+    this.toolExecutionApprovalConfirmLabel = ''
     this.showReadScheduleRangeUi = false
     this.readScheduleDaysBeforeText = '0'
     this.readScheduleDaysAfterText = '7'
@@ -7392,7 +7403,7 @@ export struct ChatPage {
     sourceLabel: string
   ): Promise<ToolApprovalResult> {
     const argumentsJson = toolCall.arguments
-    const preview = buildToolArgumentsPreview(argumentsJson, 4, 800)
+    const preview = buildToolArgumentsPreview(argumentsJson, 6, 800)
     return await new Promise<ToolApprovalResult>((resolve) => {
       if (this.pendingToolExecutionApprovalResolver !== null) {
         const previousResolver = this.pendingToolExecutionApprovalResolver
@@ -7402,6 +7413,7 @@ export struct ChatPage {
         this.pendingToolExecutionApprovalToolId = ''
         previousResolver(ToolApprovalResult.unavailable('新的工具审批请求已替换当前审批，本次工具调用未执行。'))
       }
+      this.toolExecutionApprovalToolId = toolId
       this.toolExecutionApprovalSourceLabel = sourceLabel.trim()
       this.toolExecutionApprovalName = toolName.trim() !== ''
         ? toolName.trim()
@@ -7412,32 +7424,21 @@ export struct ChatPage {
       this.toolExecutionApprovalArgumentsTruncated = preview.rawTruncated
       this.showRawToolExecutionApprovalArguments = false
       this.showToolExecutionApprovalSafetyUi = toolId !== WRITE_SCHEDULE_TOOL_ID &&
+        toolId !== DITTO_CREATE_REMINDER_TOOL_ID &&
         toolId !== READ_SCHEDULE_TOOL_ID && toolId !== EMAIL_READ_TOOL_ID && toolId !== SAVED_PLACES_TOOL_ID &&
         toolId !== BUILTIN_BROWSER_TOOL_ID && toolId !== PYTHON_SANDBOX_TOOL_ID && toolId !== MAP_SEARCH_ROUTE_TOOL_ID
       this.showToolExecutionApprovalRiskNotice = toolId !== OPEN_MAP_ROUTE_TOOL_ID &&
-        toolId !== EMAIL_SEND_TOOL_ID && toolId !== MAP_SEARCH_ROUTE_TOOL_ID
+        toolId !== EMAIL_SEND_TOOL_ID && toolId !== MAP_SEARCH_ROUTE_TOOL_ID &&
+        toolId !== DITTO_CREATE_REMINDER_TOOL_ID
       const isBrowserCloseApproval = this.isBuiltinBrowserCloseApproval(toolId, argumentsJson)
-      this.toolExecutionApprovalMessage = toolId === BUILTIN_BROWSER_TOOL_ID ? (
-        isBrowserCloseApproval ? pickLocalizedText(
-          '模型认为已获取足够信息并请求完全关闭当前对话的浏览器。你在本次对话中主动操作过浏览器，是否允许关闭？',
-          'The model has gathered enough information and wants to close this conversation\'s browser. Because you actively interacted with the browser during this conversation, allow closing it?'
-        ) : pickLocalizedText(
-          '确认后，模型可连续查看和操作网页，包括点击、滚动、输入和导航。关闭浏览器或回到空白页后，再次打开网页会重新请求确认。',
-          'After approval, the model can view and interact with pages, including clicking, scrolling, typing and navigating. ' +
-            'Opening a page after the browser is closed or returns to a blank tab requires confirmation again.'
-        )
-      ) : toolId === PYTHON_SANDBOX_TOOL_ID ? pickLocalizedText(
-        '允许模型在本对话的工作区访问外部网络、下载文件，并运行下载的 Python 代码和兼容包。你可以随时在工作区顶部关闭联网权限。',
-        'Allow the model to access the network, download files, and run downloaded Python code and compatible packages in this workspace. You can turn off Network Access in the workspace at any time.'
-      ) : toolId === MAP_SEARCH_ROUTE_TOOL_ID ? pickLocalizedText(
-        '本次地图查询或路线规划需要读取设备的当前位置。确认后仅用于本次请求，不会在后台持续定位。',
-        'This map search or route plan needs your device\'s current location. Once approved, it is used only for this request and is never tracked in the background.'
-      ) : ''
+      const dittoApprovalMode = toolId === DITTO_CREATE_REMINDER_TOOL_ID ? resolveDittoToolCallMode(argumentsJson) : ''
+      this.toolExecutionApprovalMessage = this.resolveToolExecutionApprovalMessage(toolId, isBrowserCloseApproval, dittoApprovalMode)
       this.showReadScheduleRangeUi = toolId === READ_SCHEDULE_TOOL_ID
       if (this.showReadScheduleRangeUi) {
         this.configureReadScheduleRangeState(argumentsJson)
       }
-      this.toolExecutionApprovalTitle = this.resolveToolExecutionApprovalTitle(toolId, isBrowserCloseApproval)
+      this.toolExecutionApprovalTitle = this.resolveToolExecutionApprovalTitle(toolId, isBrowserCloseApproval, dittoApprovalMode)
+      this.toolExecutionApprovalConfirmLabel = this.resolveToolExecutionApprovalConfirmLabel(toolId, isBrowserCloseApproval, dittoApprovalMode)
       this.pendingToolExecutionApprovalToolCall = toolCall
       this.pendingToolExecutionApprovalToolId = toolId
       this.pendingToolExecutionApprovalResolver = resolve
@@ -7530,34 +7531,167 @@ export struct ChatPage {
     }
   }
 
-  private resolveToolExecutionApprovalTitle(toolId: string, isBrowserClose: boolean = false): string {
+  private resolveToolExecutionApprovalTitle(toolId: string, isBrowserClose: boolean = false,
+    dittoMode: string = ''): string {
     if (toolId === PYTHON_SANDBOX_TOOL_ID) {
-      return pickLocalizedText('允许工作区联网权限？', 'Allow Network Access for This Workspace?')
+      return pickLocalizedText('确认工作区联网权限', 'Allow Workspace Network')
     }
     if (toolId === BUILTIN_BROWSER_TOOL_ID) {
       return isBrowserClose
-        ? pickLocalizedText('确认关闭浏览器？', 'Approve Browser Close')
-        : pickLocalizedText('确认使用浏览器？', 'Approve Browser Use')
+        ? pickLocalizedText('确认关闭浏览器', 'Approve Browser Close')
+        : pickLocalizedText('确认使用浏览器', 'Approve Browser Use')
     }
     if (toolId === WRITE_SCHEDULE_TOOL_ID) {
-      return pickLocalizedText('确认写入日程？', 'Approve Schedule Write')
+      return pickLocalizedText('确认写入日程', 'Approve Schedule Write')
+    }
+    if (toolId === DITTO_CREATE_REMINDER_TOOL_ID) {
+      if (dittoMode === 'ai_task') {
+        return pickLocalizedText('确认拉起 Ditto AI 关照', 'Start Ditto AI Routine')
+      }
+      if (dittoMode === 'countdown') {
+        return pickLocalizedText('确认开启 Ditto 倒计时', 'Start Ditto Timer')
+      }
+      return pickLocalizedText('确认创建 Ditto 提醒', 'Create Ditto Reminder')
     }
     if (toolId === READ_SCHEDULE_TOOL_ID) {
-      return pickLocalizedText('确认读取日程？', 'Approve Schedule Read')
+      return pickLocalizedText('确认读取日程', 'Approve Schedule Read')
     }
     if (toolId === EMAIL_READ_TOOL_ID) {
-      return pickLocalizedText('确认读取邮件？', 'Approve Email Read')
+      return pickLocalizedText('确认读取邮件', 'Approve Email Read')
     }
     if (toolId === EMAIL_SEND_TOOL_ID) {
-      return pickLocalizedText('确认发送邮件？', 'Approve Email Send')
+      return pickLocalizedText('确认发送邮件', 'Approve Email Send')
     }
     if (toolId === SAVED_PLACES_TOOL_ID) {
-      return pickLocalizedText('确认读取常用地点？', 'Approve Saved Places Read')
+      return pickLocalizedText('确认读取常用地点', 'Approve Saved Places Read')
     }
     if (toolId === MAP_SEARCH_ROUTE_TOOL_ID) {
-      return pickLocalizedText('确认使用当前位置？', 'Allow Using Current Location?')
+      return pickLocalizedText('确认使用当前位置', 'Allow Current Location')
+    }
+    if (toolId === OPEN_MAP_ROUTE_TOOL_ID) {
+      return pickLocalizedText('确认打开花瓣导航', 'Open Petal Navigation')
     }
     return pickLocalizedText('确认工具调用', 'Approve Tool Call')
+  }
+
+  private resolveToolExecutionApprovalMessage(toolId: string, isBrowserClose: boolean = false,
+    dittoMode: string = ''): string {
+    if (toolId === BUILTIN_BROWSER_TOOL_ID) {
+      return isBrowserClose ? pickLocalizedText(
+        '模型认为已获取足够信息并请求关闭当前对话的浏览器。你曾在本次对话中主动操作过页面，确认后将关闭。',
+        'The model has gathered enough information and wants to close this conversation\'s browser after your manual interaction.'
+      ) : pickLocalizedText(
+        '允许后模型可连续查看与操作网页（点击、滚动、输入、导航）。关闭浏览器或回到空白页后再次打开需重新确认。',
+        'After approval, the model can view and interact with web pages. Opening a page after closing the browser will ask again.'
+      )
+    }
+    if (toolId === PYTHON_SANDBOX_TOOL_ID) {
+      return pickLocalizedText(
+        '允许模型在本对话工作区访问外部网络、下载文件并运行兼容包；随时可在工作区顶部关闭联网权限。',
+        'Allow the model to access the network and download files or packages in this workspace. You can revoke this anytime.'
+      )
+    }
+    if (toolId === MAP_SEARCH_ROUTE_TOOL_ID) {
+      return pickLocalizedText(
+        '本次地图查询或路线规划需要读取设备当前位置，仅用于本次请求，不会在后台持续定位。',
+        'This map query needs your device\'s current location for this request only and will never track in the background.'
+      )
+    }
+    if (toolId === OPEN_MAP_ROUTE_TOOL_ID) {
+      return pickLocalizedText(
+        '确认后将跳转到花瓣地图并载入本次路线导航，请核对下方目的地与出行方式。',
+        'Confirm to open Petal Maps with this route. Review the destination and travel mode below.'
+      )
+    }
+    if (toolId === DITTO_CREATE_REMINDER_TOOL_ID) {
+      if (dittoMode === 'ai_task') {
+        return pickLocalizedText(
+          'Ditto 伙伴将按下方最小只读授权创建主动 AI 关照（只写草稿、绝不替你对外发送、受每日预算限制），随时可在 Ditto 中调整或停用。',
+          'Ditto will create this proactive AI routine with strictly read-only permissions (drafts only, never sends, within your daily token budget). You can edit or pause it anytime in Ditto.'
+        )
+      }
+      if (dittoMode === 'countdown') {
+        return pickLocalizedText(
+          'Ditto 伙伴将在本地开启这条零模型消耗的倒计时，到点自动推送通知提醒。',
+          'Ditto will start this zero-token local countdown timer on your device and notify you when time is up.'
+        )
+      }
+      return pickLocalizedText(
+        'Ditto 伙伴将在本地创建这条零模型消耗的普通定时提醒，随时可在 Ditto 中编辑或删除。',
+        'Ditto will save this zero-token local reminder on your device. You can edit or delete it anytime in Ditto.'
+      )
+    }
+    if (toolId === WRITE_SCHEDULE_TOOL_ID) {
+      return pickLocalizedText(
+        '确认后将把以下日程写入系统日历，请核对时间与标题。',
+        'Confirm to add this event to your system calendar. Please verify the time and title below.'
+      )
+    }
+    if (toolId === READ_SCHEDULE_TOOL_ID) {
+      return pickLocalizedText(
+        '模型请求读取系统日历中的日程信息，可在下方调整本次允许读取的时间范围与字段。',
+        'The model wants to read your calendar events. Adjust the allowed date range and fields below.'
+      )
+    }
+    if (toolId === EMAIL_READ_TOOL_ID) {
+      return pickLocalizedText(
+        '模型请求读取已授权邮箱中的邮件内容，仅用于回答本次问题，不会修改或删除邮件。',
+        'The model wants to read messages from your authorized mailbox for this request only without modifying them.'
+      )
+    }
+    if (toolId === EMAIL_SEND_TOOL_ID) {
+      return pickLocalizedText(
+        '确认后将通过你的邮箱正式发出邮件，发出后无法撤回，请仔细核对收件人与正文。',
+        'Confirm to send this email from your mailbox. Sent messages cannot be undone; check recipients carefully.'
+      )
+    }
+    if (toolId === SAVED_PLACES_TOOL_ID) {
+      return pickLocalizedText(
+        '模型请求读取你保存的常用地点（如家、公司地址），仅用于本次路线或地点查询。',
+        'The model wants to read your saved places (such as Home or Work) for this request only.'
+      )
+    }
+    return pickLocalizedText(
+      '模型请求执行该工具调用，请核对下方参数后再确认是否放行。',
+      'The model requested this tool call. Review the details below before approving.'
+    )
+  }
+
+  private resolveToolExecutionApprovalConfirmLabel(toolId: string, isBrowserClose: boolean = false,
+    dittoMode: string = ''): string {
+    if (toolId === DITTO_CREATE_REMINDER_TOOL_ID) {
+      if (dittoMode === 'ai_task') {
+        return pickLocalizedText('交给 Ditto', 'Hand to Ditto')
+      }
+      if (dittoMode === 'countdown') {
+        return pickLocalizedText('开始倒计时', 'Start Timer')
+      }
+      return pickLocalizedText('确认创建', 'Create')
+    }
+    if (toolId === WRITE_SCHEDULE_TOOL_ID) {
+      return pickLocalizedText('确认写入', 'Add Event')
+    }
+    if (toolId === READ_SCHEDULE_TOOL_ID || toolId === EMAIL_READ_TOOL_ID || toolId === SAVED_PLACES_TOOL_ID) {
+      return pickLocalizedText('允许读取', 'Allow Read')
+    }
+    if (toolId === EMAIL_SEND_TOOL_ID) {
+      return pickLocalizedText('确认发送', 'Send Email')
+    }
+    if (toolId === MAP_SEARCH_ROUTE_TOOL_ID) {
+      return pickLocalizedText('允许定位', 'Allow Location')
+    }
+    if (toolId === OPEN_MAP_ROUTE_TOOL_ID) {
+      return pickLocalizedText('打开导航', 'Open Maps')
+    }
+    if (toolId === BUILTIN_BROWSER_TOOL_ID) {
+      return isBrowserClose
+        ? pickLocalizedText('确认关闭', 'Close Browser')
+        : pickLocalizedText('允许使用', 'Allow')
+    }
+    if (toolId === PYTHON_SANDBOX_TOOL_ID) {
+      return pickLocalizedText('允许联网', 'Allow Network')
+    }
+    return pickLocalizedText('继续执行', 'Continue')
   }
 
   private handleAskUserAnswer(toolCallId: string, answerJson: string): void {

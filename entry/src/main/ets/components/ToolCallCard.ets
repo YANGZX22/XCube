@@ -26,6 +26,8 @@ import {
   getTimelineBarExpandAnimation
 } from '../utils/TimelineBarTransitionUtils'
 import { normalizeToolIconId } from '../utils/ToolIconUtils'
+import { DittoAvatar } from './ditto/DittoAvatar'
+import { DittoMood } from '../models/DittoModels'
 
 // 同一工具的单次调用（调用 + 对应结果），多次调用合并进同一张卡片
 export class ToolCallCardEntry {
@@ -220,6 +222,10 @@ export struct ToolCallCard {
     return this.getToolIconId().trim().toLowerCase().replace(/[\s\-]+/g, '_') === 'python_sandbox'
   }
 
+  private isDittoReminderCard(): boolean {
+    return normalizeToolIconId(this.getToolIconId()) === 'ditto_create_reminder'
+  }
+
   private getPythonEntryAction(entry: ToolCallCardEntry): string {
     return resolvePythonSandboxAction(
       entry.toolCall.arguments,
@@ -371,14 +377,31 @@ export struct ToolCallCard {
       Row() {
           // 左侧信息区只使用扣除右侧操作后的剩余宽度，避免长名称挤出操作按钮。
           Flex({ direction: FlexDirection.Row, alignItems: ItemAlign.Center }) {
-            // 栏前动态状态图标：直接替换原生工具图标，与思考条、合并栏、搜索条保持同一位置语义
-            AgentStatusIcon({
-              status: this.resolveLeadingStatusKey(),
-              animated: this.isLeadingStatusAnimated(),
-              playOutcomeAnimation: this.shouldPlayLeadingOutcomeAnimation(),
-              playOnceOnAppear: this.playIntroAnimation && !this.isLeadingStatusAnimated(),
-              iconSize: 16
-            })
+            // 栏前动态状态图标：Ditto 提醒使用与 AgentStatusIcon 同尺寸的 Ditto 主人公头像，其余工具使用原生动态状态图标
+            if (this.isDittoReminderCard() && !this.isAwaitingApproval() &&
+              !this.hasUserRejectedResult() && !this.haveAllResolvedResultsFailed() && !this.hasMixedResultStatus()) {
+              Stack({ alignContent: Alignment.Center }) {
+                DittoAvatar({
+                  avatarSize: 16,
+                  mood: this.isExecuting ? DittoMood.HAPPY : DittoMood.AWAKE,
+                  circle: true,
+                  animateOnAppear: true,
+                  blink: false,
+                  busy: this.isExecuting
+                })
+              }
+              .width(16)
+              .height(16)
+              .flexShrink(0)
+            } else {
+              AgentStatusIcon({
+                status: this.resolveLeadingStatusKey(),
+                animated: this.isLeadingStatusAnimated(),
+                playOutcomeAnimation: this.shouldPlayLeadingOutcomeAnimation(),
+                playOnceOnAppear: this.playIntroAnimation && !this.isLeadingStatusAnimated(),
+                iconSize: 16
+              })
+            }
 
             // 工具名称与工作区终端等宽命令内容
             if (this.isPythonSandboxCard() && this.getPythonOperationLabel() !== '') {

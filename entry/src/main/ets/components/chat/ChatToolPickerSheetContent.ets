@@ -9,6 +9,8 @@ import { getLocalizedBuiltinToolDescription, getLocalizedBuiltinToolName } from 
 import { HdsSheetContainer } from '../HdsSheetContainer'
 import { resolveToolSymbolResource } from '../../utils/ToolIconUtils'
 import { BuiltinToolDisplayGroup, getBuiltinToolDisplayGroups } from '../../utils/ToolDisplayOrderUtils'
+import { DittoAvatar } from '../ditto/DittoAvatar'
+import { DittoMood } from '../../models/DittoModels'
 
 class McpToolGroup {
   sourceId: string = ''
@@ -159,6 +161,14 @@ export struct ChatToolPickerSheetContent {
         .width(size)
         .height(size)
         .fillColor(this.themePrimary)
+    } else if (toolId === 'ditto_create_reminder') {
+      DittoAvatar({
+        avatarSize: size,
+        mood: DittoMood.AWAKE,
+        circle: true,
+        animateOnAppear: false,
+        blink: false
+      })
     } else {
       SymbolGlyph(this.getToolSymbolResource(toolId))
         .fontSize(size)
@@ -181,7 +191,11 @@ export struct ChatToolPickerSheetContent {
           cornerRadius: undefined
         }) {
           Button({ type: ButtonType.Circle, stateEffect: false }) {
-            this.ToolIcon(tool.id, 17)
+            Stack({ alignContent: Alignment.Center }) {
+              this.ToolIcon(tool.id, 17)
+            }
+            .width(40)
+            .height(40)
           }
           .width(40)
           .height(40)
