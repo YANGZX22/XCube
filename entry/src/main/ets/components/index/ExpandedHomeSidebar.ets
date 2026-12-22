@@ -1,6 +1,10 @@
 import { ChatSession } from '../../models/ChatModels'
 import { ConversationIcon } from '../ConversationIcon'
 import { NavIcon } from '../NavIcon'
+import { DittoCard, DittoCardStatus } from '../../models/DittoModels'
+import { DittoState, getDittoState } from '../../services/DittoService'
+import { requestOpenDittoDesk } from '../../services/DittoSignals'
+import { DittoPinnedCardRow } from '../ditto/DittoPinnedCardRow'
 import { NavIconKey, resolveNavIconActiveColor } from '../../config/NavIconConfig'
 import { VisualEffectsMode } from '../../models/ThemeColors'
 import { SessionFilterType, SessionGroupData } from '../../pages/index/IndexPageTypes'
@@ -60,6 +64,15 @@ export struct ExpandedHomeSidebar {
   @Event onCustomizeIcon: (session: ChatSession) => void = (_session: ChatSession): void => {}
 
   @Local private searchExpanded: boolean = false
+  private dittoState: DittoState = getDittoState()
+
+  @Computed
+  private get pinnedDittoCards(): DittoCard[] {
+    if (this.searchText.trim() !== '' || this.filterType === SessionFilterType.FAVORITE) {
+      return []
+    }
+    return this.dittoState.cards.filter((card: DittoCard) => card.status === DittoCardStatus.NEW)
+  }
   @Local private menuSessionId: string = ''
   @Local private balancePlayTick: number = 0
   @Local private archivePlayTick: number = 0
@@ -543,6 +556,21 @@ export struct ExpandedHomeSidebar {
 
       // 聊天历史列表
       List() {
+        if (this.pinnedDittoCards.length > 0) {
+          ForEach(this.pinnedDittoCards, (card: DittoCard) => {
+            ListItem() {
+              DittoPinnedCardRow({
+                card: card,
+                compact: true,
+                onOpenCard: (cardId: string): void => {
+                  requestOpenDittoDesk(cardId)
+                }
+              })
+            }
+            .padding({ top: 3, bottom: 5 })
+          }, (card: DittoCard): string => `${card.id}_${card.status}_${card.createdAt}`)
+        }
+
         if (this.isLoading && this.sessionGroups.length === 0) {
           ListItem() {
             Row() {

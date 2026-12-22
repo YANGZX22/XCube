@@ -18,6 +18,10 @@ import {
   resolveOperationIconResource
 } from '../../config/OperationIconConfig'
 import { OperationIcon } from '../OperationIcon'
+import { DittoCard, DittoCardStatus } from '../../models/DittoModels'
+import { DittoState, getDittoState } from '../../services/DittoService'
+import { requestOpenDittoDesk } from '../../services/DittoSignals'
+import { DittoPinnedCardRow } from '../ditto/DittoPinnedCardRow'
 
 class SessionFlatRow {
   readonly kind: string
@@ -74,6 +78,15 @@ export struct IndexSessionListSection {
   @Local private swipeEndPlayTick: number = 0
   private swipeStartOpenIds: Set<string> = new Set()
   private swipeEndOpenIds: Set<string> = new Set()
+  private dittoState: DittoState = getDittoState()
+
+  @Computed
+  private get pinnedDittoCards(): DittoCard[] {
+    if (this.isMultiSelectMode || this.showFavoriteFilterSummary) {
+      return []
+    }
+    return this.dittoState.cards.filter((card: DittoCard) => card.status === DittoCardStatus.NEW)
+  }
 
   @Computed
   private get selectedIds(): Set<string> {
@@ -420,6 +433,27 @@ export struct IndexSessionListSection {
         }
         .focusable(false)
         .selectable(false)
+      }
+
+      if (this.pinnedDittoCards.length > 0) {
+        ForEach(this.pinnedDittoCards, (card: DittoCard, index: number) => {
+          ListItem({ style: ListItemStyle.NONE }) {
+            Column() {
+              DittoPinnedCardRow({
+                card: card,
+                compact: false,
+                onOpenCard: (cardId: string): void => {
+                  requestOpenDittoDesk(cardId)
+                }
+              })
+            }
+            .width('100%')
+            .padding({ left: this.getEffectiveHorizontalPadding(), right: this.getEffectiveHorizontalPadding() })
+          }
+          .margin(getListCardMargin(this.isManuscriptMode, index))
+          .borderRadius(this.isManuscriptMode ? 0 : LIST_MATERIAL_CARD_RADIUS)
+          .clip(false)
+        }, (card: DittoCard): string => `${card.id}_${card.status}_${card.createdAt}`)
       }
 
       Repeat<SessionFlatRow>(this.flatRows)

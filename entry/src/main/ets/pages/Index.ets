@@ -55,6 +55,19 @@ import { dismissActiveSnackBarOnBack, showSnackBar, SnackBarDisplayOptions, Snac
 import { MultiSelectToolbar } from '../components/MultiSelectToolbar'
 import { SharePreviewSheet } from '../components/SharePreviewSheet'
 import { WhatsNewSheet, WHATS_NEW_TARGET_VERSION } from '../components/WhatsNewSheet'
+import { DittoOnboardingCover } from '../components/DittoOnboardingCover'
+import { DittoDeskCover } from '../components/ditto/DittoDeskCover'
+import { DittoAvatar } from '../components/ditto/DittoAvatar'
+import { DittoPinnedCardRow } from '../components/ditto/DittoPinnedCardRow'
+import { getDittoService, getDittoState, DittoState } from '../services/DittoService'
+import {
+  addDittoSignalListener,
+  consumePendingDittoFocusCardId,
+  consumePendingDittoOpenDesk,
+  DITTO_SIGNAL_OPEN_DESK,
+  requestOpenDittoDesk
+} from '../services/DittoSignals'
+import { DittoCard, DittoCardStatus, DittoRunReason } from '../models/DittoModels'
 import { UserAgreementModal } from '../components/UserAgreementModal'
 import {
   CURRENT_USER_AGREEMENT_VERSION,
@@ -343,6 +356,11 @@ struct Index {
   @Local activeSettingsSheetType: SettingsSheetType = SettingsSheetType.NONE
   @Local showSystemPromptSheet: boolean = false
   @Local showWhatsNewSheet: boolean = false
+  @Local showDittoOnboarding: boolean = false
+  @Local showDittoDesk: boolean = false
+  @Local dittoFocusCardId: string = ''
+  private dittoState: DittoState = getDittoState()
+  private dittoSignalUnsubscribe: (() => void) | null = null
   @Local whatsNewVersionName: string = WHATS_NEW_TARGET_VERSION
   private whatsNewTimerId: number = -1
   @Local showUserAgreementModal: boolean = false
@@ -1366,6 +1384,39 @@ struct Index {
     this.handleInAppTaskAlertPayload(this.inAppTaskAlertPayload)
     this.checkAndPresentWhatsNewSheet()
     bumpNavIconPlayEpoch(true)
+    this.initDitto()
+  }
+
+  private initDitto(): void {
+    const service = getDittoService()
+    const hostContext = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined
+    service.setAbilityContext(hostContext)
+    service.bindSignals()
+    void service.ensureLoaded()
+    this.dittoSignalUnsubscribe = addDittoSignalListener((signal: string): void => {
+      if (signal === DITTO_SIGNAL_OPEN_DESK) {
+        this.openDittoEntry()
+      }
+    })
+    if (consumePendingDittoOpenDesk()) {
+      setTimeout((): void => this.openDittoEntry(), 600)
+    }
+    // 冷启动后低优先级静默追赶到期的关照项（内部已节流）。
+    service.scheduleCatchUp(DittoRunReason.OPEN, 2000)
+  }
+
+  private openDittoEntry(): void {
+    const focusCardId = consumePendingDittoFocusCardId()
+    getDittoService().ensureLoaded().then((): void => {
+      if (this.dittoState.settings.onboarded) {
+        this.dittoFocusCardId = focusCardId
+        this.showDittoOnboarding = false
+        this.showDittoDesk = true
+      } else {
+        this.showDittoDesk = false
+        this.showDittoOnboarding = true
+      }
+    })
   }
 
   onPageShow(): void {
@@ -1390,6 +1441,10 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    if (this.dittoSignalUnsubscribe !== null) {
+      this.dittoSignalUnsubscribe()
+      this.dittoSignalUnsubscribe = null
+    }
     this.getUIContext().getHostContext()?.eventHub.off(OPEN_TAB_FROM_CHAT_SIDEBAR, this.openTabFromChatSidebar)
     this.getUIContext().getHostContext()?.eventHub.off(TOGGLE_EXPANDED_SIDEBAR, this.handleToggleExpandedSidebar)
     this.getUIContext().getHostContext()?.eventHub.off(OPEN_WORKSPACE_SPLIT_PANE, this.handleOpenWorkspaceSplitPane)
@@ -1437,6 +1492,14 @@ struct Index {
     }
     if (this.taskAlertVisible) {
       this.dismissTaskAlert()
+      return true
+    }
+    if (this.showDittoDesk) {
+      this.showDittoDesk = false
+      return true
+    }
+    if (this.showDittoOnboarding) {
+      this.showDittoOnboarding = false
       return true
     }
     if (this.showWhatsNewSheet) {
@@ -2540,6 +2603,26 @@ struct Index {
             this.iconPickerTargetSession = null
           }
         }, AdaptiveBindSheetSize.STANDARD))
+
+      Column()
+        .width(0)
+        .height(0)
+        .bindContentCover($$this.showDittoDesk, this.DittoDeskCoverBuilder(), {
+          modalTransition: ModalTransition.DEFAULT,
+          onDisappear: () => {
+            this.showDittoDesk = false
+          }
+        })
+
+      Column()
+        .width(0)
+        .height(0)
+        .bindContentCover($$this.showDittoOnboarding, this.DittoOnboardingCoverBuilder(), {
+          modalTransition: ModalTransition.DEFAULT,
+          onDisappear: () => {
+            this.showDittoOnboarding = false
+          }
+        })
 
       Column()
         .width(0)
@@ -5528,11 +5611,7 @@ struct Index {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
 
-        Row({ space: 8 }) {
-          this.AssistantHeaderPill(this.assistants.length.toString(), $r('app.string.assistant_total_label'))
-          this.AssistantHeaderPill(this.getTotalAssistantSessionCount().toString(),
-            $r('app.string.assistant_sessions_label'))
-        }
+        this.DittoHeaderEntryButton()
       }
       .width('100%')
       .height(Index.TAB_TITLE_BAR_HEIGHT)
@@ -5543,56 +5622,64 @@ struct Index {
       })
       .alignItems(VerticalAlign.Center)
       .translate({ y: Index.TAB_TITLE_VERTICAL_OFFSET })
+      .clip(false)
       .renderGroup(false)
     }
   }
 
   @Builder
-  private AssistantHeaderPill(value: string, label: ResourceStr) {
-    Stack({ alignContent: Alignment.TopStart }) {
-      ImmersiveButtonSurface({
-        materialFactory: this.isManuscriptMode() ? undefined : () => (createAppImmersiveMaterial({
-          materialColor: Color.Transparent,
-          applyShadow: false,
-          interactive: false,
-          lightEffect: { color: undefined }
-        })),
-        cornerRadius: this.isManuscriptMode() ? 0 : this.getAssistantHeaderPillHeight() / 2
-      }) {
-        Button({ type: this.isManuscriptMode() ? ButtonType.Normal : ButtonType.Capsule, stateEffect: false }) {
-          Row({ space: 4 }) {
-            Text(value)
-              .fontSize(11)
-              .fontWeight(FontWeight.Bold)
-              .fontColor($r('app.color.text_primary'))
-              .textAlign(TextAlign.Center)
-
-            Text(label)
-              .fontSize(10)
-              .fontColor($r('app.color.text_secondary'))
-              .textAlign(TextAlign.Center)
-          }
-          .justifyContent(FlexAlign.Center)
-          .alignItems(VerticalAlign.Center)
+  private DittoHeaderEntryButton() {
+    Stack({ alignContent: Alignment.TopEnd }) {
+      InteractiveMaterialButton({
+        surfaceWidth: 98,
+        surfaceHeight: 38,
+        buttonType: ButtonType.Capsule,
+        cornerRadius: 19,
+        materialColor: Color.Transparent,
+        interactive: true,
+        applyShadow: true,
+        accessibilityLabel: 'Ditto',
+        onActivate: (): void => {
+          this.openDittoEntry()
         }
-        .width(this.getAssistantHeaderPillWidth(value))
-        .height(this.getAssistantHeaderPillHeight())
-        .padding({ left: 8, right: 8 })
-        .backgroundColor(Color.Transparent)
-        .borderRadius(this.isManuscriptMode() ? 0 : this.getAssistantHeaderPillHeight() / 2)
+      }) {
+        Row({ space: 6 }) {
+          DittoAvatar({
+            avatarSize: 24,
+            mood: this.dittoState.running ? 'happy' : 'awake',
+            circle: true,
+            busy: this.dittoState.running
+          })
+
+          Image($r('app.media.ditto_wordmark_dusk'))
+            .width(48)
+            .height(18)
+            .objectFit(ImageFit.Contain)
+        }
+        .padding({ left: 7, right: 10 })
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+      }
+
+      if (this.dittoState.newCardCount > 0) {
+        Text(this.dittoState.newCardCount > 9 ? '9+' : `${this.dittoState.newCardCount}`)
+          .fontSize(9)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#22081A')
+          .height(15)
+          .constraintSize({ minWidth: 15 })
+          .padding({ left: 4, right: 4 })
+          .textAlign(TextAlign.Center)
+          .borderRadius(8)
+          .backgroundColor('#FF4F9A')
+          .translate({ x: 3, y: -3 })
+          .hitTestBehavior(HitTestMode.None)
+          .transition(TransitionEffect.scale({ x: 0, y: 0 }).animation({ duration: 320, curve: Curve.Friction }))
       }
     }
-    .width(this.getAssistantHeaderPillWidth(value))
-    .height(this.getAssistantHeaderPillHeight())
+    .width(98)
+    .height(38)
     .clip(false)
-  }
-
-  private getAssistantHeaderPillHeight(): number {
-    return 26
-  }
-
-  private getAssistantHeaderPillWidth(value: string): number {
-    return Math.min(96, Math.max(66, 58 + value.length * 8))
   }
 
   @Builder
@@ -7068,6 +7155,59 @@ struct Index {
   }
 
   @Builder
+  private DittoOnboardingCoverBuilder() {
+    DittoOnboardingCover({
+      topInsetVp: this.getUIContext().px2vp(this.topAvoidHeight),
+      bottomInsetVp: this.getUIContext().px2vp(this.bottomAvoidHeight),
+      onClose: (): void => {
+        this.showDittoOnboarding = false
+      },
+      onComplete: (): void => {
+        this.showDittoOnboarding = false
+        getDittoService().markOnboarded().then((): void => {
+          setTimeout((): void => {
+            this.showDittoDesk = true
+          }, 380)
+        })
+      }
+    })
+  }
+
+  @Builder
+  private DittoDeskCoverBuilder() {
+    DittoDeskCover({
+      topInsetVp: this.getUIContext().px2vp(this.topAvoidHeight),
+      bottomInsetVp: this.getUIContext().px2vp(this.bottomAvoidHeight),
+      initialFocusCardId: this.dittoFocusCardId,
+      onClose: (): void => {
+        this.showDittoDesk = false
+        this.dittoFocusCardId = ''
+      },
+      onOpenInChat: (draft: string): void => {
+        this.showDittoDesk = false
+        setTimeout((): void => {
+          this.openChatRoute({ initialDraft: draft })
+        }, 320)
+      },
+      onOpenSession: (sessionId: string, title: string): void => {
+        this.showDittoDesk = false
+        setTimeout((): void => {
+          this.openChatRoute({ sessionId: sessionId, sessionTitle: title })
+        }, 320)
+      },
+      onReplayIntro: (): void => {
+        this.showDittoDesk = false
+        setTimeout((): void => {
+          this.showDittoOnboarding = true
+        }, 380)
+      },
+      onMessage: (text: string): void => {
+        this.showIndexSnack(text)
+      }
+    })
+  }
+
+  @Builder
   private WhatsNewSheetBuilder() {
     WhatsNewSheet({
       versionName: this.whatsNewVersionName,
@@ -7588,6 +7728,31 @@ struct Index {
             Column()
               .width('100%')
               .height(topSpacerHeight)
+          }
+
+          if (this.searchText.trim() === '' && !this.isFavoriteFilterActive() && this.dittoState.newCardCount > 0) {
+            Column({ space: 10 }) {
+              ForEach(
+                this.dittoState.cards.filter((card: DittoCard) => card.status === DittoCardStatus.NEW),
+                (card: DittoCard) => {
+                  DittoPinnedCardRow({
+                    card: card,
+                    compact: false,
+                    onOpenCard: (cardId: string): void => {
+                      requestOpenDittoDesk(cardId)
+                    }
+                  })
+                },
+                (card: DittoCard): string => `${card.id}_${card.status}_${card.createdAt}`
+              )
+            }
+            .width('100%')
+            .padding({
+              left: Index.TAB_CONTENT_HORIZONTAL_PADDING,
+              right: Index.TAB_CONTENT_HORIZONTAL_PADDING,
+              top: 4,
+              bottom: 8
+            })
           }
 
           if (this.searchText.trim() !== '') {

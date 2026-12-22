@@ -17,6 +17,10 @@ import {
 } from '../../utils/WrappedMaterialSupport'
 import { ChatSessionSidebarHeader, SIDEBAR_HEADER_HEIGHT } from './ChatSessionSidebarHeader'
 import { ChatSidebarNavigation, SIDEBAR_DIVIDER_HEIGHT, SIDEBAR_TAB_HEIGHT, SIDEBAR_TAB_TRAVEL } from './ChatSidebarNavigation'
+import { DittoCard, DittoCardStatus } from '../../models/DittoModels'
+import { DittoState, getDittoState } from '../../services/DittoService'
+import { requestOpenDittoDesk } from '../../services/DittoSignals'
+import { DittoPinnedCardRow } from '../ditto/DittoPinnedCardRow'
 import { ConversationIcon } from '../ConversationIcon'
 import { getSettingsTypography } from '../settings/SettingsTypography'
 import { pickLocalizedText } from '../../utils/LocalizedTextUtils'
@@ -56,6 +60,16 @@ export struct ChatSessionSidebar {
   private deferredRefreshTimer: number = -1
   private sessions: ChatSession[] = []
   private menuAnchor: Position | undefined = undefined
+
+  private dittoState: DittoState = getDittoState()
+
+  @Computed
+  private get pinnedDittoCards(): DittoCard[] {
+    if (this.searchText.trim() !== '' || this.filter === SessionFilterType.FAVORITE) {
+      return []
+    }
+    return this.dittoState.cards.filter((card: DittoCard) => card.status === DittoCardStatus.NEW)
+  }
 
   private get isManuscriptMode(): boolean {
     return getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT
@@ -375,6 +389,21 @@ export struct ChatSessionSidebar {
         ChatSidebarNavigation({ collapseDistance: this.navigationOffset, onOpenTab: this.onOpenTab })
       }
       .padding({ top: this.contentTop })
+      if (this.pinnedDittoCards.length > 0) {
+        ForEach(this.pinnedDittoCards, (card: DittoCard) => {
+          ListItem({ style: ListItemStyle.NONE }) {
+            DittoPinnedCardRow({
+              card: card,
+              compact: true,
+              onOpenCard: (cardId: string): void => {
+                this.onVisibleChange(false)
+                requestOpenDittoDesk(cardId)
+              }
+            })
+          }
+          .padding({ top: 4, bottom: 4 })
+        }, (card: DittoCard): string => `${card.id}_${card.status}_${card.createdAt}`)
+      }
       if (!this.loading && this.groups.length > 0) {
         ForEach(this.groups, (group: SessionListGroupViewModel) => {
           ListItemGroup({ header: this.GroupHeading(group.key) }) {
