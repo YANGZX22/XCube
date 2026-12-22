@@ -47,7 +47,9 @@ export struct InteractiveMaterialButton {
     const colorKey = typeof this.materialColor === 'string' || typeof this.materialColor === 'number'
       ? `${this.materialColor}`
       : 'res'
-    const presetKey = this.materialPresetOverride !== undefined ? `${this.materialPresetOverride}` : 'auto'
+    const presetKey = this.materialPresetOverride !== undefined
+      ? `${this.materialPresetOverride}`
+      : `${getCardMaterialPreset()}`
     return `${this.isEnabled}_${this.activeState}_${this.colorInvert}_${colorKey}_${presetKey}`
   }
 

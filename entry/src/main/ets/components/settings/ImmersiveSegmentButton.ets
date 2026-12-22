@@ -20,10 +20,18 @@ export struct ImmersiveSegmentButton {
   @Require @Param selectedIndex: number
   @Param allowMaterial: boolean = true
   @Param accentIndicator: boolean = false
+  @Param accentColor: ResourceColor | undefined = undefined
+  @Param trackBackgroundColor: ResourceColor | undefined = undefined
   @Param selectedFontWeight: FontWeight | undefined = undefined
+  @Param itemFontSize: number | undefined = undefined
+  @Param itemHorizontalPadding: number | undefined = undefined
   @Param segmentHeight: number = IMMERSIVE_SEGMENT_HEIGHT
   @Event onSelectIndex: (index: number) => void = () => {}
   private measuredWidth: number = 0
+
+  private get resolvedAccentColor(): ResourceColor {
+    return this.accentColor !== undefined ? this.accentColor : getAppUiState().themePrimary
+  }
 
   private get segmentPadding(): number {
     return this.segmentHeight >= IMMERSIVE_SEGMENT_TALL_HEIGHT ? 4 : 3
@@ -42,8 +50,10 @@ export struct ImmersiveSegmentButton {
   private get backgroundMaterial(): uiMaterial.Material | undefined {
     if (!isWrappedMaterialApiAvailable()) return undefined
     if (!this.useMaterial) return uiMaterial.Material.empty
+    const accent = this.resolvedAccentColor
+    const tint = typeof accent === 'string' ? withColorAlpha(accent, '14') : Color.Transparent
     return createAppImmersiveMaterial({
-      materialColor: this.accentIndicator ? Color.Transparent : withColorAlpha(getAppUiState().themePrimary, '14'),
+      materialColor: this.accentIndicator ? Color.Transparent : tint,
       colorInvert: true,
       interactive: true,
       lightEffect: {}
@@ -53,7 +63,7 @@ export struct ImmersiveSegmentButton {
   @Computed
   private get selectedFontColor(): ResourceColor {
     if (!this.accentIndicator) return this.useMaterial ? $r('sys.color.font_primary') : $r('sys.color.font_on_primary')
-    const color = ColorMetrics.resourceColor(getAppUiState().themePrimary)
+    const color = ColorMetrics.resourceColor(this.resolvedAccentColor)
     const luminance = 0.2126 * linearChannel(color.red) + 0.7152 * linearChannel(color.green) +
       0.0722 * linearChannel(color.blue)
     const blackContrast = (luminance + 0.05) / 0.05
@@ -85,14 +95,26 @@ export struct ImmersiveSegmentButton {
       itemFontColor: ColorMetrics.resourceColor($r('sys.color.font_primary')),
       itemSelectedFontColor: ColorMetrics.resourceColor(this.selectedFontColor),
       itemSelectedBackgroundColor: ColorMetrics.resourceColor(this.useMaterial && !this.accentIndicator ?
-        withColorAlpha(getAppUiState().themePrimary, '33') : getAppUiState().themePrimary),
+        (typeof this.resolvedAccentColor === 'string' ?
+          withColorAlpha(this.resolvedAccentColor, '33') : this.resolvedAccentColor) :
+        this.resolvedAccentColor),
+      itemFontSize: this.itemFontSize !== undefined ? LengthMetrics.fp(this.itemFontSize) : undefined,
+      itemSelectedFontSize: this.itemFontSize !== undefined ? LengthMetrics.fp(this.itemFontSize) : undefined,
       itemSelectedFontWeight: this.selectedFontWeight,
+      itemPadding: this.itemHorizontalPadding !== undefined ? {
+        top: LengthMetrics.vp(2),
+        bottom: LengthMetrics.vp(2),
+        start: LengthMetrics.vp(this.itemHorizontalPadding),
+        end: LengthMetrics.vp(this.itemHorizontalPadding)
+      } : undefined,
       buttonMinHeight: LengthMetrics.vp(this.segmentHeight),
       itemMinHeight: LengthMetrics.vp(this.segmentItemMinHeight),
       buttonPadding: LengthMetrics.vp(this.segmentPadding),
       backgroundSystemMaterial: this.backgroundMaterial,
-      buttonBackgroundColor: ColorMetrics.resourceColor(Color.Transparent),
-      buttonBackgroundEffect: this.useMaterial ? undefined : { radius: 24, saturation: 1, brightness: 1, color: Color.Transparent },
+      buttonBackgroundColor: ColorMetrics.resourceColor(!this.useMaterial && this.trackBackgroundColor !== undefined ?
+        this.trackBackgroundColor : Color.Transparent),
+      buttonBackgroundEffect: this.useMaterial || this.trackBackgroundColor !== undefined ? undefined :
+        { radius: 24, saturation: 1, brightness: 1, color: Color.Transparent },
       enableStateAnimation: true
     })
       .width('100%')
