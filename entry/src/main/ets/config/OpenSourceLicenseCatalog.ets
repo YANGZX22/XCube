@@ -134,6 +134,11 @@ export const ASSET_LICENSES: LicenseCatalogItem[] = [
     'Copyright © 2017-2022 Adobe; Source is a Reserved Font Name.'
   ),
   new LicenseCatalogItem(
+    'Glow Sans SC', '0.93', 'SIL Open Font License 1.1',
+    '未来荧黑，基于思源黑体衍生；Copyright © 2020-2021 Project Welai。',
+    'Glow Sans SC, derived from Source Han Sans; Copyright © 2020-2021 Project Welai.'
+  ),
+  new LicenseCatalogItem(
     'Computer Modern math fonts', '', 'Knuth License',
     '由公式渲染组件随附；修改版本不得沿用原始字体名称。',
     'Bundled by the formula renderer; modified versions must use a different name.'

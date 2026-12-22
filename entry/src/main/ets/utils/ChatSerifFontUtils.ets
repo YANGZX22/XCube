@@ -173,6 +173,18 @@ export function getCinzelFontFamily(): string {
   return CINZEL_ALIAS
 }
 
+export function ensureSharedSourceHanSerifSC(): string {
+  if (!sourceHanSerifRegistered) {
+    const fontCollection = text.FontCollection.getGlobalInstance()
+    fontCollection.loadFontSync(SOURCE_HAN_SERIF_SC_ALIAS, $rawfile('fonts/SourceHanSerifSC-Regular.otf'))
+    fontCollection.loadFontSync(SOURCE_HAN_SERIF_SC_ALIAS, $rawfile('fonts/SourceHanSerifSC-Bold.otf'))
+    fontCollection.loadFontSync(SOURCE_HAN_SERIF_SC_ALIAS, $rawfile('fonts/SourceHanSerifSC-Italic.ttf'))
+    fontCollection.loadFontSync(SOURCE_HAN_SERIF_SC_ALIAS, $rawfile('fonts/SourceHanSerifSC-ItalicBold.ttf'))
+    sourceHanSerifRegistered = true
+  }
+  return SOURCE_HAN_SERIF_SC_ALIAS
+}
+
 export function detectAndRegisterChatSerifFonts(uiContext: UIContext): ChatSerifFontAvailability {
   if (cachedAvailability !== null) {
     return cachedAvailability
