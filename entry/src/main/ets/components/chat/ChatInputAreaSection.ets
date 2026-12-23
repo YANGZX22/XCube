@@ -60,6 +60,8 @@ export struct ChatInputAreaSection {
   @Param browserActive: boolean = false
   @Param hasRecentScreenshot: boolean = false
   @Param bottomAvoidHeight: number = 0
+  @Param inputLiftOffsetVp: number = 0
+  @Param toolbarLiftOffsetVp: number = 0
   @Param contentMaxWidth: number = 99999
   @Event onCancelEdit: () => void = () => {}
   @Event onSend: () => void = () => {}
@@ -198,35 +200,36 @@ export struct ChatInputAreaSection {
   build() {
     Column() {
       Column() {
-        Row() {
-          if (!this.previewOnly) {
-            ScreenshotBanner({
-              attachments: this.attachments,
-              hasRecentPhoto: this.hasRecentScreenshot,
-              onAttachmentsChange: (value: MessageAttachment[]): void => {
-                this.onAttachmentsChange(value)
+        Column() {
+          Row() {
+            if (!this.previewOnly) {
+              ScreenshotBanner({
+                attachments: this.attachments,
+                hasRecentPhoto: this.hasRecentScreenshot,
+                onAttachmentsChange: (value: MessageAttachment[]): void => {
+                  this.onAttachmentsChange(value)
+                }
+              })
+            }
+          }
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
+          .padding({ bottom: 8 })
+
+          if (this.visibleSlashCommands.length > 0) {
+            SlashCommandPanel({
+              commands: this.visibleSlashCommands,
+              currentModelId: this.currentModelId,
+              currentProviderId: this.currentProviderId,
+              currentModelName: this.currentModelName,
+              currentConversationGoal: this.currentConversationGoal,
+              onSelectCommand: (command: SlashCommandItem): void => {
+                this.selectCommand(command)
               }
             })
           }
-        }
-        .width('100%')
-        .justifyContent(FlexAlign.Center)
-        .padding({ bottom: 8 })
 
-        if (this.visibleSlashCommands.length > 0) {
-          SlashCommandPanel({
-            commands: this.visibleSlashCommands,
-            currentModelId: this.currentModelId,
-            currentProviderId: this.currentProviderId,
-            currentModelName: this.currentModelName,
-            currentConversationGoal: this.currentConversationGoal,
-            onSelectCommand: (command: SlashCommandItem): void => {
-              this.selectCommand(command)
-            }
-          })
-        }
-
-        ChatToolbar({
+          ChatToolbar({
           horizontalViewportOutsetVp: this.isManuscriptMode ? 0 : CHAT_COMPOSER_HORIZONTAL_INSET_VP,
           toolSelectionAvailable: this.toolSelectionAvailable,
           hasSelectedTools: this.hasSelectedTools,
@@ -281,8 +284,14 @@ export struct ChatInputAreaSection {
             this.onManuscriptPlan()
           }
         })
+        }
+        .width('100%')
+        .clip(false)
+        .zIndex(1)
+        .translate({ x: 0, y: -this.toolbarLiftOffsetVp })
 
-        ChatInputBar({
+        Column() {
+          ChatInputBar({
           previewOnly: this.previewOnly,
           composerController: this.composerController,
           annotationCount: this.annotationCount,
@@ -370,11 +379,18 @@ export struct ChatInputAreaSection {
         .hitTestBehavior(this.previewOnly ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
 
         this.AiGenerationNotice()
+        }
+        .width('100%')
+        .clip(false)
+        .zIndex(2)
+        .translate({ x: 0, y: -this.inputLiftOffsetVp })
       }
       .width('100%')
+      .clip(false)
       .constraintSize({ maxWidth: this.getEffectiveContentMaxWidth() })
     }
     .width('100%')
+    .clip(false)
     .alignItems(HorizontalAlign.Center)
     .padding(this.isManuscriptMode ? { left: 20, right: 20, top: 14 } : {
       left: CHAT_COMPOSER_HORIZONTAL_INSET_VP, right: CHAT_COMPOSER_HORIZONTAL_INSET_VP, top: 6

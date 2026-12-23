@@ -14,6 +14,11 @@ import {
 import { getPreferencesService, PreferenceKeys } from './PreferencesService'
 import { readAiThemePalette } from '../utils/AiThemeUtils'
 import { AppStorageKeys } from '../config/AppStorageKeys'
+import {
+  buildThemeColorConfigFromBackground,
+  FIRST_STORY_BACKGROUND_DESIGN,
+  normalizeChatBackgroundDesign
+} from '../config/ChatBackgroundPresets'
 import { applyThemeToAppUiState, setAppUiStateValue } from '../state/AppUiState'
 import { refreshAllThemeAwareForms } from '../utils/FormThemeSyncUtils'
 
@@ -69,6 +74,7 @@ export class ThemeService {
   }
   private static instance: ThemeService | null = null
   private currentTheme: ColorTheme = ColorTheme.LAVENDER
+  private currentChatBackgroundDesign: string = ''
   private currentVisualEffectsMode: VisualEffectsMode = VisualEffectsMode.OFF
   private currentIsDarkMode: boolean = false
   private callbacks: ThemeColorChangeCallback[] = []
@@ -98,15 +104,29 @@ export class ThemeService {
 
     this.currentIsDarkMode = isDarkMode
 
-    // 从偏好设置加载保存的主题
+    // 从偏好设置加载保存的主题（若旧版本曾开启手稿视觉效果，兼容退化至故事主题第一个预设）
     const savedTheme = await getPreferencesService().getString(PREF_KEY_COLOR_THEME, ColorTheme.LAVENDER)
+    const savedBackgroundDesign = await getPreferencesService().getChatBackgroundDesign()
     const savedVisualEffectsMode = await getPreferencesService().getString(
       PREF_KEY_VISUAL_EFFECTS_MODE,
       VisualEffectsMode.OFF
     )
 
     this.currentTheme = await this.restorePalette(savedTheme)
-    this.currentVisualEffectsMode = normalizeVisualEffectsMode(savedVisualEffectsMode)
+    const normalizedVisualEffects = normalizeVisualEffectsMode(savedVisualEffectsMode)
+    if (normalizedVisualEffects === VisualEffectsMode.MANUSCRIPT) {
+      this.currentVisualEffectsMode = VisualEffectsMode.OFF
+      this.currentChatBackgroundDesign = FIRST_STORY_BACKGROUND_DESIGN
+      await getPreferencesService().setString(PREF_KEY_VISUAL_EFFECTS_MODE, VisualEffectsMode.OFF)
+      await getPreferencesService().setChatBackgroundDesign(FIRST_STORY_BACKGROUND_DESIGN)
+      console.info('ThemeService', `Downgraded legacy visual effects mode to story preset '${FIRST_STORY_BACKGROUND_DESIGN}'`)
+    } else {
+      this.currentVisualEffectsMode = VisualEffectsMode.OFF
+      this.currentChatBackgroundDesign = normalizeChatBackgroundDesign(savedBackgroundDesign)
+      if (this.currentChatBackgroundDesign !== savedBackgroundDesign) {
+        await getPreferencesService().setChatBackgroundDesign(this.currentChatBackgroundDesign)
+      }
+    }
     if ((this.currentTheme as string) !== savedTheme) {
       console.info('ThemeService', `Migrating theme '${savedTheme}' to '${this.currentTheme}'`)
       await getPreferencesService().setString(PREF_KEY_COLOR_THEME, this.currentTheme)
@@ -122,6 +142,10 @@ export class ThemeService {
   // 获取当前主题
   getColorTheme(): ColorTheme {
     return this.currentTheme
+  }
+
+  getChatBackgroundDesign(): string {
+    return this.currentChatBackgroundDesign
   }
 
   getVisualEffectsMode(): VisualEffectsMode {
@@ -144,6 +168,12 @@ export class ThemeService {
     if (this.currentVisualEffectsMode === VisualEffectsMode.MANUSCRIPT) {
       return getManuscriptColors(this.currentIsDarkMode)
     }
+    if (this.currentChatBackgroundDesign !== '') {
+      const bgColors = buildThemeColorConfigFromBackground(this.currentChatBackgroundDesign, this.currentIsDarkMode)
+      if (bgColors !== undefined) {
+        return bgColors
+      }
+    }
     return getThemeColors(this.currentTheme, this.currentIsDarkMode, this.aiTheme.palette)
   }
 
@@ -165,6 +195,26 @@ export class ThemeService {
     return selection
   }
 
+  // 设置图片主题预设（传入空字符串恢复色彩主题）
+  setChatBackgroundDesign(designKey: string): Promise<void> {
+    const selection = this.pendingSelection.then(() => this.selectChatBackgroundDesign(designKey))
+    this.pendingSelection = selection.catch((): void => {})
+    return selection
+  }
+
+  private async selectChatBackgroundDesign(designKey: string): Promise<void> {
+    const normalized = normalizeChatBackgroundDesign(designKey)
+    if (this.currentChatBackgroundDesign === normalized) {
+      return
+    }
+    await getPreferencesService().setChatBackgroundDesign(normalized)
+    this.currentChatBackgroundDesign = normalized
+    this.applyThemeToStorage(true)
+    await this.refreshDesktopForms()
+    this.notifyCallbacks()
+    console.info('ThemeService', `Chat background design changed to: '${normalized}'`)
+  }
+
   private async selectTheme(theme: ColorTheme, approvedPalette?: ThemePalette): Promise<void> {
     if (approvedPalette) {
       const palette = readAiThemePalette(JSON.stringify(approvedPalette))
@@ -173,8 +223,12 @@ export class ThemeService {
       this.aiTheme.palette = palette
     } else {
       if (theme === ColorTheme.AI && !this.aiTheme.palette) throw new Error('An approved AI theme is required')
-      if (this.currentTheme === theme) return
+      if (this.currentTheme === theme && this.currentChatBackgroundDesign === '') return
       await getPreferencesService().setString(PREF_KEY_COLOR_THEME, theme, true)
+    }
+    if (this.currentChatBackgroundDesign !== '') {
+      await getPreferencesService().setChatBackgroundDesign('')
+      this.currentChatBackgroundDesign = ''
     }
     this.currentTheme = theme
 
@@ -191,13 +245,27 @@ export class ThemeService {
   // 重新从偏好设置加载主题（导入后刷新用）
   async reloadTheme(): Promise<void> {
     const savedTheme = await getPreferencesService().getString(PREF_KEY_COLOR_THEME, ColorTheme.LAVENDER)
+    const savedBackgroundDesign = await getPreferencesService().getChatBackgroundDesign()
     const savedVisualEffectsMode = await getPreferencesService().getString(
       PREF_KEY_VISUAL_EFFECTS_MODE,
       VisualEffectsMode.OFF
     )
 
     this.currentTheme = await this.restorePalette(savedTheme)
-    this.currentVisualEffectsMode = normalizeVisualEffectsMode(savedVisualEffectsMode)
+    const normalizedVisualEffects = normalizeVisualEffectsMode(savedVisualEffectsMode)
+    if (normalizedVisualEffects === VisualEffectsMode.MANUSCRIPT) {
+      this.currentVisualEffectsMode = VisualEffectsMode.OFF
+      this.currentChatBackgroundDesign = FIRST_STORY_BACKGROUND_DESIGN
+      await getPreferencesService().setString(PREF_KEY_VISUAL_EFFECTS_MODE, VisualEffectsMode.OFF)
+      await getPreferencesService().setChatBackgroundDesign(FIRST_STORY_BACKGROUND_DESIGN)
+      console.info('ThemeService', `Reload downgraded legacy visual effects mode to story preset '${FIRST_STORY_BACKGROUND_DESIGN}'`)
+    } else {
+      this.currentVisualEffectsMode = VisualEffectsMode.OFF
+      this.currentChatBackgroundDesign = normalizeChatBackgroundDesign(savedBackgroundDesign)
+      if (this.currentChatBackgroundDesign !== savedBackgroundDesign) {
+        await getPreferencesService().setChatBackgroundDesign(this.currentChatBackgroundDesign)
+      }
+    }
     if ((this.currentTheme as string) !== savedTheme) {
       console.info('ThemeService', `Reload migrated theme '${savedTheme}' to '${this.currentTheme}'`)
       await getPreferencesService().setString(PREF_KEY_COLOR_THEME, this.currentTheme)
@@ -208,7 +276,7 @@ export class ThemeService {
     await this.refreshDesktopForms()
     this.notifyCallbacks()
 
-    console.info('ThemeService', `Theme reloaded: ${this.currentTheme}`)
+    console.info('ThemeService', `Theme reloaded: ${this.currentTheme}, bg=${this.currentChatBackgroundDesign}`)
   }
 
   // 更新深浅模式（由系统或用户设置触发）
@@ -248,11 +316,13 @@ export class ThemeService {
     if (animated) {
       animateTo({ duration: duration, curve: Curve.EaseInOut }, () => {
         setAppUiStateValue(AppStorageKeys.VISUAL_EFFECTS_MODE, this.currentVisualEffectsMode)
+        setAppUiStateValue(AppStorageKeys.CHAT_BACKGROUND_DESIGN, this.currentChatBackgroundDesign)
         applyThemeToAppUiState(this.currentTheme, colors)
       })
       return
     }
     setAppUiStateValue(AppStorageKeys.VISUAL_EFFECTS_MODE, this.currentVisualEffectsMode)
+    setAppUiStateValue(AppStorageKeys.CHAT_BACKGROUND_DESIGN, this.currentChatBackgroundDesign)
     applyThemeToAppUiState(this.currentTheme, colors)
   }
 

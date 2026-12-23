@@ -4,7 +4,7 @@ import { MaterialEffectPreset } from '../../config/MaterialEffectPreset'
 import { VisualEffectsMode } from '../../models/ThemeColors'
 import { countPlanStepsByStatus, PLAN_STEP_ACTIVE, PLAN_STEP_DONE, PlanStep } from '../../services/PlanService'
 import { getAppUiState } from '../../state/AppUiState'
-import { canInvertCardMaterialColors, getCardMaterialPreset } from '../../utils/AppMaterial'
+import { canInvertChatMaterialColors, getCardMaterialPreset } from '../../utils/AppMaterial'
 import { withColorAlpha } from '../../utils/ColorAlphaUtils'
 import { pickLocalizedText } from '../../utils/LocalizedTextUtils'
 import { MANUSCRIPT_BODY_FONT, MANUSCRIPT_HEADING_FONT } from '../../utils/ManuscriptVisualUtils'
@@ -221,7 +221,7 @@ export struct PlanPanel {
 
   @Computed
   private get invertCloseButtonColors(): boolean {
-    return !this.isManuscriptMode && canInvertCardMaterialColors()
+    return !this.isManuscriptMode && canInvertChatMaterialColors()
   }
 
   private getDoneCount(): number {

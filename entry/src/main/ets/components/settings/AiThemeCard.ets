@@ -72,6 +72,7 @@ export struct AiThemeCard {
                 .fontColor(getAppUiState().themeTextPrimary)
                 .layoutWeight(1)
               if (this.approved && getAppUiState().colorTheme === ColorTheme.AI &&
+                getAppUiState().chatBackgroundDesign === '' &&
                 getAppUiState().visualEffectsMode !== VisualEffectsMode.MANUSCRIPT) {
                 SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
                   .fontSize(18)

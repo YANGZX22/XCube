@@ -52,11 +52,13 @@ import {
   getPreferencesService
 } from '../services/PreferencesService'
 import { dismissActiveSnackBarOnBack, showSnackBar, SnackBarDisplayOptions, SnackBarTone } from '../utils/ToastUtil'
+import { copySessionDeepLink } from '../utils/SessionDeepLinkUtils'
 import { MultiSelectToolbar } from '../components/MultiSelectToolbar'
 import { SharePreviewSheet } from '../components/SharePreviewSheet'
-import { WhatsNewSheet, WHATS_NEW_TARGET_VERSION } from '../components/WhatsNewSheet'
+import { WhatsNewSheet, WHATS_NEW_SHOWN_TOKEN, WHATS_NEW_TARGET_VERSION } from '../components/WhatsNewSheet'
 import { DittoOnboardingCover } from '../components/DittoOnboardingCover'
 import { DittoDeskCover } from '../components/ditto/DittoDeskCover'
+import { AppThemeBackgroundLayer, getAppPageBackgroundColor } from '../components/AppThemeBackgroundLayer'
 import { DittoAvatar } from '../components/ditto/DittoAvatar'
 import { DittoPinnedCardRow } from '../components/ditto/DittoPinnedCardRow'
 import { getDittoService, getDittoState, DittoState } from '../services/DittoService'
@@ -363,6 +365,8 @@ struct Index {
   private dittoSignalUnsubscribe: (() => void) | null = null
   @Local whatsNewVersionName: string = WHATS_NEW_TARGET_VERSION
   private whatsNewTimerId: number = -1
+  private pendingWhatsNewPresentation: boolean = false
+  private whatsNewAppearedOnScreen: boolean = false
   @Local showUserAgreementModal: boolean = false
   @Local userAgreementModalMode: UserAgreementPresentationMode = UserAgreementPresentationMode.INITIAL_CONSENT
   @Local previousAcceptedAgreementVersion: string = ''
@@ -443,6 +447,9 @@ struct Index {
   }
   private get themeBackground(): string {
     return getAppUiState().themeBackground
+  }
+  private get pageBackgroundColor(): ResourceColor {
+    return getAppPageBackgroundColor()
   }
   private get themeSurface(): string {
     return getAppUiState().themeSurface
@@ -549,6 +556,8 @@ struct Index {
   // 分享预览弹窗状态
   @Local showSharePreview: boolean = false
   @Local shareMessages: ChatMessage[] = []
+  @Local shareSessionTitle: string = ''
+  @Local shareModelId: string = ''
   // 服务商余额查询弹窗状态
   @Local showBalanceSheet: boolean = false
   @Local balanceSheetState: BalanceSheetState = new BalanceSheetState()
@@ -1438,6 +1447,10 @@ struct Index {
     this.refreshKnowledgeEmbeddingSelection()
     this.refreshKnowledgeRerankSelection()
     this.processInAppTaskAlertPayload(this.inAppTaskAlertPayload)
+    if (this.pendingWhatsNewPresentation && !this.whatsNewAppearedOnScreen &&
+      !this.showWhatsNewSheet && this.whatsNewTimerId === -1) {
+      this.scheduleWhatsNewPresentation(350)
+    }
   }
 
   aboutToDisappear(): void {
@@ -1993,9 +2006,6 @@ struct Index {
     if (!this.isMultiSelectMode) {
       return this.getChatListBottomSpacerHeight()
     }
-    if (this.isExpandedLayout()) {
-      return 16
-    }
     if (this.compactMultiSelectToolbarHeightVp > 0) {
       return this.compactMultiSelectToolbarHeightVp
     }
@@ -2387,6 +2397,8 @@ struct Index {
 
   build() {
     Stack() {
+      AppThemeBackgroundLayer()
+
       if (this.isExpandedLayout()) {
         this.ExpandedRoot()
       } else {
@@ -2631,13 +2643,24 @@ struct Index {
           height: SheetSize.FIT_CONTENT,
           dragBar: true,
           showClose: false,
+          mode: SheetMode.OVERLAY,
           backgroundColor: shouldUseWrappedMaterial() ? Color.Transparent : this.themeBackground,
           blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
           systemMaterial: createAppImmersiveMaterial(),
           preferType: SheetType.BOTTOM,
           maskColor: '#66000000',
+          onAppear: () => {
+            this.whatsNewAppearedOnScreen = true
+            this.pendingWhatsNewPresentation = false
+            getPreferencesService().setWhatsNewShownVersion(WHATS_NEW_SHOWN_TOKEN).catch((err: Object): void => {
+              console.error('Index', `Failed to persist whatsNew shown version: ${JSON.stringify(err)}`)
+            })
+          },
           onDisappear: () => {
             this.showWhatsNewSheet = false
+            if (this.pendingWhatsNewPresentation && !this.whatsNewAppearedOnScreen) {
+              this.scheduleWhatsNewPresentation(350)
+            }
           }
         }, AdaptiveBindSheetSize.STANDARD))
 
@@ -2761,7 +2784,7 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.themeBackground)
+    .backgroundColor(this.pageBackgroundColor)
   }
 
   private shouldHideCompactTabsHost(): boolean {
@@ -2834,8 +2857,14 @@ struct Index {
           onOpenAssistantSwitcher: (): void => {
             this.showAssistantSwitchSheet = true
           },
+          onTogglePin: (session: ChatSession): void => {
+            void this.handleTogglePinSession(session)
+          },
           onToggleFavorite: (session: ChatSession): void => {
             this.handleToggleFavoriteSession(session)
+          },
+          onCopySessionLink: (session: ChatSession): void => {
+            this.handleCopySessionLink(session)
           },
           onShareSession: (session: ChatSession): void => {
             this.handleShareSession(session)
@@ -2886,7 +2915,7 @@ struct Index {
             ? 0
             : this.getExpandedCollapsedSidebarGuardWidth()
         })
-        .backgroundColor(this.themeBackground)
+        .backgroundColor(this.pageBackgroundColor)
 
         if (this.isExpandedSidebarCollapsed) {
           Column() {
@@ -2909,7 +2938,7 @@ struct Index {
       }
       .layoutWeight(1)
       .height('100%')
-      .backgroundColor(this.themeBackground)
+      .backgroundColor(this.pageBackgroundColor)
       .clip(true)
 
       // 第三栏：打开工作区或内置浏览器时自动切换为三段式
@@ -2939,13 +2968,13 @@ struct Index {
         }
         .width(this.getExpandedRightPaneWidthValue())
         .height('100%')
-        .backgroundColor(this.themeBackground)
+        .backgroundColor(this.pageBackgroundColor)
         .transition(TransitionEffect.move(TransitionEdge.END).animation({ duration: 220, curve: Curve.EaseOut }))
       }
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.themeBackground)
+    .backgroundColor(this.pageBackgroundColor)
     .onSizeChange((_oldSize: SizeOptions, newSize: SizeOptions): void => {
       const nextWidth = Number(newSize.width)
       if (nextWidth > 0 && Math.abs(nextWidth - this.expandedRootWidthVp) >= 1) {
@@ -3027,7 +3056,7 @@ struct Index {
     }
     .width('100%')
     .layoutWeight(1)
-    .backgroundColor(this.themeBackground)
+    .backgroundColor(this.pageBackgroundColor)
     .clip(true)
   }
 
@@ -3058,6 +3087,8 @@ struct Index {
   SharePreviewBuilder() {
     SharePreviewSheet({
       messages: this.shareMessages,
+      conversationTitle: this.shareSessionTitle,
+      currentModelId: this.shareModelId,
       onClose: () => {
         this.showSharePreview = false
       }
@@ -3900,7 +3931,7 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.themeBackground)
+    .backgroundColor(this.pageBackgroundColor)
     .titleBar(this.getCompactChatTitleBarOptions())
     .hideTitleBar(!this.showChatListRoot)
     .hideNavBar(this.isExpandedLayout())
@@ -4520,7 +4551,7 @@ struct Index {
       }
       .width('100%')
       .height('100%')
-      .backgroundColor(this.themeBackground)
+      .backgroundColor(this.pageBackgroundColor)
       .titleBar(this.getAssistantsTitleBarOptions())
       .titleMode(HdsNavigationTitleMode.MINI)
       .systemBarStyle(
@@ -4565,7 +4596,7 @@ struct Index {
     }
     .width('100%')
     .layoutWeight(1)
-    .backgroundColor(this.themeBackground)
+    .backgroundColor(this.pageBackgroundColor)
   }
 
   private getKnowledgeTabBottomSpacerHeight(): number {
@@ -5401,7 +5432,7 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.themeBackground)
+    .backgroundColor(this.pageBackgroundColor)
     .titleBar(this.getKnowledgeTitleBarOptions())
     .titleMode(HdsNavigationTitleMode.MINI)
     .systemBarStyle(
@@ -7059,7 +7090,7 @@ struct Index {
       this.pendingUserAgreementMode = pendingAgreementMode
 
       const shouldShowWhatsNew = currentVersion === WHATS_NEW_TARGET_VERSION &&
-        shownVersion !== WHATS_NEW_TARGET_VERSION
+        shownVersion !== WHATS_NEW_SHOWN_TOKEN
       this.whatsNewVersionName = currentVersion
 
       if (pendingAgreementMode !== null) {
@@ -7067,7 +7098,9 @@ struct Index {
         this.pendingWhatsNewAfterAgreement = shouldShowWhatsNew
         this.scheduleUserAgreementPresentation(pendingAgreementMode, 360)
       } else if (shouldShowWhatsNew) {
-        this.scheduleWhatsNewPresentation(450)
+        this.pendingWhatsNewPresentation = true
+        this.whatsNewAppearedOnScreen = false
+        this.scheduleWhatsNewPresentation(650)
       }
     } catch (error) {
       console.error('Index', `Failed to check startup sheets state: ${JSON.stringify(error)}`)
@@ -7080,14 +7113,14 @@ struct Index {
     }
     this.whatsNewTimerId = setTimeout((): void => {
       this.whatsNewTimerId = -1
+      if (this.showWhatsNewSheet || this.showUserAgreementModal || this.pendingUserAgreementMode !== null) {
+        return
+      }
       try {
         this.getUIContext().getFocusController().clearFocus()
       } catch (_focusErr) {
       }
       this.showWhatsNewSheet = true
-      getPreferencesService().setWhatsNewShownVersion(WHATS_NEW_TARGET_VERSION).catch((err: Object): void => {
-        console.error('Index', `Failed to persist whatsNew shown version: ${JSON.stringify(err)}`)
-      })
     }, delayMs)
   }
 
@@ -7119,6 +7152,8 @@ struct Index {
     this.showUserAgreementModal = false
     if (this.pendingWhatsNewAfterAgreement) {
       this.pendingWhatsNewAfterAgreement = false
+      this.pendingWhatsNewPresentation = true
+      this.whatsNewAppearedOnScreen = false
       this.scheduleWhatsNewPresentation(260)
     }
   }
@@ -7818,6 +7853,12 @@ struct Index {
             onShareSession: (session: ChatSession): void => {
               this.handleShareSession(session)
             },
+            onCopySessionLink: (session: ChatSession): void => {
+              this.handleCopySessionLink(session)
+            },
+            onTogglePin: (session: ChatSession): void => {
+              void this.handleTogglePinSession(session)
+            },
             onToggleFavorite: (session: ChatSession): void => {
               this.handleToggleFavoriteSession(session)
             },
@@ -7837,7 +7878,7 @@ struct Index {
     }
     .width('100%')
     .layoutWeight(1)
-    .backgroundColor(this.themeBackground)
+    .backgroundColor(this.pageBackgroundColor)
   }
 
   @Builder
@@ -7847,7 +7888,7 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.themeBackground)
+    .backgroundColor(this.pageBackgroundColor)
   }
 
   @Builder
@@ -7862,45 +7903,57 @@ struct Index {
   @Builder
   ChatListPanel() {
     if (this.isExpandedLayout()) {
-      if (this.isMultiSelectMode) {
-        Column() {
-          this.ChatListViewportContent()
-          MultiSelectToolbar({
-            selectedCount: this.selectedSessionIds.length,
-            totalCount: this.filteredSessionCount,
-            onSelectAll: () => {
-              this.handleSelectAllSessions()
-            },
-            onDelete: () => {
-              this.handleDeleteSelectedSessions()
-            },
-            onShare: () => {
-              this.handleShareSelectedSessions()
-            },
-            onCancel: () => {
-              this.handleExitMultiSelectMode()
-            }
-          })
+      Stack({ alignContent: Alignment.Bottom }) {
+        this.ChatListViewportContent()
+
+        if (!this.isMultiSelectMode && this.isSearchExpanded) {
+          this.FloatingSearchPanel()
         }
-        .width('100%')
-        .height('100%')
-        .backgroundColor(this.themeBackground)
-      } else {
-        Stack({ alignContent: Alignment.BottomEnd }) {
-          this.ChatListViewportContent()
-          if (this.isSearchExpanded) {
-            this.FloatingSearchPanel()
-          }
+
+        if (!this.isMultiSelectMode) {
           this.FloatingActionButton()
         }
-        .width('100%')
-        .height('100%')
-      }
-    } else {
-      if (this.isMultiSelectMode) {
-        Stack({ alignContent: Alignment.Bottom }) {
-          this.CompactChatListViewport()
 
+        if (this.isMultiSelectMode) {
+          Column() {
+            MultiSelectToolbar({
+              selectedCount: this.selectedSessionIds.length,
+              totalCount: this.filteredSessionCount,
+              onSelectAll: () => {
+                this.handleSelectAllSessions()
+              },
+              onDelete: () => {
+                this.handleDeleteSelectedSessions()
+              },
+              onShare: () => {
+                this.handleShareSelectedSessions()
+              },
+              onCancel: () => {
+                this.handleExitMultiSelectMode()
+              }
+            })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Center)
+          .padding({ left: 12, right: 12, bottom: this.getCompactMultiSelectToolbarBottomInsetVp() })
+          .hitTestBehavior(HitTestMode.Transparent)
+          .onAreaChange((_oldArea: Area, newArea: Area) => {
+            this.handleCompactMultiSelectToolbarAreaChange(newArea)
+          })
+        }
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(this.pageBackgroundColor)
+    } else {
+      Stack({ alignContent: Alignment.Bottom }) {
+        this.CompactChatListViewport()
+
+        if (!this.isMultiSelectMode && this.isSearchExpanded) {
+          this.FloatingSearchPanel()
+        }
+
+        if (this.isMultiSelectMode) {
           Column() {
             ChatMultiSelectToolbar({
               selectedCount: this.selectedSessionIds.length,
@@ -7924,25 +7977,14 @@ struct Index {
           .padding({ left: 12, right: 12, bottom: this.getCompactMultiSelectToolbarBottomInsetVp() })
           .position({ x: 0, y: '100%' })
           .translate({ y: '-100%', x: 0 })
-          .hitTestBehavior(HitTestMode.Default)
+          .hitTestBehavior(HitTestMode.Transparent)
           .onAreaChange((_oldArea: Area, newArea: Area) => {
             this.handleCompactMultiSelectToolbarAreaChange(newArea)
           })
-          .transition(TransitionEffect.OPACITY.animation({ duration: 200 }))
         }
-        .width('100%')
-        .height('100%')
-        .backgroundColor(this.themeBackground)
-      } else {
-        Stack() {
-          this.CompactChatListViewport()
-          if (this.isSearchExpanded) {
-            this.FloatingSearchPanel()
-          }
-        }
-        .width('100%')
-        .height('100%')
       }
+      .width('100%')
+      .height('100%')
     }
   }
 
@@ -8084,7 +8126,7 @@ struct Index {
     .height('100%')
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
-    .backgroundColor(this.themeBackground)
+    .backgroundColor(this.pageBackgroundColor)
     .onScrollStart((): void => {
       closeSettingsIconMountWindow()
     })
@@ -8163,7 +8205,7 @@ struct Index {
       }
       .width('100%')
       .height('100%')
-      .backgroundColor(this.themeBackground)
+      .backgroundColor(this.pageBackgroundColor)
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
       .titleBar(this.getCompactSettingsTitleBarOptions())
       .titleMode(HdsNavigationTitleMode.MINI)
@@ -8189,7 +8231,7 @@ struct Index {
       }
       .width('100%')
       .height('100%')
-      .backgroundColor(this.themeBackground)
+      .backgroundColor(this.pageBackgroundColor)
       .titleBar(this.getCompactSettingsTitleBarOptions())
       .titleMode(HdsNavigationTitleMode.MINI)
       .systemBarStyle(
@@ -8600,6 +8642,23 @@ struct Index {
     }
   }
 
+  private async handleTogglePinSession(session: ChatSession): Promise<void> {
+    const isPinned = await this.chatViewModel.toggleSessionPinned(session.id)
+    session.isPinned = isPinned
+    session.pinnedAt = isPinned ? Date.now() : 0
+    this.sessions = [...this.sessions]
+    this.refreshSessionListProjection()
+    this.showIndexSnack(isPinned ? $r('app.string.conversation_pinned') :
+      $r('app.string.conversation_unpinned'), 2000, SnackBarTone.SUCCESS)
+    await this.loadSessions()
+  }
+
+  private handleCopySessionLink(session: ChatSession): void {
+    if (copySessionDeepLink(session.id, session.title)) {
+      this.showIndexSnack($r('app.string.conversation_link_copied'), 2000, SnackBarTone.SUCCESS)
+    }
+  }
+
   private handleToggleFavoriteSession(session: ChatSession): void {
     if (!session.isFavorite) {
       const title = session.title.trim()
@@ -8703,6 +8762,8 @@ struct Index {
 
     // 设置分享消息并打开分享预览
     this.shareMessages = fullSession.messages
+    this.shareSessionTitle = fullSession.title
+    this.shareModelId = fullSession.modelId
     this.showSharePreview = true
   }
 
@@ -8717,6 +8778,8 @@ struct Index {
 
     // 设置分享消息并打开分享预览
     this.shareMessages = fullSession.messages
+    this.shareSessionTitle = fullSession.title
+    this.shareModelId = fullSession.modelId
     this.showSharePreview = true
   }
 }

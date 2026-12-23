@@ -41,6 +41,7 @@ import { LayoutSizeClass } from '../config/LayoutProfile'
 import { SettingsPagePresentationMode } from '../config/SettingsDetailPresentation'
 import { isSettingsPageExpandedLayout } from '../utils/SettingsPageLayoutHelper'
 import { getAppUiState, observeAppUiState } from '../state/AppUiState'
+import { AppThemeBackgroundLayer, getAppPageBackgroundColor } from '../components/AppThemeBackgroundLayer'
 import { ProviderDetailRouteParams } from './ProviderDetailPage'
 import {
   ProviderManageTabKey,
@@ -580,44 +581,51 @@ struct ModelManagePage {
   }
 
   build() {
-    Column() {
-      if (this.showEmbeddedProviderDetailPage()) {
-        this.EmbeddedProviderDetailPage()
-      } else if (this.isEmbeddedSettingsDetailPane()) {
-        HdsNavigation() {
-          this.CompactManageBody()
+    Stack() {
+      AppThemeBackgroundLayer()
+
+      Column() {
+        if (this.showEmbeddedProviderDetailPage()) {
+          this.EmbeddedProviderDetailPage()
+        } else if (this.isEmbeddedSettingsDetailPane()) {
+          HdsNavigation() {
+            this.CompactManageBody()
+          }
+          .width('100%')
+          .height('100%')
+          .backgroundColor(getAppPageBackgroundColor())
+          .titleBar(this.getCompactTitleBarOptions())
+          .titleMode(HdsNavigationTitleMode.MINI)
+          .systemBarStyle(
+            { statusBarContentColor: getHdsStatusBarContentColor() },
+            { statusBarContentColor: getHdsStatusBarContentColor() }
+          )
+          .hideBackButton(shouldUseDrawnNavigation())
+          .hideToolBar(true)
+          .mode(NavigationMode.Stack)
+          .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
+        } else {
+          HdsNavigation() {
+            this.CompactManageBody()
+          }
+          .width('100%')
+          .height('100%')
+          .backgroundColor(getAppPageBackgroundColor())
+          .titleBar(this.getCompactTitleBarOptions())
+          .titleMode(HdsNavigationTitleMode.MINI)
+          .systemBarStyle(
+            { statusBarContentColor: getHdsStatusBarContentColor() },
+            { statusBarContentColor: getHdsStatusBarContentColor() }
+          )
+          .hideBackButton(shouldUseDrawnNavigation())
+          .hideToolBar(true)
+          .mode(NavigationMode.Stack)
+          .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
         }
-        .width('100%')
-        .height('100%')
-        .backgroundColor(getAppUiState().themeBackground)
-        .titleBar(this.getCompactTitleBarOptions())
-        .titleMode(HdsNavigationTitleMode.MINI)
-        .systemBarStyle(
-          { statusBarContentColor: getHdsStatusBarContentColor() },
-          { statusBarContentColor: getHdsStatusBarContentColor() }
-        )
-        .hideBackButton(shouldUseDrawnNavigation())
-        .hideToolBar(true)
-        .mode(NavigationMode.Stack)
-        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
-      } else {
-        HdsNavigation() {
-          this.CompactManageBody()
-        }
-        .width('100%')
-        .height('100%')
-        .backgroundColor(getAppUiState().themeBackground)
-        .titleBar(this.getCompactTitleBarOptions())
-        .titleMode(HdsNavigationTitleMode.MINI)
-        .systemBarStyle(
-          { statusBarContentColor: getHdsStatusBarContentColor() },
-          { statusBarContentColor: getHdsStatusBarContentColor() }
-        )
-        .hideBackButton(shouldUseDrawnNavigation())
-        .hideToolBar(true)
-        .mode(NavigationMode.Stack)
-        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
       }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(getAppPageBackgroundColor())
     }
     .width('100%')
     .height('100%')
@@ -881,7 +889,7 @@ struct ModelManagePage {
     }
     .width('100%')
     .layoutWeight(1)
-    .backgroundColor(getAppUiState().themeBackground)
+    .backgroundColor(getAppPageBackgroundColor())
   }
 
   @Builder
@@ -1147,7 +1155,7 @@ struct ModelManagePage {
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
     .cachedCount(this.getProviderListCachedCountByTab(tabKey))
-    .backgroundColor(getAppUiState().themeBackground)
+    .backgroundColor(getAppPageBackgroundColor())
   }
 
   @Builder
@@ -1281,7 +1289,7 @@ struct ModelManagePage {
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
       .cachedCount(this.getProviderListCachedCount())
-      .backgroundColor(getAppUiState().themeBackground)
+      .backgroundColor(getAppPageBackgroundColor())
     } else {
       this.ProviderListPaneContent(isExpandedPane)
     }
@@ -1405,7 +1413,7 @@ struct ModelManagePage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(getAppUiState().themeBackground)
+    .backgroundColor(getAppPageBackgroundColor())
   }
 
   @Builder

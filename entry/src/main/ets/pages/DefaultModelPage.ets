@@ -20,6 +20,7 @@ import { LayoutSizeClass } from '../config/LayoutProfile'
 import { SettingsPagePresentationMode } from '../config/SettingsDetailPresentation'
 import { getSettingsPageContentMaxWidth, isSettingsPageExpandedLayout } from '../utils/SettingsPageLayoutHelper'
 import { getAppUiState } from '../state/AppUiState'
+import { AppThemeBackgroundLayer, getAppPageBackgroundColor } from '../components/AppThemeBackgroundLayer'
 import {
   buildHdsTopNavigationTitleBarOptionsForPage,
   getHdsTopNavigationContentTopPadding,
@@ -198,89 +199,96 @@ struct DefaultModelPage {
   }
 
   build() {
-    Column() {
-      if (this.isDetailPaneMode()) {
-        HdsNavigation() {
-          this.PageContent()
+    Stack() {
+      AppThemeBackgroundLayer()
+
+      Column() {
+        if (this.isDetailPaneMode()) {
+          HdsNavigation() {
+            this.PageContent()
+          }
+          .width('100%')
+          .height('100%')
+          .backgroundColor(getAppPageBackgroundColor())
+          .titleBar(this.getCompactTitleBarOptions())
+          .titleMode(HdsNavigationTitleMode.MINI)
+          .systemBarStyle(
+            { statusBarContentColor: getHdsStatusBarContentColor() },
+            { statusBarContentColor: getHdsStatusBarContentColor() }
+          )
+          .hideBackButton(shouldUseDrawnNavigation())
+          .hideToolBar(true)
+          .mode(NavigationMode.Stack)
+          .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
+        } else {
+          HdsNavigation() {
+            this.PageContent()
+          }
+          .width('100%')
+          .height('100%')
+          .backgroundColor(getAppPageBackgroundColor())
+          .titleBar(this.getCompactTitleBarOptions())
+          .titleMode(HdsNavigationTitleMode.MINI)
+          .systemBarStyle(
+            { statusBarContentColor: getHdsStatusBarContentColor() },
+            { statusBarContentColor: getHdsStatusBarContentColor() }
+          )
+          .hideBackButton(shouldUseDrawnNavigation())
+          .hideToolBar(true)
+          .mode(NavigationMode.Stack)
+          .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
         }
-        .width('100%')
-        .height('100%')
-        .backgroundColor(getAppUiState().themeBackground)
-        .titleBar(this.getCompactTitleBarOptions())
-        .titleMode(HdsNavigationTitleMode.MINI)
-        .systemBarStyle(
-          { statusBarContentColor: getHdsStatusBarContentColor() },
-          { statusBarContentColor: getHdsStatusBarContentColor() }
-        )
-        .hideBackButton(shouldUseDrawnNavigation())
-        .hideToolBar(true)
-        .mode(NavigationMode.Stack)
-        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
-      } else {
-        HdsNavigation() {
-          this.PageContent()
-        }
-        .width('100%')
-        .height('100%')
-        .backgroundColor(getAppUiState().themeBackground)
-        .titleBar(this.getCompactTitleBarOptions())
-        .titleMode(HdsNavigationTitleMode.MINI)
-        .systemBarStyle(
-          { statusBarContentColor: getHdsStatusBarContentColor() },
-          { statusBarContentColor: getHdsStatusBarContentColor() }
-        )
-        .hideBackButton(shouldUseDrawnNavigation())
-        .hideToolBar(true)
-        .mode(NavigationMode.Stack)
-        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
+
+        Column()
+          .width(0)
+          .height(0)
+          .bindSheet($$this.showModelSheet, this.ModelSelectSheet(), withAdaptiveSheetOptions({
+            height: SheetSize.LARGE,
+            dragBar: true,
+            showClose: false,
+            backgroundColor: Color.Transparent,
+            blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
+            systemMaterial: getStaticSheetMaterial(),
+            preferType: SheetType.BOTTOM
+          }, AdaptiveBindSheetSize.STANDARD))
+
+        Column()
+          .width(0)
+          .height(0)
+          .bindSheet($$this.showPromptSheet, this.PromptEditSheet(), withAdaptiveSheetOptions({
+            height: SheetSize.LARGE,
+            dragBar: true,
+            showClose: false,
+            backgroundColor: Color.Transparent,
+            blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
+            systemMaterial: getStaticSheetMaterial(),
+            preferType: SheetType.BOTTOM,
+            keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
+            onDisappear: () => {
+              this.showPromptSheet = false
+              this.showArchivedPromptSheet = false
+            }
+          }, AdaptiveBindSheetSize.WIDE))
+
+        Column()
+          .width(0)
+          .height(0)
+          .bindSheet($$this.showArchivedPromptSheet, this.ArchivedPromptSheet(), withAdaptiveSheetOptions({
+            height: SheetSize.MEDIUM,
+            dragBar: true,
+            showClose: false,
+            backgroundColor: Color.Transparent,
+            blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
+            systemMaterial: getStaticSheetMaterial(),
+            preferType: SheetType.BOTTOM,
+            onDisappear: () => {
+              this.showArchivedPromptSheet = false
+            }
+          }, AdaptiveBindSheetSize.STANDARD))
       }
-
-      Column()
-        .width(0)
-        .height(0)
-        .bindSheet($$this.showModelSheet, this.ModelSelectSheet(), withAdaptiveSheetOptions({
-          height: SheetSize.LARGE,
-          dragBar: true,
-          showClose: false,
-          backgroundColor: Color.Transparent,
-          blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
-          systemMaterial: getStaticSheetMaterial(),
-          preferType: SheetType.BOTTOM
-        }, AdaptiveBindSheetSize.STANDARD))
-
-      Column()
-        .width(0)
-        .height(0)
-        .bindSheet($$this.showPromptSheet, this.PromptEditSheet(), withAdaptiveSheetOptions({
-          height: SheetSize.LARGE,
-          dragBar: true,
-          showClose: false,
-          backgroundColor: Color.Transparent,
-          blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
-          systemMaterial: getStaticSheetMaterial(),
-          preferType: SheetType.BOTTOM,
-          keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
-          onDisappear: () => {
-            this.showPromptSheet = false
-            this.showArchivedPromptSheet = false
-          }
-        }, AdaptiveBindSheetSize.WIDE))
-
-      Column()
-        .width(0)
-        .height(0)
-        .bindSheet($$this.showArchivedPromptSheet, this.ArchivedPromptSheet(), withAdaptiveSheetOptions({
-          height: SheetSize.MEDIUM,
-          dragBar: true,
-          showClose: false,
-          backgroundColor: Color.Transparent,
-          blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
-          systemMaterial: getStaticSheetMaterial(),
-          preferType: SheetType.BOTTOM,
-          onDisappear: () => {
-            this.showArchivedPromptSheet = false
-          }
-        }, AdaptiveBindSheetSize.STANDARD))
+      .width('100%')
+      .height('100%')
+      .backgroundColor(getAppPageBackgroundColor())
     }
     .width('100%')
     .height('100%')

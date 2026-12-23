@@ -26,7 +26,7 @@ import { sortToolsForDisplay } from '../utils/ToolDisplayOrderUtils'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
 import { ChatHistoryWheelItem, ChatHistoryWheelOverlay } from '../components/chat/ChatHistoryWheelOverlay'
 import { DittoSummonCelebrationOverlay } from '../components/ditto/DittoSummonCelebrationOverlay'
-import { curves, KeyboardAvoidMode, LengthMetrics, promptAction, SymbolGlyphModifier } from '@kit.ArkUI'
+import { curves, KeyboardAvoidMode, LengthMetrics, promptAction, SymbolGlyphModifier, window } from '@kit.ArkUI'
 import { getPopupMaterial, getStaticSheetMaterial, shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { common } from '@kit.AbilityKit'
 import {
@@ -82,6 +82,7 @@ import {
   OPEN_MAP_ROUTE_TOOL_ID,
   PDF_TOOLKIT_TOOL_ID,
   PYTHON_SANDBOX_TOOL_ID,
+  READ_LINKED_CONVERSATION_TOOL_ID,
   READ_SCHEDULE_TOOL_ID,
   SAVED_PLACES_TOOL_ID,
   SUB_AGENT_MESSAGE_TOOL_ID,
@@ -94,13 +95,14 @@ import {
 } from '../config/BuiltinTools'
 import { resolveDittoToolCallMode } from '../config/DittoReminderTool'
 import { AppStorageKeys } from '../config/AppStorageKeys'
-import { CHAT_ANNOTATION_BAR_HEIGHT_VP, getChatAiNoticeExtraInsetVp } from '../config/ChatLayout'
+import { getChatAiNoticeExtraInsetVp } from '../config/ChatLayout'
 import { inputMethod } from '@kit.IMEKit'
 import { pasteboard } from '@kit.BasicServicesKit'
 import { webview } from '@kit.ArkWeb'
 import { pdfService, pdfViewManager, PdfView } from '@kit.PDFKit'
 import { fileIo, picker } from '@kit.CoreFileKit'
 import { dismissActiveSnackBarOnBack, showSnackBar, SnackBarDisplayOptions, SnackBarTone } from '../utils/ToastUtil'
+import { copySessionDeepLink, parseSessionDeepLink } from '../utils/SessionDeepLinkUtils'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { ChatModelSelectorSheetContent } from '../components/chat/ChatModelSelectorSheetContent'
 import { ChatInputAreaSection } from '../components/chat/ChatInputAreaSection'
@@ -146,6 +148,7 @@ import {
 import { ChatPageRouteParams } from './chat/ChatPageRouteTypes'
 import { resolveModelSwitchReasoningLevel } from './chat/ChatReasoningStateHelper'
 import { getChatContentMaxWidth, LayoutSizeClass } from '../config/LayoutProfile'
+import { AppThemeBackgroundLayer, getAppPageBackgroundColor } from '../components/AppThemeBackgroundLayer'
 import { AppUiState, getAppUiState, observeAppUiState, setAppUiStateValue } from '../state/AppUiState'
 import { applyModelDraft } from '../utils/ModelDraftUtils'
 import { ToolPreviewEntry, buildToolArgumentsPreview } from '../utils/ToolPayloadSummaryUtils'
@@ -202,7 +205,7 @@ import {
   SLASH_COMMAND_REASONING,
   SlashCommandItem
 } from '../utils/SlashCommandUtils'
-import { MODEL_CONFIG_SKILL, MODEL_CONFIG_UPDATED, THEME_DESIGN_SKILL } from '../config/BuiltinSkillIds'
+import { MODEL_CONFIG_SKILL, MODEL_CONFIG_UPDATED, SKILL_CATALOG_UPDATED, THEME_DESIGN_SKILL } from '../config/BuiltinSkillIds'
 import { MAX_CONVERSATION_GOAL_LENGTH } from '../utils/ConversationGoalUtils'
 import { VisualEffectsMode } from '../models/ThemeColors'
 import {
@@ -224,6 +227,10 @@ import {
 
 const DOMAIN = 0x0003
 const TAG = 'ChatPage'
+
+// 多实例 ChatPage 切换时引用计数保护 KeyboardAvoidMode.NONE，避免旧页面销毁时把新页面改回 RESIZE/OFFSET 导致双重抬升。
+let activeChatPageKeyboardNoneCount: number = 0
+let savedGlobalKeyboardAvoidMode: KeyboardAvoidMode | undefined = undefined
 
 class ProviderModelSelection {
   provider: ModelProvider
@@ -353,8 +360,92 @@ export struct ChatPage {
   @Local multiSelectToolbarHeightVp: number = 0
   @Local chatViewportHeightVp: number = 0
   @Local chatViewportWidthVp: number = 0
+  @Local keyboardHeightVp: number = 0
+  @Local keyboardToolbarHeightVp: number = 0
   // 输入框是否处于焦点状态（用于控制预览气泡显示）
   @Local isInputFocused: boolean = false
+  private keyboardHostWindow: window.Window | null = null
+  private isKeyboardTrackingActive: boolean = false
+  private holdsKeyboardNoneRef: boolean = false
+  private isDisposedForKeyboard: boolean = false
+  private rawKeyboardHeightVp: number = 0
+  private baselineViewportHeightVp: number = 0
+  private readonly handleKeyboardHeightChange = (heightPx: number): void => {
+    if (this.isDisposedForKeyboard) {
+      return
+    }
+    this.rawKeyboardHeightVp = heightPx > 0 ? Math.max(0, this.getUIContext().px2vp(heightPx)) : 0
+    if (this.isPageVisible && this.isKeyboardTrackingActive) {
+      try {
+        this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.NONE)
+      } catch (_error) {
+      }
+    }
+    this.syncEffectiveKeyboardHeight(true)
+  }
+
+  private syncEffectiveKeyboardHeight(animated: boolean): void {
+    const anySheetOpen = this.isModelSelectorVisible || this.showMessageWebSheet || this.showPdfPreviewSheet ||
+      this.showSharePreview || this.showToolPickerSheet || this.showToolExecutionApprovalSheet ||
+      this.showSidebarIconPickerSheet || this.showVoiceInputSheet || this.showImagePreview
+    const rawVp = anySheetOpen ? 0 : this.rawKeyboardHeightVp
+    // 防御性扣除系统可能已经压缩过的视口高度，彻底杜绝任何情况下输入栏被双重抬升到页面上方。
+    const baseH = this.baselineViewportHeightVp > 0
+      ? this.baselineViewportHeightVp
+      : getAppUiState().windowHeightVp
+    const shrinkDelta = (baseH > 0 && this.chatViewportHeightVp > 0)
+      ? Math.max(0, baseH - this.chatViewportHeightVp)
+      : 0
+    const alreadyShrunkVp = shrinkDelta > 24 ? shrinkDelta : 0
+    const nextVp = rawVp > 0 ? Math.max(0, rawVp - alreadyShrunkVp) : 0
+    const previousVp = this.keyboardHeightVp
+    if (Math.abs(nextVp - previousVp) < 0.5 && Math.abs(nextVp - this.keyboardToolbarHeightVp) < 0.5) {
+      return
+    }
+    if (animated) {
+      if (getAppUiState().reduceMotion) {
+        try {
+          this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseOut }, () => {
+            this.keyboardHeightVp = nextVp
+            this.keyboardToolbarHeightVp = nextVp
+          })
+        } catch (_error) {
+          this.keyboardHeightVp = nextVp
+          this.keyboardToolbarHeightVp = nextVp
+        }
+      } else {
+        // 分层弹簧错落动效：输入框紧贴键盘率先弹起，工具排以稍柔稍弹的惯性跟随形成自然错落感。
+        const isRising = nextVp > previousVp
+        const inputCurve = isRising
+          ? curves.springMotion(0.38, 0.72)
+          : curves.springMotion(0.33, 0.85)
+        const toolbarCurve = isRising
+          ? curves.springMotion(0.50, 0.65)
+          : curves.springMotion(0.45, 0.76)
+        try {
+          this.getUIContext().animateTo({ curve: inputCurve }, () => {
+            this.keyboardHeightVp = nextVp
+          })
+          this.getUIContext().animateTo({ curve: toolbarCurve }, () => {
+            this.keyboardToolbarHeightVp = nextVp
+          })
+        } catch (_error) {
+          this.keyboardHeightVp = nextVp
+          this.keyboardToolbarHeightVp = nextVp
+        }
+      }
+    } else {
+      this.keyboardHeightVp = nextVp
+      this.keyboardToolbarHeightVp = nextVp
+    }
+    if (nextVp > 0 && previousVp <= 0 && this.messages.length > 0 && !this.isEditingMessage) {
+      setTimeout(() => {
+        if (!this.isDisposedForKeyboard) {
+          this.getScrollUiFlow().alignToBottomAfterLayout()
+        }
+      }, 60)
+    }
+  }
   // 计算滚动偏移
   private lastScrollOffset: number = 0
   private readonly inputBarShowThreshold: number = 6
@@ -363,6 +454,7 @@ export struct ChatPage {
   // 会话标题相关状态
   @Local sessionTitle: string = ''
   @Local sessionIconCategory: string = ''
+  @Local isSessionPinned: boolean = false
   @Local isTitleGenerating: boolean = false
   @Local titleGenerateFailed: boolean = false
   private isManualTitleRegeneration: boolean = false
@@ -527,7 +619,7 @@ export struct ChatPage {
   }
   private get messageThemeRenderKey(): string {
     const uiState = getAppUiState()
-    return `${uiState.colorTheme}_${uiState.visualEffectsMode}_${uiState.isDarkMode ? '1' : '0'}`
+    return `${uiState.colorTheme}_${uiState.chatBackgroundDesign}_${uiState.visualEffectsMode}_${uiState.isDarkMode ? '1' : '0'}_${uiState.chatSerifFontEnabled ? '1' : '0'}_${uiState.chatSerifFontFamily}_${uiState.chatSerifCjkFontFamily}`
   }
   // 多选模式状态
   @Local isMultiSelectMode: boolean = false
@@ -669,8 +761,13 @@ export struct ChatPage {
     })
   }
 
+  private readonly onSkillCatalogUpdated = (): void => {
+    void this.refreshSkillSlashCommands()
+  }
+
   aboutToAppear(): void {
     this.getUIContext().getHostContext()?.eventHub.on(MODEL_CONFIG_UPDATED, this.onModelConfigUpdated)
+    this.getUIContext().getHostContext()?.eventHub.on(SKILL_CATALOG_UPDATED, this.onSkillCatalogUpdated)
     this.overlayState.onCloseGallery = (): void => this.closeImagePreview()
     this.overlayState.onAnswer = (id: string, answer: string): void => this.handleAskUserAnswer(id, answer)
     this.overlayState.onTTSTogglePause = (): void => {
@@ -729,8 +826,8 @@ export struct ChatPage {
     }
     this.registerAppUiStateObservers()
     this.registerCompactionStateObserver()
-    // 设置键盘避让模式
-    this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE)
+    // 由 ChatPage 按真实键盘高度仅抬起底部输入区与消息列表留白，避免整页/背景/每日一言随输入法上移。
+    this.setupKeyboardTracking()
 
     // 注册内置工具
     registerBuiltinTools()
@@ -925,8 +1022,120 @@ export struct ChatPage {
     }
   }
 
+  private acquireKeyboardAvoidNone(): void {
+    if (!this.holdsKeyboardNoneRef) {
+      if (activeChatPageKeyboardNoneCount === 0) {
+        try {
+          const currentMode = this.getUIContext().getKeyboardAvoidMode()
+          savedGlobalKeyboardAvoidMode = currentMode === KeyboardAvoidMode.NONE
+            ? KeyboardAvoidMode.RESIZE
+            : currentMode
+        } catch (_error) {
+          savedGlobalKeyboardAvoidMode = KeyboardAvoidMode.RESIZE
+        }
+      }
+      activeChatPageKeyboardNoneCount += 1
+      this.holdsKeyboardNoneRef = true
+    }
+    try {
+      this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.NONE)
+    } catch (_error) {
+    }
+  }
+
+  private releaseKeyboardAvoidNone(): void {
+    if (!this.holdsKeyboardNoneRef) {
+      return
+    }
+    this.holdsKeyboardNoneRef = false
+    activeChatPageKeyboardNoneCount = Math.max(0, activeChatPageKeyboardNoneCount - 1)
+    if (activeChatPageKeyboardNoneCount === 0) {
+      if (savedGlobalKeyboardAvoidMode !== undefined) {
+        try {
+          this.getUIContext().setKeyboardAvoidMode(savedGlobalKeyboardAvoidMode)
+        } catch (_error) {
+        }
+        savedGlobalKeyboardAvoidMode = undefined
+      }
+    } else {
+      try {
+        this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.NONE)
+      } catch (_error) {
+      }
+    }
+  }
+
+  private setupKeyboardTracking(): void {
+    this.isDisposedForKeyboard = false
+    const hostContext = this.getUIContext().getHostContext()
+    if (hostContext === undefined) {
+      try {
+        this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE)
+      } catch (_error) {
+      }
+      return
+    }
+    // 同步立即设为 NONE，避免新建对话 autoFocus 在 getLastWindow 异步返回前触发系统整页上移。
+    this.acquireKeyboardAvoidNone()
+    this.isKeyboardTrackingActive = true
+    window.getLastWindow(hostContext).then((win: window.Window): void => {
+      if (this.isDisposedForKeyboard) {
+        return
+      }
+      this.keyboardHostWindow = win
+      try {
+        win.on('keyboardHeightChange', this.handleKeyboardHeightChange)
+        this.isKeyboardTrackingActive = true
+        this.acquireKeyboardAvoidNone()
+        try {
+          const keyboardArea = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_KEYBOARD)
+          if (keyboardArea.bottomRect.height > 0) {
+            this.handleKeyboardHeightChange(keyboardArea.bottomRect.height)
+          }
+        } catch (_avoidErr) {
+        }
+      } catch (_error) {
+        this.keyboardHostWindow = null
+        this.isKeyboardTrackingActive = false
+        this.releaseKeyboardAvoidNone()
+        try {
+          this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE)
+        } catch (_fallbackErr) {
+        }
+      }
+    }).catch((): void => {
+      if (this.isDisposedForKeyboard) {
+        return
+      }
+      this.isKeyboardTrackingActive = false
+      this.releaseKeyboardAvoidNone()
+      try {
+        this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE)
+      } catch (_error) {
+      }
+    })
+  }
+
+  private teardownKeyboardTracking(): void {
+    this.isDisposedForKeyboard = true
+    this.isKeyboardTrackingActive = false
+    this.rawKeyboardHeightVp = 0
+    this.keyboardHeightVp = 0
+    this.keyboardToolbarHeightVp = 0
+    if (this.keyboardHostWindow !== null) {
+      try {
+        this.keyboardHostWindow.off('keyboardHeightChange', this.handleKeyboardHeightChange)
+      } catch (_error) {
+      }
+      this.keyboardHostWindow = null
+    }
+    this.releaseKeyboardAvoidNone()
+  }
+
   aboutToDisappear(): void {
+    this.teardownKeyboardTracking()
     this.getUIContext().getHostContext()?.eventHub.off(MODEL_CONFIG_UPDATED, this.onModelConfigUpdated)
+    this.getUIContext().getHostContext()?.eventHub.off(SKILL_CATALOG_UPDATED, this.onSkillCatalogUpdated)
     this.overlayState.sidebarVisible = false
     getBuiltinBrowserManager().leaveSession(this.sessionId)
     this.isPageVisible = false
@@ -1085,6 +1294,7 @@ export struct ChatPage {
     this.bindBrowserSession()
     this.sessionTitle = loadResult.sessionTitle
     this.sessionIconCategory = loadResult.sessionIconCategory
+    this.isSessionPinned = this.chatViewModel.getCurrentSession()?.isPinned ?? false
     this.branchIndex = loadResult.branchIndex
     this.branchCount = loadResult.branchCount
     this.branchPointIndex = loadResult.branchPointIndex
@@ -1388,11 +1598,11 @@ export struct ChatPage {
       const toolbarHeight = this.multiSelectToolbarHeightVp > 0
         ? this.multiSelectToolbarHeightVp
         : this.getComposerBottomAvoidHeightVp() + 64
-      return toolbarHeight + 8
+      return toolbarHeight + 8 + this.keyboardHeightVp
     }
     if (this.inputAreaHeightVp > 0) {
       // ChatInputAreaSection 顶部已自带 8vp 留白，贴合其上沿即可与顶栏下方的 8vp 间距对称。
-      return this.inputAreaHeightVp
+      return this.inputAreaHeightVp + this.keyboardHeightVp
     }
     return this.getFloatingRightButtonBottomOffsetVp()
   }
@@ -2083,6 +2293,7 @@ export struct ChatPage {
     this.sessionId = session.id
     this.sessionTitle = session.title
     this.sessionIconCategory = session.iconCategory
+    this.isSessionPinned = session.isPinned
     this.branchIndex = session.branchIndex
     this.branchCount = session.branchCount
     this.branchPointIndex = session.branchPointIndex
@@ -2108,6 +2319,12 @@ export struct ChatPage {
 
   private handlePageShown(): void {
     this.isPageVisible = true
+    if (this.isKeyboardTrackingActive) {
+      try {
+        this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.NONE)
+      } catch (_error) {
+      }
+    }
     this.syncActiveSessionBinding()
     this.refreshWorkspaceActive()
     if (this.isLoading || this.sessionId === '') {
@@ -2260,6 +2477,14 @@ export struct ChatPage {
   }
 
   private handleMessageLinkOpen(title: string, url: string): void {
+    const linkedSessionId = parseSessionDeepLink(url)
+    if (linkedSessionId !== '') {
+      this.openLinkedSessionById(linkedSessionId).catch((error: Object) => {
+        console.error('ChatPage', `Failed to open linked session: ${JSON.stringify(error)}`)
+        this.showError(pickLocalizedText('打开引用对话失败', 'Failed to open linked conversation'))
+      })
+      return
+    }
     const attachmentId = parsePythonSandboxFileUrl(url)
     if (attachmentId !== '') {
       this.savePythonSandboxFileAttachment(attachmentId).catch((error: Object) => {
@@ -3387,7 +3612,7 @@ export struct ChatPage {
       // 知识库由输入区开关控制，不出现在工具选择器中；
       // sub_agent_result/sub_agent_message 是 sub_agent 的配套工具，随它一起曝光，不单独选择
       if (configs[i].id === KNOWLEDGE_SEARCH_TOOL_ID || configs[i].id === SUB_AGENT_RESULT_TOOL_ID ||
-        configs[i].id === SUB_AGENT_MESSAGE_TOOL_ID) {
+        configs[i].id === SUB_AGENT_MESSAGE_TOOL_ID || configs[i].id === READ_LINKED_CONVERSATION_TOOL_ID) {
         continue
       }
       if (configs[i].enabled || this.isSettingsControlledBuiltinTool(configs[i].id)) {
@@ -4474,8 +4699,20 @@ export struct ChatPage {
       contextOverThreshold: this.contextWindow.usage.overThreshold,
       embeddedInExpandedLayout: this.isLandscapeExpandedMode(),
       expandedSidebarCollapsed: getAppUiState().expandedSidebarCollapsed,
+      isSessionPinned: this.isSessionPinned,
+      canCopySessionLink: this.sessionId !== '' && !this.isNewEmptySession,
       onNewChat: (): void => {
         this.switchChat({})
+      },
+      onTogglePinChat: (): void => {
+        if (this.sessionId !== '') {
+          void this.handleTogglePinChat(this.sessionId)
+        }
+      },
+      onCopySessionLink: (): void => {
+        if (this.sessionId !== '') {
+          this.handleCopySessionLink(this.sessionId, this.sessionTitle)
+        }
       },
       onOpenSessionList: (): void => this.setSessionSidebarVisible(!this.sessionSidebarVisible),
       onExpandSidebar: (): void => {
@@ -4526,6 +4763,12 @@ export struct ChatPage {
         onVisibleChange: (visible: boolean): void => this.setSessionSidebarVisible(visible),
         onSearchExpandedChange: (expanded: boolean): void => this.setSidebarSearchExpanded(expanded),
         onOpenTab: (index: number): void => this.openSidebarTab(index),
+        onTogglePin: (session: ChatSession, onToggled: (pinned: boolean) => void): void => {
+          void this.handleTogglePinChat(session.id, onToggled)
+        },
+        onCopySessionLink: (session: ChatSession): void => {
+          this.handleCopySessionLink(session.id, session.title)
+        },
         onToggleFavorite: (session: ChatSession, onToggled: (archived: boolean) => void): void =>
           this.handleToggleArchiveChat(session, onToggled),
         onDelete: (session: ChatSession, onDeleted: () => void): void => this.handleDeleteChat(session.id, session.title, onDeleted),
@@ -4556,7 +4799,7 @@ export struct ChatPage {
           pendingAttachments: this.pendingAttachments,
           showDraftPreview: this.hasDraftContent(),
           draftPreviewTimeText: this.getPreviewTimeText(),
-          bottomPadding: this.getListBottomPadding(),
+          bottomPadding: this.getListBottomPadding() + this.keyboardHeightVp,
           isWorkingMarkPinned: this.isManuscriptWorkingMarkPinned,
           topInsetHeight: this.getMessageListContentTopSpacerHeight(),
           currentModelId: this.currentModelId,
@@ -4648,7 +4891,7 @@ export struct ChatPage {
         })
           .width('100%')
           .height('100%')
-          .backgroundColor(this.themeBackground)
+          .backgroundColor(getAppPageBackgroundColor(true))
 
         if (this.isNewEmptySession && this.messages.length === 0 && !this.hasDraftContent() &&
           !this.isSending && !this.isSendDispatching && this.pendingInitialPrompt === '') {
@@ -4679,16 +4922,18 @@ export struct ChatPage {
         // 底部输入栏容器（非多选模式时显示）
         if (!this.isMultiSelectMode) {
           Column() {
-            if (this.isManuscriptWorkingMarkPinned) {
-              ManuscriptWorkingMark()
-                .transition(
-                  TransitionEffect.OPACITY
-                    .combine(TransitionEffect.translate({ y: 8 }))
-                    .animation({ duration: 220, curve: Curve.EaseOut })
-                )
-            }
+            Column() {
+              if (this.isManuscriptWorkingMarkPinned) {
+                ManuscriptWorkingMark()
+                  .translate({ x: 0, y: -this.keyboardToolbarHeightVp })
+                  .transition(
+                    TransitionEffect.OPACITY
+                      .combine(TransitionEffect.translate({ y: 8 }))
+                      .animation({ duration: 220, curve: Curve.EaseOut })
+                  )
+              }
 
-            ChatInputAreaSection({
+              ChatInputAreaSection({
               inputText: this.inputText,
               onInputTextChange: (value: string): void => {
                 this.inputText = value
@@ -4763,7 +5008,9 @@ export struct ChatPage {
               },
               onOpenBrowser: (): void => { this.handleBrowserOpen() },
               hasRecentScreenshot: this.hasRecentScreenshot,
-              bottomAvoidHeight: this.getComposerBottomAvoidHeightVp(),
+              bottomAvoidHeight: this.keyboardHeightVp > 0 ? 0 : this.getComposerBottomAvoidHeightVp(),
+              inputLiftOffsetVp: this.keyboardHeightVp,
+              toolbarLiftOffsetVp: this.keyboardToolbarHeightVp,
               contentMaxWidth: this.getChatContentMaxWidth(),
               onCancelEdit: (): void => {
                 this.handleCancelEdit()
@@ -4790,6 +5037,9 @@ export struct ChatPage {
                 this.isModelEditAdvancedExpanded = false
               },
               onInputFocus: (): void => {
+                if (this.isKeyboardTrackingActive) {
+                  this.acquireKeyboardAvoidNone()
+                }
                 if (!this.isEditingMessage) {
                   this.isInputFocused = true
                   setTimeout(() => {
@@ -4839,17 +5089,14 @@ export struct ChatPage {
               .onAreaChange((_oldArea: Area, newArea: Area) => {
                 this.handleInputAreaHeightChange(newArea)
               })
-              .animation({
-                duration: 220,
-                curve: Curve.EaseOut
-              })
+            }
+            .width('100%')
+            .clip(false)
+            .alignItems(HorizontalAlign.Center)
           }
           .width('100%')
+          .clip(false)
           .alignItems(HorizontalAlign.Center)
-          .animation({
-            duration: 260,
-            curve: Curve.FastOutSlowIn
-          })
           .position({ x: 0, y: '100%' })
           .translate({ y: '-100%', x: 0 })
         }
@@ -5035,11 +5282,10 @@ export struct ChatPage {
             { left: 12, right: 12, bottom: this.getMultiSelectToolbarBottomInsetVp() })
           .position({ x: 0, y: '100%' })
           .translate({ y: '-100%', x: 0 })
-          .hitTestBehavior(HitTestMode.Default)
+          .hitTestBehavior(HitTestMode.Transparent)
           .onAreaChange((_oldArea: Area, newArea: Area) => {
             this.handleMultiSelectToolbarHeightChange(newArea)
           })
-          .transition(TransitionEffect.OPACITY.animation({ duration: 200 }))
         }
 
         if (this.taskAlertVisible && !this.showImagePreview) {
@@ -5064,13 +5310,14 @@ export struct ChatPage {
       .width('100%')
       .height('100%')
       .clip(true)
-      .backgroundColor(this.themeBackground)
+      .backgroundColor(getAppPageBackgroundColor(true))
       .accessibilityLevel(this.sessionSidebarVisible ? 'no-hide-descendants' : 'auto')
   }
 
   build() {
     HdsNavDestination() {
       Stack() {
+        AppThemeBackgroundLayer({ chatScope: true })
         this.ChatWithSidebar()
         DittoSummonCelebrationOverlay()
       }.width('100%').height('100%')
@@ -5079,6 +5326,11 @@ export struct ChatPage {
           const height = this.readMeasuredAreaHeight(area)
           if (height > 0 && Math.abs(height - this.chatViewportHeightVp) > 0.5) {
             this.chatViewportHeightVp = height
+            if (this.rawKeyboardHeightVp <= 0) {
+              this.baselineViewportHeightVp = height
+            } else {
+              this.syncEffectiveKeyboardHeight(false)
+            }
           }
           const width = this.readMeasuredAreaWidth(area)
           if (width > 0 && Math.abs(width - this.chatViewportWidthVp) > 0.5) {
@@ -5270,6 +5522,7 @@ export struct ChatPage {
   SharePreviewBuilder() {
     SharePreviewSheet({
       messages: this.shareMessages,
+      conversationTitle: this.sessionTitle,
       currentModelId: this.currentModelId,
       documentMode: this.shareDocumentMode,
       documentTitle: this.shareDocumentTitle,
@@ -5559,10 +5812,11 @@ export struct ChatPage {
 
   private getFloatingRightButtonBottomOffsetVp(): number {
     if (this.inputAreaHeightVp > 0) {
-      return this.inputAreaHeightVp + this.floatingButtonInputGapVp
+      return this.inputAreaHeightVp + this.floatingButtonInputGapVp + this.keyboardHeightVp
     }
-    const bottomInset = this.getComposerBottomAvoidHeightVp()
-    return this.floatingScrollButtonBottomOffsetVp + bottomInset + getChatAiNoticeExtraInsetVp(bottomInset)
+    const bottomInset = this.keyboardHeightVp > 0 ? 0 : this.getComposerBottomAvoidHeightVp()
+    return this.floatingScrollButtonBottomOffsetVp + bottomInset + getChatAiNoticeExtraInsetVp(bottomInset) +
+      this.keyboardHeightVp
   }
 
   private getScrollToTopButtonExtraOffsetY(): number {
@@ -6408,9 +6662,11 @@ export struct ChatPage {
     if (measuredHeight > 0) {
       return measuredHeight + pinnedMarkHeight
     }
-    return getListBottomPaddingForChat(this.pendingAttachments.length, this.isEditingMessage,
-      this.px2vp(this.bottomAvoidHeight)) + pinnedMarkHeight +
-      (this.pendingAnnotations.length > 0 ? CHAT_ANNOTATION_BAR_HEIGHT_VP : 0)
+    const hasContextStrip = this.pendingAttachments.length > 0 ||
+      this.pendingAnnotations.length > 0 ||
+      splitSkillReference(this.inputText, this.skillSlashCommands, true) !== undefined
+    return getListBottomPaddingForChat(hasContextStrip ? 1 : 0, this.isEditingMessage,
+      this.px2vp(this.bottomAvoidHeight)) + pinnedMarkHeight
   }
 
   // 获取预览气泡的时间文本
@@ -6483,6 +6739,7 @@ export struct ChatPage {
     this.sessionId = session.id
     this.sessionTitle = session.title
     this.sessionIconCategory = session.iconCategory
+    this.isSessionPinned = session.isPinned
     this.branchIndex = session.branchIndex
     this.branchCount = session.branchCount
     this.branchPointIndex = session.branchPointIndex
@@ -6513,6 +6770,7 @@ export struct ChatPage {
       this.sessionId = ''
       this.sessionTitle = ''
       this.sessionIconCategory = ''
+      this.isSessionPinned = false
       this.branchIndex = 0
       this.branchCount = 1
       this.branchPointIndex = -1
@@ -7571,6 +7829,9 @@ export struct ChatPage {
     if (toolId === OPEN_MAP_ROUTE_TOOL_ID) {
       return pickLocalizedText('确认打开花瓣导航', 'Open Petal Navigation')
     }
+    if (toolId === USE_SKILL_TOOL_ID) {
+      return pickLocalizedText('确认导入外部 Skill', 'Import External Skill')
+    }
     return pickLocalizedText('确认工具调用', 'Approve Tool Call')
   }
 
@@ -7651,6 +7912,12 @@ export struct ChatPage {
         'The model wants to read your saved places (such as Home or Work) for this request only.'
       )
     }
+    if (toolId === USE_SKILL_TOOL_ID) {
+      return pickLocalizedText(
+        '模型请求从下方网络地址下载并导入外部 Skill 到你的本地 Skill 库。请核对来源链接是否可信，导入后随时可在「工具中心 → Skill」查看、停用或删除。',
+        'The model wants to download and import an external Skill from the URL below into your local Skill library. Verify the source before approving; you can inspect, disable, or delete it anytime in Tools Center → Skill.'
+      )
+    }
     return pickLocalizedText(
       '模型请求执行该工具调用，请核对下方参数后再确认是否放行。',
       'The model requested this tool call. Review the details below before approving.'
@@ -7679,6 +7946,9 @@ export struct ChatPage {
     }
     if (toolId === MAP_SEARCH_ROUTE_TOOL_ID) {
       return pickLocalizedText('允许定位', 'Allow Location')
+    }
+    if (toolId === USE_SKILL_TOOL_ID) {
+      return pickLocalizedText('允许导入', 'Allow Import')
     }
     if (toolId === OPEN_MAP_ROUTE_TOOL_ID) {
       return pickLocalizedText('打开导航', 'Open Maps')
@@ -8000,6 +8270,42 @@ export struct ChatPage {
       this.titleGenerateFailed = true
       this.isManualTitleRegeneration = false
       this.showChatSnack($r('app.string.title_generate_failed_config'), 2000, SnackBarTone.ERROR)
+    }
+  }
+
+  private async openLinkedSessionById(targetSessionId: string): Promise<void> {
+    if (targetSessionId === this.sessionId) {
+      this.showChatSnack(pickLocalizedText('当前已在引用对话中', 'Already viewing this conversation'), 1800, SnackBarTone.DEFAULT)
+      return
+    }
+    const target = await this.chatViewModel.getSessionById(targetSessionId)
+    if (target === null) {
+      this.showError(pickLocalizedText('未找到该引用对话或已被删除', 'Linked conversation not found or deleted'))
+      return
+    }
+    this.switchChat({
+      sessionId: target.id,
+      sessionTitle: target.title,
+      modelId: target.modelId,
+      providerId: target.providerId
+    })
+  }
+
+  private async handleTogglePinChat(sessionId: string, onToggled?: (pinned: boolean) => void): Promise<void> {
+    if (this.leavingChat || !this.isPageVisible || sessionId === '') return
+    const pinned = await this.chatViewModel.toggleSessionPinned(sessionId)
+    if (!this.isPageVisible) return
+    if (sessionId === this.sessionId) {
+      this.isSessionPinned = pinned
+    }
+    onToggled?.(pinned)
+    this.showChatSnack(pinned ? $r('app.string.conversation_pinned') :
+      $r('app.string.conversation_unpinned'), 2000, SnackBarTone.SUCCESS)
+  }
+
+  private handleCopySessionLink(sessionId: string, sessionTitle: string = ''): void {
+    if (copySessionDeepLink(sessionId, sessionTitle)) {
+      this.showChatSnack($r('app.string.conversation_link_copied'), 2000, SnackBarTone.SUCCESS)
     }
   }
 

@@ -1,15 +1,15 @@
 import { getSkillService } from '../services/SkillService'
 import { SlashSkillReference, splitSkillReference } from '../utils/SlashCommandUtils'
 import { ImmersiveInputSurface } from './ImmersiveInputSurface'
+import { IMMERSIVE_MATERIAL_SHADOW_OUTSET } from './ImmersiveMaterialBackdrop'
 import { AttachmentPicker } from './AttachmentPicker'
 import { InteractiveMaterialButton } from './InteractiveMaterialButton'
 import { InteractiveMaterialRow } from './InteractiveMaterialRow'
+import { LengthMetrics } from '@kit.ArkUI'
 import { getModelIconPath, buildIconResourcePath } from '../utils/ProviderIconUtils'
 import { FileIcon } from './FileIcon'
 import { formatLocalizedCount, pickLocalizedText } from '../utils/LocalizedTextUtils'
-import {
-  CHAT_ANNOTATION_BAR_HEIGHT_VP, CHAT_ANNOTATION_CHIP_HEIGHT_VP, CHAT_ANNOTATION_GAP_VP, CHAT_ATTACHMENT_PREVIEW_HEIGHT_VP
-} from '../config/ChatLayout'
+import { CHAT_ANNOTATION_CHIP_HEIGHT_VP } from '../config/ChatLayout'
 import { MessageAttachment, AttachmentType } from '../models/ChatModels'
 import {
   BaseItemInfo,
@@ -24,7 +24,7 @@ import { getAttachmentStorageService } from '../services/AttachmentStorageServic
 import { ChatInFlightSendAction, normalizeChatInFlightSendAction } from '../services/PreferencesService'
 import { getAppUiState } from '../state/AppUiState'
 import { showToast } from '../utils/ToastUtil'
-import { canInvertCardMaterialColors } from '../utils/AppMaterial'
+import { canInvertChatMaterialColors } from '../utils/AppMaterial'
 import {
   APP_MENU_BORDER_RADIUS,
   APP_MENU_ITEM_FONT,
@@ -42,6 +42,9 @@ import {
 const INPUT_FIELD_MIN_HEIGHT_VP: number = 40
 const INPUT_FIELD_MAX_HEIGHT_VP: number = 120
 const INPUT_ROW_INSET_VP: number = 6
+const CONTEXT_STRIP_INSET_VP: number = 8
+const CONTEXT_STRIP_BOTTOM_PADDING_VP: number = 6
+const CONTEXT_STRIP_OVERFLOW_PAD_VP: number = 2
 const INPUT_BUTTON_DIAMETER_VP: number = 40
 const THEME_PREVIEW_ROW_INSET_VP: number = 2
 const THEME_PREVIEW_BUTTON_DIAMETER_VP: number = 32
@@ -62,6 +65,7 @@ export struct ChatInputBar {
   @Local sendBtnRotation: number = 0
   @Local modelBtnPressed: boolean = false
   @Local showInFlightSendMenu: boolean = false
+  @Local contextStripWidth: number = 0
   private readonly editingHeaderHeightVp: number = 28
   private isInputFocused: boolean = false
   private pasteAttachmentSeq: number = 0
@@ -117,7 +121,7 @@ export struct ChatInputBar {
   }
   @Computed
   private get invertInputColors(): boolean {
-    return this.previewColors === undefined && !this.isManuscriptMode && canInvertCardMaterialColors()
+    return this.previewColors === undefined && !this.isManuscriptMode && canInvertChatMaterialColors()
   }
   private get compactThemePreview(): boolean {
     return this.previewOnly && this.previewColors !== undefined
@@ -299,9 +303,20 @@ export struct ChatInputBar {
     }
   }
 
+  private get hasComposerContextItems(): boolean {
+    return this.skillReference !== undefined || this.annotationCount > 0 || this.attachments.length > 0
+  }
+
+  private get contextStripHeightVp(): number {
+    return (this.isManuscriptMode ? 0 : CONTEXT_STRIP_INSET_VP) +
+      CHAT_ANNOTATION_CHIP_HEIGHT_VP + CONTEXT_STRIP_BOTTOM_PADDING_VP
+  }
+
   private get contentAboveInputHeightVp(): number {
-    const previewHeight = this.attachments.length > 0 ? CHAT_ATTACHMENT_PREVIEW_HEIGHT_VP : 0
-    return previewHeight + (this.skillReference ? CHAT_ANNOTATION_BAR_HEIGHT_VP : 0) + (this.annotationCount > 0 ? CHAT_ANNOTATION_BAR_HEIGHT_VP : 0) + (this.isEditing ? this.editingHeaderHeightVp : 0)
+    const contextStripHeight = this.hasComposerContextItems
+      ? Math.max(0, this.contextStripHeightVp - this.rowVerticalInset)
+      : 0
+    return contextStripHeight + (this.isEditing ? this.editingHeaderHeightVp : 0)
   }
   private get manuscriptAccent(): string {
     return getAppUiState().isDarkMode ? '#C99A52' : '#B68235'
@@ -475,8 +490,7 @@ export struct ChatInputBar {
         })
       }
 
-      this.SkillChip()
-      this.AnnotationBar()
+      this.ComposerContextStrip()
       Row({ space: 8 }) {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           if (this.currentModelId !== '' && this.hasCurrentModelIcon()) {
@@ -505,8 +519,6 @@ export struct ChatInputBar {
         })
 
         Column() {
-          this.AttachmentPreview()
-
           TextArea({ text: this.skillReference?.body ?? this.inputText, controller: this.composerController, placeholder: $r('app.string.manuscript_reply_placeholder') })
             .id(this.previewOnly ? 'appearance-preview-manuscript-input' : 'manuscriptChatInputTextArea')
             .focusable(!this.previewOnly)
@@ -704,9 +716,7 @@ export struct ChatInputBar {
   @Builder
   ImmersiveBar() {
     Column() {
-      this.SkillChip()
-      this.AnnotationBar()
-      this.AttachmentPreview()
+      this.ComposerContextStrip()
       this.InputRow()
     }
     .width('100%')
@@ -906,7 +916,7 @@ export struct ChatInputBar {
       .width('100%')
       .constraintSize({ minHeight: INPUT_FIELD_MIN_HEIGHT_VP, maxHeight: this.inputFieldMaxHeight })
       .padding({ left: INPUT_ROW_INSET_VP, right: INPUT_ROW_INSET_VP })
-      .margin({ top: this.annotationCount > 0 ? CHAT_ANNOTATION_GAP_VP : this.rowVerticalInset, bottom: this.rowVerticalInset })
+      .margin({ top: this.hasComposerContextItems ? 0 : this.rowVerticalInset, bottom: this.rowVerticalInset })
   }
 
   @Builder
@@ -948,112 +958,286 @@ export struct ChatInputBar {
     .borderRadius(APP_MENU_BORDER_RADIUS)
   }
 
+  private measureContextChipLabelWidth(text: string, maxWidthVp: number): number {
+    const context = this.getUIContext()
+    const measured = context.getMeasureUtils().measureTextSize({
+      textContent: text, fontSize: 12, fontWeight: FontWeight.Medium
+    })
+    return Math.min(maxWidthVp, Math.max(20, Math.ceil(context.px2vp(Number(measured.width)))))
+  }
+
   private get annotationLabel(): string {
     return formatLocalizedCount(this.annotationCount, '处注释', 'annotation', 'annotations')
   }
 
   private get annotationChipWidth(): number {
-    const context = this.getUIContext()
-    const measured = context.getMeasureUtils().measureTextSize({
-      textContent: this.annotationLabel, fontSize: 12, fontWeight: FontWeight.Medium
-    })
-    return Math.ceil(context.px2vp(Number(measured.width))) + ANNOTATION_LABEL_PADDING_VP * 2 + CHAT_ANNOTATION_CHIP_HEIGHT_VP
+    return this.measureContextChipLabelWidth(this.annotationLabel, 140) + ANNOTATION_LABEL_PADDING_VP * 2 +
+      CHAT_ANNOTATION_CHIP_HEIGHT_VP
+  }
+
+  private get skillChipWidth(): number {
+    const name = this.skillReference?.name ?? ''
+    const labelWidth = this.measureContextChipLabelWidth(name, 140)
+    // 10(左内边距) + 13(图标) + 5(间距) + labelWidth + 32(右侧关闭按钮)
+    return 10 + 13 + 5 + labelWidth + CHAT_ANNOTATION_CHIP_HEIGHT_VP
+  }
+
+  private getAttachmentChipLabel(attachment: MessageAttachment): string {
+    const trimmed = attachment.name.trim()
+    if (trimmed !== '') {
+      return trimmed
+    }
+    return attachment.type === AttachmentType.IMAGE
+      ? pickLocalizedText('图片', 'Image')
+      : pickLocalizedText('文件', 'File')
+  }
+
+  private getAttachmentChipWidth(attachment: MessageAttachment): number {
+    const label = this.getAttachmentChipLabel(attachment)
+    if (attachment.type === AttachmentType.IMAGE) {
+      const labelWidth = this.measureContextChipLabelWidth(label, 88)
+      // 5(左内边距) + 22(缩略图) + 6(间距) + labelWidth + 32(右侧关闭按钮)
+      return 5 + 22 + 6 + labelWidth + CHAT_ANNOTATION_CHIP_HEIGHT_VP
+    }
+    const labelWidth = this.measureContextChipLabelWidth(label, 108)
+    // 9(左内边距) + 16(文件图标) + 6(间距) + labelWidth + 32(右侧关闭按钮)
+    return 9 + 16 + 6 + labelWidth + CHAT_ANNOTATION_CHIP_HEIGHT_VP
   }
 
   @Builder
-  private SkillChip() {
+  private SkillChipItem() {
     if (this.skillReference) {
-      Row() {
-        Button({ type: ButtonType.Capsule }) {
-          Row({ space: 5 }) {
-            SymbolGlyph($r('sys.symbol.doc_text_badge_magnifyingglass'))
-              .fontSize(13)
-              .fontColor([this.themePrimary])
-            Text(this.skillReference.name)
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.themePrimary)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .flexShrink(1)
-            SymbolGlyph($r('sys.symbol.xmark'))
-              .fontSize(10)
-              .fontColor([this.themePrimary])
-          }
+      InteractiveMaterialRow({
+        surfaceWidth: this.skillChipWidth,
+        surfaceHeight: CHAT_ANNOTATION_CHIP_HEIGHT_VP,
+        horizontalPadding: 0,
+        spacing: 0,
+        colorInvert: this.invertInputColors
+      }) {
+        Row({ space: 5 }) {
+          SymbolGlyph($r('sys.symbol.doc_text_badge_magnifyingglass'))
+            .fontSize(13)
+            .fontColor([this.isManuscriptMode ? this.manuscriptAccentDeep : this.themePrimary])
+          Text(this.skillReference.name)
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.isManuscriptMode ? this.manuscriptAccentDeep : this.themePrimary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
         }
+        .layoutWeight(1)
         .height(CHAT_ANNOTATION_CHIP_HEIGHT_VP)
-        .padding({ left: 10, right: 10 })
-        .backgroundColor(withColorAlpha(this.themePrimary, '1A'))
+        .padding({ left: 10 })
+        .alignItems(VerticalAlign.Center)
+
+        Button({ type: ButtonType.Circle, stateEffect: false }) {
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(12)
+            .fontColor([getAppUiState().themeTextSecondary])
+        }
+        .width(CHAT_ANNOTATION_CHIP_HEIGHT_VP)
+        .height(CHAT_ANNOTATION_CHIP_HEIGHT_VP)
+        .padding(0)
+        .backgroundColor(Color.Transparent)
         .accessibilityText(pickLocalizedText('移除技能 ', 'Remove skill ') + this.skillReference.name)
         .onClick((): void => this.onInputTextChange(this.skillReference?.body ?? this.inputText))
       }
-      .width('100%')
-      .height(INPUT_ROW_INSET_VP + CHAT_ANNOTATION_CHIP_HEIGHT_VP)
-      .padding({ left: this.isManuscriptMode ? 0 : INPUT_ROW_INSET_VP, top: INPUT_ROW_INSET_VP })
     }
   }
 
   @Builder
-  private AnnotationBar() {
+  private AnnotationChipItem() {
     if (this.annotationCount > 0) {
-      Row() {
-        InteractiveMaterialRow({
-          surfaceWidth: this.annotationChipWidth,
-          surfaceHeight: CHAT_ANNOTATION_CHIP_HEIGHT_VP,
-          horizontalPadding: 0,
-          spacing: 0
-        }) {
-          Button({ type: ButtonType.Normal, stateEffect: false }) {
-            Text(this.annotationLabel)
-              .fontSize(12)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.isManuscriptMode ? this.manuscriptAccentDeep : this.themePrimary)
-              .maxLines(1)
-          }
-          .layoutWeight(1)
-          .height(CHAT_ANNOTATION_CHIP_HEIGHT_VP)
-          .padding(0)
-          .backgroundColor(Color.Transparent)
-          .accessibilityText(this.annotationLabel)
-          .onClick(this.onReviewAnnotations)
-
-          Button({ type: ButtonType.Circle, stateEffect: false }) {
-            SymbolGlyph($r('sys.symbol.xmark'))
-              .fontSize(12)
-              .fontColor([getAppUiState().themeTextSecondary])
-          }
-          .width(CHAT_ANNOTATION_CHIP_HEIGHT_VP)
-          .height(CHAT_ANNOTATION_CHIP_HEIGHT_VP)
-          .padding(0)
-          .backgroundColor(Color.Transparent)
-          .accessibilityText(pickLocalizedText('清空全部注释', 'Clear all annotations'))
-          .onClick(this.onClearAnnotations)
+      InteractiveMaterialRow({
+        surfaceWidth: this.annotationChipWidth,
+        surfaceHeight: CHAT_ANNOTATION_CHIP_HEIGHT_VP,
+        horizontalPadding: 0,
+        spacing: 0,
+        colorInvert: this.invertInputColors
+      }) {
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          Text(this.annotationLabel)
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.isManuscriptMode ? this.manuscriptAccentDeep : this.themePrimary)
+            .maxLines(1)
         }
+        .layoutWeight(1)
+        .height(CHAT_ANNOTATION_CHIP_HEIGHT_VP)
+        .padding(0)
+        .backgroundColor(Color.Transparent)
+        .accessibilityText(this.annotationLabel)
+        .onClick(this.onReviewAnnotations)
+
+        Button({ type: ButtonType.Circle, stateEffect: false }) {
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(12)
+            .fontColor([getAppUiState().themeTextSecondary])
+        }
+        .width(CHAT_ANNOTATION_CHIP_HEIGHT_VP)
+        .height(CHAT_ANNOTATION_CHIP_HEIGHT_VP)
+        .padding(0)
+        .backgroundColor(Color.Transparent)
+        .accessibilityText(pickLocalizedText('清空全部注释', 'Clear all annotations'))
+        .onClick(this.onClearAnnotations)
       }
-      .width('100%')
-      .height(INPUT_ROW_INSET_VP + CHAT_ANNOTATION_CHIP_HEIGHT_VP)
-      .justifyContent(FlexAlign.Start)
-      .padding({ left: this.isManuscriptMode ? 0 : INPUT_ROW_INSET_VP, top: INPUT_ROW_INSET_VP })
     }
   }
 
   @Builder
-  AttachmentPreview() {
-    if (this.attachments.length > 0) {
-      Scroll() {
-        Row() {
-          ForEach(this.attachments, (attachment: MessageAttachment, index: number) => {
-            this.AttachmentItem(attachment, index)
-          })
+  private AttachmentChipItem(attachment: MessageAttachment, index: number) {
+    InteractiveMaterialRow({
+      surfaceWidth: this.getAttachmentChipWidth(attachment),
+      surfaceHeight: CHAT_ANNOTATION_CHIP_HEIGHT_VP,
+      horizontalPadding: 0,
+      spacing: 0,
+      colorInvert: this.invertInputColors
+    }) {
+      Row({ space: 6 }) {
+        if (attachment.type === AttachmentType.IMAGE) {
+          if (attachment.filePath !== '') {
+            Image('file://' + attachment.filePath)
+              .width(22)
+              .height(22)
+              .objectFit(ImageFit.Cover)
+              .borderRadius(11)
+              .flexShrink(0)
+          } else if (attachment.base64Data !== '') {
+            Image(`data:${attachment.mimeType};base64,${attachment.base64Data}`)
+              .width(22)
+              .height(22)
+              .objectFit(ImageFit.Cover)
+              .borderRadius(11)
+              .flexShrink(0)
+          } else {
+            SymbolGlyph($r('sys.symbol.picture'))
+              .fontSize(14)
+              .fontColor([this.themePrimary])
+          }
+        } else {
+          FileIcon({ fileName: attachment.name, mimeType: attachment.mimeType, iconSize: 16 })
         }
-        .justifyContent(FlexAlign.Start)
-        .padding({ left: 12, right: 12, top: 12, bottom: 8 })
+
+        Text(this.getAttachmentChipLabel(attachment))
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(getAppUiState().colorTheme === ColorTheme.AI
+            ? getAppUiState().themeTextPrimary
+            : $r('app.color.text_primary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+      }
+      .layoutWeight(1)
+      .height(CHAT_ANNOTATION_CHIP_HEIGHT_VP)
+      .padding({ left: attachment.type === AttachmentType.IMAGE ? 5 : 9 })
+      .alignItems(VerticalAlign.Center)
+
+      Button({ type: ButtonType.Circle, stateEffect: false }) {
+        SymbolGlyph($r('sys.symbol.xmark'))
+          .fontSize(12)
+          .fontColor([getAppUiState().themeTextSecondary])
+      }
+      .width(CHAT_ANNOTATION_CHIP_HEIGHT_VP)
+      .height(CHAT_ANNOTATION_CHIP_HEIGHT_VP)
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .accessibilityText(pickLocalizedText('移除附件 ', 'Remove attachment ') + this.getAttachmentChipLabel(attachment))
+      .onClick(() => {
+        this.removeAttachment(index)
+      })
+    }
+  }
+
+  private get contextStripTotalChipsWidth(): number {
+    let total = 0
+    let count = 0
+    if (this.skillReference !== undefined) {
+      total += this.skillChipWidth
+      count += 1
+    }
+    if (this.annotationCount > 0) {
+      total += this.annotationChipWidth
+      count += 1
+    }
+    for (let i = 0; i < this.attachments.length; i++) {
+      total += this.getAttachmentChipWidth(this.attachments[i])
+      count += 1
+    }
+    if (count > 1) {
+      total += (count - 1) * 8
+    }
+    return total
+  }
+
+  private get contextStripOverflows(): boolean {
+    if (this.isManuscriptMode) {
+      return false
+    }
+    if (this.contextStripWidth <= 0) {
+      return true
+    }
+    return this.contextStripTotalChipsWidth > this.contextStripWidth - CONTEXT_STRIP_INSET_VP * 2
+  }
+
+  @Builder
+  private ComposerContextStrip() {
+    if (this.hasComposerContextItems) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        Stack({ alignContent: Alignment.TopStart }) {
+          Scroll() {
+            Row({ space: 8 }) {
+              this.SkillChipItem()
+              this.AnnotationChipItem()
+              ForEach(this.attachments, (attachment: MessageAttachment, index: number) => {
+                this.AttachmentChipItem(attachment, index)
+              }, (attachment: MessageAttachment, index: number) => `${attachment.id}_${index}`)
+            }
+            .alignItems(VerticalAlign.Center)
+            .padding({
+              left: this.isManuscriptMode ? 0 :
+                (this.contextStripOverflows ? CONTEXT_STRIP_OVERFLOW_PAD_VP : CONTEXT_STRIP_INSET_VP),
+              right: this.isManuscriptMode ? 0 :
+                (this.contextStripOverflows ? CONTEXT_STRIP_OVERFLOW_PAD_VP : CONTEXT_STRIP_INSET_VP),
+              top: IMMERSIVE_MATERIAL_SHADOW_OUTSET,
+              bottom: IMMERSIVE_MATERIAL_SHADOW_OUTSET
+            })
+            .clip(false)
+          }
+          .width('100%')
+          .height('100%')
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
+          .fadingEdge(this.contextStripOverflows, { fadingEdgeLength: LengthMetrics.vp(16) })
+          .align(Alignment.TopStart)
+          .clipContent(ContentClipMode.BOUNDARY)
+          .clip(false)
+        }
+        .width(this.contextStripOverflows ? `calc(100% - ${CONTEXT_STRIP_INSET_VP * 2}vp)` : '100%')
+        .height(CHAT_ANNOTATION_CHIP_HEIGHT_VP + IMMERSIVE_MATERIAL_SHADOW_OUTSET * 2)
+        .position({
+          x: this.contextStripOverflows ? CONTEXT_STRIP_INSET_VP : 0,
+          y: (this.isManuscriptMode ? 0 : CONTEXT_STRIP_INSET_VP) - IMMERSIVE_MATERIAL_SHADOW_OUTSET
+        })
+        .responseRegion({
+          x: 0,
+          y: IMMERSIVE_MATERIAL_SHADOW_OUTSET,
+          width: '100%',
+          height: CHAT_ANNOTATION_CHIP_HEIGHT_VP
+        })
+        .clip(false)
       }
       .width('100%')
-      .height(CHAT_ATTACHMENT_PREVIEW_HEIGHT_VP)
-      .scrollable(ScrollDirection.Horizontal)
-      .scrollBar(BarState.Off)
-      .align(Alignment.Start)
+      .height(this.contextStripHeightVp)
+      .clip(false)
+      .onSizeChange((_before: SizeOptions, after: SizeOptions): void => {
+        const width = Number(after.width)
+        if (Number.isFinite(width) && width > 0 && Math.abs(width - this.contextStripWidth) > 0.5) {
+          this.contextStripWidth = width
+        }
+      })
     }
   }
 
@@ -1071,63 +1255,6 @@ export struct ChatInputBar {
       .width(0)
       .height(0)
       .opacity(0)
-  }
-
-  @Builder
-  AttachmentItem(attachment: MessageAttachment, index: number) {
-    Stack({ alignContent: Alignment.TopEnd }) {
-      if (attachment.type === AttachmentType.IMAGE) {
-        // 图片预览 - 优先使用文件路径（需要 file:// 协议），备选使用 base64
-        if (attachment.filePath !== '') {
-          Image('file://' + attachment.filePath)
-            .width(60)
-            .height(60)
-            .objectFit(ImageFit.Cover)
-            .borderRadius(8)
-        } else if (attachment.base64Data !== '') {
-          Image(`data:${attachment.mimeType};base64,${attachment.base64Data}`)
-            .width(60)
-            .height(60)
-            .objectFit(ImageFit.Cover)
-            .borderRadius(8)
-        }
-      } else {
-        // 文件预览
-        Column() {
-          FileIcon({ fileName: attachment.name, mimeType: attachment.mimeType, iconSize: 24 })
-
-          Text(attachment.name)
-            .fontSize(10)
-            .fontColor(getAppUiState().colorTheme === ColorTheme.AI
-              ? getAppUiState().themeTextPrimary
-              : $r('app.color.text_primary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .constraintSize({ maxWidth: 50 })
-        }
-        .width(60)
-        .height(60)
-        .borderRadius(8)
-        .backgroundColor(this.themeBackground)
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
-      }
-
-      // 删除按钮
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.xmark'))
-          .fontSize(10)
-          .fontColor([Color.White])
-      }
-      .width(18)
-      .height(18)
-      .backgroundColor('rgba(0, 0, 0, 0.6)')
-      .margin({ top: -4, right: -4 })
-      .onClick(() => {
-        this.removeAttachment(index)
-      })
-    }
-    .margin({ right: 8 })
   }
 
   private removeAttachment(index: number): void {

@@ -17,6 +17,15 @@ import { ColorTheme, VisualEffectsMode } from '../models/ThemeColors'
 import { pasteboard } from '@kit.BasicServicesKit'
 import { image } from '@kit.ImageKit'
 import { showToast } from '../utils/ToastUtil'
+import {
+  buildSessionDeepLink,
+  extractSessionDeepLinkIds,
+  getCachedSessionTitle,
+  parseSessionDeepLink,
+  resolveSessionTitleAsync,
+  SessionLinkTextSegment,
+  splitTextWithSessionLinks
+} from '../utils/SessionDeepLinkUtils'
 import { shouldShowAssistantMessageToolbar } from '../utils/MessageBubbleDisplayUtils'
 import { encodeRenderText } from '../utils/RenderTextSignatureUtils'
 import { TimelineToolIndex } from '../utils/TimelineToolIndex'
@@ -224,7 +233,9 @@ export struct MessageBubble {
     if (uiState.visualEffectsMode === VisualEffectsMode.MANUSCRIPT) {
       return MANUSCRIPT_BODY_FONT
     }
-    return uiState.chatSerifFontEnabled ? resolveChatSerifFontFamily(uiState.chatSerifFontFamily) : 'HarmonyOS Sans'
+    return uiState.chatSerifFontEnabled
+      ? resolveChatSerifFontFamily(uiState.chatSerifFontFamily, uiState.chatSerifCjkFontFamily)
+      : 'HarmonyOS Sans'
   }
   private get isManuscriptMode(): boolean {
     return getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT
@@ -390,10 +401,13 @@ export struct MessageBubble {
     }
   }
 
+  @Local private linkedSessionTitleVersion: number = 0
+
   aboutToAppear(): void {
     ensureManuscriptFonts()
     this.syncMessageScopedState()
     this.syncDerivedRenderCaches()
+    this.ensureLinkedSessionTitlesLoaded()
     this.isReasoningExpanded = false
     this.expandedTimelineReasoningIds = []
     this.collapsedTimelineReasoningIds = []
@@ -411,6 +425,7 @@ export struct MessageBubble {
   onMessageStateChange(): void {
     this.syncMessageScopedState()
     this.syncDerivedRenderCaches()
+    this.ensureLinkedSessionTitlesLoaded()
   }
 
   @Monitor('message.isGenerating')
@@ -424,6 +439,7 @@ export struct MessageBubble {
   onContentRenderSignatureChange(): void {
     this.syncMessageScopedState()
     this.syncDerivedRenderCaches()
+    this.ensureLinkedSessionTitlesLoaded()
   }
 
   @Monitor('previewContent')
@@ -753,15 +769,80 @@ export struct MessageBubble {
       .textAlign(TextAlign.End)
   }
 
+  private ensureLinkedSessionTitlesLoaded(): void {
+    const content = this.getDisplayContent()
+    const ids = extractSessionDeepLinkIds(content)
+    if (ids.length === 0) {
+      return
+    }
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i]
+      if (getCachedSessionTitle(id) !== '') {
+        continue
+      }
+      resolveSessionTitleAsync(id).then((title: string): void => {
+        if (title !== '') {
+          this.linkedSessionTitleVersion += 1
+        }
+      }).catch((): void => {})
+    }
+  }
+
+  private resolveLinkedSessionDisplayTitle(segment: SessionLinkTextSegment): string {
+    // 读取 linkedSessionTitleVersion 以在异步查到标题后自动刷新内联标题 Span
+    const version = this.linkedSessionTitleVersion
+    if (version >= 0) {
+      const cached = getCachedSessionTitle(segment.sessionId)
+      if (cached !== '') {
+        return cached
+      }
+    }
+    if (segment.fallbackLabel !== '') {
+      return segment.fallbackLabel
+    }
+    return pickLocalizedText('对话链接', 'Linked Chat')
+  }
+
+  @Builder
+  private LinkedTextBodySpans(bodyText: string) {
+    ForEach(splitTextWithSessionLinks(bodyText), (segment: SessionLinkTextSegment) => {
+      if (segment.sessionId !== '') {
+        Span(this.resolveLinkedSessionDisplayTitle(segment))
+          .fontColor(this.themePrimary)
+          .fontWeight(FontWeight.Medium)
+          .onClick((): void => {
+            this.onOpenLink(this.resolveLinkedSessionDisplayTitle(segment), buildSessionDeepLink(segment.sessionId))
+          })
+      } else {
+        Span(segment.text)
+      }
+    }, (segment: SessionLinkTextSegment, idx: number): string =>
+      `${idx}_${segment.sessionId}_${this.linkedSessionTitleVersion}_${segment.text.length}`)
+  }
+
   @Builder
   private UserMessageText(guidance?: AssistantResponseSegment) {
     if ((guidance?.content ?? this.getDisplayContent()).length > 0) {
       Text() {
-        SkillMentionSpans({
-          content: guidance?.content ?? this.getDisplayContent(),
-          reference: splitSkillReference(guidance?.content ?? this.getDisplayContent(), getSkillService().referenceCommands),
-          accent: this.themePrimary
-        })
+        if (extractSessionDeepLinkIds(guidance?.content ?? this.getDisplayContent()).length > 0) {
+          if (splitSkillReference(guidance?.content ?? this.getDisplayContent(), getSkillService().referenceCommands) !== undefined) {
+            Span(splitSkillReference(guidance?.content ?? this.getDisplayContent(), getSkillService().referenceCommands)!.name)
+              .fontColor(this.themePrimary)
+              .fontWeight(FontWeight.Medium)
+            if (splitSkillReference(guidance?.content ?? this.getDisplayContent(), getSkillService().referenceCommands)!.body.length > 0) {
+              Span(' ')
+              this.LinkedTextBodySpans(splitSkillReference(guidance?.content ?? this.getDisplayContent(), getSkillService().referenceCommands)!.body)
+            }
+          } else {
+            this.LinkedTextBodySpans(guidance?.content ?? this.getDisplayContent())
+          }
+        } else {
+          SkillMentionSpans({
+            content: guidance?.content ?? this.getDisplayContent(),
+            reference: splitSkillReference(guidance?.content ?? this.getDisplayContent(), getSkillService().referenceCommands),
+            accent: this.themePrimary
+          })
+        }
       }
         .fontFamily(this.chatBubbleTypeface)
         .fontSize(this.isManuscriptMode ? 15 : this.chatFontSize)
@@ -1576,6 +1657,10 @@ export struct MessageBubble {
     if (url === '') {
       return false
     }
+    if (parseSessionDeepLink(url) !== '') {
+      this.onOpenLink(title.trim(), url)
+      return true
+    }
     if (parsePythonSandboxFileUrl(url) !== '') {
       this.onOpenLink(title.trim(), url)
       return true
@@ -1799,7 +1884,6 @@ export struct MessageBubble {
               .backgroundColor(this.themePrimary)
               .alignSelf(ItemAlign.Stretch)
               .margin({ left: 4 })
-              .transition(TransitionEffect.OPACITY.animation({ duration: 200 }))
           }
         }
         .enabled(!this.isMultiSelectMode)
@@ -3165,7 +3249,6 @@ export struct MessageBubble {
           .backgroundColor(this.themePrimary)
           .alignSelf(ItemAlign.Stretch)
           .margin({ right: 4 })
-          .transition(TransitionEffect.OPACITY.animation({ duration: 200 }))
       }
 
       Column() {

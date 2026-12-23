@@ -46,6 +46,9 @@ export class AppUiState {
   @Trace settingsDetailPresentationMode: string = SettingsPagePresentationMode.PAGE
   @Trace settingsHandAdaptiveChangedAt: number = 0
   @Trace colorTheme: string = 'lavender'
+  @Trace chatBackgroundDesign: string = ''
+  @Trace dynamicDailySayingEnabled: boolean = false
+  @Trace globalThemeWallpaperEnabled: boolean = false
   @Trace visualEffectsMode: string = 'off'
   @Trace themePrimary: string = '#7A68F0'
   @Trace themePrimaryLight: string = '#E6E1FD'
@@ -72,6 +75,7 @@ export class AppUiState {
   @Trace chatFontSize: number = 15
   @Trace chatSerifFontEnabled: boolean = false
   @Trace chatSerifFontFamily: string = 'common'
+  @Trace chatSerifCjkFontFamily: string = 'source_han'
   @Trace markdownRenderer: MarkdownRenderer = DEFAULT_MARKDOWN_RENDERER
   @Trace codeBlockWrapLines: boolean = false
   @Trace codeBlockShowLineNumbers: boolean = false
@@ -211,6 +215,15 @@ function applyAppUiStateValue<T extends string | number | boolean>(state: AppUiS
     case AppStorageKeys.COLOR_THEME:
       state.colorTheme = value as string
       return
+    case AppStorageKeys.CHAT_BACKGROUND_DESIGN:
+      state.chatBackgroundDesign = value as string
+      return
+    case AppStorageKeys.DYNAMIC_DAILY_SAYING_ENABLED:
+      state.dynamicDailySayingEnabled = value as boolean
+      return
+    case AppStorageKeys.GLOBAL_THEME_WALLPAPER_ENABLED:
+      state.globalThemeWallpaperEnabled = value as boolean
+      return
     case AppStorageKeys.VISUAL_EFFECTS_MODE:
       state.visualEffectsMode = value as string
       return
@@ -288,6 +301,9 @@ function applyAppUiStateValue<T extends string | number | boolean>(state: AppUiS
       return
     case AppStorageKeys.CHAT_SERIF_FONT_FAMILY:
       state.chatSerifFontFamily = value as string
+      return
+    case AppStorageKeys.CHAT_SERIF_CJK_FONT_FAMILY:
+      state.chatSerifCjkFontFamily = value as string
       return
     case AppStorageKeys.MARKDOWN_RENDERER:
       state.markdownRenderer = normalizeMarkdownRenderer(value as string)
@@ -399,6 +415,12 @@ function createAppUiStateFromStorage(): AppUiState {
   applyAppUiStateValue(state, AppStorageKeys.SETTINGS_HAND_ADAPTIVE_CHANGED_AT,
     readStorageValue<number>(AppStorageKeys.SETTINGS_HAND_ADAPTIVE_CHANGED_AT, 0))
   applyAppUiStateValue(state, AppStorageKeys.COLOR_THEME, readStorageValue<string>(AppStorageKeys.COLOR_THEME, ''))
+  applyAppUiStateValue(state, AppStorageKeys.CHAT_BACKGROUND_DESIGN,
+    readStorageValue<string>(AppStorageKeys.CHAT_BACKGROUND_DESIGN, ''))
+  applyAppUiStateValue(state, AppStorageKeys.DYNAMIC_DAILY_SAYING_ENABLED,
+    readStorageValue<boolean>(AppStorageKeys.DYNAMIC_DAILY_SAYING_ENABLED, false))
+  applyAppUiStateValue(state, AppStorageKeys.GLOBAL_THEME_WALLPAPER_ENABLED,
+    readStorageValue<boolean>(AppStorageKeys.GLOBAL_THEME_WALLPAPER_ENABLED, false))
   applyAppUiStateValue(state, AppStorageKeys.VISUAL_EFFECTS_MODE,
     readStorageValue<string>(AppStorageKeys.VISUAL_EFFECTS_MODE, 'off'))
   applyAppUiStateValue(state, AppStorageKeys.THEME_PRIMARY,
@@ -450,6 +472,8 @@ function createAppUiStateFromStorage(): AppUiState {
     readStorageValue<boolean>(AppStorageKeys.CHAT_SERIF_FONT_ENABLED, false))
   applyAppUiStateValue(state, AppStorageKeys.CHAT_SERIF_FONT_FAMILY,
     readStorageValue<string>(AppStorageKeys.CHAT_SERIF_FONT_FAMILY, 'common'))
+  applyAppUiStateValue(state, AppStorageKeys.CHAT_SERIF_CJK_FONT_FAMILY,
+    readStorageValue<string>(AppStorageKeys.CHAT_SERIF_CJK_FONT_FAMILY, 'source_han'))
   applyAppUiStateValue(state, AppStorageKeys.MARKDOWN_RENDERER,
     readStorageValue<string>(AppStorageKeys.MARKDOWN_RENDERER, DEFAULT_MARKDOWN_RENDERER))
   applyAppUiStateValue(state, AppStorageKeys.CODE_BLOCK_WRAP_LINES,
@@ -529,6 +553,9 @@ export function syncAppUiStateFromStorage(): void {
   state.settingsDetailPresentationMode = freshState.settingsDetailPresentationMode
   state.settingsHandAdaptiveChangedAt = freshState.settingsHandAdaptiveChangedAt
   state.colorTheme = freshState.colorTheme
+  state.chatBackgroundDesign = freshState.chatBackgroundDesign
+  state.dynamicDailySayingEnabled = freshState.dynamicDailySayingEnabled
+  state.globalThemeWallpaperEnabled = freshState.globalThemeWallpaperEnabled
   state.visualEffectsMode = freshState.visualEffectsMode
   state.themePrimary = freshState.themePrimary
   state.themePrimaryLight = freshState.themePrimaryLight
@@ -555,6 +582,7 @@ export function syncAppUiStateFromStorage(): void {
   state.chatFontSize = freshState.chatFontSize
   state.chatSerifFontEnabled = freshState.chatSerifFontEnabled
   state.chatSerifFontFamily = freshState.chatSerifFontFamily
+  state.chatSerifCjkFontFamily = freshState.chatSerifCjkFontFamily
   state.markdownRenderer = freshState.markdownRenderer
   state.codeBlockWrapLines = freshState.codeBlockWrapLines
   state.codeBlockShowLineNumbers = freshState.codeBlockShowLineNumbers
@@ -652,6 +680,12 @@ function resolveAppUiStatePath(path: string): string {
       return 'settingsHandAdaptiveChangedAt'
     case AppStorageKeys.COLOR_THEME:
       return 'colorTheme'
+    case AppStorageKeys.CHAT_BACKGROUND_DESIGN:
+      return 'chatBackgroundDesign'
+    case AppStorageKeys.DYNAMIC_DAILY_SAYING_ENABLED:
+      return 'dynamicDailySayingEnabled'
+    case AppStorageKeys.GLOBAL_THEME_WALLPAPER_ENABLED:
+      return 'globalThemeWallpaperEnabled'
     case AppStorageKeys.VISUAL_EFFECTS_MODE:
       return 'visualEffectsMode'
     case AppStorageKeys.THEME_PRIMARY:
@@ -704,6 +738,8 @@ function resolveAppUiStatePath(path: string): string {
       return 'chatSerifFontEnabled'
     case AppStorageKeys.CHAT_SERIF_FONT_FAMILY:
       return 'chatSerifFontFamily'
+    case AppStorageKeys.CHAT_SERIF_CJK_FONT_FAMILY:
+      return 'chatSerifCjkFontFamily'
     case AppStorageKeys.MARKDOWN_RENDERER:
       return 'markdownRenderer'
     case AppStorageKeys.CODE_BLOCK_WRAP_LINES:

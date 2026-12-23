@@ -6,6 +6,7 @@ import { resolveSettingsIconKeyByRoute } from '../../config/SettingsIconConfig'
 import { SettingsIcon } from '../SettingsIcon'
 import { VisualEffectsMode } from '../../models/ThemeColors'
 import { bumpSettingsIconPlayEpoch, getAppUiState } from '../../state/AppUiState'
+import { getAppPageBackgroundColor } from '../AppThemeBackgroundLayer'
 import {
   MANUSCRIPT_BODY_FONT,
   MANUSCRIPT_HEADING_FONT,
@@ -74,7 +75,7 @@ export struct IndexSettingsPanel {
       this.versionName = info.versionName
     } catch (err) {
       console.error('IndexSettingsPanel', `Get version failed: ${JSON.stringify(err)}`)
-      this.versionName = '2.2.20'
+      this.versionName = '2.3.0'
     }
   }
 
@@ -479,6 +480,6 @@ export struct IndexSettingsPanel {
       top: this.isManuscriptMode ? 0 : (this.sidebarMode ? 8 : 0),
       bottom: 28
     })
-    .backgroundColor(this.themeBackground)
+    .backgroundColor(getAppPageBackgroundColor())
   }
 }

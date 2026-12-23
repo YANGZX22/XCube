@@ -18,6 +18,7 @@ import { NavIconKey } from '../config/NavIconConfig'
 import { getListCardMargin } from './ImmersiveListSurface'
 import { IMMERSIVE_MATERIAL_SHADOW_OUTSET } from './ImmersiveMaterialBackdrop'
 import { ListMaterialScope } from './ListMaterialScope'
+import { getAppPageBackgroundColor } from './AppThemeBackgroundLayer'
 import {
   ChipGroupV2, ChipGroupV2Items, ChipGroupV2ItemConfig, ChipGroupV2ItemStyle,
   ChipGroupV2Padding, ChipGroupV2Space, ColorMetrics, curves, LengthMetrics, LengthUnit
@@ -1825,7 +1826,7 @@ export struct KnowledgeBasePanel {
     .height('100%')
     .layoutWeight(1)
     .padding({ top: this.getUIContext().px2vp(getAppUiState().topAvoidHeight) })
-    .backgroundColor(getAppUiState().themeBackground)
+    .backgroundColor(getAppPageBackgroundColor())
   }
 
   build() {
@@ -1839,7 +1840,7 @@ export struct KnowledgeBasePanel {
               }
               .width('100%')
               .height('100%')
-              .backgroundColor(getAppUiState().themeBackground)
+              .backgroundColor(getAppPageBackgroundColor())
               .titleBar(this.splitTitleBarOptions)
               .titleMode(HdsNavigationTitleMode.MINI)
               .systemBarStyle(
@@ -1891,7 +1892,7 @@ export struct KnowledgeBasePanel {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(getAppUiState().themeBackground)
+    .backgroundColor(getAppPageBackgroundColor())
     .clip(true)
     .onAreaChange((_previous: Area, current: Area): void => {
       const y = Number(current.globalPosition.y)

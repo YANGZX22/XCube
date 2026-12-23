@@ -1,4 +1,4 @@
-import { canInvertCardMaterialColors } from '../utils/AppMaterial'
+import { canInvertChatMaterialColors } from '../utils/AppMaterial'
 import { uiMaterial } from '@kit.ArkUI'
 import { HdsNavigationTitleBarOptions } from '@kit.UIDesignKit'
 import { InteractiveMaterialRow } from './InteractiveMaterialRow'
@@ -84,9 +84,13 @@ export struct ChatNavigationTitleContent {
   @Param contextOverThreshold: boolean = false
   @Param embeddedInExpandedLayout: boolean = false
   @Param expandedSidebarCollapsed: boolean = false
+  @Param isSessionPinned: boolean = false
+  @Param canCopySessionLink: boolean = false
 
   @Event onModelSelect: () => void = () => {}
   @Event onRegenerateTitle: () => void = () => {}
+  @Event onTogglePinChat: () => void = () => {}
+  @Event onCopySessionLink: () => void = () => {}
   @Event onWillEditTitle: () => void = () => {}
   @Event onTitleChanged: (newTitle: string) => void = (_newTitle: string): void => {}
   @Event onNewChat: () => void = () => {}
@@ -113,7 +117,7 @@ export struct ChatNavigationTitleContent {
 
   @Computed
   private get invertNavigationColors(): boolean {
-    return !this.isManuscriptMode && canInvertCardMaterialColors()
+    return !this.isManuscriptMode && canInvertChatMaterialColors()
   }
 
   private get moreIconColor(): ResourceColor {
@@ -248,6 +252,28 @@ export struct ChatNavigationTitleContent {
         .onClick(() => {
           this.onRegenerateTitle()
         })
+
+      if (this.canCopySessionLink) {
+        MenuItem({
+          symbolStartIcon: createMenuSymbolIcon(
+            this.isSessionPinned ? $r('sys.symbol.pin_slash') : $r('sys.symbol.pin')
+          ),
+          content: this.isSessionPinned ? $r('app.string.menu_unpin') : $r('app.string.menu_pin')
+        })
+          .contentFont(APP_MENU_ITEM_FONT)
+          .onClick(() => {
+            this.onTogglePinChat()
+          })
+
+        MenuItem({
+          symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.link')),
+          content: $r('app.string.menu_copy_link')
+        })
+          .contentFont(APP_MENU_ITEM_FONT)
+          .onClick(() => {
+            this.onCopySessionLink()
+          })
+      }
 
       MenuItemGroup() {
         MenuItem({

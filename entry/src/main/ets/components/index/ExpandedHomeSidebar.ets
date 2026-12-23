@@ -20,6 +20,7 @@ import {
   INDEX_TAB_SETTINGS
 } from '../../pages/index/IndexTabsVisibilityHelper'
 import { closeConversationIconMountWindow, getAppUiState } from '../../state/AppUiState'
+import { hasActiveGlobalThemeBackground } from '../AppThemeBackgroundLayer'
 import {
   formatSessionTitleForDisplay,
   getSessionPreviewBodyText,
@@ -57,7 +58,9 @@ export struct ExpandedHomeSidebar {
   @Event onToggleFilter: () => void = (): void => {}
   @Event onOpenBalance: () => void = (): void => {}
   @Event onOpenAssistantSwitcher: () => void = (): void => {}
+  @Event onTogglePin: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onToggleFavorite: (session: ChatSession) => void = (_session: ChatSession): void => {}
+  @Event onCopySessionLink: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onShareSession: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onDeleteSession: (sessionId: string) => void = (_sessionId: string): void => {}
   @Event onRegenerateTitle: (session: ChatSession) => void = (_session: ChatSession): void => {}
@@ -97,6 +100,9 @@ export struct ExpandedHomeSidebar {
   }
 
   private get sidebarBackgroundColor(): ResourceColor {
+    if (hasActiveGlobalThemeBackground()) {
+      return withColorAlpha(getAppUiState().themeSurface, this.isDarkMode ? 'CC' : 'D8')
+    }
     return getAppUiState().themeSurface
   }
 
@@ -265,6 +271,17 @@ export struct ExpandedHomeSidebar {
         })
       MenuItem({
         symbolStartIcon: createMenuSymbolIcon(
+          session.isPinned ? $r('sys.symbol.pin_slash') : $r('sys.symbol.pin')
+        ),
+        content: session.isPinned ? $r('app.string.menu_unpin') : $r('app.string.menu_pin')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick((): void => {
+          this.menuSessionId = ''
+          this.onTogglePin(session)
+        })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon(
           session.isFavorite ? $r('sys.symbol.archivebox_fill') : $r('sys.symbol.archivebox')
         ),
         content: session.isFavorite ? $r('app.string.menu_unfavorite') : $r('app.string.menu_favorite')
@@ -273,6 +290,15 @@ export struct ExpandedHomeSidebar {
         .onClick((): void => {
           this.menuSessionId = ''
           this.onToggleFavorite(session)
+        })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.link')),
+        content: $r('app.string.menu_copy_link')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick((): void => {
+          this.menuSessionId = ''
+          this.onCopySessionLink(session)
         })
       MenuItem({
         symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.share')),
@@ -320,6 +346,12 @@ export struct ExpandedHomeSidebar {
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
+
+            if (session.isPinned) {
+              SymbolGlyph($r('sys.symbol.pin_fill'))
+                .fontSize(11)
+                .fontColor([this.themePrimary])
+            }
 
             if (session.isFavorite) {
               SymbolGlyph($r('sys.symbol.archivebox_fill'))

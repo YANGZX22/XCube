@@ -47,7 +47,9 @@ export struct ThemeChatSample {
 
   private get typeface(): string {
     const state = getAppUiState()
-    return state.chatSerifFontEnabled ? resolveChatSerifFontFamily(state.chatSerifFontFamily) : 'HarmonyOS Sans'
+    return state.chatSerifFontEnabled
+      ? resolveChatSerifFontFamily(state.chatSerifFontFamily, state.chatSerifCjkFontFamily)
+      : 'HarmonyOS Sans'
   }
 
   @Builder

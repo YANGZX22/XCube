@@ -49,6 +49,7 @@ import {
   normalizeDeepSeekTTSVoice
 } from '../utils/DeepSeekTTSUtils'
 import { getAppUiState, setAppUiStateValue } from '../state/AppUiState'
+import { AppThemeBackgroundLayer, getAppPageBackgroundColor } from '../components/AppThemeBackgroundLayer'
 import {
   buildHdsTopNavigationTitleBarOptionsForPage,
   getHdsStatusBarContentColor
@@ -1899,42 +1900,49 @@ struct TTSSettingsPage {
   }
 
   build() {
-    Column() {
-      if (this.isDetailPaneMode()) {
-        HdsNavigation() {
-          this.PageContent(true)
+    Stack() {
+      AppThemeBackgroundLayer()
+
+      Column() {
+        if (this.isDetailPaneMode()) {
+          HdsNavigation() {
+            this.PageContent(true)
+          }
+          .width('100%')
+          .height('100%')
+          .backgroundColor(getAppPageBackgroundColor())
+          .titleBar(this.getCompactTitleBarOptions())
+          .titleMode(HdsNavigationTitleMode.MINI)
+          .systemBarStyle(
+            { statusBarContentColor: getHdsStatusBarContentColor() },
+            { statusBarContentColor: getHdsStatusBarContentColor() }
+          )
+          .hideBackButton(shouldUseDrawnNavigation())
+          .hideToolBar(true)
+          .mode(NavigationMode.Stack)
+          .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
+        } else {
+          HdsNavigation() {
+            this.PageContent(true)
+          }
+          .width('100%')
+          .height('100%')
+          .backgroundColor(getAppPageBackgroundColor())
+          .titleBar(this.getCompactTitleBarOptions())
+          .titleMode(HdsNavigationTitleMode.MINI)
+          .systemBarStyle(
+            { statusBarContentColor: getHdsStatusBarContentColor() },
+            { statusBarContentColor: getHdsStatusBarContentColor() }
+          )
+          .hideBackButton(shouldUseDrawnNavigation())
+          .hideToolBar(true)
+          .mode(NavigationMode.Stack)
+          .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
         }
-        .width('100%')
-        .height('100%')
-        .backgroundColor(getAppUiState().themeBackground)
-        .titleBar(this.getCompactTitleBarOptions())
-        .titleMode(HdsNavigationTitleMode.MINI)
-        .systemBarStyle(
-          { statusBarContentColor: getHdsStatusBarContentColor() },
-          { statusBarContentColor: getHdsStatusBarContentColor() }
-        )
-        .hideBackButton(shouldUseDrawnNavigation())
-        .hideToolBar(true)
-        .mode(NavigationMode.Stack)
-        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
-      } else {
-        HdsNavigation() {
-          this.PageContent(true)
-        }
-        .width('100%')
-        .height('100%')
-        .backgroundColor(getAppUiState().themeBackground)
-        .titleBar(this.getCompactTitleBarOptions())
-        .titleMode(HdsNavigationTitleMode.MINI)
-        .systemBarStyle(
-          { statusBarContentColor: getHdsStatusBarContentColor() },
-          { statusBarContentColor: getHdsStatusBarContentColor() }
-        )
-        .hideBackButton(shouldUseDrawnNavigation())
-        .hideToolBar(true)
-        .mode(NavigationMode.Stack)
-        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
       }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(getAppPageBackgroundColor())
     }
     .width('100%')
     .height('100%')

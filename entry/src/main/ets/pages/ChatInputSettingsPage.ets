@@ -16,6 +16,7 @@ import { SettingsSheetType } from './index/IndexPageTypes'
 import { getSettingsPageContentMaxWidth, getSettingsPageCompactTabsTotalInset } from '../utils/SettingsPageLayoutHelper'
 import { SettingsPagePresentationMode } from '../config/SettingsDetailPresentation'
 import { getAppUiState, setAppUiStateValue } from '../state/AppUiState'
+import { AppThemeBackgroundLayer, getAppPageBackgroundColor } from '../components/AppThemeBackgroundLayer'
 import {
   buildHdsTopNavigationTitleBarOptionsForPage,
   getHdsTopNavigationContentTopPadding,
@@ -279,7 +280,7 @@ struct ChatInputSettingsPage {
         }
         .width('100%')
         .height('100%')
-        .backgroundColor(getAppUiState().themeBackground)
+        .backgroundColor(getAppPageBackgroundColor())
         .titleBar(this.getCompactTitleBarOptions())
         .titleMode(HdsNavigationTitleMode.MINI)
         .systemBarStyle(
@@ -296,7 +297,7 @@ struct ChatInputSettingsPage {
         }
         .width('100%')
         .height('100%')
-        .backgroundColor(getAppUiState().themeBackground)
+        .backgroundColor(getAppPageBackgroundColor())
         .titleBar(this.getCompactTitleBarOptions())
         .titleMode(HdsNavigationTitleMode.MINI)
         .systemBarStyle(
@@ -311,14 +312,20 @@ struct ChatInputSettingsPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(getAppUiState().themeBackground)
+    .backgroundColor(getAppPageBackgroundColor())
   }
 }
 
 @Builder
 export function ChatInputSettingsPageBuilder(name: string, param: Object) {
   NavDestination() {
-    ChatInputSettingsPage()
+    Stack() {
+      AppThemeBackgroundLayer()
+      ChatInputSettingsPage()
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(getAppUiState().themeBackground)
   }
   .hideTitleBar(true)
   .hideBackButton(true)

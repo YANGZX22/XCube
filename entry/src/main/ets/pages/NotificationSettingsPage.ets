@@ -14,6 +14,7 @@ import { getSettingsPageContentMaxWidth, getSettingsPageCompactTabsTotalInset } 
 import { showSnackBar, SnackBarDisplayOptions, SnackBarTone } from '../utils/ToastUtil'
 import { SettingsPagePresentationMode } from '../config/SettingsDetailPresentation'
 import { getAppUiState } from '../state/AppUiState'
+import { AppThemeBackgroundLayer, getAppPageBackgroundColor } from '../components/AppThemeBackgroundLayer'
 import {
   buildHdsTopNavigationTitleBarOptionsForPage,
   getHdsTopNavigationContentTopPadding,
@@ -225,7 +226,7 @@ struct NotificationSettingsPage {
         }
         .width('100%')
         .height('100%')
-        .backgroundColor(getAppUiState().themeBackground)
+        .backgroundColor(getAppPageBackgroundColor())
         .titleBar(this.getCompactTitleBarOptions())
         .titleMode(HdsNavigationTitleMode.MINI)
         .systemBarStyle(
@@ -242,7 +243,7 @@ struct NotificationSettingsPage {
         }
         .width('100%')
         .height('100%')
-        .backgroundColor(getAppUiState().themeBackground)
+        .backgroundColor(getAppPageBackgroundColor())
         .titleBar(this.getCompactTitleBarOptions())
         .titleMode(HdsNavigationTitleMode.MINI)
         .systemBarStyle(
@@ -257,14 +258,20 @@ struct NotificationSettingsPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(getAppUiState().themeBackground)
+    .backgroundColor(getAppPageBackgroundColor())
   }
 }
 
 @Builder
 export function NotificationSettingsPageBuilder(name: string, param: Object) {
   NavDestination() {
-    NotificationSettingsPage()
+    Stack() {
+      AppThemeBackgroundLayer()
+      NotificationSettingsPage()
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(getAppUiState().themeBackground)
   }
   .hideTitleBar(true)
   .hideBackButton(true)

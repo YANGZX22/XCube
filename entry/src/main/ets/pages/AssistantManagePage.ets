@@ -26,6 +26,7 @@ import { getSettingsPageContentMaxWidth, getSettingsPageCompactTabsTotalInset } 
 import { showSnackBar, SnackBarDisplayOptions, SnackBarTone } from '../utils/ToastUtil'
 import { AppStorageKeys } from '../config/AppStorageKeys'
 import { getAppUiState, observeAppUiState } from '../state/AppUiState'
+import { AppThemeBackgroundLayer, getAppPageBackgroundColor } from '../components/AppThemeBackgroundLayer'
 import { TRANSPARENT_BG_COLOR } from '../utils/IconGeneratorUtils'
 import { DEFAULT_PRIMARY_COLOR } from '../config/ThemeDefaults'
 import {
@@ -1125,7 +1126,7 @@ struct AssistantManagePage {
         }
         .width('100%')
         .height('100%')
-        .backgroundColor(getAppUiState().themeBackground)
+        .backgroundColor(getAppPageBackgroundColor())
         .titleBar(this.getCompactTitleBarOptions())
         .titleMode(HdsNavigationTitleMode.MINI)
         .systemBarStyle(
@@ -1142,7 +1143,7 @@ struct AssistantManagePage {
         }
         .width('100%')
         .height('100%')
-        .backgroundColor(getAppUiState().themeBackground)
+        .backgroundColor(getAppPageBackgroundColor())
         .titleBar(this.getCompactTitleBarOptions())
         .titleMode(HdsNavigationTitleMode.MINI)
         .systemBarStyle(
@@ -1184,16 +1185,22 @@ struct AssistantManagePage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(getAppUiState().themeBackground)
+    .backgroundColor(getAppPageBackgroundColor())
   }
 }
 
 @Builder
 export function AssistantManagePageBuilder(name: string, param: Object) {
   NavDestination() {
-    AssistantManagePage({
-      initialAction: resolveAssistantManageRouteParams(param).action ?? ''
-    })
+    Stack() {
+      AppThemeBackgroundLayer()
+      AssistantManagePage({
+        initialAction: resolveAssistantManageRouteParams(param).action ?? ''
+      })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(getAppUiState().themeBackground)
   }
   .hideTitleBar(true)
   .hideBackButton(true)

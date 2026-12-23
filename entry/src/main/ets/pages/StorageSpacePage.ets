@@ -14,6 +14,7 @@ import {
   StorageCategoryItem
 } from '../services/AppStorageStatsService'
 import { getAppUiState } from '../state/AppUiState'
+import { AppThemeBackgroundLayer, getAppPageBackgroundColor } from '../components/AppThemeBackgroundLayer'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import {
@@ -354,22 +355,29 @@ struct StorageSpacePage {
   }
 
   build() {
-    HdsNavigation() {
-      this.PageContent()
+    Stack() {
+      AppThemeBackgroundLayer()
+
+      HdsNavigation() {
+        this.PageContent()
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(getAppPageBackgroundColor())
+      .titleBar(this.getTitleBarOptions())
+      .titleMode(HdsNavigationTitleMode.MINI)
+      .systemBarStyle(
+        { statusBarContentColor: getHdsStatusBarContentColor() },
+        { statusBarContentColor: getHdsStatusBarContentColor() }
+      )
+      .hideBackButton(shouldUseDrawnNavigation())
+      .hideToolBar(true)
+      .mode(NavigationMode.Stack)
+      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
     }
     .width('100%')
     .height('100%')
     .backgroundColor(getAppUiState().themeBackground)
-    .titleBar(this.getTitleBarOptions())
-    .titleMode(HdsNavigationTitleMode.MINI)
-    .systemBarStyle(
-      { statusBarContentColor: getHdsStatusBarContentColor() },
-      { statusBarContentColor: getHdsStatusBarContentColor() }
-    )
-    .hideBackButton(shouldUseDrawnNavigation())
-    .hideToolBar(true)
-    .mode(NavigationMode.Stack)
-    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
   }
 }
 

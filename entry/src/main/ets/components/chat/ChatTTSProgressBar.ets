@@ -3,7 +3,7 @@ import { vibrator } from '@kit.SensorServiceKit'
 import { VisualEffectsMode } from '../../models/ThemeColors'
 import { TTSPlaybackProgress } from '../../services/TTSService'
 import { getAppUiState } from '../../state/AppUiState'
-import { canInvertCardMaterialColors, createAppImmersiveMaterial } from '../../utils/AppMaterial'
+import { canInvertChatMaterialColors, createAppImmersiveMaterial } from '../../utils/AppMaterial'
 import { withColorAlpha } from '../../utils/ColorAlphaUtils'
 import { pickLocalizedText } from '../../utils/LocalizedTextUtils'
 import { MANUSCRIPT_BODY_FONT } from '../../utils/ManuscriptVisualUtils'
@@ -55,7 +55,7 @@ export struct ChatTTSProgressBar {
 
   @Computed
   private get invertColors(): boolean {
-    return !this.isManuscriptMode && canInvertCardMaterialColors()
+    return !this.isManuscriptMode && canInvertChatMaterialColors()
   }
 
   private get primaryTextColor(): ResourceColor {

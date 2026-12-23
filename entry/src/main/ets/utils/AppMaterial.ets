@@ -71,6 +71,14 @@ export function canInvertCardMaterialColors(): boolean {
   return isAppMaterialEnabled() && supportsArkUiMaterialStyles() && getCardMaterialPreset() !== MaterialEffectPreset.WEAK
 }
 
+// 故事主题背景带有插画明暗层次，ChatPage 组件禁用材质自动反色以保持清晰一致的前景对比度。
+export function canInvertChatMaterialColors(): boolean {
+  if (getAppUiState().chatBackgroundDesign !== '') {
+    return false
+  }
+  return canInvertCardMaterialColors()
+}
+
 export interface AppMaterialOptions {
   materialColor?: ResourceColor
   colorInvert?: boolean

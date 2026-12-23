@@ -5,6 +5,7 @@ import { SessionFilterType } from '../../pages/index/IndexPageTypes'
 import { buildSessionGroupsForIndex, getFilteredSessionsForIndex, getSessionGroupTitle } from '../../pages/index/IndexSessionGroupHelper'
 import { rebuildSessionListGroupViewModels, SessionListGroupViewModel, SessionListItemData } from '../../pages/index/IndexSessionListDataSource'
 import { getAppUiState } from '../../state/AppUiState'
+import { getAppPageBackgroundColor } from '../AppThemeBackgroundLayer'
 import { formatSessionTitleForDisplay, getSessionPreviewBodyText } from '../../utils/ChatSessionDisplayHelper'
 import { withColorAlpha } from '../../utils/ColorAlphaUtils'
 import { buildHdsTopNavigationTitleBarOptions, createChatTitleBarBlurOptions } from '../../utils/HdsVisualEffectUtil'
@@ -43,6 +44,8 @@ export struct ChatSessionSidebar {
   @Event onVisibleChange: (visible: boolean) => void = () => {}
   @Event onSearchExpandedChange: (expanded: boolean) => void = () => {}
   @Event onOpenTab: (index: number) => void = () => {}
+  @Event onTogglePin: (session: ChatSession, onToggled: (pinned: boolean) => void) => void = () => {}
+  @Event onCopySessionLink: (session: ChatSession) => void = () => {}
   @Event onToggleFavorite: (session: ChatSession, onToggled: (archived: boolean) => void) => void = () => {}
   @Event onDelete: (session: ChatSession, onDeleted: () => void) => void = () => {}
   @Event onRegenerateTitle: (session: ChatSession) => void = () => {}
@@ -154,6 +157,18 @@ export struct ChatSessionSidebar {
     this.projectSessions()
   }
 
+  private requestTogglePin(session: ChatSession): void {
+    this.menuSessionId = ''
+    this.onTogglePin(session, (pinned: boolean): void => {
+      const item = this.sessions.find((entry: ChatSession): boolean => entry.id === session.id)
+      if (item !== undefined) {
+        item.isPinned = pinned
+        item.pinnedAt = pinned ? Date.now() : 0
+        this.projectSessions()
+      }
+    })
+  }
+
   private requestToggleArchive(session: ChatSession): void {
     this.menuSessionId = ''
     this.onToggleFavorite(session, (archived: boolean): void => {
@@ -229,6 +244,23 @@ export struct ChatSessionSidebar {
         })
       MenuItem({
         symbolStartIcon: createMenuSymbolIcon(
+          session.isPinned ? $r('sys.symbol.pin_slash') : $r('sys.symbol.pin')
+        ),
+        content: session.isPinned ? $r('app.string.menu_unpin') : $r('app.string.menu_pin')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick((): void => this.requestTogglePin(session))
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.link')),
+        content: $r('app.string.menu_copy_link')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick((): void => {
+          this.menuSessionId = ''
+          this.onCopySessionLink(session)
+        })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon(
           session.isFavorite ? $r('sys.symbol.archivebox_fill') : $r('sys.symbol.archivebox')
         ),
         content: session.isFavorite ? $r('app.string.menu_unfavorite') : $r('app.string.menu_favorite')
@@ -282,6 +314,11 @@ export struct ChatSessionSidebar {
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
 
+        if (session.isPinned) {
+          SymbolGlyph($r('sys.symbol.pin_fill')).fontSize(13)
+            .fontColor([this.isManuscriptMode ? this.manuscriptAccentDeep : getAppUiState().themePrimary])
+            .accessibilityText($r('app.string.menu_pin'))
+        }
         if (session.isFavorite) {
           SymbolGlyph($r('sys.symbol.archivebox_fill')).fontSize(14)
             .fontColor([this.isManuscriptMode ? this.manuscriptAccentDeep : getAppUiState().themePrimary])
@@ -574,7 +611,7 @@ export struct ChatSessionSidebar {
       contentAreaMask: false,
       scaleContentEnabled: false,
       sideBarColor: getAppUiState().themeSurface,
-      contentColor: getAppUiState().themeBackground,
+      contentColor: getAppPageBackgroundColor(true),
       sideBarPanelBuilder: (): void => this.SessionList(),
       contentPanelBuilder: (): void => this.ContentPanel()
     })

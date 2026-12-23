@@ -21,6 +21,7 @@ import {
   VisualEffectsMode
 } from '../models/ThemeColors'
 import { getThemeService } from '../services/ThemeService'
+import { FIRST_STORY_BACKGROUND_DESIGN } from '../config/ChatBackgroundPresets'
 import { getAppUiState, setAppUiStateValue } from '../state/AppUiState'
 import { AppStorageKeys } from '../config/AppStorageKeys'
 import { MaterialEffectPreset, normalizeCardMaterialPreset, normalizeNavigationMaterialLevel } from '../config/MaterialEffectPreset'
@@ -48,12 +49,15 @@ export class SettingsManager {
   private currentThemeMode: ThemeMode = ThemeMode.SYSTEM
   private currentLanguage: AppLanguage = AppLanguage.SYSTEM
   private visualEffectsMode: VisualEffectsMode = VisualEffectsMode.OFF
+  private dynamicDailySayingEnabled: boolean = false
+  private globalThemeWallpaperEnabled: boolean = false
   private notificationEnabled: boolean = true
   private notifyOnComplete: boolean = true
   private notifyOnFailed: boolean = true
   private chatFontSize: number = 15
   private chatSerifFontEnabled: boolean = false
   private chatSerifFontFamily: string = 'common'
+  private chatSerifCjkFontFamily: string = 'source_han'
   private markdownRenderer: MarkdownRenderer = DEFAULT_MARKDOWN_RENDERER
   private chatInputEnterKeySend: boolean = false
   private chatHideThinking: boolean = false
@@ -104,13 +108,22 @@ export class SettingsManager {
     const preferencesService = getPreferencesService()
     this.currentThemeMode = await preferencesService.getThemeMode()
     this.currentLanguage = await preferencesService.getLanguage()
-    this.visualEffectsMode = normalizeVisualEffectsMode(await preferencesService.getVisualEffectsMode())
+    const savedVisualEffects = normalizeVisualEffectsMode(await preferencesService.getVisualEffectsMode())
+    if (savedVisualEffects === VisualEffectsMode.MANUSCRIPT) {
+      await preferencesService.setVisualEffectsMode(VisualEffectsMode.OFF)
+      await preferencesService.setChatBackgroundDesign(FIRST_STORY_BACKGROUND_DESIGN)
+      setAppUiStateValue(AppStorageKeys.CHAT_BACKGROUND_DESIGN, FIRST_STORY_BACKGROUND_DESIGN)
+    }
+    this.visualEffectsMode = VisualEffectsMode.OFF
+    this.dynamicDailySayingEnabled = await preferencesService.getDynamicDailySayingEnabled()
+    this.globalThemeWallpaperEnabled = await preferencesService.getGlobalThemeWallpaperEnabled()
     this.notificationEnabled = await preferencesService.getNotifyEnabled()
     this.notifyOnComplete = await preferencesService.getNotifyOnComplete()
     this.notifyOnFailed = await preferencesService.getNotifyOnFailed()
     this.chatFontSize = await preferencesService.getChatFontSize()
     this.chatSerifFontEnabled = await preferencesService.getChatSerifFontEnabled()
     this.chatSerifFontFamily = await preferencesService.getChatSerifFontFamily()
+    this.chatSerifCjkFontFamily = await preferencesService.getChatSerifCjkFontFamily()
     this.markdownRenderer = await preferencesService.getMarkdownRenderer()
     this.chatInputEnterKeySend = await preferencesService.getChatInputEnterKeySend()
     this.chatHideThinking = await preferencesService.getChatHideThinking()
@@ -139,7 +152,10 @@ export class SettingsManager {
     setAppUiStateValue(AppStorageKeys.HIDE_NAV_BAR_LABELS, this.hideNavBarLabels)
     setAppUiStateValue(AppStorageKeys.CHAT_SERIF_FONT_ENABLED, this.chatSerifFontEnabled)
     setAppUiStateValue(AppStorageKeys.VISUAL_EFFECTS_MODE, this.visualEffectsMode)
+    setAppUiStateValue(AppStorageKeys.DYNAMIC_DAILY_SAYING_ENABLED, this.dynamicDailySayingEnabled)
+    setAppUiStateValue(AppStorageKeys.GLOBAL_THEME_WALLPAPER_ENABLED, this.globalThemeWallpaperEnabled)
     setAppUiStateValue(AppStorageKeys.CHAT_SERIF_FONT_FAMILY, this.chatSerifFontFamily)
+    setAppUiStateValue(AppStorageKeys.CHAT_SERIF_CJK_FONT_FAMILY, this.chatSerifCjkFontFamily)
     setAppUiStateValue(AppStorageKeys.MARKDOWN_RENDERER, this.markdownRenderer)
     setAppUiStateValue(AppStorageKeys.CODE_BLOCK_WRAP_LINES, codeBlockWrapLines)
     setAppUiStateValue(AppStorageKeys.CODE_BLOCK_SHOW_LINE_NUMBERS, codeBlockShowLineNumbers)
@@ -161,13 +177,22 @@ export class SettingsManager {
     const preferencesService = getPreferencesService()
     this.currentThemeMode = await preferencesService.getThemeMode()
     this.currentLanguage = await preferencesService.getLanguage()
-    this.visualEffectsMode = normalizeVisualEffectsMode(await preferencesService.getVisualEffectsMode())
+    const savedVisualEffects = normalizeVisualEffectsMode(await preferencesService.getVisualEffectsMode())
+    if (savedVisualEffects === VisualEffectsMode.MANUSCRIPT) {
+      await preferencesService.setVisualEffectsMode(VisualEffectsMode.OFF)
+      await preferencesService.setChatBackgroundDesign(FIRST_STORY_BACKGROUND_DESIGN)
+      setAppUiStateValue(AppStorageKeys.CHAT_BACKGROUND_DESIGN, FIRST_STORY_BACKGROUND_DESIGN)
+    }
+    this.visualEffectsMode = VisualEffectsMode.OFF
+    this.dynamicDailySayingEnabled = await preferencesService.getDynamicDailySayingEnabled()
+    this.globalThemeWallpaperEnabled = await preferencesService.getGlobalThemeWallpaperEnabled()
     this.notificationEnabled = await preferencesService.getNotifyEnabled()
     this.notifyOnComplete = await preferencesService.getNotifyOnComplete()
     this.notifyOnFailed = await preferencesService.getNotifyOnFailed()
     this.chatFontSize = await preferencesService.getChatFontSize()
     this.chatSerifFontEnabled = await preferencesService.getChatSerifFontEnabled()
     this.chatSerifFontFamily = await preferencesService.getChatSerifFontFamily()
+    this.chatSerifCjkFontFamily = await preferencesService.getChatSerifCjkFontFamily()
     this.markdownRenderer = await preferencesService.getMarkdownRenderer()
     this.chatInputEnterKeySend = await preferencesService.getChatInputEnterKeySend()
     this.chatHideThinking = await preferencesService.getChatHideThinking()
@@ -196,7 +221,10 @@ export class SettingsManager {
     setAppUiStateValue(AppStorageKeys.HIDE_NAV_BAR_LABELS, this.hideNavBarLabels)
     setAppUiStateValue(AppStorageKeys.CHAT_SERIF_FONT_ENABLED, this.chatSerifFontEnabled)
     setAppUiStateValue(AppStorageKeys.VISUAL_EFFECTS_MODE, this.visualEffectsMode)
+    setAppUiStateValue(AppStorageKeys.DYNAMIC_DAILY_SAYING_ENABLED, this.dynamicDailySayingEnabled)
+    setAppUiStateValue(AppStorageKeys.GLOBAL_THEME_WALLPAPER_ENABLED, this.globalThemeWallpaperEnabled)
     setAppUiStateValue(AppStorageKeys.CHAT_SERIF_FONT_FAMILY, this.chatSerifFontFamily)
+    setAppUiStateValue(AppStorageKeys.CHAT_SERIF_CJK_FONT_FAMILY, this.chatSerifCjkFontFamily)
     setAppUiStateValue(AppStorageKeys.MARKDOWN_RENDERER, this.markdownRenderer)
     setAppUiStateValue(AppStorageKeys.CODE_BLOCK_WRAP_LINES, codeBlockWrapLines)
     setAppUiStateValue(AppStorageKeys.CODE_BLOCK_SHOW_LINE_NUMBERS, codeBlockShowLineNumbers)
@@ -448,6 +476,20 @@ export class SettingsManager {
     await getPreferencesService().setChatSerifFontFamily(fontFamily)
     this.chatSerifFontFamily = fontFamily
     setAppUiStateValue(AppStorageKeys.CHAT_SERIF_FONT_FAMILY, fontFamily)
+  }
+
+  getChatSerifCjkFontFamily(): string {
+    return this.chatSerifCjkFontFamily
+  }
+
+  async setChatSerifCjkFontFamily(fontFamily: string): Promise<void> {
+    if (this.chatSerifCjkFontFamily === fontFamily) {
+      return
+    }
+
+    await getPreferencesService().setChatSerifCjkFontFamily(fontFamily)
+    this.chatSerifCjkFontFamily = fontFamily
+    setAppUiStateValue(AppStorageKeys.CHAT_SERIF_CJK_FONT_FAMILY, fontFamily)
   }
 
   getMarkdownRenderer(): MarkdownRenderer {
@@ -800,6 +842,49 @@ export class SettingsManager {
   // 获取当前主题配色
   getColorTheme(): ColorTheme {
     return getThemeService().getColorTheme()
+  }
+
+  getChatBackgroundDesign(): string {
+    return getThemeService().getChatBackgroundDesign()
+  }
+
+  async setChatBackgroundDesign(designKey: string): Promise<void> {
+    await getThemeService().setChatBackgroundDesign(designKey)
+
+    const theme = getThemeService().getColorTheme()
+    const colors = getThemeService().getCurrentColors()
+    for (let i = 0; i < this.callbacks.length; i++) {
+      const callback = this.callbacks[i]
+      if (callback.onColorThemeChanged !== undefined) {
+        callback.onColorThemeChanged(theme, colors)
+      }
+    }
+  }
+
+  getDynamicDailySayingEnabled(): boolean {
+    return this.dynamicDailySayingEnabled
+  }
+
+  async setDynamicDailySayingEnabled(enabled: boolean): Promise<void> {
+    if (this.dynamicDailySayingEnabled === enabled) {
+      return
+    }
+    this.dynamicDailySayingEnabled = enabled
+    await getPreferencesService().setDynamicDailySayingEnabled(enabled)
+    setAppUiStateValue(AppStorageKeys.DYNAMIC_DAILY_SAYING_ENABLED, enabled)
+  }
+
+  getGlobalThemeWallpaperEnabled(): boolean {
+    return this.globalThemeWallpaperEnabled
+  }
+
+  async setGlobalThemeWallpaperEnabled(enabled: boolean): Promise<void> {
+    if (this.globalThemeWallpaperEnabled === enabled) {
+      return
+    }
+    this.globalThemeWallpaperEnabled = enabled
+    await getPreferencesService().setGlobalThemeWallpaperEnabled(enabled)
+    setAppUiStateValue(AppStorageKeys.GLOBAL_THEME_WALLPAPER_ENABLED, enabled)
   }
 
   // 设置主题配色

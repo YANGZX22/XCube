@@ -1,6 +1,7 @@
 import { HdsNavigation, HdsNavigationTitleBarOptions, HdsNavigationTitleMode } from '@kit.UIDesignKit'
 import { ChatMessage, MessageRole, ModelRole, ReasoningLevel } from '../../models/ChatModels'
 import { VisualEffectsMode } from '../../models/ThemeColors'
+import { getChatBackgroundRawfilePath } from '../../config/ChatBackgroundPresets'
 import { ReasoningControlMode } from '../../services/ProviderCompatibilityRegistry'
 import { ServiceRegistry } from '../../services/ServiceRegistry'
 import { getAppUiState } from '../../state/AppUiState'
@@ -41,6 +42,8 @@ export struct AppearanceChatPreview {
   @Local private reasoningPickerOpen: boolean = false
   @Local private reasoningLevel: string = ReasoningLevel.AUTO
   @Local private knowledgeEnabled: boolean = false
+  @Local private previewWidthVp: number = 0
+  @Local private previewHeightVp: number = 0
   private readonly model = ServiceRegistry.defaultModel().getModel(ModelRole.CHAT)
   @Local private messages: ChatMessage[] = []
   private title: string = ''
@@ -71,11 +74,19 @@ export struct AppearanceChatPreview {
   @Computed
   private get themeRenderKey(): string {
     const state = getAppUiState()
-    return `${state.colorTheme}_${state.visualEffectsMode}_${state.isDarkMode ? '1' : '0'}`
+    return `${state.colorTheme}_${state.chatBackgroundDesign}_${state.visualEffectsMode}_${state.isDarkMode ? '1' : '0'}_${state.chatSerifFontEnabled ? '1' : '0'}_${state.chatSerifFontFamily}_${state.chatSerifCjkFontFamily}`
   }
 
   private get isManuscript(): boolean {
     return getAppUiState().visualEffectsMode === VisualEffectsMode.MANUSCRIPT
+  }
+
+  private get activeChatBackgroundDesign(): string {
+    return this.isManuscript ? '' : getAppUiState().chatBackgroundDesign
+  }
+
+  private get previewIsLandscape(): boolean {
+    return this.previewWidthVp > 0 && this.previewHeightVp > 0 && this.previewWidthVp > this.previewHeightVp
   }
 
   private get titleInset(): number {
@@ -116,6 +127,19 @@ export struct AppearanceChatPreview {
   build() {
     HdsNavigation() {
       Stack({ alignContent: Alignment.Bottom }) {
+        if (this.activeChatBackgroundDesign !== '') {
+          Image($rawfile(getChatBackgroundRawfilePath(
+            this.activeChatBackgroundDesign,
+            this.previewIsLandscape,
+            getAppUiState().isDarkMode
+          )))
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+            .backgroundColor(getAppUiState().themeBackground)
+            .hitTestBehavior(HitTestMode.None)
+        }
+
         ChatMessageListSection({
           previewOnly: true,
           messages: this.messages,
@@ -147,6 +171,16 @@ export struct AppearanceChatPreview {
       }
       .width('100%')
       .height('100%')
+      .onSizeChange((_old: SizeOptions, size: SizeOptions): void => {
+        const nextW = Number(size.width)
+        const nextH = Number(size.height)
+        if (Math.abs(nextW - this.previewWidthVp) > 1) {
+          this.previewWidthVp = nextW
+        }
+        if (Math.abs(nextH - this.previewHeightVp) > 1) {
+          this.previewHeightVp = nextH
+        }
+      })
     }
     .width('100%')
     .height('100%')

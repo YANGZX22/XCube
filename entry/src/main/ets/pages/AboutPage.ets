@@ -34,6 +34,7 @@ import {
 } from '../config/OpenSourceLicenseCatalog'
 import { getSettingsPageContentMaxWidth } from '../utils/SettingsPageLayoutHelper'
 import { getAppUiState } from '../state/AppUiState'
+import { AppThemeBackgroundLayer, getAppPageBackgroundColor } from '../components/AppThemeBackgroundLayer'
 import { AppUpdateInfo, getAppUpdateService } from '../services/AppUpdateService'
 import {
   AppStorageSnapshot,
@@ -94,7 +95,7 @@ let aboutPageUserAgreementOpen: boolean = false
 @Entry
 @ComponentV2
 struct AboutPage {
-  @Local versionName: string = '2.2.20'
+  @Local versionName: string = '2.3.0'
   @Local isCheckingUpdate: boolean = false
   @Local isCleaningCache: boolean = false
   @Local isRequestingPrivacyConsent: boolean = false
@@ -970,84 +971,91 @@ struct AboutPage {
   }
 
   build() {
-    Column() {
-      if (this.isDetailPaneMode()) {
-        HdsNavigation() {
-          this.PageContent()
+    Stack() {
+      AppThemeBackgroundLayer()
+
+      Column() {
+        if (this.isDetailPaneMode()) {
+          HdsNavigation() {
+            this.PageContent()
+          }
+          .width('100%')
+          .height('100%')
+          .backgroundColor(getAppPageBackgroundColor())
+          .titleBar(this.getCompactTitleBarOptions())
+          .titleMode(HdsNavigationTitleMode.MINI)
+          .systemBarStyle(
+            { statusBarContentColor: getHdsStatusBarContentColor() },
+            { statusBarContentColor: getHdsStatusBarContentColor() }
+          )
+          .hideBackButton(shouldUseDrawnNavigation())
+          .hideToolBar(true)
+          .mode(NavigationMode.Stack)
+          .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
+        } else {
+          HdsNavigation() {
+            this.PageContent()
+          }
+          .width('100%')
+          .height('100%')
+          .backgroundColor(getAppPageBackgroundColor())
+          .titleBar(this.getCompactTitleBarOptions())
+          .titleMode(HdsNavigationTitleMode.MINI)
+          .systemBarStyle(
+            { statusBarContentColor: getHdsStatusBarContentColor() },
+            { statusBarContentColor: getHdsStatusBarContentColor() }
+          )
+          .hideBackButton(shouldUseDrawnNavigation())
+          .hideToolBar(true)
+          .mode(NavigationMode.Stack)
+          .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
         }
-        .width('100%')
-        .height('100%')
-        .backgroundColor(getAppUiState().themeBackground)
-        .titleBar(this.getCompactTitleBarOptions())
-        .titleMode(HdsNavigationTitleMode.MINI)
-        .systemBarStyle(
-          { statusBarContentColor: getHdsStatusBarContentColor() },
-          { statusBarContentColor: getHdsStatusBarContentColor() }
-        )
-        .hideBackButton(shouldUseDrawnNavigation())
-        .hideToolBar(true)
-        .mode(NavigationMode.Stack)
-        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
-      } else {
-        HdsNavigation() {
-          this.PageContent()
-        }
-        .width('100%')
-        .height('100%')
-        .backgroundColor(getAppUiState().themeBackground)
-        .titleBar(this.getCompactTitleBarOptions())
-        .titleMode(HdsNavigationTitleMode.MINI)
-        .systemBarStyle(
-          { statusBarContentColor: getHdsStatusBarContentColor() },
-          { statusBarContentColor: getHdsStatusBarContentColor() }
-        )
-        .hideBackButton(shouldUseDrawnNavigation())
-        .hideToolBar(true)
-        .mode(NavigationMode.Stack)
-        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
+
+        Column()
+          .width(0)
+          .height(0)
+          .bindSheet($$this.showUserAgreementSheet, this.UserAgreementSheetBuilder(), withAdaptiveSheetOptions({
+            height: SheetSize.LARGE,
+            detents: [SheetSize.LARGE],
+            dragBar: false,
+            showClose: false,
+            backgroundColor: $r('sys.color.background_secondary'),
+            preferType: SheetType.BOTTOM,
+            maskColor: '#66000000',
+            onWillDismiss: (_dismissAction: DismissSheetAction): void => {
+              // 仅允许通过「同意并继续」关闭或「暂不同意并退出」退出应用，禁止下滑/点遮罩/返回跳过。
+            },
+            onWillSpringBackWhenDismiss: (springBackAction: SpringBackAction): void => {
+              springBackAction.springBack()
+            },
+            onDisappear: () => {
+              aboutPageUserAgreementOpen = false
+              this.showUserAgreementSheet = false
+            }
+          }, AdaptiveBindSheetSize.STANDARD))
+
+        Column()
+          .width(0)
+          .height(0)
+          .bindSheet($$this.showWhatsNewSheet, this.WhatsNewSheetBuilder(), withAdaptiveSheetOptions({
+            height: SheetSize.FIT_CONTENT,
+            dragBar: true,
+            showClose: false,
+            backgroundColor: shouldUseWrappedMaterial() ? Color.Transparent : getAppUiState().themeBackground,
+            blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
+            systemMaterial: createAppImmersiveMaterial({
+              materialColor: Color.Transparent
+            }),
+            preferType: SheetType.BOTTOM,
+            maskColor: '#66000000',
+            onDisappear: () => {
+              this.showWhatsNewSheet = false
+            }
+          }, AdaptiveBindSheetSize.STANDARD))
       }
-
-      Column()
-        .width(0)
-        .height(0)
-        .bindSheet($$this.showUserAgreementSheet, this.UserAgreementSheetBuilder(), withAdaptiveSheetOptions({
-          height: SheetSize.LARGE,
-          detents: [SheetSize.LARGE],
-          dragBar: false,
-          showClose: false,
-          backgroundColor: $r('sys.color.background_secondary'),
-          preferType: SheetType.BOTTOM,
-          maskColor: '#66000000',
-          onWillDismiss: (_dismissAction: DismissSheetAction): void => {
-            // 仅允许通过「同意并继续」关闭或「暂不同意并退出」退出应用，禁止下滑/点遮罩/返回跳过。
-          },
-          onWillSpringBackWhenDismiss: (springBackAction: SpringBackAction): void => {
-            springBackAction.springBack()
-          },
-          onDisappear: () => {
-            aboutPageUserAgreementOpen = false
-            this.showUserAgreementSheet = false
-          }
-        }, AdaptiveBindSheetSize.STANDARD))
-
-      Column()
-        .width(0)
-        .height(0)
-        .bindSheet($$this.showWhatsNewSheet, this.WhatsNewSheetBuilder(), withAdaptiveSheetOptions({
-          height: SheetSize.FIT_CONTENT,
-          dragBar: true,
-          showClose: false,
-          backgroundColor: shouldUseWrappedMaterial() ? Color.Transparent : getAppUiState().themeBackground,
-          blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
-          systemMaterial: createAppImmersiveMaterial({
-            materialColor: Color.Transparent
-          }),
-          preferType: SheetType.BOTTOM,
-          maskColor: '#66000000',
-          onDisappear: () => {
-            this.showWhatsNewSheet = false
-          }
-        }, AdaptiveBindSheetSize.STANDARD))
+      .width('100%')
+      .height('100%')
+      .backgroundColor(getAppPageBackgroundColor())
     }
     .width('100%')
     .height('100%')

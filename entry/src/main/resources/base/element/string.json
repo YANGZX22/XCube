@@ -1273,6 +1273,10 @@
       "value": "Clear"
     },
     {
+      "name": "group_pinned",
+      "value": "Pinned"
+    },
+    {
       "name": "group_today",
       "value": "Today"
     },
@@ -1323,6 +1327,18 @@
     {
       "name": "menu_share",
       "value": "Share"
+    },
+    {
+      "name": "menu_pin",
+      "value": "Pin"
+    },
+    {
+      "name": "menu_unpin",
+      "value": "Unpin"
+    },
+    {
+      "name": "menu_copy_link",
+      "value": "Copy Link"
     },
     {
       "name": "menu_favorite",
@@ -1667,6 +1683,18 @@
     {
       "name": "theme_switched",
       "value": "Theme switched"
+    },
+    {
+      "name": "conversation_pinned",
+      "value": "Conversation pinned"
+    },
+    {
+      "name": "conversation_unpinned",
+      "value": "Conversation unpinned"
+    },
+    {
+      "name": "conversation_link_copied",
+      "value": "Conversation link copied"
     },
     {
       "name": "conversation_favorited",
@@ -2534,11 +2562,11 @@
     },
     {
       "name": "settings_chat_serif_font",
-      "value": "Serif Font"
+      "value": "Custom Font"
     },
     {
       "name": "settings_chat_serif_font_desc",
-      "value": "Use a serif typeface for user messages and AI replies"
+      "value": "Customize English and Chinese typefaces for user messages and AI replies"
     },
     {
       "name": "settings_chat_serif_font_family",

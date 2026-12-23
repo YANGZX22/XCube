@@ -8,7 +8,7 @@ import { getCinzelFontFamily } from '../utils/ChatSerifFontUtils'
 import { ReasoningLevel } from '../models/ChatModels'
 import { ReasoningControlMode } from '../services/ProviderCompatibilityRegistry'
 import { getAppUiState } from '../state/AppUiState'
-import { canInvertCardMaterialColors } from '../utils/AppMaterial'
+import { canInvertChatMaterialColors } from '../utils/AppMaterial'
 import { FrameCallback, LengthMetrics } from '@kit.ArkUI'
 import { accessibility } from '@kit.AccessibilityKit'
 import { vibrator } from '@kit.SensorServiceKit'
@@ -255,7 +255,7 @@ export struct ChatToolbar {
 
   @Computed
   private get invertToolbarColors(): boolean {
-    return !this.isManuscriptMode && canInvertCardMaterialColors()
+    return !this.isManuscriptMode && canInvertChatMaterialColors()
   }
 
   private getChipForegroundColor(active: boolean, icon: boolean = false): ResourceColor {

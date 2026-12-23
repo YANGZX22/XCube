@@ -71,6 +71,7 @@ import {
   buildSelectedModelsWithPreservedConfig
 } from '../config/ProviderModelActions'
 import { getAppUiState } from '../state/AppUiState'
+import { getAppPageBackgroundColor } from './AppThemeBackgroundLayer'
 import { applyModelDraft } from '../utils/ModelDraftUtils'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import {
@@ -1230,7 +1231,7 @@ export struct ProviderDetailPanel {
       }
       .width('100%')
       .height('100%')
-      .backgroundColor(getAppUiState().themeBackground)
+      .backgroundColor(getAppPageBackgroundColor())
       .titleBar(this.getPageTitleBarOptions())
       .titleMode(HdsNavigationTitleMode.MINI)
       .systemBarStyle(

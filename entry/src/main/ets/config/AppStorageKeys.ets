@@ -33,6 +33,9 @@ export class AppStorageKeys {
 
   // 主题键
   static readonly COLOR_THEME: string = 'color_theme'
+  static readonly CHAT_BACKGROUND_DESIGN: string = 'chat_background_design'
+  static readonly DYNAMIC_DAILY_SAYING_ENABLED: string = 'dynamic_daily_saying_enabled'
+  static readonly GLOBAL_THEME_WALLPAPER_ENABLED: string = 'global_theme_wallpaper_enabled'
   static readonly VISUAL_EFFECTS_MODE: string = 'visual_effects_mode'
   static readonly THEME_PRIMARY: string = 'theme_primary'
   static readonly THEME_PRIMARY_LIGHT: string = 'theme_primary_light'
@@ -61,6 +64,7 @@ export class AppStorageKeys {
   static readonly CHAT_FONT_SIZE: string = 'chat_font_size'
   static readonly CHAT_SERIF_FONT_ENABLED: string = 'chat_serif_font_enabled'
   static readonly CHAT_SERIF_FONT_FAMILY: string = 'chat_serif_font_family'
+  static readonly CHAT_SERIF_CJK_FONT_FAMILY: string = 'chat_serif_cjk_font_family'
   static readonly MARKDOWN_RENDERER: string = 'markdown_renderer'
   static readonly CODE_BLOCK_WRAP_LINES: string = 'code_block_wrap_lines'
   static readonly CODE_BLOCK_SHOW_LINE_NUMBERS: string = 'code_block_show_line_numbers'

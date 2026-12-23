@@ -3,7 +3,11 @@ import { preferences } from '@kit.ArkData'
 import { formBindingData, formInfo, formProvider } from '@kit.FormKit'
 import resourceManager from '@ohos.resourceManager'
 import { AppStorageKeys } from '../config/AppStorageKeys'
-import { ColorTheme, ThemeColorConfig, getThemeColors } from '../models/ThemeColors'
+import { ColorTheme, ThemeColorConfig, getThemeColors, VisualEffectsMode } from '../models/ThemeColors'
+import {
+  buildThemeColorConfigFromBackground,
+  FIRST_STORY_BACKGROUND_DESIGN
+} from '../config/ChatBackgroundPresets'
 import { getPreferencesService, PreferenceKeys } from '../services/PreferencesService'
 import { DEFAULT_PRIMARY_COLOR } from '../config/ThemeDefaults'
 import { readAiThemePalette } from './AiThemeUtils'
@@ -130,10 +134,22 @@ async function loadStoredWidgetThemeId(): Promise<ColorTheme> {
 
 export async function loadWidgetThemeColors(context: Context): Promise<ThemeColorConfig> {
   const store = await getFormPreferences(context)
+  const isDarkMode = resolveContextSystemDarkMode(context)
+  let bgDesign = await store.get(PreferenceKeys.CHAT_BACKGROUND_DESIGN, '') as string
+  const visualEffects = await store.get(PreferenceKeys.VISUAL_EFFECTS_MODE, VisualEffectsMode.OFF) as string
+  if (bgDesign === '' && visualEffects === VisualEffectsMode.MANUSCRIPT) {
+    bgDesign = FIRST_STORY_BACKGROUND_DESIGN
+  }
+  if (bgDesign !== '') {
+    const bgColors = buildThemeColorConfigFromBackground(bgDesign, isDarkMode)
+    if (bgColors !== undefined) {
+      return bgColors
+    }
+  }
   const themeId = await store.get(AppStorageKeys.COLOR_THEME, ColorTheme.LAVENDER) as string
   const palette = themeId === ColorTheme.AI ?
     readAiThemePalette(await store.get(PreferenceKeys.AI_THEME_PALETTE, '') as string) : undefined
-  return getThemeColors(themeId as ColorTheme, resolveContextSystemDarkMode(context), palette)
+  return getThemeColors(themeId as ColorTheme, isDarkMode, palette)
 }
 
 export async function refreshThemeAwareForm(formId: string, colors: ThemeColorConfig, isSystemDarkMode?: boolean): Promise<void> {
@@ -152,9 +168,11 @@ export async function refreshThemeAwareFormWithStoredTheme(context: Context, for
 export async function refreshAllThemeAwareForms(themeId?: ColorTheme): Promise<void> {
   const resolvedThemeId = themeId ?? await loadStoredWidgetThemeId()
   const isSystemDarkMode = await resolveStoredSystemDarkMode()
+  const bgDesign = await getPreferencesService().getChatBackgroundDesign()
+  const bgColors = bgDesign !== '' ? buildThemeColorConfigFromBackground(bgDesign, isSystemDarkMode) : undefined
   const palette = resolvedThemeId === ColorTheme.AI ?
     readAiThemePalette(await getPreferencesService().getString(PreferenceKeys.AI_THEME_PALETTE, '')) : undefined
-  const colors = getThemeColors(resolvedThemeId, isSystemDarkMode, palette)
+  const colors = bgColors ?? getThemeColors(resolvedThemeId, isSystemDarkMode, palette)
   const rawValue = await getPreferencesService().getString(FORM_IDS_PREF_KEY, '[]')
   const formIds = parseStoredFormIds(rawValue)
   for (let i = 0; i < formIds.length; i++) {

@@ -12,7 +12,7 @@ import { ServiceRegistry } from '../services/ServiceRegistry';
 import { IconDownloadCache } from '../services/IconDownloadCache';
 import { isExpandedLayoutClass, resolveLayoutSizeClass } from '../config/LayoutProfile';
 import { getAppUiState, setAppUiStateValue } from '../state/AppUiState';
-import { WHATS_NEW_TARGET_VERSION } from '../components/WhatsNewSheet';
+import { WHATS_NEW_SHOWN_TOKEN, WHATS_NEW_TARGET_VERSION } from '../components/WhatsNewSheet';
 import { resolvePendingUserAgreementMode } from '../config/UserAgreementConfig';
 import { applyImagePreviewWindowBackground } from '../utils/ImagePreviewWindow';
 import { DITTO_SIGNAL_APP_FOREGROUND, emitDittoSignal, requestOpenDittoDesk } from '../services/DittoSignals';
@@ -103,7 +103,7 @@ export default class EntryAbility extends UIAbility {
       const acceptedAgreementVersion = await prefs.getUserAgreementAcceptedVersion()
       const isUpgradeOrFirstLaunch = lastLaunchedVersion !== currentVersionKey
       const hasPendingWhatsNew = currentVersionName === WHATS_NEW_TARGET_VERSION &&
-        whatsNewShownVersion !== WHATS_NEW_TARGET_VERSION
+        whatsNewShownVersion !== WHATS_NEW_SHOWN_TOKEN
       const hasPendingUserAgreement = resolvePendingUserAgreementMode(acceptedAgreementVersion) !== null
       if (isUpgradeOrFirstLaunch || hasPendingWhatsNew || hasPendingUserAgreement) {
         getAppUiState().suppressInitialChatAutoFocus = true

@@ -31,6 +31,7 @@ import {
 } from '../services/PythonWorkspaceService'
 import { ServiceRegistry } from '../services/ServiceRegistry'
 import { getAppUiState, observeAppUiState } from '../state/AppUiState'
+import { AppThemeBackgroundLayer, getAppPageBackgroundColor } from '../components/AppThemeBackgroundLayer'
 import { SettingsManager } from '../viewmodels/SettingsManager'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
@@ -2959,22 +2960,28 @@ export struct PythonWorkspacePageContent {
     // NavDestination 已忽略上下系统安全区，这里只为自绘顶栏保留状态栏避让，
     // 底部由滚动容器的 contentEndOffset 避让手势条，避免代码区上下产生固定空白带。
     .padding({ top: this.topInsetVp })
-    .backgroundColor(getAppUiState().themeBackground)
+    .backgroundColor(getAppPageBackgroundColor())
   }
 }
 
 @Builder
 export function PythonWorkspacePageBuilder(name: string, param: Object) {
   NavDestination() {
-    PythonWorkspacePageContent({
-      sessionId: resolvePythonWorkspacePageParams(param).sessionId ?? '',
-      sessionTitle: resolvePythonWorkspacePageParams(param).sessionTitle ?? '',
-      initialPath: resolvePythonWorkspacePageParams(param).initialPath ?? '',
-      initialView: resolvePythonWorkspacePageParams(param).initialView ?? '',
-      onClose: (): void => {
-        popPythonWorkspacePage()
-      }
-    })
+    Stack() {
+      AppThemeBackgroundLayer()
+      PythonWorkspacePageContent({
+        sessionId: resolvePythonWorkspacePageParams(param).sessionId ?? '',
+        sessionTitle: resolvePythonWorkspacePageParams(param).sessionTitle ?? '',
+        initialPath: resolvePythonWorkspacePageParams(param).initialPath ?? '',
+        initialView: resolvePythonWorkspacePageParams(param).initialView ?? '',
+        onClose: (): void => {
+          popPythonWorkspacePage()
+        }
+      })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(getAppUiState().themeBackground)
   }
   .hideTitleBar(true)
   .hideBackButton(true)

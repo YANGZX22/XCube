@@ -1237,6 +1237,10 @@
       "value": "清除"
     },
     {
+      "name": "group_pinned",
+      "value": "置顶"
+    },
+    {
       "name": "group_today",
       "value": "今天"
     },
@@ -1287,6 +1291,18 @@
     {
       "name": "menu_share",
       "value": "分享"
+    },
+    {
+      "name": "menu_pin",
+      "value": "置顶"
+    },
+    {
+      "name": "menu_unpin",
+      "value": "取消置顶"
+    },
+    {
+      "name": "menu_copy_link",
+      "value": "复制对话链接"
     },
     {
       "name": "menu_favorite",
@@ -1631,6 +1647,18 @@
     {
       "name": "theme_switched",
       "value": "主题已切换"
+    },
+    {
+      "name": "conversation_pinned",
+      "value": "已置顶对话"
+    },
+    {
+      "name": "conversation_unpinned",
+      "value": "已取消置顶"
+    },
+    {
+      "name": "conversation_link_copied",
+      "value": "已复制对话链接"
     },
     {
       "name": "conversation_favorited",
@@ -2498,11 +2526,11 @@
     },
     {
       "name": "settings_chat_serif_font",
-      "value": "衬线字体"
+      "value": "自定义字体"
     },
     {
       "name": "settings_chat_serif_font_desc",
-      "value": "用户消息和 AI 回复的正文使用衬线字体"
+      "value": "自定义用户消息和 AI 回复正文的中英文字体"
     },
     {
       "name": "settings_chat_serif_font_family",

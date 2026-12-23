@@ -12,6 +12,7 @@ import {
   shouldDisplayCurrentLocationOnMap
 } from '../services/MapKitService'
 import { getAppUiState } from '../state/AppUiState'
+import { AppThemeBackgroundLayer, getAppPageBackgroundColor } from '../components/AppThemeBackgroundLayer'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 
@@ -429,19 +430,25 @@ struct MapRoutePageContent {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(getAppUiState().themeBackground)
+    .backgroundColor(getAppPageBackgroundColor())
   }
 }
 
 @Builder
 export function MapRoutePageBuilder(name: string, param: Object) {
   NavDestination() {
-    MapRoutePageContent({
-      visualizationJson: resolveMapRoutePageParams(param).visualizationJson ?? '',
-      onClose: (): void => {
-        popMapRoutePage()
-      }
-    })
+    Stack() {
+      AppThemeBackgroundLayer()
+      MapRoutePageContent({
+        visualizationJson: resolveMapRoutePageParams(param).visualizationJson ?? '',
+        onClose: (): void => {
+          popMapRoutePage()
+        }
+      })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(getAppUiState().themeBackground)
   }
   .hideTitleBar(true)
   .hideBackButton(true)

@@ -86,6 +86,10 @@ export class PreferenceKeys {
   static readonly CONTEXT_COMPACT_MAX_TOKENS: string = 'context_compact_max_tokens'
   // 主题配色
   static readonly COLOR_THEME: string = 'color_theme'
+  static readonly CHAT_BACKGROUND_DESIGN: string = 'chat_background_design'
+  static readonly DYNAMIC_DAILY_SAYING_ENABLED: string = 'dynamic_daily_saying_enabled'
+  static readonly GLOBAL_THEME_WALLPAPER_ENABLED: string = 'global_theme_wallpaper_enabled'
+  static readonly DAILY_SAYING_CACHE_JSON: string = 'daily_saying_cache_json'
   static readonly VISUAL_EFFECTS_MODE: string = 'visual_effects_mode'
 
   // 通知配置
@@ -105,6 +109,7 @@ export class PreferenceKeys {
   static readonly CHAT_FONT_SIZE: string = 'chat_font_size'
   static readonly CHAT_SERIF_FONT_ENABLED: string = 'chat_serif_font_enabled'
   static readonly CHAT_SERIF_FONT_FAMILY: string = 'chat_serif_font_family'
+  static readonly CHAT_SERIF_CJK_FONT_FAMILY: string = 'chat_serif_cjk_font_family'
   static readonly MARKDOWN_RENDERER: string = 'markdown_renderer'
   static readonly CODE_BLOCK_WRAP_LINES: string = 'code_block_wrap_lines'
   static readonly CODE_BLOCK_SHOW_LINE_NUMBERS: string = 'code_block_show_line_numbers'
@@ -639,6 +644,30 @@ export class PreferencesService {
     await this.setString(PreferenceKeys.VISUAL_EFFECTS_MODE, mode)
   }
 
+  async getChatBackgroundDesign(): Promise<string> {
+    return await this.getString(PreferenceKeys.CHAT_BACKGROUND_DESIGN, '')
+  }
+
+  async setChatBackgroundDesign(design: string): Promise<void> {
+    await this.setString(PreferenceKeys.CHAT_BACKGROUND_DESIGN, design, true)
+  }
+
+  async getDynamicDailySayingEnabled(): Promise<boolean> {
+    return await this.getBoolean(PreferenceKeys.DYNAMIC_DAILY_SAYING_ENABLED, false)
+  }
+
+  async setDynamicDailySayingEnabled(enabled: boolean): Promise<void> {
+    await this.setBoolean(PreferenceKeys.DYNAMIC_DAILY_SAYING_ENABLED, enabled)
+  }
+
+  async getGlobalThemeWallpaperEnabled(): Promise<boolean> {
+    return await this.getBoolean(PreferenceKeys.GLOBAL_THEME_WALLPAPER_ENABLED, false)
+  }
+
+  async setGlobalThemeWallpaperEnabled(enabled: boolean): Promise<void> {
+    await this.setBoolean(PreferenceKeys.GLOBAL_THEME_WALLPAPER_ENABLED, enabled)
+  }
+
   // 获取语言设置
   async getLanguage(): Promise<AppLanguage> {
     const lang = await this.getString(PreferenceKeys.LANGUAGE, AppLanguage.SYSTEM)
@@ -706,6 +735,14 @@ export class PreferencesService {
 
   async setChatSerifFontFamily(fontFamily: string): Promise<void> {
     await this.setString(PreferenceKeys.CHAT_SERIF_FONT_FAMILY, fontFamily)
+  }
+
+  async getChatSerifCjkFontFamily(): Promise<string> {
+    return await this.getString(PreferenceKeys.CHAT_SERIF_CJK_FONT_FAMILY, 'source_han')
+  }
+
+  async setChatSerifCjkFontFamily(fontFamily: string): Promise<void> {
+    await this.setString(PreferenceKeys.CHAT_SERIF_CJK_FONT_FAMILY, fontFamily)
   }
 
   async getMarkdownRenderer(): Promise<MarkdownRenderer> {

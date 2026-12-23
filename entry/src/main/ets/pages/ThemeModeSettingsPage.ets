@@ -1,4 +1,5 @@
 import { AiThemeCard } from '../components/settings/AiThemeCard'
+import { AppThemeBackgroundLayer, getAppPageBackgroundColor } from '../components/AppThemeBackgroundLayer'
 import { ThemePaletteSwatches } from '../components/settings/ThemePaletteSwatches'
 import { AppearanceChatPreview } from '../components/settings/AppearanceChatPreview'
 import { SettingsSectionHeading } from '../components/settings/SettingsSectionHeading'
@@ -31,6 +32,16 @@ import {
   ThemeInfo,
   VisualEffectsMode
 } from '../models/ThemeColors'
+import {
+  CHAT_BACKGROUND_THEME_GROUPS,
+  ChatBackgroundPreset,
+  ChatBackgroundThemeGroup,
+  getChatBackgroundGroupSubtitle,
+  getChatBackgroundGroupTitle,
+  getChatBackgroundPalette,
+  getChatBackgroundPresetDisplayName,
+  getChatBackgroundRawfilePath
+} from '../config/ChatBackgroundPresets'
 import { DEFAULT_MARKDOWN_RENDERER, MarkdownRenderer, ThemeMode } from '../services/PreferencesService'
 import { CARD_MATERIAL_PRESETS, NAVIGATION_MATERIAL_LEVELS } from '../config/MaterialEffectPreset'
 import { ServiceRegistry } from '../services/ServiceRegistry'
@@ -61,15 +72,21 @@ import { IndexBottomTabItem } from '../components/index/IndexBottomTabItem'
 import { showToast } from '../utils/ToastUtil'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import {
+  CHAT_SERIF_CJK_CUSTOM,
+  CHAT_SERIF_CJK_SOURCE_HAN,
+  CHAT_SERIF_CJK_SYSTEM,
   CHAT_SERIF_FONT_CINZEL,
   CHAT_SERIF_FONT_CMU,
   CHAT_SERIF_FONT_COMMON,
   CHAT_SERIF_FONT_CUSTOM,
   CHAT_SERIF_FONT_DOMINE,
   CHAT_SERIF_FONT_LIBERTINUS,
+  CHAT_SERIF_FONT_SYSTEM,
   ChatSerifFontAvailability,
   detectAndRegisterChatSerifFonts,
+  getImportedChatSerifCjkFontName,
   getImportedChatSerifFontName,
+  importChatSerifCjkFont,
   importChatSerifFont,
   resolveChatSerifFontFamily
 } from '../utils/ChatSerifFontUtils'
@@ -179,10 +196,10 @@ export struct ThemeAppearanceSettingsView {
     return getAppUiState().isDarkMode
   }
   private get themeCardTypeface(): string {
-    return resolveChatSerifFontFamily(this.chatSerifFontFamily)
+    return resolveChatSerifFontFamily(this.chatSerifFontFamily, this.chatSerifCjkFontFamily)
   }
   private get themeCardTitleTypeface(): string {
-    return resolveChatSerifFontFamily(CHAT_SERIF_FONT_CINZEL)
+    return resolveChatSerifFontFamily(CHAT_SERIF_FONT_CINZEL, this.chatSerifCjkFontFamily)
   }
 
   @Param compactTitle: string | Resource = $r('app.string.settings_appearance')
@@ -195,10 +212,14 @@ export struct ThemeAppearanceSettingsView {
   @Local chatFontSize: number = 15
   @Local chatSerifFontEnabled: boolean = false
   @Local chatSerifFontFamily: string = CHAT_SERIF_FONT_COMMON
+  @Local chatSerifCjkFontFamily: string = CHAT_SERIF_CJK_SOURCE_HAN
   @Local markdownRenderer: MarkdownRenderer = DEFAULT_MARKDOWN_RENDERER
   @Local customSerifAvailable: boolean = false
   @Local customSerifName: string = ''
+  @Local customCjkSerifAvailable: boolean = false
+  @Local customCjkSerifName: string = ''
   @Local serifFontSelectRevision: number = 0
+  @Local cjkSerifFontSelectRevision: number = 0
   @Local materialType: number = 100
   private navigationMaterialItems: SegmentButtonV2Items = buildNavigationMaterialItems()
   private cardMaterialItems: SegmentButtonV2Items = new SegmentButtonV2Items([
@@ -206,6 +227,15 @@ export struct ThemeAppearanceSettingsView {
     { text: $r('app.string.card_material_balanced') },
     { text: $r('app.string.card_material_weak') }
   ])
+  private themeCategoryItems: SegmentButtonV2Items = new SegmentButtonV2Items([
+    { text: pickLocalizedText('色彩', 'Color') },
+    { text: pickLocalizedText('故事', 'Story') }
+  ])
+  @Local themeColorCategoryIndex: number = 0
+  @Local dynamicDailySayingToggleOn: boolean = false
+  @Local globalThemeWallpaperToggleOn: boolean = false
+  private dynamicDailySayingDialogOpen: boolean = false
+  private dynamicDailySayingApplying: boolean = false
   @Local pendingForceBlur: boolean | undefined = undefined
   @Local checkingPersonalizedPrompt: boolean = false
   @Local animatedIconsToggleOn: boolean = true
@@ -237,6 +267,34 @@ export struct ThemeAppearanceSettingsView {
   @Computed
   private get tabletSidebarShowConversationIcons(): boolean {
     return getAppUiState().tabletSidebarShowConversationIcons
+  }
+  @Computed
+  private get dynamicDailySayingEnabled(): boolean {
+    return getAppUiState().dynamicDailySayingEnabled
+  }
+  @Computed
+  private get globalThemeWallpaperEnabled(): boolean {
+    return getAppUiState().globalThemeWallpaperEnabled
+  }
+
+  @Monitor('dynamicDailySayingEnabled')
+  private onDynamicDailySayingStateChanged(): void {
+    const target = this.dynamicDailySayingEnabled
+    if (this.dynamicDailySayingToggleOn !== target) {
+      this.getUIContext().animateTo({ duration: 280, curve: curves.springMotion(0.38, 0.86) }, () => {
+        this.dynamicDailySayingToggleOn = target
+      })
+    }
+  }
+
+  @Monitor('globalThemeWallpaperEnabled')
+  private onGlobalThemeWallpaperStateChanged(): void {
+    const target = this.globalThemeWallpaperEnabled
+    if (this.globalThemeWallpaperToggleOn !== target) {
+      this.getUIContext().animateTo({ duration: 280, curve: curves.springMotion(0.38, 0.86) }, () => {
+        this.globalThemeWallpaperToggleOn = target
+      })
+    }
   }
 
   @Monitor('animatedIconsEnabled')
@@ -301,8 +359,13 @@ export struct ThemeAppearanceSettingsView {
     const fontAvailability: ChatSerifFontAvailability = detectAndRegisterChatSerifFonts(this.getUIContext())
     this.customSerifAvailable = fontAvailability.customAvailable
     this.customSerifName = getImportedChatSerifFontName()
+    this.customCjkSerifAvailable = fontAvailability.customCjkAvailable
+    this.customCjkSerifName = getImportedChatSerifCjkFontName()
     this.currentThemeMode = this.settingsManager.getThemeMode()
     this.visualEffectsMode = this.settingsManager.getVisualEffectsMode()
+    this.themeColorCategoryIndex = this.settingsManager.getChatBackgroundDesign() !== '' ? 1 : 0
+    this.dynamicDailySayingToggleOn = this.settingsManager.getDynamicDailySayingEnabled()
+    this.globalThemeWallpaperToggleOn = this.settingsManager.getGlobalThemeWallpaperEnabled()
     this.animatedIconsToggleOn = this.settingsManager.getAnimatedIconsEnabled()
     this.hideNavBarLabelsToggleOn = this.settingsManager.getHideNavBarLabels()
     this.tabletSidebarIconsExpanded = this.settingsManager.getTabletSidebarShowConversationIcons()
@@ -311,12 +374,21 @@ export struct ThemeAppearanceSettingsView {
     this.chatSerifFontEnabled = this.settingsManager.getChatSerifFontEnabled()
     this.markdownRenderer = this.settingsManager.getMarkdownRenderer()
     const savedSerifFont = this.settingsManager.getChatSerifFontFamily()
-    if (savedSerifFont === CHAT_SERIF_FONT_CINZEL || savedSerifFont === CHAT_SERIF_FONT_DOMINE ||
-      savedSerifFont === CHAT_SERIF_FONT_LIBERTINUS || savedSerifFont === CHAT_SERIF_FONT_CMU) {
+    if (savedSerifFont === CHAT_SERIF_FONT_SYSTEM || savedSerifFont === CHAT_SERIF_FONT_CINZEL ||
+      savedSerifFont === CHAT_SERIF_FONT_DOMINE || savedSerifFont === CHAT_SERIF_FONT_LIBERTINUS ||
+      savedSerifFont === CHAT_SERIF_FONT_CMU) {
       this.chatSerifFontFamily = savedSerifFont
     } else {
       this.chatSerifFontFamily = savedSerifFont === CHAT_SERIF_FONT_CUSTOM && this.customSerifAvailable ?
         CHAT_SERIF_FONT_CUSTOM : CHAT_SERIF_FONT_COMMON
+    }
+    const savedCjkSerifFont = this.settingsManager.getChatSerifCjkFontFamily()
+    if (savedCjkSerifFont === CHAT_SERIF_CJK_SYSTEM) {
+      this.chatSerifCjkFontFamily = CHAT_SERIF_CJK_SYSTEM
+    } else if (savedCjkSerifFont === CHAT_SERIF_CJK_CUSTOM && this.customCjkSerifAvailable) {
+      this.chatSerifCjkFontFamily = CHAT_SERIF_CJK_CUSTOM
+    } else {
+      this.chatSerifCjkFontFamily = CHAT_SERIF_CJK_SOURCE_HAN
     }
     this.materialType = this.settingsManager.getMaterialType()
     if (this.initialTabIndex === TAB_INDEX_COMPONENTS ||
@@ -519,6 +591,139 @@ export struct ThemeAppearanceSettingsView {
     }
   }
 
+  private async handleChatBackgroundSelected(designKey: string): Promise<void> {
+    if (this.visualEffectsMode === VisualEffectsMode.MANUSCRIPT) {
+      return
+    }
+    try {
+      await this.settingsManager.setChatBackgroundDesign(designKey)
+    } catch (error) {
+      console.error('ThemeAppearanceSettingsView', `Failed to set chat background preset: ${JSON.stringify(error)}`)
+      showToast(this.getUIContext(), pickLocalizedText('无法切换故事主题，请重试。', 'Could not switch story theme. Try again.'))
+    }
+  }
+
+  private async handleDynamicDailySayingChanged(enabled: boolean): Promise<void> {
+    if (this.visualEffectsMode === VisualEffectsMode.MANUSCRIPT) {
+      return
+    }
+    if (this.dynamicDailySayingDialogOpen || this.dynamicDailySayingApplying) {
+      return
+    }
+    if (enabled === this.dynamicDailySayingEnabled && enabled === this.dynamicDailySayingToggleOn) {
+      return
+    }
+    if (!enabled) {
+      this.dynamicDailySayingApplying = true
+      this.getUIContext().animateTo({ duration: 280, curve: curves.springMotion(0.38, 0.86) }, () => {
+        this.dynamicDailySayingToggleOn = false
+      })
+      try {
+        await this.settingsManager.setDynamicDailySayingEnabled(false)
+      } catch (error) {
+        console.error('ThemeAppearanceSettingsView', `Failed to disable dynamic daily saying: ${JSON.stringify(error)}`)
+        this.getUIContext().animateTo({ duration: 260, curve: Curve.EaseOut }, () => {
+          this.dynamicDailySayingToggleOn = this.dynamicDailySayingEnabled
+        })
+        showToast(this.getUIContext(), pickLocalizedText('设置保存失败，请重试', 'Could not save setting. Try again.'))
+      } finally {
+        setTimeout((): void => {
+          this.dynamicDailySayingApplying = false
+        }, 60)
+      }
+      return
+    }
+
+    if (this.dynamicDailySayingEnabled) {
+      return
+    }
+    this.dynamicDailySayingDialogOpen = true
+    // 开启前先同步一次 true 再回弹至 false，确保用户取消弹窗时开关视觉状态不会停留在开启位。
+    this.dynamicDailySayingToggleOn = true
+    setTimeout((): void => {
+      if (!this.dynamicDailySayingEnabled && !this.dynamicDailySayingApplying) {
+        this.getUIContext().animateTo({ duration: 240, curve: Curve.EaseOut }, () => {
+          this.dynamicDailySayingToggleOn = false
+        })
+      }
+    }, 16)
+    this.getUIContext().showAlertDialog({
+      systemMaterial: createAppImmersiveMaterial(),
+      title: pickLocalizedText('动态每日一言服务提示', 'Dynamic Daily Quote Notice'),
+      message: pickLocalizedText(
+        '动态每日一言服务由第三方接口 uapis.cn 提供。XCube 无法预先得知其返回的具体内容，也不对其表达立场与内容承担责任。\n\n如遇到您认为不妥或冒犯的语句，请随时关闭该开关以恢复使用故事主题自带的预设语录。确认开启吗？',
+        'Dynamic daily quotes are provided by the third-party service uapis.cn. XCube cannot preview or control the wording returned and is not responsible for its content.\n\nIf you encounter any quote you find inappropriate or offensive, you can turn this off anytime to use the built-in story preset quotes. Enable now?'
+      ),
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      cancel: (): void => {
+        this.dynamicDailySayingDialogOpen = false
+        this.dynamicDailySayingToggleOn = false
+      },
+      primaryButton: {
+        value: $r('app.string.cancel'),
+        action: (): void => {
+          this.dynamicDailySayingDialogOpen = false
+          this.dynamicDailySayingToggleOn = false
+        }
+      },
+      secondaryButton: {
+        value: pickLocalizedText('知晓并开启', 'Confirm & Enable'),
+        fontColor: this.themePrimary,
+        action: (): void => {
+          this.dynamicDailySayingApplying = true
+          this.dynamicDailySayingDialogOpen = false
+          void this.confirmEnableDynamicDailySaying()
+        }
+      }
+    })
+  }
+
+  private async confirmEnableDynamicDailySaying(): Promise<void> {
+    this.dynamicDailySayingApplying = true
+    try {
+      await this.settingsManager.setDynamicDailySayingEnabled(true)
+      this.getUIContext().animateTo({ duration: 280, curve: curves.springMotion(0.38, 0.86) }, () => {
+        this.dynamicDailySayingToggleOn = true
+      })
+    } catch (error) {
+      console.error('ThemeAppearanceSettingsView', `Failed to enable dynamic daily saying: ${JSON.stringify(error)}`)
+      this.getUIContext().animateTo({ duration: 260, curve: Curve.EaseOut }, () => {
+        this.dynamicDailySayingToggleOn = this.dynamicDailySayingEnabled
+      })
+      showToast(this.getUIContext(), pickLocalizedText('设置保存失败，请重试', 'Could not save setting. Try again.'))
+    } finally {
+      setTimeout((): void => {
+        this.dynamicDailySayingApplying = false
+      }, 60)
+    }
+  }
+
+  private async handleGlobalThemeWallpaperChanged(enabled: boolean): Promise<void> {
+    if (this.visualEffectsMode === VisualEffectsMode.MANUSCRIPT) {
+      return
+    }
+    if (enabled === this.globalThemeWallpaperEnabled && enabled === this.globalThemeWallpaperToggleOn) {
+      return
+    }
+    this.getUIContext().animateTo({ duration: 280, curve: curves.springMotion(0.38, 0.86) }, () => {
+      this.globalThemeWallpaperToggleOn = enabled
+    })
+    try {
+      await this.settingsManager.setGlobalThemeWallpaperEnabled(enabled)
+    } catch (error) {
+      console.error('ThemeAppearanceSettingsView', `Failed to toggle global theme wallpaper: ${JSON.stringify(error)}`)
+      this.getUIContext().animateTo({ duration: 260, curve: Curve.EaseOut }, () => {
+        this.globalThemeWallpaperToggleOn = this.globalThemeWallpaperEnabled
+      })
+      showToast(this.getUIContext(), pickLocalizedText('设置保存失败，请重试', 'Could not save setting. Try again.'))
+    }
+  }
+
+  private isImagePresetSelected(designKey: string): boolean {
+    return !this.isManuscriptMode() && getAppUiState().chatBackgroundDesign === designKey
+  }
+
   private handleFontSizeChanged(size: number): void {
     this.chatFontSize = size
     this.settingsManager.setChatFontSize(size).catch((error: Error): void => {
@@ -538,6 +743,7 @@ export struct ThemeAppearanceSettingsView {
       if (enabled) {
         const availability = detectAndRegisterChatSerifFonts(this.getUIContext())
         this.customSerifAvailable = availability.customAvailable
+        this.customCjkSerifAvailable = availability.customCjkAvailable
       }
       await this.settingsManager.setChatSerifFontEnabled(enabled)
     } catch (error) {
@@ -568,6 +774,7 @@ export struct ThemeAppearanceSettingsView {
 
   private getSerifFontOptions(): SelectOption[] {
     const options: SelectOption[] = [
+      { value: pickLocalizedText('系统默认', 'System Default') },
       { value: $r('app.string.chat_serif_font_common') },
       { value: $r('app.string.chat_serif_font_cinzel') },
       { value: $r('app.string.chat_serif_font_domine') },
@@ -583,37 +790,45 @@ export struct ThemeAppearanceSettingsView {
   }
 
   private getSerifFontSelectedIndex(): number {
-    if (this.chatSerifFontFamily === CHAT_SERIF_FONT_CINZEL) {
-      return 1
+    if (this.chatSerifFontFamily === CHAT_SERIF_FONT_SYSTEM) {
+      return 0
     }
-    if (this.chatSerifFontFamily === CHAT_SERIF_FONT_DOMINE) {
+    if (this.chatSerifFontFamily === CHAT_SERIF_FONT_CINZEL) {
       return 2
     }
-    if (this.chatSerifFontFamily === CHAT_SERIF_FONT_LIBERTINUS) {
+    if (this.chatSerifFontFamily === CHAT_SERIF_FONT_DOMINE) {
       return 3
     }
-    if (this.chatSerifFontFamily === CHAT_SERIF_FONT_CMU) {
+    if (this.chatSerifFontFamily === CHAT_SERIF_FONT_LIBERTINUS) {
       return 4
     }
-    return this.chatSerifFontFamily === CHAT_SERIF_FONT_CUSTOM && this.customSerifAvailable ? 5 : 0
+    if (this.chatSerifFontFamily === CHAT_SERIF_FONT_CMU) {
+      return 5
+    }
+    if (this.chatSerifFontFamily === CHAT_SERIF_FONT_CUSTOM && this.customSerifAvailable) {
+      return 6
+    }
+    return 1
   }
 
   private async handleChatSerifFontFamilyChanged(index: number): Promise<void> {
-    const importOptionIndex = this.customSerifAvailable ? 6 : 5
+    const importOptionIndex = this.customSerifAvailable ? 7 : 6
     if (index === importOptionIndex) {
       await this.importCustomSerifFont()
       return
     }
     let nextFontFamily = CHAT_SERIF_FONT_COMMON
-    if (index === 1) {
-      nextFontFamily = CHAT_SERIF_FONT_CINZEL
+    if (index === 0) {
+      nextFontFamily = CHAT_SERIF_FONT_SYSTEM
     } else if (index === 2) {
-      nextFontFamily = CHAT_SERIF_FONT_DOMINE
+      nextFontFamily = CHAT_SERIF_FONT_CINZEL
     } else if (index === 3) {
-      nextFontFamily = CHAT_SERIF_FONT_LIBERTINUS
+      nextFontFamily = CHAT_SERIF_FONT_DOMINE
     } else if (index === 4) {
+      nextFontFamily = CHAT_SERIF_FONT_LIBERTINUS
+    } else if (index === 5) {
       nextFontFamily = CHAT_SERIF_FONT_CMU
-    } else if (index === 5 && this.customSerifAvailable) {
+    } else if (index === 6 && this.customSerifAvailable) {
       nextFontFamily = CHAT_SERIF_FONT_CUSTOM
     }
     const previous = this.chatSerifFontFamily
@@ -658,6 +873,88 @@ export struct ThemeAppearanceSettingsView {
     } finally {
       // “从本机导入”是操作项；取消选择器后也要恢复当前字体对应的选中项。
       this.serifFontSelectRevision += 1
+    }
+  }
+
+  private getCjkSerifFontOptions(): SelectOption[] {
+    const options: SelectOption[] = [
+      { value: pickLocalizedText('系统默认', 'System Default') },
+      { value: pickLocalizedText('思源宋体', 'Source Han Serif SC') }
+    ]
+    if (this.customCjkSerifAvailable) {
+      options.push({
+        value: this.customCjkSerifName !== ''
+          ? this.customCjkSerifName
+          : pickLocalizedText('已导入中文字体', 'Imported CJK font')
+      })
+    }
+    options.push({ value: $r('app.string.chat_serif_font_import') })
+    return options
+  }
+
+  private getCjkSerifFontSelectedIndex(): number {
+    if (this.chatSerifCjkFontFamily === CHAT_SERIF_CJK_SYSTEM) {
+      return 0
+    }
+    if (this.chatSerifCjkFontFamily === CHAT_SERIF_CJK_CUSTOM && this.customCjkSerifAvailable) {
+      return 2
+    }
+    return 1
+  }
+
+  private async handleChatSerifCjkFontFamilyChanged(index: number): Promise<void> {
+    const importOptionIndex = this.customCjkSerifAvailable ? 3 : 2
+    if (index === importOptionIndex) {
+      await this.importCustomCjkSerifFont()
+      return
+    }
+    let nextFontFamily = CHAT_SERIF_CJK_SOURCE_HAN
+    if (index === 0) {
+      nextFontFamily = CHAT_SERIF_CJK_SYSTEM
+    } else if (index === 2 && this.customCjkSerifAvailable) {
+      nextFontFamily = CHAT_SERIF_CJK_CUSTOM
+    }
+    const previous = this.chatSerifCjkFontFamily
+    this.chatSerifCjkFontFamily = nextFontFamily
+    try {
+      await this.settingsManager.setChatSerifCjkFontFamily(nextFontFamily)
+    } catch (error) {
+      console.error('ThemeAppearanceSettingsView',
+        `Failed to update chat CJK serif font family: ${JSON.stringify(error)}`)
+      this.chatSerifCjkFontFamily = previous
+    }
+  }
+
+  private async importCustomCjkSerifFont(): Promise<void> {
+    const previous = this.chatSerifCjkFontFamily
+    try {
+      const context = this.getUIContext().getHostContext()
+      if (context === undefined || context === null) {
+        throw new Error('UI context unavailable')
+      }
+      const options = new picker.DocumentSelectOptions()
+      options.maxSelectNumber = 1
+      options.fileSuffixFilters = ['.ttf', '.otf']
+      const documentPicker = new picker.DocumentViewPicker(context)
+      const uris = await documentPicker.select(options)
+      if (uris.length === 0) {
+        return
+      }
+      importChatSerifCjkFont(this.getUIContext(), uris[0])
+      this.customCjkSerifAvailable = true
+      this.customCjkSerifName = getImportedChatSerifCjkFontName()
+      this.chatSerifCjkFontFamily = CHAT_SERIF_CJK_CUSTOM
+      await this.settingsManager.setChatSerifCjkFontFamily(CHAT_SERIF_CJK_CUSTOM)
+      showToast(this.getUIContext(), pickLocalizedText('中文字体导入成功', 'Chinese font imported successfully'))
+    } catch (error) {
+      console.error('ThemeAppearanceSettingsView', `Failed to import CJK serif font: ${JSON.stringify(error)}`)
+      this.chatSerifCjkFontFamily = previous
+      showToast(this.getUIContext(), pickLocalizedText(
+        '字体导入失败，请选择有效的 TTF 或 OTF 文件',
+        'Could not import the font. Select a valid TTF or OTF file.'
+      ))
+    } finally {
+      this.cjkSerifFontSelectRevision += 1
     }
   }
 
@@ -1479,7 +1776,7 @@ export struct ThemeAppearanceSettingsView {
               .layoutWeight(1)
               .alignItems(HorizontalAlign.Start)
 
-              if (getAppUiState().colorTheme === theme.id) {
+              if (getAppUiState().colorTheme === theme.id && getAppUiState().chatBackgroundDesign === '') {
                 SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
                   .fontSize(18)
                   .fontColor([this.themePrimary])
@@ -1986,13 +2283,258 @@ export struct ThemeAppearanceSettingsView {
   }
 
   @Builder
+  private DynamicDailySayingToggleCard() {
+    ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+      Column() {
+        Row({ space: 14 }) {
+          Column({ space: 4 }) {
+            Text(pickLocalizedText('动态每日一言', 'Dynamic Daily Quote'))
+              .font(getSettingsTypography().itemTitle)
+              .fontColor(getAppUiState().themeTextPrimary)
+              .width('100%')
+
+            Text(pickLocalizedText(
+              '开启后每日更新新对话页欢迎语。',
+              'Fetches a fresh quote daily.'
+            ))
+              .font(getSettingsTypography().subtitle)
+              .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+              .fontColor($r('app.color.text_caption'))
+              .width('100%')
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+
+          Toggle({ type: ToggleType.Switch, isOn: this.dynamicDailySayingToggleOn })
+            .selectedColor(this.themePrimary)
+            .systemMaterial(createAppImmersiveMaterial())
+            .switchPointColor(Color.White)
+            .animation({ duration: 280, curve: curves.springMotion(0.35, 0.8) })
+            .enabled(!this.isManuscriptMode())
+            .opacity(this.isManuscriptMode() ? 0.45 : 1)
+            .onChange((enabled: boolean): void => {
+              void this.handleDynamicDailySayingChanged(enabled)
+            })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 16, bottom: 14 })
+        .alignItems(VerticalAlign.Center)
+
+        Divider()
+          .color(this.themePrimaryLight)
+          .margin({ left: 16, right: 16 })
+
+        Row({ space: 14 }) {
+          Column({ space: 4 }) {
+            Text(pickLocalizedText('全局主题壁纸', 'Global Theme Wallpaper'))
+              .font(getSettingsTypography().itemTitle)
+              .fontColor(getAppUiState().themeTextPrimary)
+              .width('100%')
+
+            Text(pickLocalizedText(
+              '开启后所有页面将铺设主题壁纸。该选项会带来大量渲染开销，可能导致掉帧卡顿或机身发热。',
+              'Applies the theme wallpaper to all pages outside chat. This adds significant rendering overhead and may cause stutter or device heating.'
+            ))
+              .font(getSettingsTypography().subtitle)
+              .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+              .fontColor($r('app.color.text_caption'))
+              .width('100%')
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+
+          Toggle({ type: ToggleType.Switch, isOn: this.globalThemeWallpaperToggleOn })
+            .selectedColor(this.themePrimary)
+            .systemMaterial(createAppImmersiveMaterial())
+            .switchPointColor(Color.White)
+            .animation({ duration: 280, curve: curves.springMotion(0.35, 0.8) })
+            .enabled(!this.isManuscriptMode())
+            .opacity(this.isManuscriptMode() ? 0.45 : 1)
+            .onChange((enabled: boolean): void => {
+              void this.handleGlobalThemeWallpaperChanged(enabled)
+            })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 14, bottom: 16 })
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+      .backgroundColor(Color.Transparent)
+      .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+    }
+  }
+
+  @Builder
+  private ImagePresetCard(preset: ChatBackgroundPreset) {
+    Stack() {
+      ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+        Column({ space: 10 }) {
+          Stack({ alignContent: Alignment.TopEnd }) {
+            Image($rawfile(getChatBackgroundRawfilePath(preset.design, false, this.getResolvedDarkMode())))
+              .width('100%')
+              .height('100%')
+              .objectFit(ImageFit.Cover)
+              .backgroundColor(getChatBackgroundPalette(preset.design, this.getResolvedDarkMode())?.bg ?? this.themeBackground)
+
+            Column({ space: 4 }) {
+              Text(`“${preset.quote.text}”`)
+                .fontFamily(MANUSCRIPT_HEADING_FONT)
+                .fontSize(10.5)
+                .lineHeight(14)
+                .fontColor(getChatBackgroundPalette(preset.design, this.getResolvedDarkMode())?.ink ?? this.themeTextPrimary)
+                .textAlign(TextAlign.Center)
+                .maxLines(3)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .width('100%')
+            .height('100%')
+            .padding({ left: 12, right: 12, top: 24, bottom: 24 })
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+            .hitTestBehavior(HitTestMode.None)
+
+            if (this.isImagePresetSelected(preset.design)) {
+              Row() {
+                SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+                  .fontSize(20)
+                  .fontColor([this.themePrimary])
+              }
+              .padding(3)
+              .backgroundColor(withColorAlpha(
+                getChatBackgroundPalette(preset.design, this.getResolvedDarkMode())?.card ?? this.themeSurface,
+                'DD'
+              ))
+              .borderRadius(999)
+              .margin({ top: 8, right: 8 })
+              .transition(
+                TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.6, y: 0.6 }))
+                  .animation({ duration: 320, curve: curves.springMotion(0.35, 0.8) })
+              )
+            }
+          }
+          .width('100%')
+          .height(172)
+          .borderRadius(16)
+          .clip(true)
+          .border({
+            width: this.isImagePresetSelected(preset.design) ? 1.5 : 0.5,
+            color: this.isImagePresetSelected(preset.design)
+              ? this.themePrimary
+              : withColorAlpha(getChatBackgroundPalette(preset.design, this.getResolvedDarkMode())?.t3 ?? '#999999', '66')
+          })
+
+          Row({ space: 6 }) {
+            Column({ space: 2 }) {
+              Text(getChatBackgroundPresetDisplayName(preset))
+                .font(getSettingsTypography().itemTitle)
+                .fontFamily(this.themeCardTitleTypeface)
+                .fontColor(getAppUiState().themeTextPrimary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+              Text(preset.quote.by)
+                .font(getSettingsTypography().subtitle)
+                .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                .fontFamily(this.themeCardTypeface)
+                .fontColor($r('app.color.text_caption'))
+                .width('100%')
+                .constraintSize({ minHeight: 18 })
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.MARQUEE })
+                .marqueeOptions({
+                  start: true,
+                  step: 3,
+                  loop: -1,
+                  fromStart: true,
+                  delay: 1200,
+                  fadeout: true
+                })
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+
+            Row({ space: 4 }) {
+              Column()
+                .width(9)
+                .height(9)
+                .borderRadius(4.5)
+                .backgroundColor(getChatBackgroundPalette(preset.design, this.getResolvedDarkMode())?.bg ?? this.themeBackground)
+                .border({ width: 0.5, color: withColorAlpha(this.themeTextPrimary, '22') })
+
+              Column()
+                .width(9)
+                .height(9)
+                .borderRadius(4.5)
+                .backgroundColor(getChatBackgroundPalette(preset.design, this.getResolvedDarkMode())?.mine ?? this.themePrimary)
+
+              Column()
+                .width(9)
+                .height(9)
+                .borderRadius(4.5)
+                .backgroundColor(getChatBackgroundPalette(preset.design, this.getResolvedDarkMode())?.accent ?? this.themePrimary)
+            }
+            .alignItems(VerticalAlign.Center)
+          }
+          .width('100%')
+          .padding({ left: 2, right: 2 })
+        }
+        .width('100%')
+        .padding(10)
+        .backgroundColor(Color.Transparent)
+        .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+        .enabled(!this.isManuscriptMode())
+        .onClick((): void => {
+          void this.handleChatBackgroundSelected(preset.design)
+        })
+      }
+    }
+    .layoutWeight(1)
+    .opacity(this.isManuscriptMode() ? 0.45 : 1)
+    .clip(false)
+    .hitTestBehavior(HitTestMode.Transparent)
+  }
+
+  @Builder
+  private ImageThemePresetGroups() {
+    Column({ space: APPEARANCE_BLOCK_GAP }) {
+      this.DynamicDailySayingToggleCard()
+
+      ForEach(CHAT_BACKGROUND_THEME_GROUPS, (group: ChatBackgroundThemeGroup) => {
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            Text(getChatBackgroundGroupTitle(group))
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(getAppUiState().themeTextPrimary)
+
+            Text(getChatBackgroundGroupSubtitle(group))
+              .fontSize(12)
+              .fontColor($r('app.color.text_caption'))
+          }
+          .width('100%')
+          .padding({ left: 4, right: 4 })
+          .alignItems(VerticalAlign.Bottom)
+
+          Row({ space: APPEARANCE_BLOCK_GAP }) {
+            this.ImagePresetCard(group.designs[0])
+            this.ImagePresetCard(group.designs[1])
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Top)
+        }
+        .width('100%')
+      }, (group: ChatBackgroundThemeGroup): string => `bg_group_${group.theme}`)
+    }
+    .width('100%')
+  }
+
+  @Builder
   private ThemeTabContent() {
     Scroll(this.themeScroller) {
       Row() {
         Column() {
           Column({ space: APPEARANCE_BLOCK_GAP }) {
             this.LivePreviewSection(TAB_INDEX_THEME)
-            this.VisualEffectsEntryCard()
           }
           .width('100%')
 
@@ -2009,21 +2551,40 @@ export struct ThemeAppearanceSettingsView {
             topGap: APPEARANCE_BLOCK_GAP
           })
 
-          ForEach(this.getThemeRowStartIndexes(), (startIndex: number) => {
-            Row({ space: APPEARANCE_BLOCK_GAP }) {
-              this.ThemeCard(ALL_THEMES[startIndex])
-
-              if (startIndex + 1 < ALL_THEMES.length) {
-                this.ThemeCard(ALL_THEMES[startIndex + 1])
-              } else {
-                Blank()
-                  .layoutWeight(1)
+          ImmersiveSegmentButton({
+            items: this.themeCategoryItems,
+            selectedIndex: this.themeColorCategoryIndex,
+            onSelectIndex: (index: number): void => {
+              if (this.themeColorCategoryIndex === index) {
+                return
               }
+              this.getUIContext().animateTo({ duration: 240, curve: Curve.EaseOut }, () => {
+                this.themeColorCategoryIndex = index
+              })
             }
+          })
             .width('100%')
-            .alignItems(VerticalAlign.Top)
-            .margin({ top: startIndex === 0 ? 0 : APPEARANCE_BLOCK_GAP })
-          }, (startIndex: number) => `theme_row_${startIndex}`)
+            .margin({ bottom: APPEARANCE_BLOCK_GAP })
+
+          if (this.themeColorCategoryIndex === 0) {
+            ForEach(this.getThemeRowStartIndexes(), (startIndex: number) => {
+              Row({ space: APPEARANCE_BLOCK_GAP }) {
+                this.ThemeCard(ALL_THEMES[startIndex])
+
+                if (startIndex + 1 < ALL_THEMES.length) {
+                  this.ThemeCard(ALL_THEMES[startIndex + 1])
+                } else {
+                  Blank()
+                    .layoutWeight(1)
+                }
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Top)
+              .margin({ top: startIndex === 0 ? 0 : APPEARANCE_BLOCK_GAP })
+            }, (startIndex: number) => `theme_row_${startIndex}`)
+          } else {
+            this.ImageThemePresetGroups()
+          }
         }
         .width('100%')
         .constraintSize({ maxWidth: this.getContentMaxWidth() })
@@ -2179,63 +2740,94 @@ export struct ThemeAppearanceSettingsView {
           }
 
           ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
-            Row({ space: 16 }) {
-              Column({ space: 4 }) {
-                Text($r('app.string.settings_chat_serif_font'))
-                  .font(getSettingsTypography().itemTitle)
-                  .fontColor(getAppUiState().themeTextPrimary)
+            Column({ space: 14 }) {
+              Row({ space: 16 }) {
+                Column({ space: 4 }) {
+                  Text($r('app.string.settings_chat_serif_font'))
+                    .font(getSettingsTypography().itemTitle)
+                    .fontColor(getAppUiState().themeTextPrimary)
+                    .width('100%')
+
+                  Text($r('app.string.settings_chat_serif_font_desc'))
+                    .font(getSettingsTypography().subtitle)
+                    .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                    .fontColor($r('app.color.text_caption'))
+                    .width('100%')
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+
+                Toggle({ type: ToggleType.Switch, isOn: this.chatSerifFontEnabled })
+                  .selectedColor(this.themePrimary)
+                  .systemMaterial(createAppImmersiveMaterial())
+                  .switchPointColor(Color.White)
+                  .animation({ duration: 280, curve: curves.springMotion(0.35, 0.8) })
+                  .enabled(!this.isManuscriptMode())
+                  .opacity(this.isManuscriptMode() ? 0.45 : 1)
+                  .onChange((enabled: boolean) => {
+                    if (enabled === this.chatSerifFontEnabled) {
+                      return
+                    }
+                    void this.handleChatSerifFontChanged(enabled)
+                  })
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+
+              Divider()
+                .color(this.themePrimaryLight)
+
+              Column({ space: 8 }) {
+                Text(pickLocalizedText('英文字体', 'English Font'))
+                  .font(getSettingsTypography().subtitle)
+                  .fontColor(getAppUiState().themeTextSecondary)
                   .width('100%')
 
-                Text($r('app.string.settings_chat_serif_font_desc'))
-                  .font(getSettingsTypography().subtitle)
-                  .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                  .fontColor($r('app.color.text_caption'))
+                Select(this.getSerifFontOptions())
+                  .key(`serif_font_select_${this.serifFontSelectRevision.toString()}`)
+                  .selected(this.getSerifFontSelectedIndex())
+                  .value(this.getSerifFontOptions()[this.getSerifFontSelectedIndex()].value)
                   .width('100%')
+                  .height(46)
+                  .font({ size: 13 })
+                  .fontColor($r('app.color.text_primary'))
+                  .selectedOptionFontColor(this.themePrimary)
+                  .borderRadius(16)
+                  .attributeModifier(new SelectMaterialModifier())
+                  .enabled(this.chatSerifFontEnabled && !this.isManuscriptMode())
+                  .opacity((this.chatSerifFontEnabled && !this.isManuscriptMode()) ? 1 : 0.45)
+                  .onSelect((index: number, _value: string): void => {
+                    void this.handleChatSerifFontFamilyChanged(index)
+                  })
               }
-              .layoutWeight(1)
+              .width('100%')
               .alignItems(HorizontalAlign.Start)
 
-              Toggle({ type: ToggleType.Switch, isOn: this.chatSerifFontEnabled })
-                .selectedColor(this.themePrimary)
-                .systemMaterial(createAppImmersiveMaterial())
-                .switchPointColor(Color.White)
-                .animation({ duration: 280, curve: curves.springMotion(0.35, 0.8) })
-                .enabled(!this.isManuscriptMode())
-                .opacity(this.isManuscriptMode() ? 0.45 : 1)
-                .onChange((enabled: boolean) => {
-                  this.handleChatSerifFontChanged(enabled)
-                })
-            }
-            .width('100%')
-            .padding(18)
-            .alignItems(VerticalAlign.Center)
-            .backgroundColor(Color.Transparent)
-            .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-          }
+              Column({ space: 8 }) {
+                Text(pickLocalizedText('中文字体', 'Chinese Font'))
+                  .font(getSettingsTypography().subtitle)
+                  .fontColor(getAppUiState().themeTextSecondary)
+                  .width('100%')
 
-          ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
-            Column({ space: 10 }) {
-              Text($r('app.string.settings_chat_serif_font_family'))
-                .font(getSettingsTypography().itemTitle)
-                .fontColor(getAppUiState().themeTextPrimary)
-                .width('100%')
-
-              Select(this.getSerifFontOptions())
-                .key(`serif_font_select_${this.serifFontSelectRevision.toString()}`)
-                .selected(this.getSerifFontSelectedIndex())
-                .value(this.getSerifFontOptions()[this.getSerifFontSelectedIndex()].value)
-                .width('100%')
-                .height(46)
-                .font({ size: 13 })
-                .fontColor($r('app.color.text_primary'))
-                .selectedOptionFontColor(this.themePrimary)
-                .borderRadius(16)
-                .attributeModifier(new SelectMaterialModifier())
-                .enabled(this.chatSerifFontEnabled && !this.isManuscriptMode())
-                .opacity(this.isManuscriptMode() ? 0.45 : 1)
-                .onSelect((index: number, _value: string): void => {
-                  this.handleChatSerifFontFamilyChanged(index)
-                })
+                Select(this.getCjkSerifFontOptions())
+                  .key(`cjk_serif_font_select_${this.cjkSerifFontSelectRevision.toString()}`)
+                  .selected(this.getCjkSerifFontSelectedIndex())
+                  .value(this.getCjkSerifFontOptions()[this.getCjkSerifFontSelectedIndex()].value)
+                  .width('100%')
+                  .height(46)
+                  .font({ size: 13 })
+                  .fontColor($r('app.color.text_primary'))
+                  .selectedOptionFontColor(this.themePrimary)
+                  .borderRadius(16)
+                  .attributeModifier(new SelectMaterialModifier())
+                  .enabled(this.chatSerifFontEnabled && !this.isManuscriptMode())
+                  .opacity((this.chatSerifFontEnabled && !this.isManuscriptMode()) ? 1 : 0.45)
+                  .onSelect((index: number, _value: string): void => {
+                    void this.handleChatSerifCjkFontFamilyChanged(index)
+                  })
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
             }
             .width('100%')
             .padding(18)
@@ -2519,42 +3111,49 @@ export struct ThemeAppearanceSettingsView {
   }
 
   build() {
-    Column() {
-      if (this.isDetailPaneMode()) {
-        HdsNavigation() {
-          this.CompactBody()
+    Stack() {
+      AppThemeBackgroundLayer()
+
+      Column() {
+        if (this.isDetailPaneMode()) {
+          HdsNavigation() {
+            this.CompactBody()
+          }
+          .width('100%')
+          .height('100%')
+          .backgroundColor(getAppPageBackgroundColor())
+          .titleBar(this.getCompactTitleBarOptions())
+          .titleMode(HdsNavigationTitleMode.MINI)
+          .systemBarStyle(
+            { statusBarContentColor: getHdsStatusBarContentColor() },
+            { statusBarContentColor: getHdsStatusBarContentColor() }
+          )
+          .hideBackButton(shouldUseDrawnNavigation())
+          .hideToolBar(true)
+          .mode(NavigationMode.Stack)
+          .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
+        } else {
+          HdsNavigation() {
+            this.CompactBody()
+          }
+          .width('100%')
+          .height('100%')
+          .backgroundColor(getAppPageBackgroundColor())
+          .titleBar(this.getCompactTitleBarOptions())
+          .titleMode(HdsNavigationTitleMode.MINI)
+          .systemBarStyle(
+            { statusBarContentColor: getHdsStatusBarContentColor() },
+            { statusBarContentColor: getHdsStatusBarContentColor() }
+          )
+          .hideBackButton(shouldUseDrawnNavigation())
+          .hideToolBar(true)
+          .mode(NavigationMode.Stack)
+          .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
         }
-        .width('100%')
-        .height('100%')
-        .backgroundColor(this.themeBackground)
-        .titleBar(this.getCompactTitleBarOptions())
-        .titleMode(HdsNavigationTitleMode.MINI)
-        .systemBarStyle(
-          { statusBarContentColor: getHdsStatusBarContentColor() },
-          { statusBarContentColor: getHdsStatusBarContentColor() }
-        )
-        .hideBackButton(shouldUseDrawnNavigation())
-        .hideToolBar(true)
-        .mode(NavigationMode.Stack)
-        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
-      } else {
-        HdsNavigation() {
-          this.CompactBody()
-        }
-        .width('100%')
-        .height('100%')
-        .backgroundColor(this.themeBackground)
-        .titleBar(this.getCompactTitleBarOptions())
-        .titleMode(HdsNavigationTitleMode.MINI)
-        .systemBarStyle(
-          { statusBarContentColor: getHdsStatusBarContentColor() },
-          { statusBarContentColor: getHdsStatusBarContentColor() }
-        )
-        .hideBackButton(shouldUseDrawnNavigation())
-        .hideToolBar(true)
-        .mode(NavigationMode.Stack)
-        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
       }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(getAppPageBackgroundColor())
     }
     .width('100%')
     .height('100%')

@@ -4,6 +4,7 @@ import { USAGE_CONTENT_HORIZONTAL_INSET, UsagePeriod, UsageRangePanel } from '..
 import { ImmersiveSegmentButton, IMMERSIVE_SEGMENT_TALL_HEIGHT } from '../components/settings/ImmersiveSegmentButton'
 import { SETTINGS_COMPACT_TITLE_HEIGHT, SettingsCompactTitleBarContent } from '../components/settings/SettingsCompactPageHeader'
 import { getAppUiState } from '../state/AppUiState'
+import { AppThemeBackgroundLayer, getAppPageBackgroundColor } from '../components/AppThemeBackgroundLayer'
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import {
   buildHdsTopNavigationTitleBarOptionsForPage,
@@ -118,7 +119,7 @@ struct UsageStatsPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(getAppUiState().themeBackground)
+    .backgroundColor(getAppPageBackgroundColor())
     .titleBar(this.getTitleBarOptions())
     .titleMode(HdsNavigationTitleMode.MINI)
     .systemBarStyle({ statusBarContentColor: getHdsStatusBarContentColor() },
@@ -133,7 +134,13 @@ struct UsageStatsPage {
 @Builder
 export function UsageStatsPageBuilder(name: string, param: Object) {
   NavDestination() {
-    UsageStatsPage()
+    Stack() {
+      AppThemeBackgroundLayer()
+      UsageStatsPage()
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(getAppUiState().themeBackground)
   }
   .hideTitleBar(true)
   .hideBackButton(true)

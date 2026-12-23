@@ -5,6 +5,7 @@ import {
 } from '../components/ProviderDetailSheet'
 import { notifyModelManageRefresh } from './ModelManagePage'
 import { getAppUiState } from '../state/AppUiState'
+import { AppThemeBackgroundLayer, getAppPageBackgroundColor } from '../components/AppThemeBackgroundLayer'
 
 export interface ProviderDetailRouteParams {
   providerId?: string
@@ -32,17 +33,24 @@ struct ProviderDetailPageContent {
   @Event onClose: () => void = () => {}
 
   build() {
-    Column() {
-      ProviderDetailPanel({
-        providerId: this.providerId,
-        isCreateMode: this.isCreateMode,
-        closeOnModelsSelected: false,
-        presentationMode: ProviderDetailPresentationMode.PAGE,
-        onClose: this.onClose,
-        onProviderChanged: (_providerId: string, _isCreateMode: boolean) => {
-          notifyModelManageRefresh()
-        }
-      })
+    Stack() {
+      AppThemeBackgroundLayer()
+
+      Column() {
+        ProviderDetailPanel({
+          providerId: this.providerId,
+          isCreateMode: this.isCreateMode,
+          closeOnModelsSelected: false,
+          presentationMode: ProviderDetailPresentationMode.PAGE,
+          onClose: this.onClose,
+          onProviderChanged: (_providerId: string, _isCreateMode: boolean) => {
+            notifyModelManageRefresh()
+          }
+        })
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(getAppPageBackgroundColor())
     }
     .width('100%')
     .height('100%')
