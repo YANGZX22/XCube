@@ -14,6 +14,16 @@ export class SkillPackage {
   constructor(public name: string, public files: SkillFile[]) {}
 }
 
+export class DiscoveredSkillPackage {
+  constructor(
+    public name: string,
+    public description: string,
+    public subpath: string,
+    public manualOnly: boolean,
+    public files: SkillFile[]
+  ) {}
+}
+
 export class SkillMetadata {
   constructor(public name: string, public description: string, public body: string, public header: string,
     public manualOnly: boolean) {}
@@ -180,4 +190,140 @@ export function readPackedSkillFile(bytes: Uint8Array, path: string): SkillFile 
   const entry = unzipSync(bytes, { filter: e => e.name === path })[path]
   if (!entry) throw new Error('File not found: ' + path)
   return new SkillFile(path, entry)
+}
+
+function stripSharedTopFolder(paths: string[]): string {
+  if (paths.length === 0) return ''
+  let shared = ''
+  for (const p of paths) {
+    const slash = p.indexOf('/')
+    if (slash <= 0) return ''
+    const top = p.slice(0, slash + 1)
+    if (shared === '') shared = top
+    else if (shared !== top) return ''
+  }
+  return shared
+}
+
+function deriveFallbackSkillName(subpath: string, fallbackRootName: string): string {
+  if (subpath !== '') {
+    const parts = subpath.split('/').filter(part => part.length > 0)
+    if (parts.length > 0) return parts[parts.length - 1]
+  }
+  const cleanRoot = fallbackRootName.trim().replace(/\.(zip|skill|md|markdown)$/i, '')
+  return cleanRoot || 'skill'
+}
+
+// Extract one or many Skills from a Skill Tree (multi-Skill directory or archive).
+// Extra top-level files outside any SKILL.md folder (such as README.md or LICENSE) are skipped,
+// and nested child skills own their own subdirectory without duplicating into parent skills.
+export function extractSkillTree(files: SkillFile[], fallbackRootName: string = ''): DiscoveredSkillPackage[] {
+  const cleaned: SkillFile[] = []
+  const seenPaths = new Set<string>()
+  for (const file of files) {
+    const cleanPath = file.path.replace(/^(?:\.\/)+/, '')
+    if (!cleanPath || isSkillPackagingNoise(cleanPath)) continue
+    checkSkillPath(cleanPath)
+    if (seenPaths.has(cleanPath)) throw new Error('Duplicate file: ' + cleanPath)
+    seenPaths.add(cleanPath)
+    cleaned.push(new SkillFile(cleanPath, file.bytes))
+  }
+  if (cleaned.length === 0) {
+    throw new Error('No files found in the selected Skill package')
+  }
+
+  const sharedWrapper = stripSharedTopFolder(cleaned.map(f => f.path))
+  const unwrapped = sharedWrapper
+    ? cleaned.map(f => new SkillFile(f.path.slice(sharedWrapper.length), f.bytes))
+    : cleaned
+  const effectiveRootName = fallbackRootName.trim() ||
+    (sharedWrapper ? sharedWrapper.slice(0, -1) : '')
+
+  const entryPrefixes: string[] = []
+  const prefixSet = new Set<string>()
+  for (const file of unwrapped) {
+    const fileName = file.path.split('/').pop()
+    if (fileName !== SKILL_ENTRY) continue
+    const prefix = file.path.slice(0, -SKILL_ENTRY.length)
+    if (!prefixSet.has(prefix)) {
+      prefixSet.add(prefix)
+      entryPrefixes.push(prefix)
+    }
+  }
+  if (entryPrefixes.length === 0) {
+    throw new Error('No SKILL.md found in the selected folder or archive')
+  }
+
+  // Sort longest prefix first so nested child skills claim their own subtree before any ancestor skill.
+  const prefixesByDepth = entryPrefixes.slice().sort((a, b) => b.length - a.length)
+  const buckets = new Map<string, SkillFile[]>()
+  for (const prefix of entryPrefixes) {
+    buckets.set(prefix, [])
+  }
+  for (const file of unwrapped) {
+    let matchedPrefix: string | undefined = undefined
+    for (const prefix of prefixesByDepth) {
+      if (prefix === '' || file.path.startsWith(prefix)) {
+        matchedPrefix = prefix
+        break
+      }
+    }
+    if (matchedPrefix !== undefined) {
+      const relativePath = matchedPrefix ? file.path.slice(matchedPrefix.length) : file.path
+      if (relativePath) {
+        buckets.get(matchedPrefix)!.push(new SkillFile(relativePath, file.bytes))
+      }
+    }
+  }
+
+  const discovered: DiscoveredSkillPackage[] = []
+  const sortedPrefixes = entryPrefixes.slice().sort((a, b) => a.localeCompare(b))
+  for (const prefix of sortedPrefixes) {
+    const rawBucket = buckets.get(prefix) || []
+    if (rawBucket.length === 0) continue
+    const normalized = normalizeSkillBundle(rawBucket)
+    const entryText = skillFileText(normalized.files[0])
+    const subpath = prefix.replace(/\/+$/, '')
+    const fallbackName = deriveFallbackSkillName(subpath, effectiveRootName)
+    const meta = readSkillMetadata(entryText, fallbackName)
+    discovered.push(new DiscoveredSkillPackage(
+      meta.name,
+      meta.description,
+      subpath,
+      meta.manualOnly,
+      normalized.files
+    ))
+  }
+  if (discovered.length === 0) {
+    throw new Error('No valid Skill found in the selected folder or archive')
+  }
+  return discovered
+}
+
+export function unpackSkillTree(bytes: Uint8Array, fallbackRootName: string = ''): DiscoveredSkillPackage[] {
+  if (bytes.length > MAX_SKILL_BYTES * 2) {
+    throw new Error('Skill archive exceeds 60 MiB')
+  }
+  let count = 0
+  let total = 0
+  const names = new Set<string>()
+  const entries = unzipSync(bytes, {
+    filter: e => {
+      if (++count > MAX_SKILL_FILES * 6) throw new Error('Too many archive entries')
+      const name = e.name.replace(/^(?:\.\/)+/, '')
+      if (!name && e.name.endsWith('/')) return false
+      const directory = name.endsWith('/')
+      const path = checkSkillPath(directory ? name.slice(0, -1) : name)
+      if (directory || isSkillPackagingNoise(path)) return false
+      if (names.has(path)) throw new Error('Duplicate file: ' + path)
+      names.add(path)
+      total += e.originalSize
+      if (names.size > MAX_SKILL_FILES * 4 || total > MAX_SKILL_BYTES * 2) {
+        throw new Error('Skill tree exceeds 60 MiB or file limit')
+      }
+      return true
+    }
+  })
+  const files = Object.keys(entries).map(path => new SkillFile(path.replace(/^(?:\.\/)+/, ''), entries[path]))
+  return extractSkillTree(files, fallbackRootName)
 }

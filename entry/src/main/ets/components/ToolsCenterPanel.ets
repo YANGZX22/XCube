@@ -1,4 +1,4 @@
-import { isBuiltinSkillId } from '../config/BuiltinSkillIds'
+import { isBuiltinSkillId, SKILL_CATALOG_UPDATED } from '../config/BuiltinSkillIds'
 import { createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/AdaptiveSheetOptions'
 import { SettingsSectionHeading } from './settings/SettingsSectionHeading'
@@ -13,18 +13,19 @@ import { getBuiltinBrowserManager } from '../services/BuiltinBrowserManager'
 import { BrowserSettingsSheet } from './BrowserSettingsSheet'
 import { McpService } from '../services/McpService'
 import { picker } from '@kit.CoreFileKit'
-import { readPickedSkill } from '../services/SkillPackageStorage'
+import { readPickedSkillTree } from '../services/SkillPackageStorage'
 import { SkillDocumentsEditor, SkillDraftDocument } from './SkillDocumentsEditor'
-import { openSkillDeleteDialog, SkillDeleteDialog } from './SkillDeleteDialog'
+import { showSkillDeleteDialog } from './SkillDeleteDialog'
 import { SettingsActionButton } from './settings/SettingsActionButton'
-import { editSkillEntry, readSkillMetadata, readStoredSkillMetadata, isSkillMarkdown, SKILL_ENTRY, SkillFile, skillFileText,
+import { DiscoveredSkillPackage, editSkillEntry, readStoredSkillMetadata, isSkillMarkdown, SKILL_ENTRY, SkillFile, skillFileText,
   skillTextFile } from '../utils/SkillPackage'
-import { SkillConfig, SkillService } from '../services/SkillService'
+import { SkillBatchImportItem, SkillConfig, SkillService } from '../services/SkillService'
 import { ServiceRegistry } from '../services/ServiceRegistry'
 import {
   COMPACT_TOOL_ID,
   KNOWLEDGE_SEARCH_TOOL_ID,
   MODLENS_READ_IMAGE_TOOL_ID,
+  READ_LINKED_CONVERSATION_TOOL_ID,
   registerBuiltinTools,
   SAVED_PLACES_TOOL_ID,
   SUB_AGENT_MESSAGE_TOOL_ID,
@@ -52,6 +53,7 @@ import {
 } from '../config/RetrievalCallLimit'
 import { showSnackBar, SnackBarDisplayOptions, SnackBarTone } from '../utils/ToastUtil'
 import { getAppUiState } from '../state/AppUiState'
+import { getAppPageBackgroundColor } from './AppThemeBackgroundLayer'
 import { formatLocalizedCount, pickLocalizedText } from '../utils/LocalizedTextUtils'
 import {
   APP_MENU_BORDER_RADIUS,
@@ -59,13 +61,24 @@ import {
   createMenuSymbolIcon,
   getAppMenuOptions,
   getStaticSheetMaterial,
-  shouldUseWrappedMaterial,
-  SelectMaterialModifier
+  shouldUseWrappedMaterial
 } from '../utils/WrappedMaterialSupport'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { ChatFloatingImmersiveButton } from './ChatFloatingImmersiveButton'
 import { HDS_SHEET_CONTENT_TOP_PADDING, HdsSheetContainer } from './HdsSheetContainer'
-import { SETTINGS_FORM_VALUE_FONT_SIZE, SettingsFormSelect } from './settings/SettingsFormSelect'
+import {
+  getSheetSectionCardBg,
+  getSheetSectionCardBorder,
+  SETTINGS_FORM_FIELD_HEIGHT,
+  SETTINGS_FORM_FIELD_PADDING_X,
+  SETTINGS_FORM_FIELD_RADIUS,
+  SETTINGS_FORM_VALUE_FONT_SIZE,
+  SETTINGS_SHEET_ACTION_BUTTON_HEIGHT,
+  SETTINGS_SHEET_CARD_PADDING,
+  SETTINGS_SHEET_FIELD_GAP,
+  SETTINGS_SHEET_SECTION_GAP,
+  SettingsFormSelect
+} from './settings/SettingsFormSelect'
 import { SavedPlacesCard } from './SavedPlacesCard'
 import { EmailAccountSettingsCard } from './EmailAccountSettingsCard'
 import { DittoAvatar } from './ditto/DittoAvatar'
@@ -155,6 +168,12 @@ export struct ToolsCenterPanel {
   private originalSkillEntry: string = ''
   private skillResources: SkillFile[] = []
   @Local isSavingSkill: boolean = false
+  @Local showSkillTreeImportSheet: boolean = false
+  @Local skillTreeImportCandidates: DiscoveredSkillPackage[] = []
+  @Local skillTreeImportSelectedKeys: string[] = []
+  @Local skillTreeImportGroupName: string = ''
+  @Local skillTreeImportOverwrite: boolean = false
+  @Local isImportingSkillTree: boolean = false
   @Local mcpServers: McpServerConfig[] = []
   @Local showMcpServerSheet: boolean = false
   @Local editingMcpServerId: string = ''
@@ -224,8 +243,17 @@ export struct ToolsCenterPanel {
     showSnackBar(this.getUIContext(), options)
   }
 
+  private readonly onSkillCatalogUpdated = (): void => {
+    void this.loadSkills()
+  }
+
   aboutToAppear(): void {
+    this.getUIContext().getHostContext()?.eventHub.on(SKILL_CATALOG_UPDATED, this.onSkillCatalogUpdated)
     this.loadData()
+  }
+
+  aboutToDisappear(): void {
+    this.getUIContext().getHostContext()?.eventHub.off(SKILL_CATALOG_UPDATED, this.onSkillCatalogUpdated)
   }
 
   private syncBuiltinToolsFromRegistry(): void {
@@ -237,7 +265,8 @@ export struct ToolsCenterPanel {
       if (allTools[i].sourceType === ToolSourceType.BUILTIN && allTools[i].id !== this.searchToolId &&
         allTools[i].id !== USE_SKILL_TOOL_ID && allTools[i].id !== KNOWLEDGE_SEARCH_TOOL_ID &&
         allTools[i].id !== COMPACT_TOOL_ID && allTools[i].id !== SUB_AGENT_RESULT_TOOL_ID &&
-        allTools[i].id !== SUB_AGENT_MESSAGE_TOOL_ID && allTools[i].id !== SAVED_PLACES_TOOL_ID) {
+        allTools[i].id !== SUB_AGENT_MESSAGE_TOOL_ID && allTools[i].id !== SAVED_PLACES_TOOL_ID &&
+        allTools[i].id !== READ_LINKED_CONVERSATION_TOOL_ID) {
         builtin.push(allTools[i])
       }
     }
@@ -669,7 +698,43 @@ export struct ToolsCenterPanel {
   }
 
   private async loadSkills(): Promise<void> {
-    this.skills = [...await this.skillService.loadSkills()]
+    const loaded = await this.skillService.loadSkills()
+    const existingById = new Map<string, SkillConfig>()
+    for (let i = 0; i < this.skills.length; i++) {
+      existingById.set(this.skills[i].id, this.skills[i])
+    }
+    let structureChanged = loaded.length !== this.skills.length
+    const reconciled: SkillConfig[] = []
+    for (let i = 0; i < loaded.length; i++) {
+      const next = loaded[i]
+      const existing = existingById.get(next.id)
+      if (existing !== undefined) {
+        if (existing.name !== next.name) existing.name = next.name
+        if (existing.description !== next.description) existing.description = next.description
+        if (existing.content !== next.content) existing.content = next.content
+        if (existing.enabled !== next.enabled) existing.enabled = next.enabled
+        if (existing.createdAt !== next.createdAt) existing.createdAt = next.createdAt
+        if (existing.updatedAt !== next.updatedAt) existing.updatedAt = next.updatedAt
+        if (existing.groupName !== next.groupName) {
+          existing.groupName = next.groupName
+          structureChanged = true
+        }
+        if (existing.sourcePath !== next.sourcePath) existing.sourcePath = next.sourcePath
+        existing.bundleKey = next.bundleKey
+        existing.manualOnly = next.manualOnly
+        existing.paths = next.paths
+        reconciled.push(existing)
+      } else {
+        reconciled.push(next)
+        structureChanged = true
+      }
+      if (!structureChanged && this.skills[i].id !== next.id) {
+        structureChanged = true
+      }
+    }
+    if (structureChanged) {
+      this.skills = reconciled
+    }
   }
 
   private getEnabledSkillCount(): number {
@@ -736,6 +801,78 @@ export struct ToolsCenterPanel {
     }
   }
 
+  private skillTreeCandidateKey(candidate: DiscoveredSkillPackage, index: number): string {
+    return candidate.subpath !== '' ? candidate.subpath : `${candidate.name}_${index}`
+  }
+
+  private isSkillTreeCandidateSelected(candidate: DiscoveredSkillPackage, index: number): boolean {
+    return this.skillTreeImportSelectedKeys.includes(this.skillTreeCandidateKey(candidate, index))
+  }
+
+  private toggleSkillTreeCandidate(candidate: DiscoveredSkillPackage, index: number): void {
+    const key = this.skillTreeCandidateKey(candidate, index)
+    if (this.skillTreeImportSelectedKeys.includes(key)) {
+      this.skillTreeImportSelectedKeys = this.skillTreeImportSelectedKeys.filter((item: string): boolean => item !== key)
+    } else {
+      this.skillTreeImportSelectedKeys = [...this.skillTreeImportSelectedKeys, key]
+    }
+  }
+
+  private toggleSelectAllSkillTreeCandidates(): void {
+    if (this.skillTreeImportSelectedKeys.length === this.skillTreeImportCandidates.length) {
+      this.skillTreeImportSelectedKeys = []
+      return
+    }
+    const keys: string[] = []
+    for (let i = 0; i < this.skillTreeImportCandidates.length; i++) {
+      keys.push(this.skillTreeCandidateKey(this.skillTreeImportCandidates[i], i))
+    }
+    this.skillTreeImportSelectedKeys = keys
+  }
+
+  private async handleConfirmSkillTreeImport(): Promise<void> {
+    if (this.isImportingSkillTree || this.skillTreeImportSelectedKeys.length === 0) {
+      return
+    }
+    const selectedItems: SkillBatchImportItem[] = []
+    const groupName = this.skillTreeImportGroupName.trim()
+    for (let i = 0; i < this.skillTreeImportCandidates.length; i++) {
+      const candidate = this.skillTreeImportCandidates[i]
+      if (!this.isSkillTreeCandidateSelected(candidate, i)) {
+        continue
+      }
+      selectedItems.push({
+        name: candidate.name,
+        description: candidate.description,
+        files: candidate.files,
+        enabled: true,
+        groupName: groupName,
+        sourcePath: candidate.subpath
+      })
+    }
+    if (selectedItems.length === 0) {
+      return
+    }
+    this.isImportingSkillTree = true
+    try {
+      const result = await this.skillService.saveSkillPackagesBatch(selectedItems, this.skillTreeImportOverwrite)
+      await this.loadSkills()
+      this.showSkillTreeImportSheet = false
+      this.skillTreeImportCandidates = []
+      this.skillTreeImportSelectedKeys = []
+      const msg = pickLocalizedText(
+        `已导入 ${result.importedCount} 个 Skill` + (result.overwrittenCount > 0 ? `（更新 ${result.overwrittenCount} 个）` : ''),
+        `Imported ${result.importedCount} Skills` + (result.overwrittenCount > 0 ? ` (${result.overwrittenCount} updated)` : '')
+      )
+      this.showToolsSnack(msg, 2500, SnackBarTone.SUCCESS)
+    } catch (error) {
+      this.showToolsSnack(pickLocalizedText('批量导入失败', 'Batch import failed') + ' · ' + (error as Error).message,
+        3500, SnackBarTone.ERROR)
+    } finally {
+      this.isImportingSkillTree = false
+    }
+  }
+
   private async importSkill(directory: boolean): Promise<void> {
     if (this.isOpeningSkill) return
     this.isOpeningSkill = true
@@ -748,11 +885,24 @@ export struct ToolsCenterPanel {
       else options.fileSuffixFilters = ['Skill|.zip,.skill,.md']
       const uris = await new picker.DocumentViewPicker(context).select(options)
       if (!uris.length) return
-      const picked = await readPickedSkill(uris[0], directory)
-      const metadata = readSkillMetadata(skillFileText(picked.files[0]), picked.name)
-      const skill = new SkillConfig('', metadata.name, metadata.description)
-      skill.manualOnly = metadata.manualOnly
-      this.prepareSkill(skill, picked.files, false)
+      const picked = await readPickedSkillTree(uris[0], directory)
+      if (picked.skills.length === 1) {
+        const only = picked.skills[0]
+        const skill = new SkillConfig('', only.name, only.description)
+        skill.manualOnly = only.manualOnly
+        skill.sourcePath = only.subpath
+        this.prepareSkill(skill, only.files, false)
+        return
+      }
+      const allKeys: string[] = []
+      for (let i = 0; i < picked.skills.length; i++) {
+        allKeys.push(this.skillTreeCandidateKey(picked.skills[i], i))
+      }
+      this.skillTreeImportCandidates = picked.skills
+      this.skillTreeImportSelectedKeys = allKeys
+      this.skillTreeImportGroupName = picked.rootName
+      this.skillTreeImportOverwrite = false
+      this.showSkillTreeImportSheet = true
     } catch (error) {
       if (!/cancel/i.test((error as Error).message ?? '')) {
         this.showToolsSnack(pickLocalizedText('导入失败', 'Import failed') + ' · ' + (error as Error).message,
@@ -802,7 +952,18 @@ export struct ToolsCenterPanel {
   }
 
   private updateSkillEnabled(skillId: string, enabled: boolean): void {
+    const target = this.skills.find((item: SkillConfig): boolean => item.id === skillId)
+    const previous = target ? target.enabled : !enabled
+    if (target && target.enabled === enabled) {
+      return
+    }
+    if (target) {
+      target.enabled = enabled
+    }
     this.performUpdateSkillEnabled(skillId, enabled).catch((error: Object): void => {
+      if (target) {
+        target.enabled = previous
+      }
       console.error('ToolsCenterPanel', `Failed to update skill state: ${JSON.stringify(error)}`)
       this.showToolsSnack(pickLocalizedText('更新 Skill 状态失败', 'Failed to update Skill state'),
         2000, SnackBarTone.ERROR)
@@ -811,21 +972,44 @@ export struct ToolsCenterPanel {
 
   private async performUpdateSkillEnabled(skillId: string, enabled: boolean): Promise<void> {
     await this.skillService.setSkillEnabled(skillId, enabled)
-    await this.loadSkills()
   }
 
-  @Builder
-  private DeleteSkillDialog(skillId: string, dialogId: number) {
-    SkillDeleteDialog({
-      dialogId: dialogId,
-      title: pickLocalizedText('删除 Skill', 'Delete Skill'),
-      message: pickLocalizedText('删除后模型将无法再读取该 Skill。', 'The model will no longer be able to read it.'),
-      onDelete: (): void => this.deleteSkill(skillId)
+  private updateSkillGroupEnabled(groupName: string, enabled: boolean): void {
+    const previousStates: Map<string, boolean> = new Map()
+    let changed = false
+    for (let i = 0; i < this.skills.length; i++) {
+      const item = this.skills[i]
+      if (!isBuiltinSkillId(item.id) && !item.manualOnly && item.groupName === groupName) {
+        previousStates.set(item.id, item.enabled)
+        if (item.enabled !== enabled) {
+          item.enabled = enabled
+          changed = true
+        }
+      }
+    }
+    if (!changed) {
+      return
+    }
+    this.skillService.setSkillGroupEnabled(groupName, enabled).catch((error: Object): void => {
+      for (let i = 0; i < this.skills.length; i++) {
+        const prev = previousStates.get(this.skills[i].id)
+        if (prev !== undefined) {
+          this.skills[i].enabled = prev
+        }
+      }
+      console.error('ToolsCenterPanel', `Failed to update skill group state: ${JSON.stringify(error)}`)
+      this.showToolsSnack(pickLocalizedText('更新分组状态失败', 'Failed to update Skill group state'),
+        2000, SnackBarTone.ERROR)
     })
   }
 
   private handleDeleteSkill(skillId: string): void {
-    openSkillDeleteDialog(this.getUIContext(), (dialogId: number): void => this.DeleteSkillDialog(skillId, dialogId))
+    showSkillDeleteDialog(
+      this.getUIContext(),
+      pickLocalizedText('删除 Skill', 'Delete Skill'),
+      pickLocalizedText('删除后模型将无法再读取该 Skill。', 'The model will no longer be able to read it.'),
+      (): void => this.deleteSkill(skillId)
+    )
   }
 
   private deleteSkill(skillId: string): void {
@@ -1610,10 +1794,11 @@ export struct ToolsCenterPanel {
       titleFont: getSettingsTypography().pageTitle,
       titleColor: getAppUiState().themeTextPrimary,
       showTrailing: true,
+      trailingEnabled: !this.isSavingModLens,
+      trailingLoading: this.isSavingModLens,
       trailingColor: this.themePrimary,
       fillHeight: true,
       overlayTitleBar: true,
-      backgroundColorValue: getAppUiState().themeBackground,
       onBack: (): void => {
         this.enableModLensAfterSave = false
         this.showModLensConfigSheet = false
@@ -1623,7 +1808,7 @@ export struct ToolsCenterPanel {
       }
     }) {
       Scroll() {
-        Column({ space: 16 }) {
+        Column({ space: SETTINGS_SHEET_SECTION_GAP }) {
           Text(pickLocalizedText(
             '连接图片识别服务，读取图片内容。',
             'Connect an image recognition service to read image content.'
@@ -1632,15 +1817,16 @@ export struct ToolsCenterPanel {
             .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
             .fontColor($r('app.color.text_caption'))
             .width('100%')
+            .padding({ left: 4, right: 4 })
 
-          ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+          Column({ space: SETTINGS_SHEET_FIELD_GAP }) {
             Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
               Text(pickLocalizedText('网关地址', 'Gateway URL'))
                 .font(getSettingsTypography().fieldLabel)
                 .fontColor($r('app.color.text_secondary'))
                 .width('100%')
 
-              ImmersiveFieldSurface({ cornerRadius: 10 }) {
+              ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
                 TextInput({
                   text: this.modLensGatewayUrl,
                   placeholder: MODLENS_DEFAULT_GATEWAY_URL
@@ -1651,10 +1837,11 @@ export struct ToolsCenterPanel {
                     this.modLensGatewayUrl = value
                     this.modLensConnectionMessage = ''
                   })
-                  .fontSize(13)
-                  .height(42)
-                  .borderRadius(10)
-                  .padding({ left: 12, right: 12 })
+                  .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                  .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                  .height(SETTINGS_FORM_FIELD_HEIGHT)
+                  .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                  .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
               }
 
               Text(pickLocalizedText(
@@ -1667,19 +1854,15 @@ export struct ToolsCenterPanel {
                 .width('100%')
             }
             .width('100%')
-            .padding(14)
-            .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-            .backgroundColor(Color.Transparent)
-          }
+            .alignItems(HorizontalAlign.Start)
 
-          ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
             Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
               Text(pickLocalizedText('Bearer 令牌（推荐）', 'Bearer token (recommended)'))
                 .font(getSettingsTypography().fieldLabel)
                 .fontColor($r('app.color.text_secondary'))
                 .width('100%')
 
-              ImmersiveFieldSurface({ cornerRadius: 10 }) {
+              ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
                 TextInput({
                   text: this.modLensGatewayToken,
                   placeholder: pickLocalizedText('输入网关访问令牌', 'Enter the gateway access token')
@@ -1692,55 +1875,70 @@ export struct ToolsCenterPanel {
                   })
                   .type(InputType.Password)
                   .enableAutoFill(false)
-                  .fontSize(13)
-                  .height(42)
-                  .borderRadius(10)
-                  .padding({ left: 12, right: 12 })
+                  .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                  .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                  .height(SETTINGS_FORM_FIELD_HEIGHT)
+                  .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                  .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
               }
             }
             .width('100%')
-            .padding(14)
-            .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-            .backgroundColor(Color.Transparent)
+            .alignItems(HorizontalAlign.Start)
           }
+          .width('100%')
+          .padding(SETTINGS_SHEET_CARD_PADDING)
+          .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+          .backgroundColor(getSheetSectionCardBg(this.isDarkMode))
+          .border({ width: 0.5, color: getSheetSectionCardBorder(this.isDarkMode) })
 
-          Text(pickLocalizedText(
-            '使用识别服务时，图片会发送至网关及其配置的服务商。',
-            'Images sent for recognition go to the gateway and its configured provider.'
-          ))
-            .font(getSettingsTypography().subtitle)
-            .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-            .fontColor('#D98400')
-            .width('100%')
-            .padding(12)
-            .borderRadius(12)
-            .backgroundColor(withColorAlpha('#D98400', '1A'))
+          Row({ space: 10 }) {
+            SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+              .fontSize(15)
+              .fontColor([this.isDarkMode ? '#FBBF24' : '#B85A00'])
+              .margin({ top: 2 })
+              .flexShrink(0)
 
-          Button(this.isTestingModLens
-            ? pickLocalizedText('正在测试…', 'Testing…')
-            : pickLocalizedText('测试连接', 'Test connection'))
-            .width('100%')
-            .height(42)
-            .type(ButtonType.Capsule)
-            .stateEffect(false)
-            .enabled(!this.isTestingModLens && !this.isSavingModLens)
-            .backgroundColor(this.themePrimary)
-            .fontColor(Color.White)
-            .onClick(() => {
+            Text(pickLocalizedText(
+              '使用识别服务时，图片会发送至网关及其配置的服务商。',
+              'Images sent for recognition go to the gateway and its configured provider.'
+            ))
+              .font(getSettingsTypography().subtitle)
+              .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+              .fontColor(this.isDarkMode ? '#FDE68A' : '#8A4B08')
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Top)
+          .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+          .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+          .backgroundColor(this.isDarkMode ? '#29B85A00' : '#FFF6E8')
+          .border({ width: 0.5, color: this.isDarkMode ? '#44FBBF24' : '#26B85A00' })
+
+          SettingsActionButton({
+            label: this.isTestingModLens
+              ? pickLocalizedText('正在测试…', 'Testing…')
+              : pickLocalizedText('测试连接', 'Test connection'),
+            buttonHeight: SETTINGS_SHEET_ACTION_BUTTON_HEIGHT,
+            foreground: this.themePrimary,
+            tint: withColorAlpha(this.themePrimary, '30'),
+            isEnabled: !this.isTestingModLens && !this.isSavingModLens,
+            onActivate: (): void => {
               this.handleTestModLensConnection()
-            })
+            }
+          })
 
           if (this.modLensConnectionMessage !== '') {
             Text(this.modLensConnectionMessage)
               .font(getSettingsTypography().subtitle)
               .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-              .fontColor(this.modLensConnectionOk ? this.themePrimary : '#D9485F')
+              .fontColor(this.modLensConnectionOk ? this.themePrimary : $r('app.color.status_error'))
               .width('100%')
+              .padding({ left: 4, right: 4 })
               .textAlign(TextAlign.Start)
           }
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: HDS_SHEET_CONTENT_TOP_PADDING, bottom: 24 })
+        .padding({ left: 16, right: 16, top: HDS_SHEET_CONTENT_TOP_PADDING, bottom: 28 })
       }
       .width('100%')
       .height('100%')
@@ -1766,14 +1964,15 @@ export struct ToolsCenterPanel {
         this.handleSaveAndCloseSearchSettings()
       }
     }) {
-      Column() {
+      Column({ space: SETTINGS_SHEET_SECTION_GAP }) {
         Text($r('app.string.search_service_config_desc'))
-            .font(getSettingsTypography().subtitle)
-            .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-            .fontColor($r('app.color.text_caption'))
-            .width('100%')
-            .margin({ bottom: 10 })
+          .font(getSettingsTypography().subtitle)
+          .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+          .fontColor($r('app.color.text_caption'))
+          .width('100%')
+          .padding({ left: 4, right: 4 })
 
+        Column({ space: SETTINGS_SHEET_FIELD_GAP }) {
           SettingsFormSelect({
             label: $r('app.string.search_engine'),
             options: this.searchEngineOptions,
@@ -1782,234 +1981,308 @@ export struct ToolsCenterPanel {
             onSelect: (index: number, value: string): void => this.handleSearchEngineSelect(index, value)
           })
 
-          if (this.searchEngine === SearchEngine.BRAVE) {
-            ImmersiveFieldSurface({ cornerRadius: 10, layoutMargin: { top: 8 } }) {
-              TextInput({ text: this.searchBraveApiKey, placeholder: 'Brave Search API Key' })
-                .width('100%')
-                .backgroundColor(Color.Transparent)
-                .onChange((value: string) => {
-                  this.searchBraveApiKey = value
-                })
-                .type(InputType.Password)
-                .enableAutoFill(false)
-                .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
-                .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-                .height(40)
-                .borderRadius(10)
-                .padding({ left: 12, right: 12 })
-            }
-          }
-
-          if (this.searchEngine === SearchEngine.TAVILY) {
-            ImmersiveFieldSurface({ cornerRadius: 10, layoutMargin: { top: 8 } }) {
-              TextInput({ text: this.searchTavilyApiKey, placeholder: 'Tavily API Key' })
-                .width('100%')
-                .backgroundColor(Color.Transparent)
-                .onChange((value: string) => {
-                  this.searchTavilyApiKey = value
-                })
-                .type(InputType.Password)
-                .enableAutoFill(false)
-                .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
-                .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-                .height(40)
-                .borderRadius(10)
-                .padding({ left: 12, right: 12 })
-            }
-
-            ImmersiveFieldSurface({ cornerRadius: 10, layoutMargin: { top: 8 } }) {
-              TextInput({ text: this.searchTavilyBaseUrl, placeholder: $r('app.string.search_tavily_base_url') })
-                .width('100%')
-                .backgroundColor(Color.Transparent)
-                .onChange((value: string) => {
-                  this.searchTavilyBaseUrl = value
-                })
-                .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
-                .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-                .height(40)
-                .borderRadius(10)
-                .padding({ left: 12, right: 12 })
-            }
-
-            Text($r('app.string.search_tavily_base_url_hint'))
-              .font(getSettingsTypography().subtitle)
-              .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-              .fontColor($r('app.color.text_caption'))
+            if (this.searchEngine === SearchEngine.BRAVE) {
+              Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
+                Text('Brave Search API Key')
+                  .font(getSettingsTypography().fieldLabel)
+                  .fontColor($r('app.color.text_secondary'))
+                  .width('100%')
+                ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
+                  TextInput({ text: this.searchBraveApiKey, placeholder: 'Brave Search API Key' })
+                    .width('100%')
+                    .backgroundColor(Color.Transparent)
+                    .onChange((value: string) => {
+                      this.searchBraveApiKey = value
+                    })
+                    .type(InputType.Password)
+                    .enableAutoFill(false)
+                    .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                    .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                    .height(SETTINGS_FORM_FIELD_HEIGHT)
+                    .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                    .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
+                }
+              }
               .width('100%')
-              .margin({ top: 6 })
-          }
-
-          if (this.searchEngine === SearchEngine.EXA) {
-            ImmersiveFieldSurface({ cornerRadius: 10, layoutMargin: { top: 8 } }) {
-              TextInput({ text: this.searchExaApiKey, placeholder: $r('app.string.search_exa_api_key') })
-                .width('100%')
-                .backgroundColor(Color.Transparent)
-                .onChange((value: string) => {
-                  this.searchExaApiKey = value
-                })
-                .type(InputType.Password)
-                .enableAutoFill(false)
-                .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
-                .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-                .height(40)
-                .borderRadius(10)
-                .padding({ left: 12, right: 12 })
+              .alignItems(HorizontalAlign.Start)
             }
 
-            ImmersiveFieldSurface({ cornerRadius: 10, layoutMargin: { top: 8 } }) {
-              TextInput({ text: this.searchExaBaseUrl, placeholder: $r('app.string.search_exa_base_url') })
-                .width('100%')
-                .backgroundColor(Color.Transparent)
-                .onChange((value: string) => {
-                  this.searchExaBaseUrl = value
-                })
-                .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
-                .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-                .height(40)
-                .borderRadius(10)
-                .padding({ left: 12, right: 12 })
-            }
-          }
-
-          if (this.searchEngine === SearchEngine.BOCHA) {
-            ImmersiveFieldSurface({ cornerRadius: 10, layoutMargin: { top: 8 } }) {
-              TextInput({ text: this.searchBochaApiKey, placeholder: '博查(Bocha) API Key' })
-                .width('100%')
-                .backgroundColor(Color.Transparent)
-                .onChange((value: string) => {
-                  this.searchBochaApiKey = value
-                })
-                .type(InputType.Password)
-                .enableAutoFill(false)
-                .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
-                .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-                .height(40)
-                .borderRadius(10)
-                .padding({ left: 12, right: 12 })
-            }
-
-            ImmersiveFieldSurface({ cornerRadius: 10, layoutMargin: { top: 8 } }) {
-              TextInput({ text: this.searchBochaBaseUrl, placeholder: 'https://api.bochaai.com' })
-                .width('100%')
-                .backgroundColor(Color.Transparent)
-                .onChange((value: string) => {
-                  this.searchBochaBaseUrl = value
-                })
-                .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
-                .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-                .height(40)
-                .borderRadius(10)
-                .padding({ left: 12, right: 12 })
-            }
-          }
-
-          if (this.searchEngine === SearchEngine.DEEPSEEK) {
-            Row() {
-              Text(pickLocalizedText('自动匹配 DeepSeek 服务商', 'Auto-match DeepSeek provider'))
-                .font(getSettingsTypography().itemTitle)
-                .fontColor(getAppUiState().themeTextPrimary)
-                .layoutWeight(1)
-
-              Toggle({ type: ToggleType.Switch, isOn: this.searchDeepSeekUseCurrentProvider })
-                .selectedColor(this.themePrimary)
-                .systemMaterial(createAppImmersiveMaterial())
-                .switchPointColor(Color.White)
-                .onChange((value: boolean) => {
-                  this.searchDeepSeekUseCurrentProvider = value
-                })
-            }
-            .width('100%')
-            .margin({ top: 10 })
-
-            if (this.searchDeepSeekUseCurrentProvider) {
-              Text(pickLocalizedText(
-                '请求保存在服务商管理 DeepSeek 官方 Anthropic 端点',
-                'Auto mode calls the official DeepSeek Anthropic endpoint.'
-              ))
-                .font(getSettingsTypography().subtitle)
-                .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                .fontColor($r('app.color.text_caption'))
-                .width('100%')
-                .margin({ top: 8 })
-            } else {
-              ImmersiveFieldSurface({ cornerRadius: 10, layoutMargin: { top: 8 } }) {
-                TextInput({ text: this.searchDeepSeekApiKey, placeholder: 'DeepSeek Web Search API Key' })
+            if (this.searchEngine === SearchEngine.TAVILY) {
+              Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
+                Text('Tavily API Key')
+                  .font(getSettingsTypography().fieldLabel)
+                  .fontColor($r('app.color.text_secondary'))
                   .width('100%')
-                  .backgroundColor(Color.Transparent)
-                  .onChange((value: string) => {
-                    this.searchDeepSeekApiKey = value
-                  })
-                  .type(InputType.Password)
-                  .enableAutoFill(false)
-                  .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
-                  .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-                  .height(40)
-                  .borderRadius(10)
-                  .padding({ left: 12, right: 12 })
+                ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
+                  TextInput({ text: this.searchTavilyApiKey, placeholder: 'Tavily API Key' })
+                    .width('100%')
+                    .backgroundColor(Color.Transparent)
+                    .onChange((value: string) => {
+                      this.searchTavilyApiKey = value
+                    })
+                    .type(InputType.Password)
+                    .enableAutoFill(false)
+                    .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                    .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                    .height(SETTINGS_FORM_FIELD_HEIGHT)
+                    .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                    .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
+                }
               }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
 
-              ImmersiveFieldSurface({ cornerRadius: 10, layoutMargin: { top: 8 } }) {
-                TextInput({
-                  text: this.searchDeepSeekBaseUrl,
-                  placeholder: DEEPSEEK_WEB_SEARCH_DEFAULT_BASE_URL
-                })
+              Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
+                Text($r('app.string.search_tavily_base_url'))
+                  .font(getSettingsTypography().fieldLabel)
+                  .fontColor($r('app.color.text_secondary'))
                   .width('100%')
-                  .backgroundColor(Color.Transparent)
-                  .onChange((value: string) => {
-                    this.searchDeepSeekBaseUrl = value
-                  })
-                  .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
-                  .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-                  .height(40)
-                  .borderRadius(10)
-                  .padding({ left: 12, right: 12 })
-              }
-
-              Text(pickLocalizedText(
-                '填写 Anthropic 兼容接口前缀，默认请求 /anthropic/v1/messages。',
-                'Enter an Anthropic-compatible API prefix; the default calls /anthropic/v1/messages.'
-              ))
-                .font(getSettingsTypography().subtitle)
-                .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                .fontColor($r('app.color.text_caption'))
-                .width('100%')
-                .margin({ top: 6 })
-            }
-          }
-
-          if (this.searchEngine === SearchEngine.BING) {
-            Row() {
-              Column() {
-                Text($r('app.string.search_query_optimization'))
-                  .font(getSettingsTypography().itemTitle)
-                  .fontColor(getAppUiState().themeTextPrimary)
-                  .width('100%')
-
-                Text($r('app.string.search_query_optimization_hint'))
+                ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
+                  TextInput({ text: this.searchTavilyBaseUrl, placeholder: $r('app.string.search_tavily_base_url') })
+                    .width('100%')
+                    .backgroundColor(Color.Transparent)
+                    .onChange((value: string) => {
+                      this.searchTavilyBaseUrl = value
+                    })
+                    .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                    .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                    .height(SETTINGS_FORM_FIELD_HEIGHT)
+                    .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                    .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
+                }
+                Text($r('app.string.search_tavily_base_url_hint'))
                   .font(getSettingsTypography().subtitle)
                   .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
                   .fontColor($r('app.color.text_caption'))
                   .width('100%')
-                  .margin({ top: 2, right: 8 })
               }
+              .width('100%')
               .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-
-              Toggle({ type: ToggleType.Switch, isOn: this.searchQueryOptimizationEnabled })
-                .selectedColor(this.themePrimary)
-                .systemMaterial(createAppImmersiveMaterial())
-                .switchPointColor(Color.White)
-                .onChange((value: boolean) => {
-                  this.searchQueryOptimizationEnabled = value
-                })
             }
-            .width('100%')
-            .margin({ top: 10 })
+
+            if (this.searchEngine === SearchEngine.EXA) {
+              Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
+                Text($r('app.string.search_exa_api_key'))
+                  .font(getSettingsTypography().fieldLabel)
+                  .fontColor($r('app.color.text_secondary'))
+                  .width('100%')
+                ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
+                  TextInput({ text: this.searchExaApiKey, placeholder: $r('app.string.search_exa_api_key') })
+                    .width('100%')
+                    .backgroundColor(Color.Transparent)
+                    .onChange((value: string) => {
+                      this.searchExaApiKey = value
+                    })
+                    .type(InputType.Password)
+                    .enableAutoFill(false)
+                    .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                    .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                    .height(SETTINGS_FORM_FIELD_HEIGHT)
+                    .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                    .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
+                }
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+
+              Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
+                Text($r('app.string.search_exa_base_url'))
+                  .font(getSettingsTypography().fieldLabel)
+                  .fontColor($r('app.color.text_secondary'))
+                  .width('100%')
+                ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
+                  TextInput({ text: this.searchExaBaseUrl, placeholder: $r('app.string.search_exa_base_url') })
+                    .width('100%')
+                    .backgroundColor(Color.Transparent)
+                    .onChange((value: string) => {
+                      this.searchExaBaseUrl = value
+                    })
+                    .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                    .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                    .height(SETTINGS_FORM_FIELD_HEIGHT)
+                    .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                    .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
+                }
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+            }
+
+            if (this.searchEngine === SearchEngine.BOCHA) {
+              Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
+                Text('博查(Bocha) API Key')
+                  .font(getSettingsTypography().fieldLabel)
+                  .fontColor($r('app.color.text_secondary'))
+                  .width('100%')
+                ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
+                  TextInput({ text: this.searchBochaApiKey, placeholder: '博查(Bocha) API Key' })
+                    .width('100%')
+                    .backgroundColor(Color.Transparent)
+                    .onChange((value: string) => {
+                      this.searchBochaApiKey = value
+                    })
+                    .type(InputType.Password)
+                    .enableAutoFill(false)
+                    .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                    .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                    .height(SETTINGS_FORM_FIELD_HEIGHT)
+                    .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                    .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
+                }
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+
+              Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
+                Text('Base URL')
+                  .font(getSettingsTypography().fieldLabel)
+                  .fontColor($r('app.color.text_secondary'))
+                  .width('100%')
+                ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
+                  TextInput({ text: this.searchBochaBaseUrl, placeholder: 'https://api.bochaai.com' })
+                    .width('100%')
+                    .backgroundColor(Color.Transparent)
+                    .onChange((value: string) => {
+                      this.searchBochaBaseUrl = value
+                    })
+                    .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                    .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                    .height(SETTINGS_FORM_FIELD_HEIGHT)
+                    .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                    .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
+                }
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+            }
+
+            if (this.searchEngine === SearchEngine.DEEPSEEK) {
+              Row() {
+                Text(pickLocalizedText('自动匹配 DeepSeek 服务商', 'Auto-match DeepSeek provider'))
+                  .font(getSettingsTypography().itemTitle)
+                  .fontColor(getAppUiState().themeTextPrimary)
+                  .layoutWeight(1)
+
+                Toggle({ type: ToggleType.Switch, isOn: this.searchDeepSeekUseCurrentProvider })
+                  .selectedColor(this.themePrimary)
+                  .systemMaterial(createAppImmersiveMaterial())
+                  .switchPointColor(Color.White)
+                  .onChange((value: boolean) => {
+                    this.searchDeepSeekUseCurrentProvider = value
+                  })
+              }
+              .width('100%')
+              .padding({ top: 2 })
+
+              if (this.searchDeepSeekUseCurrentProvider) {
+                Text(pickLocalizedText(
+                  '请求保存在服务商管理 DeepSeek 官方 Anthropic 端点',
+                  'Auto mode calls the official DeepSeek Anthropic endpoint.'
+                ))
+                  .font(getSettingsTypography().subtitle)
+                  .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                  .fontColor($r('app.color.text_caption'))
+                  .width('100%')
+              } else {
+                Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
+                  Text('DeepSeek Web Search API Key')
+                    .font(getSettingsTypography().fieldLabel)
+                    .fontColor($r('app.color.text_secondary'))
+                    .width('100%')
+                  ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
+                    TextInput({ text: this.searchDeepSeekApiKey, placeholder: 'DeepSeek Web Search API Key' })
+                      .width('100%')
+                      .backgroundColor(Color.Transparent)
+                      .onChange((value: string) => {
+                        this.searchDeepSeekApiKey = value
+                      })
+                      .type(InputType.Password)
+                      .enableAutoFill(false)
+                      .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                      .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                      .height(SETTINGS_FORM_FIELD_HEIGHT)
+                      .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                      .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
+                  }
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+
+                Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
+                  Text('Base URL')
+                    .font(getSettingsTypography().fieldLabel)
+                    .fontColor($r('app.color.text_secondary'))
+                    .width('100%')
+                  ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
+                    TextInput({
+                      text: this.searchDeepSeekBaseUrl,
+                      placeholder: DEEPSEEK_WEB_SEARCH_DEFAULT_BASE_URL
+                    })
+                      .width('100%')
+                      .backgroundColor(Color.Transparent)
+                      .onChange((value: string) => {
+                        this.searchDeepSeekBaseUrl = value
+                      })
+                      .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                      .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                      .height(SETTINGS_FORM_FIELD_HEIGHT)
+                      .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                      .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
+                  }
+                  Text(pickLocalizedText(
+                    '填写 Anthropic 兼容接口前缀，默认请求 /anthropic/v1/messages。',
+                    'Enter an Anthropic-compatible API prefix; the default calls /anthropic/v1/messages.'
+                  ))
+                    .font(getSettingsTypography().subtitle)
+                    .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                    .fontColor($r('app.color.text_caption'))
+                    .width('100%')
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Start)
+              }
+            }
+
+            if (this.searchEngine === SearchEngine.BING) {
+              Row() {
+                Column({ space: 2 }) {
+                  Text($r('app.string.search_query_optimization'))
+                    .font(getSettingsTypography().itemTitle)
+                    .fontColor(getAppUiState().themeTextPrimary)
+                    .width('100%')
+
+                  Text($r('app.string.search_query_optimization_hint'))
+                    .font(getSettingsTypography().subtitle)
+                    .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                    .fontColor($r('app.color.text_caption'))
+                    .width('100%')
+                    .padding({ right: 8 })
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+
+                Toggle({ type: ToggleType.Switch, isOn: this.searchQueryOptimizationEnabled })
+                  .selectedColor(this.themePrimary)
+                  .systemMaterial(createAppImmersiveMaterial())
+                  .switchPointColor(Color.White)
+                  .onChange((value: boolean) => {
+                    this.searchQueryOptimizationEnabled = value
+                  })
+              }
+              .width('100%')
+              .padding({ top: 2 })
+            }
           }
-        }
+          .width('100%')
+          .padding(SETTINGS_SHEET_CARD_PADDING)
+          .alignItems(HorizontalAlign.Start)
+          .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+          .backgroundColor(getSheetSectionCardBg(this.isDarkMode))
+          .border({ width: 0.5, color: getSheetSectionCardBorder(this.isDarkMode) })
+      }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
-      .padding({ left: 16, right: 16, top: 4, bottom: 24 })
+      .padding({ left: 16, right: 16, top: 8, bottom: 24 })
     }
   }
 
@@ -2025,7 +2298,6 @@ export struct ToolsCenterPanel {
       trailingColor: this.themePrimary,
       fillHeight: true,
       overlayTitleBar: true,
-      backgroundColorValue: getAppUiState().themeBackground,
       onBack: (): void => {
         this.showMcpServerSheet = false
       },
@@ -2034,101 +2306,99 @@ export struct ToolsCenterPanel {
       }
     }) {
       Scroll() {
-        Column({ space: 14 }) {
-          ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
-            Column({ space: 12 }) {
-              Row({ space: 12 }) {
-                Column() {
-                  SymbolGlyph($r('sys.symbol.cloud'))
-                    .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-                    .fontSize(22)
-                    .fontColor([this.themePrimary])
-                }
-                .width(46)
-                .height(46)
-                .borderRadius(16)
-                .backgroundColor(withColorAlpha(this.themePrimary, this.isDarkMode ? '26' : '12'))
-                .justifyContent(FlexAlign.Center)
-
-                Column({ space: 4 }) {
-                  Row({ space: 8 }) {
-                    Text(this.getMcpFormHeroTitle())
-                      .font(getSettingsTypography().sectionTitle)
-                      .fontColor(getAppUiState().themeTextPrimary)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-
-                    Text(this.getMcpFormModeTag())
-                      .fontSize(10)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor($r('app.color.text_caption'))
-                      .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                      .borderRadius(999)
-                      .backgroundColor(withColorAlpha(this.themePrimary, this.isDarkMode ? '20' : '10'))
-                  }
-                  .width('100%')
-
-                  Text(this.getMcpFormHeroDescription())
-                    .font(getSettingsTypography().subtitle)
-                    .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                    .fontColor($r('app.color.text_caption'))
-                    .width('100%')
-
-                  if (this.getMcpFormTargetHint() !== '') {
-                    Text(this.getMcpFormTargetHint())
-                      .font(getSettingsTypography().subtitle)
-                      .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                      .fontColor($r('app.color.text_caption'))
-                      .width('100%')
-                      .maxLines(2)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }
-                }
-                .layoutWeight(1)
-                .alignItems(HorizontalAlign.Start)
+        Column({ space: SETTINGS_SHEET_SECTION_GAP }) {
+          Column({ space: 12 }) {
+            Row({ space: 12 }) {
+              Column() {
+                SymbolGlyph($r('sys.symbol.cloud'))
+                  .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+                  .fontSize(22)
+                  .fontColor([this.themePrimary])
               }
-              .width('100%')
+              .width(46)
+              .height(46)
+              .borderRadius(16)
+              .backgroundColor(withColorAlpha(this.themePrimary, this.isDarkMode ? '26' : '12'))
+              .justifyContent(FlexAlign.Center)
 
-              Row({ space: 8 }) {
-                Text(this.getMcpFormAuthLabel())
-                  .fontSize(11)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('app.color.text_caption'))
-                  .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                  .borderRadius(999)
-                  .backgroundColor(withColorAlpha(this.themePrimary, this.isDarkMode ? '20' : '10'))
-
-                Text(this.getMcpFormEnableLabel())
-                  .fontSize(11)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('app.color.text_secondary'))
-                  .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                  .borderRadius(999)
-                  .backgroundColor(getAppUiState().themeBackground)
-              }
-              .width('100%')
-            }
-            .width('100%')
-            .padding(16)
-            .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-            .backgroundColor(Color.Transparent)
-          }
-
-          ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
-            Column({ space: 12 }) {
               Column({ space: 4 }) {
-                Text(pickLocalizedText('连接信息', 'Connection'))
-                  .font(getSettingsTypography().sectionTitle)
-                  .fontColor(getAppUiState().themeTextPrimary)
+                Row({ space: 8 }) {
+                  Text(this.getMcpFormHeroTitle())
+                    .font(getSettingsTypography().sectionTitle)
+                    .fontColor(getAppUiState().themeTextPrimary)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-                Text(pickLocalizedText('填写名称和服务地址。', 'Set the display name and service URL.'))
+                  Text(this.getMcpFormModeTag())
+                    .fontSize(10)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('app.color.text_caption'))
+                    .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                    .borderRadius(999)
+                    .backgroundColor(withColorAlpha(this.themePrimary, this.isDarkMode ? '20' : '10'))
+                }
+                .width('100%')
+
+                Text(this.getMcpFormHeroDescription())
                   .font(getSettingsTypography().subtitle)
                   .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
                   .fontColor($r('app.color.text_caption'))
                   .width('100%')
+
+                if (this.getMcpFormTargetHint() !== '') {
+                  Text(this.getMcpFormTargetHint())
+                    .font(getSettingsTypography().subtitle)
+                    .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                    .fontColor($r('app.color.text_caption'))
+                    .width('100%')
+                    .maxLines(2)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
               }
-              .width('100%')
+              .layoutWeight(1)
               .alignItems(HorizontalAlign.Start)
+            }
+            .width('100%')
+
+            Row({ space: 8 }) {
+              Text(this.getMcpFormAuthLabel())
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.text_caption'))
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .borderRadius(999)
+                .backgroundColor(withColorAlpha(this.themePrimary, this.isDarkMode ? '20' : '10'))
+
+              Text(this.getMcpFormEnableLabel())
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.text_secondary'))
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .borderRadius(999)
+                .backgroundColor(getAppUiState().themeBackground)
+            }
+            .width('100%')
+          }
+          .width('100%')
+          .padding(SETTINGS_SHEET_CARD_PADDING)
+          .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+          .backgroundColor(getSheetSectionCardBg(this.isDarkMode))
+          .border({ width: 0.5, color: getSheetSectionCardBorder(this.isDarkMode) })
+
+          Column({ space: SETTINGS_SHEET_FIELD_GAP }) {
+            Column({ space: 4 }) {
+              Text(pickLocalizedText('连接信息', 'Connection'))
+                .font(getSettingsTypography().sectionTitle)
+                .fontColor(getAppUiState().themeTextPrimary)
+
+              Text(pickLocalizedText('填写名称和服务地址。', 'Set the display name and service URL.'))
+                .font(getSettingsTypography().subtitle)
+                .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                .fontColor($r('app.color.text_caption'))
+                .width('100%')
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
 
               Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
                 Text(pickLocalizedText('显示名称', 'Display Name'))
@@ -2136,7 +2406,7 @@ export struct ToolsCenterPanel {
                   .fontColor($r('app.color.text_secondary'))
                   .width('100%')
 
-                ImmersiveFieldSurface({ cornerRadius: 14 }) {
+                ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
                   TextInput({ text: this.mcpFormName, placeholder: pickLocalizedText(
                     '例如 GitHub MCP / Timebook MCP',
                     'e.g. GitHub MCP / Timebook MCP'
@@ -2146,11 +2416,11 @@ export struct ToolsCenterPanel {
                     .onChange((value: string) => {
                       this.mcpFormName = value
                     })
-                    .fontSize(14)
-                    .height(46)
-                    .borderRadius(14)
-                    .border({ width: 1, color: getAppUiState().themePrimaryLight })
-                    .padding({ left: 14, right: 14 })
+                    .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                    .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                    .height(SETTINGS_FORM_FIELD_HEIGHT)
+                    .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                    .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
                 }
               }
               .width('100%')
@@ -2161,18 +2431,18 @@ export struct ToolsCenterPanel {
                   .fontColor($r('app.color.text_secondary'))
                   .width('100%')
 
-                ImmersiveFieldSurface({ cornerRadius: 14 }) {
+                ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
                   TextInput({ text: this.mcpFormBaseUrl, placeholder: 'https://your-mcp.example.com/mcp' })
                     .width('100%')
                     .backgroundColor(Color.Transparent)
                     .onChange((value: string) => {
                       this.mcpFormBaseUrl = value
                     })
-                    .fontSize(14)
-                    .height(46)
-                    .borderRadius(14)
-                    .border({ width: 1, color: getAppUiState().themePrimaryLight })
-                    .padding({ left: 14, right: 14 })
+                    .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                    .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                    .height(SETTINGS_FORM_FIELD_HEIGHT)
+                    .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                    .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
                 }
 
                 Text(pickLocalizedText('请输入完整的 HTTP/HTTPS 地址。', 'Enter the full HTTP or HTTPS URL.'))
@@ -2183,16 +2453,15 @@ export struct ToolsCenterPanel {
               }
               .width('100%')
             }
-            .width('100%')
-            .padding(16)
-            .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-            .backgroundColor(Color.Transparent)
-          }
+          .width('100%')
+          .padding(SETTINGS_SHEET_CARD_PADDING)
+          .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+          .backgroundColor(getSheetSectionCardBg(this.isDarkMode))
+          .border({ width: 0.5, color: getSheetSectionCardBorder(this.isDarkMode) })
 
-          ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
-            Column({ space: 12 }) {
-              Column({ space: 4 }) {
-                Text(pickLocalizedText('认证策略', 'Authentication'))
+          Column({ space: SETTINGS_SHEET_FIELD_GAP }) {
+            Column({ space: 4 }) {
+              Text(pickLocalizedText('认证策略', 'Authentication'))
                   .font(getSettingsTypography().sectionTitle)
                   .fontColor(getAppUiState().themeTextPrimary)
 
@@ -2205,27 +2474,15 @@ export struct ToolsCenterPanel {
               .width('100%')
               .alignItems(HorizontalAlign.Start)
 
-              Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
-                Text(pickLocalizedText('认证类型', 'Auth Type'))
-                  .font(getSettingsTypography().fieldLabel)
-                  .fontColor($r('app.color.text_secondary'))
-                  .width('100%')
-
-                Select(this.mcpAuthTypeOptions)
-                  .selected(this.mcpAuthTypeSelectedIndex)
-                  .value(this.mcpAuthTypeSelectedIndex === 1 ? 'Bearer' : 'None')
-                  .onSelect((index: number, _value: string) => {
-                    this.handleMcpAuthTypeSelect(index)
-                  })
-                  .fontColor($r('app.color.text_primary'))
-                  .width('100%')
-                  .height(46)
-                  .borderRadius(14)
-                  .attributeModifier(new SelectMaterialModifier())
-                  .border({ width: 1, color: getAppUiState().themePrimaryLight })
-                  .padding({ left: 10, right: 10 })
-              }
-              .width('100%')
+              SettingsFormSelect({
+                label: pickLocalizedText('认证类型', 'Auth Type'),
+                options: this.mcpAuthTypeOptions,
+                selectedIndex: this.mcpAuthTypeSelectedIndex,
+                displayValue: this.mcpAuthTypeSelectedIndex === 1 ? 'Bearer' : 'None',
+                onSelect: (index: number, _value: string): void => {
+                  this.handleMcpAuthTypeSelect(index)
+                }
+              })
 
               if (this.mcpFormAuthType === McpAuthType.BEARER) {
                 Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
@@ -2234,7 +2491,7 @@ export struct ToolsCenterPanel {
                     .fontColor($r('app.color.text_secondary'))
                     .width('100%')
 
-                  ImmersiveFieldSurface({ cornerRadius: 14 }) {
+                  ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
                     TextInput({ text: this.mcpFormAuthToken, placeholder: pickLocalizedText(
                       '输入 Bearer Token',
                       'Enter bearer token'
@@ -2246,11 +2503,11 @@ export struct ToolsCenterPanel {
                       })
                       .type(InputType.Password)
                       .enableAutoFill(false)
-                      .fontSize(14)
-                      .height(46)
-                      .borderRadius(14)
-                      .border({ width: 1, color: getAppUiState().themePrimaryLight })
-                      .padding({ left: 14, right: 14 })
+                      .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                      .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                      .height(SETTINGS_FORM_FIELD_HEIGHT)
+                      .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                      .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
                   }
 
                   Text(pickLocalizedText(
@@ -2296,20 +2553,19 @@ export struct ToolsCenterPanel {
                 }
                 .width('100%')
                 .padding(12)
-                .borderRadius(14)
+                .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
                 .backgroundColor(getAppUiState().themeBackground)
               }
             }
-            .width('100%')
-            .padding(16)
-            .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-            .backgroundColor(Color.Transparent)
-          }
+          .width('100%')
+          .padding(SETTINGS_SHEET_CARD_PADDING)
+          .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+          .backgroundColor(getSheetSectionCardBg(this.isDarkMode))
+          .border({ width: 0.5, color: getSheetSectionCardBorder(this.isDarkMode) })
 
-          ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
-            Column({ space: 12 }) {
-              Row({ space: 8 }) {
-                Text(pickLocalizedText('自定义请求头', 'Custom Headers'))
+          Column({ space: SETTINGS_SHEET_FIELD_GAP }) {
+            Row({ space: 8 }) {
+              Text(pickLocalizedText('自定义请求头', 'Custom Headers'))
                   .font(getSettingsTypography().sectionTitle)
                   .fontColor(getAppUiState().themeTextPrimary)
                   .layoutWeight(1)
@@ -2328,25 +2584,15 @@ export struct ToolsCenterPanel {
 
               if (this.showMcpCustomHeadersEditor) {
                 Row() {
-                  Button() {
-                    Row({ space: 4 }) {
-                      SymbolGlyph($r('sys.symbol.plus'))
-                        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-                        .fontSize(13)
-                        .fontColor([Color.White])
-                      Text(pickLocalizedText('新增请求头', 'Add header'))
-                        .fontSize(12)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor(Color.White)
+                  SettingsActionButton({
+                    label: pickLocalizedText('新增请求头', 'Add header'),
+                    leadingSymbol: $r('sys.symbol.plus'),
+                    compact: true,
+                    buttonHeight: 32,
+                    tint: withColorAlpha(this.themePrimary, '30'),
+                    onActivate: (): void => {
+                      this.addMcpHeaderEntry()
                     }
-                  }
-                  .height(32)
-                  .padding({ left: 14, right: 14 })
-                  .type(ButtonType.Capsule)
-                  .stateEffect(false)
-                  .backgroundColor(this.themePrimary)
-                  .onClick(() => {
-                    this.addMcpHeaderEntry()
                   })
                   Blank()
                 }
@@ -2373,19 +2619,18 @@ export struct ToolsCenterPanel {
                           .margin({ right: 8 })
                       }
 
-                      Button($r('app.string.delete'))
-                        .height(28)
-                        .fontSize(11)
-                        .type(ButtonType.Capsule)
-                        .stateEffect(false)
-                        .backgroundColor(getAppUiState().themeSurface)
-                        .border({ width: 1, color: this.isDarkMode ? '#6A3139' : '#F2CBD2' })
-                        .fontColor('#D9485F')
-                        .onClick(() => {
+                      SettingsActionButton({
+                        label: $r('app.string.delete'),
+                        compact: true,
+                        buttonHeight: 30,
+                        foreground: $r('app.color.status_error'),
+                        onActivate: (): void => {
                           this.removeMcpHeaderEntry(entry.id)
-                        })
+                        }
+                      })
                     }
                     .width('100%')
+                    .alignItems(VerticalAlign.Center)
 
                     Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
                       Text(pickLocalizedText('名称', 'Name'))
@@ -2393,7 +2638,7 @@ export struct ToolsCenterPanel {
                         .fontColor($r('app.color.text_secondary'))
                         .width('100%')
 
-                      ImmersiveFieldSurface({ cornerRadius: 14 }) {
+                      ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
                         TextInput({ text: entry.name, placeholder: pickLocalizedText(
                           '例如 timebook-mcp-token',
                           'e.g. timebook-mcp-token'
@@ -2403,11 +2648,11 @@ export struct ToolsCenterPanel {
                           .onChange((value: string) => {
                             this.updateMcpHeaderEntryName(entry.id, value)
                           })
-                          .fontSize(14)
-                          .height(44)
-                          .borderRadius(14)
-                          .border({ width: 1, color: getAppUiState().themePrimaryLight })
-                          .padding({ left: 14, right: 14 })
+                          .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                          .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                          .height(SETTINGS_FORM_FIELD_HEIGHT)
+                          .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                          .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
                       }
                     }
                     .width('100%')
@@ -2419,7 +2664,7 @@ export struct ToolsCenterPanel {
                         .width('100%')
 
                       if (this.isSensitiveMcpHeaderName(entry.name)) {
-                        ImmersiveFieldSurface({ cornerRadius: 14 }) {
+                        ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
                           TextInput({ text: entry.value, placeholder: pickLocalizedText(
                             '输入 Header Value',
                             'Enter header value'
@@ -2431,14 +2676,14 @@ export struct ToolsCenterPanel {
                             })
                             .type(InputType.Password)
                             .enableAutoFill(false)
-                            .fontSize(14)
-                            .height(44)
-                            .borderRadius(14)
-                            .border({ width: 1, color: getAppUiState().themePrimaryLight })
-                            .padding({ left: 14, right: 14 })
+                            .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                            .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                            .height(SETTINGS_FORM_FIELD_HEIGHT)
+                            .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                            .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
                         }
                       } else {
-                        ImmersiveFieldSurface({ cornerRadius: 14 }) {
+                        ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
                           TextInput({ text: entry.value, placeholder: pickLocalizedText(
                             '输入 Header Value',
                             'Enter header value'
@@ -2448,11 +2693,11 @@ export struct ToolsCenterPanel {
                             .onChange((value: string) => {
                               this.updateMcpHeaderEntryValue(entry.id, value)
                             })
-                            .fontSize(14)
-                            .height(44)
-                            .borderRadius(14)
-                            .border({ width: 1, color: getAppUiState().themePrimaryLight })
-                            .padding({ left: 14, right: 14 })
+                            .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                            .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                            .height(SETTINGS_FORM_FIELD_HEIGHT)
+                            .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                            .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
                         }
                       }
                     }
@@ -2460,53 +2705,52 @@ export struct ToolsCenterPanel {
                   }
                   .width('100%')
                   .padding(14)
-                  .borderRadius(18)
-                  .backgroundColor(getAppUiState().themeBackground)
-                  .border({ width: 1, color: getAppUiState().themePrimaryLight })
+                  .borderRadius(16)
+                  .backgroundColor(this.isDarkMode ? '#14FFFFFF' : '#08000000')
+                  .border({ width: 0.5, color: this.isDarkMode ? '#1FFFFFFF' : '#12000000' })
                 }, (entry: McpHeaderEntry) => entry.id)
               }
             }
-            .width('100%')
-            .padding(16)
-            .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-            .backgroundColor(Color.Transparent)
-          }
+          .width('100%')
+          .padding(SETTINGS_SHEET_CARD_PADDING)
+          .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+          .backgroundColor(getSheetSectionCardBg(this.isDarkMode))
+          .border({ width: 0.5, color: getSheetSectionCardBorder(this.isDarkMode) })
 
-          ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
-            Row({ space: 12 }) {
-              Column({ space: 4 }) {
-                Text(pickLocalizedText('启用该 Server', 'Enable This Server'))
-                  .font(getSettingsTypography().itemTitle)
-                  .fontColor(getAppUiState().themeTextPrimary)
-                  .width('100%')
+          Row({ space: 12 }) {
+            Column({ space: 4 }) {
+              Text(pickLocalizedText('启用该 Server', 'Enable This Server'))
+                .font(getSettingsTypography().itemTitle)
+                .fontColor(getAppUiState().themeTextPrimary)
+                .width('100%')
 
-                Text(this.mcpFormEnabled
-                  ? pickLocalizedText('保存后立即连接并发现工具。', 'Connect and discover tools right after saving.')
-                  : pickLocalizedText('仅保存当前配置。', 'Only save the current configuration.'))
-                  .font(getSettingsTypography().subtitle)
-                  .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                  .fontColor($r('app.color.text_caption'))
-                  .width('100%')
-              }
-              .layoutWeight(1)
-              .alignItems(HorizontalAlign.Start)
-
-              Toggle({ type: ToggleType.Switch, isOn: this.mcpFormEnabled })
-                .selectedColor(this.themePrimary)
-                .systemMaterial(createAppImmersiveMaterial())
-                .switchPointColor(Color.White)
-                .onChange((value: boolean) => {
-                  this.mcpFormEnabled = value
-                })
+              Text(this.mcpFormEnabled
+                ? pickLocalizedText('保存后立即连接并发现工具。', 'Connect and discover tools right after saving.')
+                : pickLocalizedText('仅保存当前配置。', 'Only save the current configuration.'))
+                .font(getSettingsTypography().subtitle)
+                .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                .fontColor($r('app.color.text_caption'))
+                .width('100%')
             }
-            .width('100%')
-            .padding(16)
-            .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-            .backgroundColor(Color.Transparent)
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+
+            Toggle({ type: ToggleType.Switch, isOn: this.mcpFormEnabled })
+              .selectedColor(this.themePrimary)
+              .systemMaterial(createAppImmersiveMaterial())
+              .switchPointColor(Color.White)
+              .onChange((value: boolean) => {
+                this.mcpFormEnabled = value
+              })
           }
+          .width('100%')
+          .padding(SETTINGS_SHEET_CARD_PADDING)
+          .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+          .backgroundColor(getSheetSectionCardBg(this.isDarkMode))
+          .border({ width: 0.5, color: getSheetSectionCardBorder(this.isDarkMode) })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: HDS_SHEET_CONTENT_TOP_PADDING, bottom: 24 })
+        .padding({ left: 16, right: 16, top: HDS_SHEET_CONTENT_TOP_PADDING, bottom: 28 })
       }
       .width('100%')
       .height('100%')
@@ -2535,54 +2779,267 @@ export struct ToolsCenterPanel {
       }
     }) {
       Scroll() {
-        Column({ space: 14 }) {
+        Column({ space: SETTINGS_SHEET_SECTION_GAP }) {
           if (!this.skillReadOnly) {
-            ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
-              Column({ space: 10 }) {
-                Text(pickLocalizedText('名称', 'Name')).font(getSettingsTypography().fieldLabel)
+            Column({ space: SETTINGS_SHEET_FIELD_GAP }) {
+              Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
+                Text(pickLocalizedText('名称', 'Name'))
+                  .font(getSettingsTypography().fieldLabel)
                   .fontColor($r('app.color.text_secondary'))
-                ImmersiveFieldSurface({ cornerRadius: 14 }) {
+                  .width('100%')
+                ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
                   TextInput({ text: this.skillFormName, placeholder: 'app-help' })
-                    .width('100%').height(44).fontSize(14).backgroundColor(Color.Transparent)
+                    .width('100%')
+                    .height(SETTINGS_FORM_FIELD_HEIGHT)
+                    .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                    .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                    .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                    .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
+                    .backgroundColor(Color.Transparent)
                     .onChange((value: string): void => { this.skillFormName = value })
                 }
-                Text(pickLocalizedText('描述', 'Description')).font(getSettingsTypography().fieldLabel)
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+
+              Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
+                Text(pickLocalizedText('描述', 'Description'))
+                  .font(getSettingsTypography().fieldLabel)
                   .fontColor($r('app.color.text_secondary'))
-                ImmersiveFieldSurface({ cornerRadius: 14 }) {
+                  .width('100%')
+                ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
                   TextArea({ text: this.skillFormDescription,
                     placeholder: pickLocalizedText('什么时候使用这个 Skill？', 'When should this skill be used?') })
-                    .width('100%').constraintSize({ minHeight: 44, maxHeight: 120 })
+                    .width('100%')
+                    .constraintSize({ minHeight: SETTINGS_FORM_FIELD_HEIGHT, maxHeight: 120 })
                     .align(Alignment.Start)
                     .textAlign(TextAlign.Start)
-                    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-                    .fontSize(14).backgroundColor(Color.Transparent)
+                    .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X, top: 10, bottom: 10 })
+                    .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                    .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                    .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                    .backgroundColor(Color.Transparent)
                     .onChange((value: string): void => { this.skillFormDescription = value })
                 }
-                Row() {
-                  Text(this.skillForm.manualOnly ? pickLocalizedText('文档设为仅手动使用', 'Manual use only')
-                    : pickLocalizedText('允许模型使用', 'Available to the model'))
-                    .font(getSettingsTypography().fieldLabel).fontColor(getAppUiState().themeTextPrimary)
-                    .layoutWeight(1)
-                  Toggle({ type: ToggleType.Switch, isOn: this.skillFormEnabled && !this.skillForm.manualOnly })
-                    .enabled(!this.skillForm.manualOnly).selectedColor(this.themePrimary)
-                    .systemMaterial(createAppImmersiveMaterial())
-                    .onChange((value: boolean): void => { this.skillFormEnabled = value })
-                }.width('100%')
-              }.width('100%').padding(16).alignItems(HorizontalAlign.Start)
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+
+              Row() {
+                Text(this.skillForm.manualOnly ? pickLocalizedText('文档设为仅手动使用', 'Manual use only')
+                  : pickLocalizedText('允许模型使用', 'Available to the model'))
+                  .font(getSettingsTypography().fieldLabel)
+                  .fontColor(getAppUiState().themeTextPrimary)
+                  .layoutWeight(1)
+                Toggle({ type: ToggleType.Switch, isOn: this.skillFormEnabled && !this.skillForm.manualOnly })
+                  .enabled(!this.skillForm.manualOnly)
+                  .selectedColor(this.themePrimary)
+                  .systemMaterial(createAppImmersiveMaterial())
+                  .switchPointColor(Color.White)
+                  .onChange((value: boolean): void => { this.skillFormEnabled = value })
+              }
+              .width('100%')
             }
+            .width('100%')
+            .padding(SETTINGS_SHEET_CARD_PADDING)
+            .alignItems(HorizontalAlign.Start)
+            .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+            .backgroundColor(getSheetSectionCardBg(this.isDarkMode))
+            .border({ width: 0.5, color: getSheetSectionCardBorder(this.isDarkMode) })
           }
-          ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
+          Column() {
             SkillDocumentsEditor({
               documents: this.skillDocuments,
               resourcePaths: this.skillResources.map((file: SkillFile): string => file.path),
               readOnly: this.skillReadOnly,
               onImportState: (busy: boolean): void => { this.isImportingSkillDocs = busy },
               onDocumentsChange: (docs: SkillDraftDocument[]): void => { this.skillDocuments = docs }
-            }).padding(16)
+            })
           }
+          .width('100%')
+          .padding(SETTINGS_SHEET_CARD_PADDING)
+          .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+          .backgroundColor(getSheetSectionCardBg(this.isDarkMode))
+          .border({ width: 0.5, color: getSheetSectionCardBorder(this.isDarkMode) })
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: HDS_SHEET_CONTENT_TOP_PADDING, bottom: 24 })
+        .padding({ left: 16, right: 16, top: HDS_SHEET_CONTENT_TOP_PADDING, bottom: 28 })
+      }
+      .width('100%')
+      .height('100%')
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
+    }
+  }
+
+  @Builder
+  private SkillTreeImportSheetBuilder() {
+    HdsSheetContainer({
+      title: pickLocalizedText('批量导入 Skill Tree', 'Import Skill Tree'),
+      titleFont: getSettingsTypography().pageTitle,
+      titleColor: getAppUiState().themeTextPrimary,
+      showTrailing: true,
+      trailingEnabled: !this.isImportingSkillTree && this.skillTreeImportSelectedKeys.length > 0,
+      trailingLoading: this.isImportingSkillTree,
+      trailingColor: this.themePrimary,
+      fillHeight: true,
+      overlayTitleBar: true,
+      onBack: (): void => {
+        this.showSkillTreeImportSheet = false
+      },
+      onTrailingClick: (): void => {
+        void this.handleConfirmSkillTreeImport()
+      }
+    }) {
+      Scroll() {
+        Column({ space: SETTINGS_SHEET_SECTION_GAP }) {
+          Column({ space: SETTINGS_SHEET_FIELD_GAP }) {
+            Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
+              Text(pickLocalizedText('集合分组名称（留空则平铺）', 'Tree group name (leave blank for flat list)'))
+                .font(getSettingsTypography().fieldLabel)
+                .fontColor($r('app.color.text_secondary'))
+                .width('100%')
+              ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
+                TextInput({
+                  text: this.skillTreeImportGroupName,
+                  placeholder: pickLocalizedText('例如：anthropics/skills', 'e.g. anthropics/skills')
+                })
+                  .width('100%')
+                  .height(SETTINGS_FORM_FIELD_HEIGHT)
+                  .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                  .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                  .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                  .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
+                  .backgroundColor(Color.Transparent)
+                  .onChange((value: string): void => {
+                    this.skillTreeImportGroupName = value
+                  })
+              }
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+
+            Row() {
+              Text(pickLocalizedText('覆盖同名 Skill', 'Overwrite same-name Skills'))
+                .font(getSettingsTypography().fieldLabel)
+                .fontColor(getAppUiState().themeTextPrimary)
+                .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.skillTreeImportOverwrite })
+                .selectedColor(this.themePrimary)
+                .systemMaterial(createAppImmersiveMaterial())
+                .switchPointColor(Color.White)
+                .onChange((value: boolean): void => {
+                  this.skillTreeImportOverwrite = value
+                })
+            }
+            .width('100%')
+          }
+          .width('100%')
+          .padding(SETTINGS_SHEET_CARD_PADDING)
+          .alignItems(HorizontalAlign.Start)
+          .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+          .backgroundColor(getSheetSectionCardBg(this.isDarkMode))
+          .border({ width: 0.5, color: getSheetSectionCardBorder(this.isDarkMode) })
+
+          Row({ space: 8 }) {
+            Text(pickLocalizedText(
+              `已发现 ${this.skillTreeImportCandidates.length} 个 Skill · 已选 ${this.skillTreeImportSelectedKeys.length} 个`,
+              `Found ${this.skillTreeImportCandidates.length} Skills · ${this.skillTreeImportSelectedKeys.length} selected`
+            ))
+              .font(getSettingsTypography().subtitle)
+              .fontColor($r('app.color.text_caption'))
+              .layoutWeight(1)
+
+            SettingsActionButton({
+              label: this.skillTreeImportSelectedKeys.length === this.skillTreeImportCandidates.length
+                ? pickLocalizedText('取消全选', 'Clear All')
+                : pickLocalizedText('全选', 'Select All'),
+              compact: true,
+              buttonHeight: 30,
+              onActivate: (): void => this.toggleSelectAllSkillTreeCandidates()
+            })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Column({ space: 10 }) {
+            ForEach(this.skillTreeImportCandidates, (candidate: DiscoveredSkillPackage, index: number) => {
+              Row({ space: 12 }) {
+                Stack({ alignContent: Alignment.Center }) {
+                  if (this.isSkillTreeCandidateSelected(candidate, index)) {
+                    SymbolGlyph($r('sys.symbol.checkmark'))
+                      .fontSize(13)
+                      .fontColor([Color.White])
+                  }
+                }
+                .width(22)
+                .height(22)
+                .borderRadius(11)
+                .backgroundColor(this.isSkillTreeCandidateSelected(candidate, index)
+                  ? this.themePrimary
+                  : Color.Transparent)
+                .border({
+                  width: 1.5,
+                  color: this.isSkillTreeCandidateSelected(candidate, index)
+                    ? this.themePrimary
+                    : (this.isDarkMode ? '#40FFFFFF' : '#33000000')
+                })
+                .flexShrink(0)
+
+                Column({ space: 4 }) {
+                  Row({ space: 6 }) {
+                    Text(candidate.name)
+                      .font(getSettingsTypography().itemTitle)
+                      .fontColor(getAppUiState().themeTextPrimary)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .layoutWeight(1)
+
+                    Text(formatLocalizedCount(candidate.files.length, '个文件', 'file', 'files'))
+                      .fontSize(11)
+                      .fontColor(this.themePrimary)
+                      .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+                      .borderRadius(999)
+                      .backgroundColor(withColorAlpha(this.themePrimary, this.isDarkMode ? '26' : '14'))
+                  }
+                  .width('100%')
+                  .alignItems(VerticalAlign.Center)
+
+                  if (candidate.subpath !== '') {
+                    Text(candidate.subpath)
+                      .fontSize(11.5)
+                      .fontColor($r('app.color.text_secondary'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                  }
+
+                  if (candidate.description.trim() !== '') {
+                    Text(candidate.description.trim())
+                      .font(getSettingsTypography().subtitle)
+                      .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                      .fontColor($r('app.color.text_caption'))
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                  }
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+              }
+              .width('100%')
+              .padding(14)
+              .alignItems(VerticalAlign.Top)
+              .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+              .backgroundColor(getSheetSectionCardBg(this.isDarkMode))
+              .border({ width: 0.5, color: getSheetSectionCardBorder(this.isDarkMode) })
+              .onClick((): void => this.toggleSkillTreeCandidate(candidate, index))
+            }, (candidate: DiscoveredSkillPackage, index: number) => this.skillTreeCandidateKey(candidate, index))
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: HDS_SHEET_CONTENT_TOP_PADDING, bottom: 28 })
       }
       .width('100%')
       .height('100%')
@@ -2768,6 +3225,9 @@ export struct ToolsCenterPanel {
                   onToggleSkillEnabled: (skillId: string, enabled: boolean) => {
                     this.updateSkillEnabled(skillId, enabled)
                   },
+                  onToggleSkillGroupEnabled: (groupName: string, enabled: boolean) => {
+                    this.updateSkillGroupEnabled(groupName, enabled)
+                  },
                   onEditSkill: (skill: SkillConfig) => {
                     this.openEditSkill(skill)
                   },
@@ -2879,7 +3339,7 @@ export struct ToolsCenterPanel {
       }
       .width('100%')
       .layoutWeight(1)
-      .backgroundColor(getAppUiState().themeBackground)
+      .backgroundColor(getAppPageBackgroundColor())
 
       // bindSheet 宿主分离：布尔状态模式下不要把多个 sheet 链到同一个组件上
       Column()
@@ -2890,7 +3350,8 @@ export struct ToolsCenterPanel {
           showClose: false,
           dragBar: true,
           backgroundColor: Color.Transparent,
-          systemMaterial: createAppImmersiveMaterial(),
+          blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
+          systemMaterial: getStaticSheetMaterial(),
           preferType: SheetType.BOTTOM,
           onDisappear: (): void => { this.showBrowserConfigSheet = false }
         }, AdaptiveBindSheetSize.STANDARD))
@@ -2904,7 +3365,7 @@ export struct ToolsCenterPanel {
           dragBar: true,
           backgroundColor: Color.Transparent,
           blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
-          systemMaterial: createAppImmersiveMaterial(),
+          systemMaterial: getStaticSheetMaterial(),
           preferType: SheetType.BOTTOM,
           keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
           onWillAppear: () => {
@@ -2923,12 +3384,15 @@ export struct ToolsCenterPanel {
         .width(0)
         .height(0)
         .bindSheet($$this.showModLensConfigSheet, this.ModLensConfigSheetBuilder(), withAdaptiveSheetOptions({
-          systemMaterial: createAppImmersiveMaterial(),
           height: SheetSize.LARGE,
           detents: [SheetSize.LARGE],
           showClose: false,
           dragBar: true,
+          backgroundColor: Color.Transparent,
           blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
+          systemMaterial: getStaticSheetMaterial(),
+          preferType: SheetType.BOTTOM,
+          keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
           onWillAppear: () => {
             this.loadModLensConfig()
           },
@@ -2950,6 +3414,7 @@ export struct ToolsCenterPanel {
           backgroundColor: Color.Transparent,
           blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
           systemMaterial: getStaticSheetMaterial(),
+          preferType: SheetType.BOTTOM,
           keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
           onDisappear: () => {
             this.showSkillConfigSheet = false
@@ -2964,13 +3429,36 @@ export struct ToolsCenterPanel {
       Column()
         .width(0)
         .height(0)
-        .bindSheet($$this.showMcpServerSheet, this.McpServerSheetBuilder(), withAdaptiveSheetOptions({
-          systemMaterial: createAppImmersiveMaterial(),
+        .bindSheet($$this.showSkillTreeImportSheet, this.SkillTreeImportSheetBuilder(), withAdaptiveSheetOptions({
           height: SheetSize.LARGE,
           detents: [SheetSize.LARGE],
           showClose: false,
           dragBar: true,
+          backgroundColor: Color.Transparent,
           blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
+          systemMaterial: getStaticSheetMaterial(),
+          preferType: SheetType.BOTTOM,
+          keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
+          onDisappear: () => {
+            this.showSkillTreeImportSheet = false
+            this.skillTreeImportCandidates = []
+            this.skillTreeImportSelectedKeys = []
+          }
+        }, AdaptiveBindSheetSize.WIDE))
+
+      Column()
+        .width(0)
+        .height(0)
+        .bindSheet($$this.showMcpServerSheet, this.McpServerSheetBuilder(), withAdaptiveSheetOptions({
+          height: SheetSize.LARGE,
+          detents: [SheetSize.LARGE],
+          showClose: false,
+          dragBar: true,
+          backgroundColor: Color.Transparent,
+          blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
+          systemMaterial: getStaticSheetMaterial(),
+          preferType: SheetType.BOTTOM,
+          keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
           onDisappear: () => {
             this.showMcpServerSheet = false
           }
@@ -2978,7 +3466,7 @@ export struct ToolsCenterPanel {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(getAppUiState().themeBackground)
+    .backgroundColor(getAppPageBackgroundColor())
   }
 }
 
@@ -3453,6 +3941,17 @@ struct ContextCompactCardItem {
   }
 }
 
+@ObservedV2
+class SkillTreeGroup {
+  @Trace groupName: string = ''
+  @Trace skills: SkillConfig[] = []
+
+  constructor(groupName: string, skills: SkillConfig[]) {
+    this.groupName = groupName
+    this.skills = skills
+  }
+}
+
 @ComponentV2
 struct SkillServiceCardItem {
   @Param skillEnabled: boolean = false
@@ -3465,10 +3964,76 @@ struct SkillServiceCardItem {
   @Event onCreateSkill: () => void = () => {}
   @Event onToggleSkillEnabled: (skillId: string, enabled: boolean) => void =
     (_skillId: string, _enabled: boolean) => {}
+  @Event onToggleSkillGroupEnabled: (groupName: string, enabled: boolean) => void =
+    (_groupName: string, _enabled: boolean) => {}
   @Event onEditSkill: (skill: SkillConfig) => void = (_skill: SkillConfig) => {}
   @Event onDeleteSkill: (skillId: string) => void = (_skillId: string) => {}
   @Local isSkillsExpanded: boolean = false
   @Local showImportMenu: boolean = false
+  @Local skillGroups: SkillTreeGroup[] = []
+  @Local standaloneSkills: SkillConfig[] = []
+  @Local builtinSkills: SkillConfig[] = []
+  private groupCache: Map<string, SkillTreeGroup> = new Map()
+
+  aboutToAppear(): void {
+    this.syncSkillSections()
+  }
+
+  @Monitor('skills')
+  private onSkillsChanged(): void {
+    this.syncSkillSections()
+  }
+
+  private syncSkillSections(): void {
+    const groupedMap = new Map<string, SkillConfig[]>()
+    const groupOrder: string[] = []
+    const standalone: SkillConfig[] = []
+    const builtins: SkillConfig[] = []
+
+    for (let i = 0; i < this.skills.length; i++) {
+      const skill = this.skills[i]
+      if (isBuiltinSkillId(skill.id)) {
+        builtins.push(skill)
+        continue
+      }
+      const groupName = skill.groupName.trim()
+      if (groupName !== '') {
+        let bucket = groupedMap.get(groupName)
+        if (bucket === undefined) {
+          bucket = []
+          groupedMap.set(groupName, bucket)
+          groupOrder.push(groupName)
+        }
+        bucket.push(skill)
+      } else {
+        standalone.push(skill)
+      }
+    }
+
+    const nextGroups: SkillTreeGroup[] = []
+    const activeGroupNames = new Set<string>(groupOrder)
+    for (let i = 0; i < groupOrder.length; i++) {
+      const name = groupOrder[i]
+      const members = groupedMap.get(name) ?? []
+      let group = this.groupCache.get(name)
+      if (group === undefined) {
+        group = new SkillTreeGroup(name, members)
+        this.groupCache.set(name, group)
+      } else {
+        group.skills = members
+      }
+      nextGroups.push(group)
+    }
+    this.groupCache.forEach((_value: SkillTreeGroup, key: string): void => {
+      if (!activeGroupNames.has(key)) {
+        this.groupCache.delete(key)
+      }
+    })
+
+    this.skillGroups = nextGroups
+    this.standaloneSkills = standalone
+    this.builtinSkills = builtins
+  }
 
   private get themePrimary(): string {
     return getAppUiState().themePrimary
@@ -3626,24 +4191,101 @@ struct SkillServiceCardItem {
                 .animation({ duration: 120, curve: Curve.EaseIn })
             ))
           } else {
-            Column({ space: 10 }) {
-              ForEach(this.skills, (skill: SkillConfig) => {
-                SkillListCardItem({
-                  skill: skill,
-                  onPreview: (): void => this.onPreviewSkill(skill),
-                  onToggleEnabled: (enabled: boolean) => {
-                    this.onToggleSkillEnabled(skill.id, enabled)
-                  },
-                  onEdit: () => {
-                    this.onEditSkill(skill)
-                  },
-                  onDelete: () => {
-                    this.onDeleteSkill(skill.id)
+            Column() {
+              ForEach(this.skillGroups, (group: SkillTreeGroup) => {
+                Column() {
+                  if (this.skillGroups.length > 0 && this.skillGroups[0].groupName !== group.groupName) {
+                    Divider()
+                      .strokeWidth(0.5)
+                      .color(this.isDarkMode ? '#1AFFFFFF' : '#10000000')
+                      .margin({ left: 58 })
                   }
-                })
-              }, (skill: SkillConfig) => `${skill.id}_${skill.name}_${skill.description}_${skill.enabled ? '1' : '0'}_${skill.updatedAt}`)
+                  SkillTreeGroupCardItem({
+                    group: group,
+                    onToggleGroupEnabled: (enabled: boolean): void => {
+                      this.onToggleSkillGroupEnabled(group.groupName, enabled)
+                    },
+                    onPreviewSkill: (skill: SkillConfig): void => this.onPreviewSkill(skill),
+                    onToggleSkillEnabled: (skillId: string, enabled: boolean): void => {
+                      this.onToggleSkillEnabled(skillId, enabled)
+                    },
+                    onEditSkill: (skill: SkillConfig): void => this.onEditSkill(skill),
+                    onDeleteSkill: (skillId: string): void => this.onDeleteSkill(skillId)
+                  })
+                }
+                .width('100%')
+              }, (group: SkillTreeGroup) => group.groupName)
+
+              ForEach(this.standaloneSkills, (skill: SkillConfig) => {
+                Column() {
+                  if (this.skillGroups.length > 0 ||
+                    (this.standaloneSkills.length > 0 && this.standaloneSkills[0].id !== skill.id)) {
+                    Divider()
+                      .strokeWidth(0.5)
+                      .color(this.isDarkMode ? '#1AFFFFFF' : '#10000000')
+                      .margin({ left: 58 })
+                  }
+                  SkillListCardItem({
+                    skill: skill,
+                    onPreview: (): void => this.onPreviewSkill(skill),
+                    onToggleEnabled: (enabled: boolean) => {
+                      this.onToggleSkillEnabled(skill.id, enabled)
+                    },
+                    onEdit: () => {
+                      this.onEditSkill(skill)
+                    },
+                    onDelete: () => {
+                      this.onDeleteSkill(skill.id)
+                    }
+                  })
+                }
+                .width('100%')
+              }, (skill: SkillConfig) => skill.id)
+
+              if (this.builtinSkills.length > 0) {
+                Text(pickLocalizedText('内置 Skill', 'Built-in Skills'))
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.text_secondary'))
+                  .width('100%')
+                  .padding({
+                    left: 12,
+                    right: 12,
+                    top: (this.skillGroups.length > 0 || this.standaloneSkills.length > 0) ? 16 : 10,
+                    bottom: 4
+                  })
+
+                ForEach(this.builtinSkills, (skill: SkillConfig) => {
+                  Column() {
+                    if (this.builtinSkills.length > 0 && this.builtinSkills[0].id !== skill.id) {
+                      Divider()
+                        .strokeWidth(0.5)
+                        .color(this.isDarkMode ? '#1AFFFFFF' : '#10000000')
+                        .margin({ left: 58 })
+                    }
+                    SkillListCardItem({
+                      skill: skill,
+                      onPreview: (): void => this.onPreviewSkill(skill),
+                      onToggleEnabled: (enabled: boolean) => {
+                        this.onToggleSkillEnabled(skill.id, enabled)
+                      },
+                      onEdit: () => {
+                        this.onEditSkill(skill)
+                      },
+                      onDelete: () => {
+                        this.onDeleteSkill(skill.id)
+                      }
+                    })
+                  }
+                  .width('100%')
+                }, (skill: SkillConfig) => skill.id)
+              }
             }
             .width('100%')
+            .padding({ bottom: 4 })
+            .borderRadius(16)
+            .backgroundColor(this.isDarkMode ? '#0DFFFFFF' : '#73FFFFFF')
+            .border({ width: 0.5, color: this.isDarkMode ? '#1AFFFFFF' : '#0F000000' })
             .transition(TransitionEffect.asymmetric(
               TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -8 }))
                 .animation({ duration: 180, curve: Curve.EaseOut }),
@@ -3663,12 +4305,15 @@ struct SkillServiceCardItem {
 }
 
 @ComponentV2
-struct SkillListCardItem {
-  @Param skill: SkillConfig = new SkillConfig()
-  @Event onToggleEnabled: (enabled: boolean) => void = (_enabled: boolean) => {}
-  @Event onPreview: () => void = () => {}
-  @Event onEdit: () => void = () => {}
-  @Event onDelete: () => void = () => {}
+struct SkillTreeGroupCardItem {
+  @Require @Param group: SkillTreeGroup
+  @Event onToggleGroupEnabled: (enabled: boolean) => void = (_enabled: boolean) => {}
+  @Event onPreviewSkill: (skill: SkillConfig) => void = () => {}
+  @Event onToggleSkillEnabled: (skillId: string, enabled: boolean) => void =
+    (_skillId: string, _enabled: boolean) => {}
+  @Event onEditSkill: (skill: SkillConfig) => void = (_skill: SkillConfig) => {}
+  @Event onDeleteSkill: (skillId: string) => void = (_skillId: string) => {}
+  @Local expanded: boolean = false
 
   private get themePrimary(): string {
     return getAppUiState().themePrimary
@@ -3676,6 +4321,152 @@ struct SkillListCardItem {
 
   private get isDarkMode(): boolean {
     return getAppUiState().isDarkMode
+  }
+
+  private get enabledCount(): number {
+    let count = 0
+    for (let i = 0; i < this.group.skills.length; i++) {
+      if (this.group.skills[i].enabled && !this.group.skills[i].manualOnly) {
+        count += 1
+      }
+    }
+    return count
+  }
+
+  private get isGroupEnabled(): boolean {
+    return this.enabledCount > 0
+  }
+
+  private get displayName(): string {
+    const parts = this.group.groupName.split('/').filter((part: string): boolean => part.trim() !== '')
+    return parts.length > 0 ? parts[parts.length - 1] : this.group.groupName
+  }
+
+  private get ownerLabel(): string {
+    const parts = this.group.groupName.split('/').filter((part: string): boolean => part.trim() !== '')
+    return parts.length > 1 ? parts.slice(0, parts.length - 1).join('/') : ''
+  }
+
+  build() {
+    Column() {
+      Row({ space: 12 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.folder'))
+            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+            .fontSize(17)
+            .fontColor([this.themePrimary])
+        }
+        .width(34)
+        .height(34)
+        .borderRadius(11)
+        .backgroundColor(withColorAlpha(this.themePrimary, this.isDarkMode ? '26' : '14'))
+        .flexShrink(0)
+
+        Column({ space: 2 }) {
+          Text(this.displayName)
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(getAppUiState().themeTextPrimary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+
+          Text(this.ownerLabel !== ''
+            ? pickLocalizedText(`${this.ownerLabel} · ${this.enabledCount}/${this.group.skills.length} 已启用`,
+              `${this.ownerLabel} · ${this.enabledCount}/${this.group.skills.length} on`)
+            : pickLocalizedText(`Skill Tree · ${this.enabledCount}/${this.group.skills.length} 已启用`,
+              `Skill Tree · ${this.enabledCount}/${this.group.skills.length} on`))
+            .fontSize(12)
+            .fontColor($r('app.color.text_caption'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        SymbolGlyph($r('sys.symbol.chevron_down'))
+          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+          .fontSize(13)
+          .fontColor([$r('app.color.text_secondary')])
+          .rotate({ angle: this.expanded ? 180 : 0 })
+          .animation({ duration: 180, curve: Curve.EaseOut })
+
+        Toggle({ type: ToggleType.Switch, isOn: this.isGroupEnabled })
+          .selectedColor(this.themePrimary)
+          .systemMaterial(createAppImmersiveMaterial())
+          .switchPointColor(Color.White)
+          .onChange((value: boolean) => {
+            if (value === this.isGroupEnabled) {
+              return
+            }
+            this.onToggleGroupEnabled(value)
+          })
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 12, bottom: 12 })
+      .alignItems(VerticalAlign.Center)
+      .onClick((): void => {
+        this.expanded = !this.expanded
+      })
+
+      if (this.expanded) {
+        Column() {
+          ForEach(this.group.skills, (skill: SkillConfig) => {
+            Column() {
+              if (this.group.skills.length > 0 && this.group.skills[0].id !== skill.id) {
+                Divider()
+                  .strokeWidth(0.5)
+                  .color(this.isDarkMode ? '#1AFFFFFF' : '#10000000')
+              }
+              SkillListCardItem({
+                skill: skill,
+                nested: true,
+                onPreview: (): void => this.onPreviewSkill(skill),
+                onToggleEnabled: (enabled: boolean): void => {
+                  this.onToggleSkillEnabled(skill.id, enabled)
+                },
+                onEdit: (): void => this.onEditSkill(skill),
+                onDelete: (): void => this.onDeleteSkill(skill.id)
+              })
+            }
+            .width('100%')
+          }, (skill: SkillConfig) => skill.id)
+        }
+        .width('100%')
+        .padding({ left: 28 })
+        .border({
+          width: { left: 1.5 },
+          color: { left: withColorAlpha(this.themePrimary, this.isDarkMode ? '40' : '2E') }
+        })
+        .margin({ left: 28, bottom: 6 })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: Curve.EaseOut }))
+      }
+    }
+    .width('100%')
+  }
+}
+
+@ComponentV2
+struct SkillListCardItem {
+  @Param skill: SkillConfig = new SkillConfig()
+  @Param nested: boolean = false
+  @Event onToggleEnabled: (enabled: boolean) => void = (_enabled: boolean) => {}
+  @Event onPreview: () => void = () => {}
+  @Event onEdit: () => void = () => {}
+  @Event onDelete: () => void = () => {}
+  @Local showMenu: boolean = false
+
+  private get themePrimary(): string {
+    return getAppUiState().themePrimary
+  }
+
+  private get isDarkMode(): boolean {
+    return getAppUiState().isDarkMode
+  }
+
+  private get isBuiltin(): boolean {
+    return isBuiltinSkillId(this.skill.id)
   }
 
   private getDescription(): string {
@@ -3686,83 +4477,147 @@ struct SkillListCardItem {
     return pickLocalizedText('无描述', 'No description')
   }
 
+  @Builder
+  private SkillActionMenu() {
+    Menu() {
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.doc_text_badge_magnifyingglass')),
+        content: pickLocalizedText('预览', 'Preview')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick((): void => {
+          this.showMenu = false
+          this.onPreview()
+        })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.square_and_pencil')),
+        content: pickLocalizedText('编辑', 'Edit')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick((): void => {
+          this.showMenu = false
+          this.onEdit()
+        })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.trash'), $r('app.color.status_error')),
+        content: pickLocalizedText('删除', 'Delete')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .contentFontColor($r('app.color.status_error'))
+        .onClick((): void => {
+          this.showMenu = false
+          this.onDelete()
+        })
+    }
+    .borderRadius(APP_MENU_BORDER_RADIUS)
+  }
+
   build() {
-    ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
-      Column({ space: 12 }) {
-        Row({ space: 12 }) {
-          Column() {
+    Column() {
+      Row({ space: 12 }) {
+        if (!this.nested) {
+          Stack({ alignContent: Alignment.Center }) {
             SymbolGlyph($r('sys.symbol.doc_text_badge_magnifyingglass'))
               .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-              .fontSize(18)
+              .fontSize(16)
               .fontColor([this.themePrimary])
           }
-          .width(38)
-          .height(38)
-          .borderRadius(14)
-          .backgroundColor(withColorAlpha(this.themePrimary, this.isDarkMode ? '24' : '12'))
-          .justifyContent(FlexAlign.Center)
+          .width(34)
+          .height(34)
+          .borderRadius(11)
+          .backgroundColor(withColorAlpha(this.themePrimary, this.isDarkMode ? '26' : '14'))
+          .flexShrink(0)
+        }
 
-          Column({ space: 5 }) {
+        Column({ space: 2 }) {
+          Row({ space: 6 }) {
             Text(this.skill.name)
-              .font(getSettingsTypography().itemTitle)
+              .fontSize(this.nested ? 14 : 15)
+              .fontWeight(FontWeight.Medium)
               .fontColor(getAppUiState().themeTextPrimary)
-              .width('100%')
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .flexShrink(1)
 
-            Text(this.getDescription())
-              .font(getSettingsTypography().subtitle)
-              .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-              .fontColor($r('app.color.text_caption'))
-              .width('100%')
-              .maxLines(2)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            if (this.isBuiltin) {
+              Text(pickLocalizedText('内置', 'Built-in'))
+                .fontSize(10)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.themePrimary)
+                .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+                .borderRadius(6)
+                .backgroundColor(withColorAlpha(this.themePrimary, this.isDarkMode ? '26' : '14'))
+                .flexShrink(0)
+            } else if (this.skill.manualOnly) {
+              Text(pickLocalizedText('仅手动', 'Manual'))
+                .fontSize(10)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.text_secondary'))
+                .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+                .borderRadius(6)
+                .backgroundColor(this.isDarkMode ? '#1AFFFFFF' : '#0D000000')
+                .flexShrink(0)
+            }
           }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
 
-          if (isBuiltinSkillId(this.skill.id)) {
-            Text(pickLocalizedText('内置', 'Built-in'))
-              .font(getSettingsTypography().subtitle)
-              .fontColor(getAppUiState().themeTextSecondary)
-          } else {
-            Toggle({ type: ToggleType.Switch, isOn: this.skill.enabled && !this.skill.manualOnly })
-              .enabled(!this.skill.manualOnly)
-              .selectedColor(this.themePrimary)
-              .systemMaterial(createAppImmersiveMaterial())
-              .switchPointColor(Color.White)
-              .onChange((value: boolean) => {
-                this.onToggleEnabled(value)
-              })
-          }
+          Text(this.getDescription())
+            .fontSize(12)
+            .lineHeight(17)
+            .fontColor($r('app.color.text_caption'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
         }
-        .width('100%')
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
 
-        Row({ space: 8 }) {
-          Blank()
-
-          SettingsActionButton({
-            label: pickLocalizedText('预览', 'Preview'), compact: true, buttonHeight: 30,
-            onActivate: (): void => this.onPreview()
+        if (this.isBuiltin) {
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
+            .fontSize(13)
+            .fontColor([$r('app.color.text_tertiary')])
+        } else {
+          Button({ type: ButtonType.Circle, stateEffect: true }) {
+            Image($r('sys.media.ohos_ic_public_more'))
+              .width(18)
+              .height(18)
+              .fillColor($r('app.color.text_secondary'))
+          }
+          .width(30)
+          .height(30)
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .accessibilityText(pickLocalizedText('更多操作', 'More actions'))
+          .onClick((): void => {
+            this.showMenu = true
           })
-          if (!isBuiltinSkillId(this.skill.id)) {
-            SettingsActionButton({
-              label: pickLocalizedText('编辑', 'Edit'), compact: true, buttonHeight: 30,
-              onActivate: (): void => this.onEdit()
+          .bindMenu(
+            this.showMenu,
+            this.SkillActionMenu(),
+            getAppMenuOptions({ onDisappear: (): void => { this.showMenu = false } })
+          )
+
+          Toggle({ type: ToggleType.Switch, isOn: this.skill.enabled && !this.skill.manualOnly })
+            .enabled(!this.skill.manualOnly)
+            .selectedColor(this.themePrimary)
+            .systemMaterial(createAppImmersiveMaterial())
+            .switchPointColor(Color.White)
+            .onChange((value: boolean) => {
+              if (value === (this.skill.enabled && !this.skill.manualOnly)) {
+                return
+              }
+              this.onToggleEnabled(value)
             })
-            SettingsActionButton({
-              label: $r('app.string.delete'), compact: true, buttonHeight: 30, foreground: $r('app.color.status_error'),
-              onActivate: (): void => this.onDelete()
-            })
-          }
         }
-        .width('100%')
       }
       .width('100%')
-      .padding(14)
-      .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-      .backgroundColor(Color.Transparent)
+      .padding({ left: this.nested ? 0 : 12, right: 12, top: this.nested ? 10 : 12, bottom: this.nested ? 10 : 12 })
+      .alignItems(VerticalAlign.Center)
+      .onClick((): void => this.onPreview())
     }
+    .width('100%')
   }
 }
 

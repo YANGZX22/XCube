@@ -1,7 +1,8 @@
 import { SymbolGlyphModifier, uiMaterial } from '@kit.ArkUI'
 import { getAppUiState } from '../state/AppUiState'
-import { createAppImmersiveMaterial, getArkUiHardwareLevel, isAppMaterialEnabled,
+import { createAppImmersiveMaterial, getArkUiHardwareLevel, getCardMaterialPreset, isAppMaterialEnabled,
   isWrappedMaterialApiAvailable } from './AppMaterial'
+import { MaterialEffectPreset } from '../config/MaterialEffectPreset'
 import { getBlurBottomShadow } from './BlurShadowUtils'
 
 export { isWrappedMaterialApiAvailable } from './AppMaterial'
@@ -95,7 +96,7 @@ export class SelectMaterialModifier implements AttributeModifier<SelectAttribute
 
   constructor(trigger: 'material' | 'plain' = 'material',
     makeTriggerMaterial: WrappedMaterialFactory = () => createAppImmersiveMaterial({
-      materialColor: Color.Transparent, applyShadow: false, interactive: false, lightEffect: null
+      materialColor: Color.Transparent, applyShadow: true, interactive: false, lightEffect: null
     })) {
     this.trigger = trigger
     if (this.useMaterial) {
@@ -119,6 +120,10 @@ export class SelectMaterialModifier implements AttributeModifier<SelectAttribute
     if (this.useMaterial) {
       select.backgroundBlurStyle(BlurStyle.NONE)
       select.systemMaterial(this.triggerMaterial)
+      // 弱档位材质不渲染阴影，选择框仍补一层轻量轮廓阴影，与输入框保持一致。
+      if (this.trigger === 'material' && getCardMaterialPreset() === MaterialEffectPreset.WEAK) {
+        select.shadow(getBlurBottomShadow())
+      }
       return
     }
 

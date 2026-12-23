@@ -3,9 +3,16 @@ import { getSettingsTypography, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings
 import { BuiltinBrowserManagerState, getBuiltinBrowserManager } from '../services/BuiltinBrowserManager'
 import { getAppUiState } from '../state/AppUiState'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
-import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
 import { LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
 import { HdsSheetContainer } from './HdsSheetContainer'
+import { SettingsActionButton } from './settings/SettingsActionButton'
+import {
+  getSheetSectionCardBg,
+  getSheetSectionCardBorder,
+  SETTINGS_SHEET_ACTION_BUTTON_HEIGHT,
+  SETTINGS_SHEET_CARD_PADDING,
+  SETTINGS_SHEET_SECTION_GAP
+} from './settings/SettingsFormSelect'
 
 @ComponentV2
 export struct BrowserSettingsSheet {
@@ -13,6 +20,10 @@ export struct BrowserSettingsSheet {
   @Local saveCookies: boolean = getBuiltinBrowserManager().state.saveCookies
   @Event onClose: () => void = (): void => {}
   @Event onFeedback: (message: string, failed: boolean) => void = (_message: string, _failed: boolean): void => {}
+
+  private get isDarkMode(): boolean {
+    return getAppUiState().isDarkMode
+  }
 
   @Monitor('settings.saveCookies')
   private syncCookieSetting(): void {
@@ -52,11 +63,11 @@ export struct BrowserSettingsSheet {
       initialFitHeight: 240,
       onBack: (): void => this.onClose()
     }) {
-      Column({ space: 20 }) {
+      Column({ space: SETTINGS_SHEET_SECTION_GAP }) {
         Row({ space: 12 }) {
           SymbolGlyph($r('sys.symbol.tracking_cookie_interception'))
             .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-            .fontSize(24)
+            .fontSize(22)
             .fontColor([getAppUiState().themePrimary])
           Column({ space: 4 }) {
             Text(pickLocalizedText('保存 Cookie', 'Save Cookies'))
@@ -78,42 +89,22 @@ export struct BrowserSettingsSheet {
             .onChange((enabled: boolean): void => { this.changeCookies(enabled) })
         }
         .width('100%')
-        .padding({ top: 8, bottom: 8 })
+        .padding(SETTINGS_SHEET_CARD_PADDING)
+        .alignItems(VerticalAlign.Center)
+        .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+        .backgroundColor(getSheetSectionCardBg(this.isDarkMode))
+        .border({ width: 0.5, color: getSheetSectionCardBorder(this.isDarkMode) })
 
-        Column({ space: 12 }) {
-          ImmersiveButtonSurface({
-            cornerRadius: LIST_MATERIAL_CARD_RADIUS,
-            materialFactory: () => createAppImmersiveMaterial({
-              materialColor: Color.Transparent,
-              applyShadow: true,
-              interactive: !this.settings.clearingData && !this.settings.changingCookies,
-              lightEffect: {}
-            })
-          }) {
-            Button({ type: ButtonType.Normal, stateEffect: false }) {
-              Row({ space: 8 }) {
-                if (this.settings.clearingData) {
-                  LoadingProgress().width(20).height(20).color($r('app.color.status_error'))
-                } else {
-                  SymbolGlyph($r('sys.symbol.clean')).fontSize(20).fontColor([$r('app.color.status_error')])
-                }
-                Text(this.settings.clearingData ? pickLocalizedText('正在清空…', 'Clearing…') :
-                  pickLocalizedText('清空浏览器数据', 'Clear Browsing Data'))
-                  .fontSize(15)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('app.color.status_error'))
-              }
-              .justifyContent(FlexAlign.Center)
-            }
-            .width('100%')
-            .height(52)
-            .backgroundColor(Color.Transparent)
-            .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-            .enabled(!this.settings.clearingData && !this.settings.changingCookies)
-            .onClick((): void => { this.clearData() })
-          }
-        }
-        .width('100%')
+        SettingsActionButton({
+          label: this.settings.clearingData
+            ? pickLocalizedText('正在清空…', 'Clearing…')
+            : pickLocalizedText('清空浏览器数据', 'Clear Browsing Data'),
+          leadingSymbol: this.settings.clearingData ? undefined : $r('sys.symbol.clean'),
+          buttonHeight: SETTINGS_SHEET_ACTION_BUTTON_HEIGHT,
+          foreground: $r('app.color.status_error'),
+          isEnabled: !this.settings.clearingData && !this.settings.changingCookies,
+          onActivate: (): void => { this.clearData() }
+        })
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 8, bottom: 24 })

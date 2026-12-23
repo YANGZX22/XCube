@@ -3,8 +3,10 @@ import {
   isBuiltinSkillId,
   MODEL_CONFIG_SKILL,
   MODEL_CONFIG_UPDATED,
+  SKILL_CATALOG_UPDATED,
   THEME_DESIGN_SKILL
 } from '../config/BuiltinSkillIds'
+import { getSkillOnlineImportService } from './SkillOnlineImportService'
 import { getAppPromptLanguage } from '../utils/LocalizedTextUtils'
 import { Context } from '@kit.AbilityKit'
 import { util } from '@kit.ArkTS'
@@ -46,6 +48,8 @@ export class SkillConfig {
   @Trace enabled: boolean = true
   @Trace createdAt: number = 0
   @Trace updatedAt: number = 0
+  @Trace groupName: string = ''
+  @Trace sourcePath: string = ''
   bundleKey: string = ''
   manualOnly: boolean = false
   paths: string[] = [SKILL_ENTRY]
@@ -69,12 +73,62 @@ export class SkillConfig {
   }
 }
 
+export const SKILL_SEARCH_ONLINE_ACTION: string = 'search_online'
+export const SKILL_INSPECT_ONLINE_ACTION: string = 'inspect_online'
+export const SKILL_INSTALL_FROM_URL_ACTION: string = 'install_from_url'
+
+export interface SkillBatchImportItem {
+  name: string
+  description: string
+  files: SkillFile[]
+  enabled?: boolean
+  groupName?: string
+  sourcePath?: string
+}
+
+export interface SkillBatchImportResult {
+  importedCount: number
+  overwrittenCount: number
+  skills: SkillConfig[]
+}
+
+interface PreparedBatchEntry {
+  name: string
+  description: string
+  enabled: boolean
+  groupName: string
+  sourcePath: string
+  manualOnly: boolean
+  paths: string[]
+  blob: Uint8Array
+}
+
+interface InstalledSkillSummary {
+  skill_id: string
+  name: string
+  description: string
+  subpath?: string
+  enabled: boolean
+  file_count: number
+}
+
 interface UseSkillArgs extends AiThemeChanges {
   action?: string
   skill_id?: string
   skillId?: string
   id?: string
   name?: string
+  description?: string
+  query?: string
+  url?: string
+  subpath?: string
+  subpaths?: string[]
+  install_all?: boolean
+  installAll?: boolean
+  group?: string
+  overwrite?: boolean
+  enable?: boolean
+  limit?: number | string
   path?: string
   offset?: number
   max_chars?: number | string
@@ -105,6 +159,8 @@ interface SkillRecord {
   bundleKey?: string
   paths?: string[]
   manualOnly?: boolean
+  groupName?: string
+  sourcePath?: string
   archive?: string
 }
 
@@ -274,6 +330,8 @@ export class SkillService {
     const skill = new SkillConfig(item.id, item.name, item.description ?? '', item.content ?? '',
       item.enabled !== false, item.createdAt ?? Date.now(), item.updatedAt ?? Date.now())
     skill.manualOnly = item.manualOnly === true
+    skill.groupName = typeof item.groupName === 'string' ? item.groupName.trim() : ''
+    skill.sourcePath = typeof item.sourcePath === 'string' ? item.sourcePath.trim() : ''
     skill.bundleKey = item.bundleKey ?? ''
     skill.paths = skill.bundleKey && item.paths ? item.paths : [SKILL_ENTRY]
     return skill
@@ -282,7 +340,8 @@ export class SkillService {
   private toRecord(skill: SkillConfig): SkillRecord {
     return { id: skill.id, name: skill.name, description: skill.description, content: skill.content,
       enabled: skill.enabled, createdAt: skill.createdAt, updatedAt: skill.updatedAt,
-      bundleKey: skill.bundleKey, paths: skill.paths, manualOnly: skill.manualOnly }
+      bundleKey: skill.bundleKey, paths: skill.paths, manualOnly: skill.manualOnly,
+      groupName: skill.groupName || undefined, sourcePath: skill.sourcePath || undefined }
   }
 
   private async saveIndex(skills: SkillConfig[]): Promise<void> {
@@ -293,6 +352,13 @@ export class SkillService {
     withBuiltins.push(this.themeDesignSkill())
     withBuiltins.push(this.modelConfigSkill())
     this.updateReferenceNames(withBuiltins)
+    this.emitCatalogUpdated()
+  }
+
+  private emitCatalogUpdated(): void {
+    if (this.hostContext !== null) {
+      this.hostContext.eventHub.emit(SKILL_CATALOG_UPDATED)
+    }
   }
 
   private themeDesignSkill(): SkillConfig {
@@ -334,6 +400,8 @@ export class SkillService {
         skill.description.trim(), '', skill.enabled, skill.createdAt || now, now)
       const previous = index < 0 ? '' : skills[index].bundleKey
       next.manualOnly = readStoredSkillMetadata(skillFileText(normalized[0]), next.name, next.description).manualOnly
+      next.groupName = skill.groupName.trim() || (index >= 0 ? skills[index].groupName : '')
+      next.sourcePath = skill.sourcePath.trim() || (index >= 0 ? skills[index].sourcePath : '')
       next.paths = normalized.map((file: SkillFile): string => file.path)
       next.bundleKey = await this.store().write(blob)
       if (index < 0) skills.push(next)
@@ -345,6 +413,126 @@ export class SkillService {
         throw error as Error
       }
       if (previous) await this.store().remove(previous)
+    })
+  }
+
+  async saveSkillPackagesBatch(
+    items: SkillBatchImportItem[],
+    overwrite: boolean = false
+  ): Promise<SkillBatchImportResult> {
+    if (items.length === 0) {
+      return { importedCount: 0, overwrittenCount: 0, skills: [] }
+    }
+    const prepared: PreparedBatchEntry[] = []
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]
+      const normalized = normalizeSkillBundle(item.files).files
+      for (const file of normalized) {
+        if (isSkillMarkdown(file.path)) {
+          skillFileText(file)
+        }
+      }
+      let finalName = item.name.trim()
+      if (!finalName) {
+        finalName = `skill-${i + 1}`
+      }
+      if (isBuiltinSkillId(canonicalSkillId(finalName.toLowerCase()))) {
+        finalName = `${finalName}-imported`
+      }
+      const meta = readStoredSkillMetadata(skillFileText(normalized[0]), finalName, item.description.trim())
+      prepared.push({
+        name: finalName,
+        description: item.description.trim() || meta.description,
+        enabled: item.enabled !== false,
+        groupName: (item.groupName ?? '').trim(),
+        sourcePath: (item.sourcePath ?? '').trim(),
+        manualOnly: meta.manualOnly,
+        paths: normalized.map((file: SkillFile): string => file.path),
+        blob: packSkill(normalized)
+      })
+    }
+
+    const savedList: SkillConfig[] = []
+    let overwrittenCount = 0
+    await this.exclusive(async (): Promise<void> => {
+      const skills = await this.loadSkills()
+      const stagedKeys: string[] = []
+      const obsoleteKeys: string[] = []
+      const now = Date.now()
+      try {
+        for (let i = 0; i < prepared.length; i++) {
+          const entry = prepared[i]
+          const lowerName = entry.name.toLowerCase()
+          const existingIndex = overwrite
+            ? skills.findIndex((existing: SkillConfig): boolean =>
+              !isBuiltinSkillId(existing.id) && existing.name.trim().toLowerCase() === lowerName)
+            : -1
+          const existing = existingIndex >= 0 ? skills[existingIndex] : undefined
+          if (existing !== undefined) {
+            overwrittenCount += 1
+          }
+          const next = new SkillConfig(
+            existing ? existing.id : this.buildNewSkillId(entry.name),
+            entry.name,
+            entry.description,
+            '',
+            entry.enabled,
+            existing ? existing.createdAt : now,
+            now
+          )
+          next.manualOnly = entry.manualOnly
+          next.groupName = entry.groupName
+          next.sourcePath = entry.sourcePath
+          next.paths = entry.paths
+          next.bundleKey = await this.store().write(entry.blob)
+          stagedKeys.push(next.bundleKey)
+          if (existing && existing.bundleKey) {
+            obsoleteKeys.push(existing.bundleKey)
+          }
+          if (existingIndex >= 0) {
+            skills[existingIndex] = next
+          } else {
+            skills.push(next)
+          }
+          savedList.push(next)
+        }
+        await this.saveIndex(skills)
+      } catch (error) {
+        for (const key of stagedKeys) {
+          await this.store().remove(key)
+        }
+        throw error as Error
+      }
+      for (const oldKey of obsoleteKeys) {
+        await this.store().remove(oldKey)
+      }
+    })
+
+    return {
+      importedCount: savedList.length,
+      overwrittenCount: overwrittenCount,
+      skills: savedList
+    }
+  }
+
+  async setSkillGroupEnabled(groupName: string, enabled: boolean): Promise<void> {
+    const cleanGroup = groupName.trim()
+    if (cleanGroup === '') return
+    await this.exclusive(async (): Promise<void> => {
+      const skills = await this.loadSkills()
+      let changed = false
+      const now = Date.now()
+      for (let i = 0; i < skills.length; i++) {
+        const skill = skills[i]
+        if (!isBuiltinSkillId(skill.id) && !skill.manualOnly && skill.groupName === cleanGroup && skill.enabled !== enabled) {
+          skill.enabled = enabled
+          skill.updatedAt = now
+          changed = true
+        }
+      }
+      if (changed) {
+        await this.saveIndex(skills)
+      }
     })
   }
 
@@ -422,6 +610,22 @@ export class SkillService {
   async readForTool(args: string): Promise<string> {
     try {
       const params = this.parseArgs(args)
+      const requestedAction = (params.action ?? '').trim().toLowerCase()
+      if (requestedAction === SKILL_SEARCH_ONLINE_ACTION) {
+        const query = (params.query ?? params.name ?? '').trim()
+        const limit = this.resolveNumber(params.limit, 8)
+        const result = await getSkillOnlineImportService().searchOnlineSkills(query, limit)
+        return JSON.stringify(result)
+      }
+      if (requestedAction === SKILL_INSPECT_ONLINE_ACTION) {
+        const url = (params.url ?? '').trim()
+        const subpath = (params.subpath ?? params.path ?? '').trim()
+        const result = await getSkillOnlineImportService().inspectOnlineSkill(url, subpath)
+        return JSON.stringify(result)
+      }
+      if (requestedAction === SKILL_INSTALL_FROM_URL_ACTION) {
+        return await this.installFromOnlineUrl(params)
+      }
       return await this.exclusive(async (): Promise<string> => {
         const skills = await this.getChatSkills()
         let target = canonicalSkillId((params.skill_id ?? params.skillId ?? params.id ?? params.name ?? '').trim())
@@ -508,6 +712,111 @@ export class SkillService {
     } catch (error) {
       return JSON.stringify(new SkillErrorOutput(this.stringifyError(error)))
     }
+  }
+
+  private async installFromOnlineUrl(params: UseSkillArgs): Promise<string> {
+    const url = (params.url ?? '').trim()
+    const subpath = (params.subpath ?? params.path ?? '').trim()
+    const rawSubpaths = Array.isArray(params.subpaths)
+      ? params.subpaths.map((item: string): string => `${item ?? ''}`.trim()).filter((item: string): boolean => item !== '')
+      : []
+    const installAll = params.install_all === true || params.installAll === true
+    const overrideGroup = (params.group ?? '').trim()
+    const overrideName = (params.name ?? '').trim()
+    const overrideDescription = (params.description ?? '').trim()
+    const overwrite = params.overwrite === true
+    const shouldEnable = params.enable !== false
+    const language = getAppPromptLanguage()
+
+    if (rawSubpaths.length > 0 || installAll) {
+      const batch = await getSkillOnlineImportService().downloadOnlineSkillBatch(
+        url,
+        rawSubpaths,
+        installAll,
+        overrideGroup
+      )
+      const importItems: SkillBatchImportItem[] = batch.skills.map((item): SkillBatchImportItem => {
+        return {
+          name: item.name,
+          description: item.description,
+          files: item.files,
+          enabled: shouldEnable,
+          groupName: item.groupName ?? batch.groupName,
+          sourcePath: item.resolvedSubpath
+        }
+      })
+      const saved = await this.saveSkillPackagesBatch(importItems, overwrite)
+      const message = pickPromptText(
+        language,
+        `已从 Skill Tree 批量导入 ${saved.importedCount} 个 Skill` +
+          (batch.groupName !== '' ? `（分组：${batch.groupName}）` : '') +
+          (saved.overwrittenCount > 0 ? `，其中更新 ${saved.overwrittenCount} 个` : '') +
+          '。现在可直接调用 use_skill 读取使用。',
+        `Batch imported ${saved.importedCount} Skills from Skill Tree` +
+          (batch.groupName !== '' ? ` (group: ${batch.groupName})` : '') +
+          (saved.overwrittenCount > 0 ? `, updated ${saved.overwrittenCount}` : '') +
+          '. You can read them immediately via use_skill.'
+      )
+      return JSON.stringify({
+        ok: true,
+        action: SKILL_INSTALL_FROM_URL_ACTION,
+        batch: true,
+        group: batch.groupName || undefined,
+        imported_count: saved.importedCount,
+        overwritten_count: saved.overwrittenCount,
+        source_url: batch.sourceUrl,
+        skills: saved.skills.map((skill: SkillConfig): InstalledSkillSummary => {
+          return {
+            skill_id: skill.id,
+            name: skill.name,
+            description: skill.description,
+            subpath: skill.sourcePath || undefined,
+            enabled: skill.enabled,
+            file_count: skill.paths.length
+          }
+        }),
+        message: message
+      })
+    }
+
+    const downloaded = await getSkillOnlineImportService().downloadOnlineSkillPackage(
+      url,
+      subpath,
+      overrideName,
+      overrideDescription
+    )
+    const saved = await this.saveSkillPackagesBatch([{
+      name: downloaded.name,
+      description: downloaded.description,
+      files: downloaded.files,
+      enabled: shouldEnable,
+      groupName: overrideGroup || (downloaded.groupName ?? ''),
+      sourcePath: downloaded.resolvedSubpath
+    }], overwrite)
+    const created = saved.skills[0]
+    const overwritten = saved.overwrittenCount > 0
+    const message = pickPromptText(
+      language,
+      `已从网络下载并${overwritten ? '更新' : '导入'} Skill「${created.name}」（共 ${created.paths.length} 个文件，${created.enabled ? '已启用' : '未启用'}）。` +
+        (created.enabled ? `现在可直接调用 use_skill(skill_id="${created.id}") 读取使用。` : '可在「工具中心 → Skill」中启用。'),
+      `Downloaded and ${overwritten ? 'updated' : 'imported'} Skill "${created.name}" (${created.paths.length} files, ${created.enabled ? 'enabled' : 'disabled'}). ` +
+        (created.enabled ? `You can read it immediately via use_skill(skill_id="${created.id}").` : 'Enable it in Tools Center → Skill.')
+    )
+    return JSON.stringify({
+      ok: true,
+      action: SKILL_INSTALL_FROM_URL_ACTION,
+      skill_id: created.id,
+      name: created.name,
+      description: created.description,
+      group: created.groupName || undefined,
+      enabled: created.enabled,
+      overwritten: overwritten,
+      file_count: created.paths.length,
+      files: created.paths,
+      source_url: downloaded.sourceUrl,
+      subpath: downloaded.resolvedSubpath || undefined,
+      message: message
+    })
   }
 
   private async executeModelBillingUpdates(params: UseSkillArgs): Promise<ModelBillingBatchResult> {

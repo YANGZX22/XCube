@@ -1,5 +1,13 @@
-import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { createAppImmersiveMaterial, getCardMaterialPreset } from '../utils/AppMaterial'
+import { MaterialEffectPreset } from '../config/MaterialEffectPreset'
+import { getBlurBottomShadow } from '../utils/BlurShadowUtils'
+import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { ImmersiveMaterialAnchor, ImmersiveMaterialBackdrop } from './ImmersiveMaterialBackdrop'
+
+// 所有输入/选择背板都带阴影：材质模式交给原生材质阴影；弱档位材质不出阴影时补一层轮廓阴影。
+function needsExplicitFieldShadow(): boolean {
+  return shouldUseWrappedMaterial() && getCardMaterialPreset() === MaterialEffectPreset.WEAK
+}
 
 // 表单输入只使用静态材质背板；原生输入留在前景，保持焦点、键盘与密码显隐行为。
 @ComponentV2
@@ -15,13 +23,23 @@ export struct ImmersiveFieldSurface {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
+      if (needsExplicitFieldShadow()) {
+        Row()
+          .width(this.fillHeight ? '100%' : this.surfaceWidth)
+          .height(this.fillHeight ? '100%' : this.surfaceHeight)
+          .borderRadius(this.cornerRadius)
+          .backgroundColor(Color.Transparent)
+          .shadow(getBlurBottomShadow())
+          .hitTestBehavior(HitTestMode.None)
+          .position({ x: 0, y: 0 })
+      }
       if (this.fillHeight) {
         ImmersiveMaterialBackdrop({
           cornerRadius: this.cornerRadius,
           applyShadow: true,
           materialFactory: () => createAppImmersiveMaterial({
             materialColor: Color.Transparent,
-            applyShadow: false,
+            applyShadow: true,
             interactive: false,
             lightEffect: null
           })
@@ -35,7 +53,7 @@ export struct ImmersiveFieldSurface {
           fallbackShadow: true,
           materialFactory: () => createAppImmersiveMaterial({
             materialColor: Color.Transparent,
-            applyShadow: false,
+            applyShadow: true,
             interactive: false,
             lightEffect: null
           })

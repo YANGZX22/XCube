@@ -1,11 +1,21 @@
-import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
-import { createAppImmersiveMaterial } from '../utils/AppMaterial'
+import { getStaticSheetMaterial, shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
+import { canInvertCardMaterialColors, createAppImmersiveMaterial } from '../utils/AppMaterial'
 import { AdaptiveBindSheetSize, withAdaptiveSheetOptions } from '../utils/AdaptiveSheetOptions'
-import { getSettingsTypography, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
+import { getSettingsTypography, SETTINGS_HEADING_CONTENT_GAP, SETTINGS_SUBTITLE_LINE_HEIGHT } from './settings/SettingsTypography'
+import {
+  getSheetSectionCardBg,
+  getSheetSectionCardBorder,
+  SETTINGS_FORM_FIELD_HEIGHT,
+  SETTINGS_FORM_FIELD_PADDING_X,
+  SETTINGS_FORM_FIELD_RADIUS,
+  SETTINGS_FORM_VALUE_FONT_SIZE,
+  SETTINGS_SHEET_FIELD_GAP,
+  SETTINGS_SHEET_SECTION_GAP
+} from './settings/SettingsFormSelect'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from './ImmersiveListSurface'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
 import { ImmersiveButtonSurface } from './ImmersiveButtonSurface'
-import { getBlurBottomShadow } from '../utils/BlurShadowUtils'
+import { InteractiveMaterialRow } from './InteractiveMaterialRow'
 import { uiMaterial } from '@kit.ArkUI'
 import { AsyncCallback, BusinessError } from '@kit.BasicServicesKit'
 import { image } from '@kit.ImageKit'
@@ -17,7 +27,7 @@ import { getAppUiState } from '../state/AppUiState'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { showSnackBar, SnackBarDisplayOptions, SnackBarTone } from '../utils/ToastUtil'
 import { ChatFloatingImmersiveButton } from './ChatFloatingImmersiveButton'
-import { HdsSheetContainer } from './HdsSheetContainer'
+import { HDS_SHEET_CONTENT_TOP_PADDING, HdsSheetContainer } from './HdsSheetContainer'
 
 const DEFAULT_PICKER_CENTER: mapCommon.LatLng = { latitude: 39.9042, longitude: 116.4074 }
 const INVALID_COORDINATE: number = 1000
@@ -311,6 +321,24 @@ struct SavedPlaceEditorSheetContent {
     return getAppUiState().themePrimary
   }
 
+  private get isDarkMode(): boolean {
+    return getAppUiState().isDarkMode
+  }
+
+  private get mapHintLabel(): string {
+    return pickLocalizedText('点击地图选择位置', 'Tap the map to choose a location')
+  }
+
+  private get mapHintPillWidth(): number {
+    const context = this.getUIContext()
+    const measured = context.getMeasureUtils().measureTextSize({
+      textContent: this.mapHintLabel,
+      fontSize: 11,
+      fontWeight: FontWeight.Medium
+    })
+    return Math.ceil(context.px2vp(Number(measured.width))) + 24
+  }
+
   aboutToAppear(): void {
     this.resolveSequence += 1
     this.originalPlace = new SavedPlace()
@@ -492,131 +520,163 @@ struct SavedPlaceEditorSheetContent {
       trailingEnabled: this.canSave(),
       trailingLoading: this.isSaving,
       fillHeight: true,
-      backgroundColorValue: getAppUiState().themeBackground,
+      overlayTitleBar: true,
       onBack: (): void => this.onClose(),
       onTrailingClick: (): void => this.handleSave()
     }) {
-      Column({ space: 12 }) {
-        ImmersiveFieldSurface({ cornerRadius: 14 }) {
-          TextInput({
-            text: this.label,
-            placeholder: pickLocalizedText('标签，例如：家、公司', 'Label, such as Home or Work')
-          })
-            .width('100%')
-            .backgroundColor(Color.Transparent)
-            .height(44)
-            .fontSize(14)
-            .borderRadius(14)
-            .onChange((value: string): void => {
-              this.label = value
-              this.errorMessage = ''
-            })
-        }
-
-        Row({ space: 8 }) {
-          ImmersiveFieldSurface({ cornerRadius: 22, layoutWeightValue: 1 }) {
-            Search({
-              value: this.searchQuery,
-              placeholder: pickLocalizedText('搜索地址或地点', 'Search address or place')
-            })
+      Column({ space: SETTINGS_SHEET_SECTION_GAP }) {
+        Column({ space: SETTINGS_SHEET_FIELD_GAP }) {
+          Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
+            Text(pickLocalizedText('地点标签', 'Place Label'))
+              .font(getSettingsTypography().fieldLabel)
+              .fontColor($r('app.color.text_secondary'))
               .width('100%')
-              .backgroundColor(Color.Transparent)
-              .height(44)
-              .borderRadius(22)
-              .onChange((value: string): void => {
-                this.searchQuery = value
-                this.errorMessage = ''
+
+            ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
+              TextInput({
+                text: this.label,
+                placeholder: pickLocalizedText('例如：家、公司', 'e.g. Home or Work')
               })
-              .onSubmit((_value: string): void => this.handleSearch())
-          }
-
-          Stack({ alignContent: Alignment.TopStart }) {
-            ImmersiveButtonSurface({
-              materialFactory: () => (createSavedPlaceMaterial(true)),
-              cornerRadius: undefined
-            }) {
-              Button({ type: ButtonType.Circle, stateEffect: false }) {
-                if (this.isSearching) {
-                  LoadingProgress().width(18).height(18).color(this.themePrimary)
-                } else {
-                  SymbolGlyph($r('sys.symbol.magnifyingglass'))
-                    .fontSize(18)
-                    .fontColor([this.themePrimary])
-                }
-              }
-              .width(44)
-              .height(44)
-              .padding(0)
-              .backgroundColor(Color.Transparent)
-              .onClick((): void => this.handleSearch())
+                .width('100%')
+                .backgroundColor(Color.Transparent)
+                .height(SETTINGS_FORM_FIELD_HEIGHT)
+                .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+                .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
+                .onChange((value: string): void => {
+                  this.label = value
+                  this.errorMessage = ''
+                })
             }
           }
-          .width(44)
-          .height(44)
-          .clip(false)
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
 
-          Stack({ alignContent: Alignment.TopStart }) {
-            ImmersiveButtonSurface({
-              materialFactory: () => (createSavedPlaceMaterial(true)),
-              cornerRadius: undefined
-            }) {
-              Button({ type: ButtonType.Circle, stateEffect: false }) {
-                if (this.isLocating) {
-                  LoadingProgress().width(18).height(18).color(this.themePrimary)
-                } else {
-                  SymbolGlyph($r('sys.symbol.location_north_up_right'))
-                    .fontSize(18)
-                    .fontColor([this.themePrimary])
-                }
+          Row({ space: 8 }) {
+            ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS, layoutWeightValue: 1 }) {
+              Row({ space: 6 }) {
+                SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                  .fontSize(15)
+                  .fontColor([$r('app.color.text_secondary')])
+                  .flexShrink(0)
+                TextInput({
+                  text: this.searchQuery,
+                  placeholder: pickLocalizedText('搜索地址或地点', 'Search address or place')
+                })
+                  .layoutWeight(1)
+                  .backgroundColor(Color.Transparent)
+                  .height(38)
+                  .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+                  .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+                  .padding({ left: 0, right: 0 })
+                  .enterKeyType(EnterKeyType.Search)
+                  .onChange((value: string): void => {
+                    this.searchQuery = value
+                    this.errorMessage = ''
+                  })
+                  .onSubmit((): void => this.handleSearch())
               }
-              .width(44)
-              .height(44)
-              .padding(0)
-              .backgroundColor(Color.Transparent)
-              .onClick((): void => this.handleUseCurrentLocation())
+              .width('100%')
+              .height(38)
+              .padding({ left: 12, right: 10 })
+              .alignItems(VerticalAlign.Center)
             }
+
+            Stack({ alignContent: Alignment.TopStart }) {
+              ImmersiveButtonSurface({
+                materialFactory: () => (createSavedPlaceMaterial(true)),
+                cornerRadius: undefined
+              }) {
+                Button({ type: ButtonType.Circle, stateEffect: false }) {
+                  if (this.isSearching) {
+                    LoadingProgress().width(16).height(16).color(this.themePrimary)
+                  } else {
+                    SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                      .fontSize(16)
+                      .fontColor([this.themePrimary])
+                  }
+                }
+                .width(38)
+                .height(38)
+                .padding(0)
+                .backgroundColor(Color.Transparent)
+                .onClick((): void => this.handleSearch())
+              }
+            }
+            .width(38)
+            .height(38)
+            .clip(false)
+
+            Stack({ alignContent: Alignment.TopStart }) {
+              ImmersiveButtonSurface({
+                materialFactory: () => (createSavedPlaceMaterial(true)),
+                cornerRadius: undefined
+              }) {
+                Button({ type: ButtonType.Circle, stateEffect: false }) {
+                  if (this.isLocating) {
+                    LoadingProgress().width(16).height(16).color(this.themePrimary)
+                  } else {
+                    SymbolGlyph($r('sys.symbol.location_north_up_right'))
+                      .fontSize(16)
+                      .fontColor([this.themePrimary])
+                  }
+                }
+                .width(38)
+                .height(38)
+                .padding(0)
+                .backgroundColor(Color.Transparent)
+                .onClick((): void => this.handleUseCurrentLocation())
+              }
+            }
+            .width(38)
+            .height(38)
+            .clip(false)
           }
-          .width(44)
-          .height(44)
-          .clip(false)
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
         }
         .width('100%')
+        .padding(14)
+        .alignItems(HorizontalAlign.Start)
+        .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+        .backgroundColor(getSheetSectionCardBg(this.isDarkMode))
+        .border({ width: 0.5, color: getSheetSectionCardBorder(this.isDarkMode) })
 
         if (this.searchResults.length > 0) {
           Scroll() {
             Row({ space: 8 }) {
               ForEach(this.searchResults, (place: MapPlaceResult) => {
-                ImmersiveListSurface({ isImmersive: true, layoutWidth: 220, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
-                  Column({ space: 4 }) {
-                    Text(place.name)
-                      .font(getSettingsTypography().itemTitle)
-                      .fontColor(getAppUiState().themeTextPrimary)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      .width('100%')
-                    Text(place.address)
-                      .font(getSettingsTypography().subtitle)
-                      .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                      .fontColor($r('app.color.text_caption'))
-                      .maxLines(2)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      .width('100%')
-                  }
-                  .width(220)
-                  .height(72)
-                  .padding(10)
-                  .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-                  .backgroundColor(Color.Transparent)
-                  .alignItems(HorizontalAlign.Start)
-                  .onClick((): void => this.selectSearchResult(place))
+                Column({ space: 4 }) {
+                  Text(place.name)
+                    .font(getSettingsTypography().itemTitle)
+                    .fontColor(getAppUiState().themeTextPrimary)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                  Text(place.address)
+                    .font(getSettingsTypography().subtitle)
+                    .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                    .fontColor($r('app.color.text_caption'))
+                    .maxLines(2)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
                 }
+                .width(220)
+                .height(72)
+                .padding(10)
+                .borderRadius(16)
+                .backgroundColor(getSheetSectionCardBg(this.isDarkMode))
+                .border({ width: 0.5, color: getSheetSectionCardBorder(this.isDarkMode) })
+                .alignItems(HorizontalAlign.Start)
+                .onClick((): void => this.selectSearchResult(place))
               }, (place: MapPlaceResult) => `${place.siteId}_${place.latitude}_${place.longitude}`)
             }
-            .height(88)
-            .padding({ left: 4, right: 4, top: 8, bottom: 8 })
+            .height(80)
+            .padding({ left: 2, right: 2, top: 4, bottom: 4 })
           }
           .width('100%')
-          .height(88)
+          .height(80)
           .scrollable(ScrollDirection.Horizontal)
           .scrollBar(BarState.Off)
           .clip(false)
@@ -633,51 +693,60 @@ struct SavedPlaceEditorSheetContent {
             .width('100%')
             .height('100%')
 
-          Text(pickLocalizedText('点击地图选择位置', 'Tap the map to choose a location'))
-            .fontSize(11)
-            .fontColor($r('app.color.text_primary'))
-            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-            .borderRadius(14)
-            .backgroundColor(Color.Transparent)
-            .backdropBlur(16)
-            .shadow(getBlurBottomShadow())
-            .margin({ left: 10, top: 10 })
+          Stack({ alignContent: Alignment.Center }) {
+            InteractiveMaterialRow({
+              surfaceWidth: this.mapHintPillWidth,
+              surfaceHeight: 28,
+              horizontalPadding: 12,
+              spacing: 0,
+              interactive: false,
+              colorInvert: canInvertCardMaterialColors(),
+              applyShadow: true
+            }) {
+              Text(this.mapHintLabel)
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(canInvertCardMaterialColors() ? $r('sys.color.font_primary') : $r('app.color.text_primary'))
+                .maxLines(1)
+            }
+          }
+          .margin({ left: 10, top: 10 })
+          .hitTestBehavior(HitTestMode.None)
         }
         .width('100%')
         .layoutWeight(1)
         .constraintSize({ minHeight: 220 })
 
         if (this.isValidCoordinate(this.selectedLatitude, this.selectedLongitude)) {
-          ImmersiveListSurface({ isImmersive: true, cornerRadius: LIST_MATERIAL_CARD_RADIUS }) {
-            Row({ space: 10 }) {
-              SymbolGlyph($r('sys.symbol.map'))
-                .fontSize(18)
-                .fontColor([this.themePrimary])
-              Column({ space: 3 }) {
-                Text(this.selectedName !== '' ? this.selectedName : pickLocalizedText('已选择地点', 'Selected place'))
-                  .font(getSettingsTypography().itemTitle)
-                  .fontColor(getAppUiState().themeTextPrimary)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .width('100%')
-                Text(this.isResolving ? pickLocalizedText('正在解析地址…', 'Looking up address…') :
-                  (this.selectedAddress !== '' ? this.selectedAddress :
-                    `${this.selectedLatitude.toFixed(6)}, ${this.selectedLongitude.toFixed(6)}`))
-                  .font(getSettingsTypography().subtitle)
-                  .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-                  .fontColor($r('app.color.text_caption'))
-                  .maxLines(2)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .width('100%')
-              }
-              .layoutWeight(1)
-              .alignItems(HorizontalAlign.Start)
+          Row({ space: 10 }) {
+            SymbolGlyph($r('sys.symbol.map'))
+              .fontSize(18)
+              .fontColor([this.themePrimary])
+            Column({ space: 3 }) {
+              Text(this.selectedName !== '' ? this.selectedName : pickLocalizedText('已选择地点', 'Selected place'))
+                .font(getSettingsTypography().itemTitle)
+                .fontColor(getAppUiState().themeTextPrimary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+              Text(this.isResolving ? pickLocalizedText('正在解析地址…', 'Looking up address…') :
+                (this.selectedAddress !== '' ? this.selectedAddress :
+                  `${this.selectedLatitude.toFixed(6)}, ${this.selectedLongitude.toFixed(6)}`))
+                .font(getSettingsTypography().subtitle)
+                .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+                .fontColor($r('app.color.text_caption'))
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
             }
-            .width('100%')
-            .padding(10)
-            .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-            .backgroundColor(Color.Transparent)
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
           }
+          .width('100%')
+          .padding(12)
+          .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+          .backgroundColor(getSheetSectionCardBg(this.isDarkMode))
+          .border({ width: 0.5, color: getSheetSectionCardBorder(this.isDarkMode) })
         }
 
         if (this.errorMessage !== '') {
@@ -690,7 +759,7 @@ struct SavedPlaceEditorSheetContent {
       }
       .width('100%')
       .height('100%')
-      .padding({ left: 16, right: 16, bottom: 16 })
+      .padding({ left: 16, right: 16, top: HDS_SHEET_CONTENT_TOP_PADDING, bottom: 20 })
     }
   }
 }
@@ -706,6 +775,24 @@ export struct SavedPlacesCard {
 
   private get themePrimary(): string {
     return getAppUiState().themePrimary
+  }
+
+  private get isDarkMode(): boolean {
+    return getAppUiState().isDarkMode
+  }
+
+  private get mapHintLabel(): string {
+    return pickLocalizedText('点击地图选择位置', 'Tap the map to choose a location')
+  }
+
+  private get mapHintPillWidth(): number {
+    const context = this.getUIContext()
+    const measured = context.getMeasureUtils().measureTextSize({
+      textContent: this.mapHintLabel,
+      fontSize: 11,
+      fontWeight: FontWeight.Medium
+    })
+    return Math.ceil(context.px2vp(Number(measured.width))) + 24
   }
 
   aboutToAppear(): void {
@@ -952,11 +1039,14 @@ export struct SavedPlacesCard {
         .width(0)
         .height(0)
         .bindSheet($$this.showEditorSheet, this.EditorSheetBuilder(), withAdaptiveSheetOptions({
-          systemMaterial: createAppImmersiveMaterial(),
+          backgroundColor: Color.Transparent,
+          systemMaterial: getStaticSheetMaterial(),
           height: SheetSize.LARGE,
           detents: [SheetSize.LARGE],
           showClose: false,
           dragBar: true,
+          preferType: SheetType.BOTTOM,
+          keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE,
           blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
           onDisappear: (): void => {
             this.showEditorSheet = false

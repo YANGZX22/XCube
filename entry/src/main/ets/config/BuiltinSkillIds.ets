@@ -3,6 +3,7 @@ export const MODEL_CONFIG_SKILL = 'model-config'
 export const OPEN_THEME_DESIGN_CHAT = 'xcube.themeDesign.openChat'
 export const OPEN_MODEL_CONFIG_CHAT = 'xcube.modelConfig.openChat'
 export const MODEL_CONFIG_UPDATED = 'xcube.modelConfig.updated'
+export const SKILL_CATALOG_UPDATED = 'xcube.skillCatalog.updated'
 
 export function canonicalSkillId(id: string): string {
   if (id === 'xcube-theme-designer') {

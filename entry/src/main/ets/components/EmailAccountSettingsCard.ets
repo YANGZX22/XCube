@@ -18,11 +18,23 @@ import { ServiceRegistry } from '../services/ServiceRegistry'
 import { getAppUiState } from '../state/AppUiState'
 import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
-import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
+import { getStaticSheetMaterial, shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { showSnackBar, SnackBarDisplayOptions, SnackBarTone } from '../utils/ToastUtil'
 import { ChatFloatingImmersiveButton } from './ChatFloatingImmersiveButton'
-import { HdsSheetContainer } from './HdsSheetContainer'
-import { SETTINGS_FORM_VALUE_FONT_SIZE, SettingsFormSelect } from './settings/SettingsFormSelect'
+import { HDS_SHEET_CONTENT_TOP_PADDING, HdsSheetContainer } from './HdsSheetContainer'
+import {
+  getSheetSectionCardBg,
+  getSheetSectionCardBorder,
+  SETTINGS_FORM_FIELD_HEIGHT,
+  SETTINGS_FORM_FIELD_PADDING_X,
+  SETTINGS_FORM_FIELD_RADIUS,
+  SETTINGS_FORM_VALUE_FONT_SIZE,
+  SETTINGS_SHEET_ACTION_BUTTON_HEIGHT,
+  SETTINGS_SHEET_CARD_PADDING,
+  SETTINGS_SHEET_FIELD_GAP,
+  SETTINGS_SHEET_SECTION_GAP,
+  SettingsFormSelect
+} from './settings/SettingsFormSelect'
 
 interface EmailConfigurationError {
   code?: number
@@ -312,16 +324,16 @@ export struct EmailAccountSettingsCard {
         .font(getSettingsTypography().fieldLabel)
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
-      ImmersiveFieldSurface({ cornerRadius: 10 }) {
+      ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
         Row() {
           TextInput({ text: this.formEmail, placeholder: 'name@example.com' })
             .layoutWeight(1)
             .backgroundColor(Color.Transparent)
-            .height(40)
+            .height(SETTINGS_FORM_FIELD_HEIGHT)
             .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
             .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-            .borderRadius(10)
-            .padding({ left: 12, right: 4 })
+            .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+            .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: 6 })
             .onChange((value: string): void => {
               this.formEmail = value
               this.connectionMessage = ''
@@ -337,9 +349,9 @@ export struct EmailAccountSettingsCard {
           })
         }
         .width('100%')
-        .height(40)
+        .height(SETTINGS_FORM_FIELD_HEIGHT)
         .alignItems(VerticalAlign.Center)
-        .padding({ right: 5 })
+        .padding({ right: 6 })
       }
     }
     .width('100%').alignItems(HorizontalAlign.Start)
@@ -352,15 +364,15 @@ export struct EmailAccountSettingsCard {
         .font(getSettingsTypography().fieldLabel)
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
-      ImmersiveFieldSurface({ cornerRadius: 10 }) {
+      ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
         TextInput({ text: this.formDisplayName, placeholder: pickLocalizedText('可选', 'Optional') })
           .width('100%')
           .backgroundColor(Color.Transparent)
-          .height(40)
+          .height(SETTINGS_FORM_FIELD_HEIGHT)
           .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
           .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-          .borderRadius(10)
-          .padding({ left: 12, right: 12 })
+          .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+          .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
           .onChange((value: string): void => { this.formDisplayName = value })
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -373,16 +385,16 @@ export struct EmailAccountSettingsCard {
         .font(getSettingsTypography().fieldLabel)
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
-      ImmersiveFieldSurface({ cornerRadius: 10 }) {
+      ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
         TextInput({ text: this.formUsername,
           placeholder: pickLocalizedText('通常与邮箱地址相同', 'Usually the email address') })
           .width('100%')
           .backgroundColor(Color.Transparent)
-          .height(40)
+          .height(SETTINGS_FORM_FIELD_HEIGHT)
           .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
           .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-          .borderRadius(10)
-          .padding({ left: 12, right: 12 })
+          .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+          .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
           .onChange((value: string): void => { this.formUsername = value })
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -395,17 +407,17 @@ export struct EmailAccountSettingsCard {
         .font(getSettingsTypography().fieldLabel)
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
-      ImmersiveFieldSurface({ cornerRadius: 10 }) {
+      ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
         TextInput({ text: this.formPassword,
           placeholder: pickLocalizedText('不会提供给模型', 'Never shared with the model') })
           .width('100%')
           .backgroundColor(Color.Transparent)
           .type(InputType.Password)
-          .height(40)
+          .height(SETTINGS_FORM_FIELD_HEIGHT)
           .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
           .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-          .borderRadius(10)
-          .padding({ left: 12, right: 12 })
+          .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+          .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
           .onChange((value: string): void => { this.formPassword = value })
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -442,15 +454,15 @@ export struct EmailAccountSettingsCard {
         .font(getSettingsTypography().fieldLabel)
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
-      ImmersiveFieldSurface({ cornerRadius: 10 }) {
+      ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
         TextInput({ text: this.formOauthClientId, placeholder: '00000000-0000-0000-0000-000000000000' })
           .width('100%')
           .backgroundColor(Color.Transparent)
-          .height(40)
+          .height(SETTINGS_FORM_FIELD_HEIGHT)
           .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
           .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-          .borderRadius(10)
-          .padding({ left: 12, right: 12 })
+          .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+          .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
           .onChange((value: string): void => { this.formOauthClientId = value.trim() })
       }
       Text(pickLocalizedText(
@@ -471,15 +483,15 @@ export struct EmailAccountSettingsCard {
         .font(getSettingsTypography().fieldLabel)
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
-      ImmersiveFieldSurface({ cornerRadius: 10 }) {
+      ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
         TextInput({ text: this.formSmtpHost, placeholder: 'smtp.example.com' })
           .width('100%')
           .backgroundColor(Color.Transparent)
-          .height(40)
+          .height(SETTINGS_FORM_FIELD_HEIGHT)
           .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
           .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-          .borderRadius(10)
-          .padding({ left: 12, right: 12 })
+          .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+          .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
           .onChange((value: string): void => { this.formSmtpHost = value })
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -492,16 +504,16 @@ export struct EmailAccountSettingsCard {
         .font(getSettingsTypography().fieldLabel)
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
-      ImmersiveFieldSurface({ cornerRadius: 10 }) {
+      ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
         TextInput({ text: this.formSmtpPort, placeholder: '465' })
           .width('100%')
           .backgroundColor(Color.Transparent)
           .type(InputType.Number)
-          .height(40)
+          .height(SETTINGS_FORM_FIELD_HEIGHT)
           .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
           .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-          .borderRadius(10)
-          .padding({ left: 12, right: 12 })
+          .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+          .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
           .onChange((value: string): void => { this.formSmtpPort = value })
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -514,15 +526,15 @@ export struct EmailAccountSettingsCard {
         .font(getSettingsTypography().fieldLabel)
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
-      ImmersiveFieldSurface({ cornerRadius: 10 }) {
+      ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
         TextInput({ text: this.formImapHost, placeholder: 'imap.example.com' })
           .width('100%')
           .backgroundColor(Color.Transparent)
-          .height(40)
+          .height(SETTINGS_FORM_FIELD_HEIGHT)
           .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
           .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-          .borderRadius(10)
-          .padding({ left: 12, right: 12 })
+          .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+          .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
           .onChange((value: string): void => { this.formImapHost = value })
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -535,16 +547,16 @@ export struct EmailAccountSettingsCard {
         .font(getSettingsTypography().fieldLabel)
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
-      ImmersiveFieldSurface({ cornerRadius: 10 }) {
+      ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
         TextInput({ text: this.formImapPort, placeholder: '993' })
           .width('100%')
           .backgroundColor(Color.Transparent)
           .type(InputType.Number)
-          .height(40)
+          .height(SETTINGS_FORM_FIELD_HEIGHT)
           .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
           .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
-          .borderRadius(10)
-          .padding({ left: 12, right: 12 })
+          .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+          .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
           .onChange((value: string): void => { this.formImapPort = value })
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -597,60 +609,91 @@ export struct EmailAccountSettingsCard {
       titleFont: getSettingsTypography().pageTitle,
       titleColor: getAppUiState().themeTextPrimary,
       backEnabled: !this.isWorking,
-      fillHeight: false,
-      initialFitHeight: 480,
+      fillHeight: true,
+      overlayTitleBar: true,
       onBack: (): void => {
         if (!this.isWorking) {
           this.showConfigSheet = false
         }
       }
     }) {
-      Column({ space: 12 }) {
-          this.EmailAddressInput()
-          this.DisplayNameInput()
-          this.UsernameInput()
-          this.AuthenticationSelector()
-          if (this.formAuthenticationMethod === EmailAuthenticationMethod.MICROSOFT_OAUTH2) {
-            this.OAuthClientIdInput()
-            if (this.oauthUserCode !== '') {
-              Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
-                Text(pickLocalizedText('Microsoft 设备授权代码', 'Microsoft device authorization code'))
-                  .font(getSettingsTypography().fieldLabel)
-                  .fontColor($r('app.color.text_secondary'))
-                  .width('100%')
-                Text(this.oauthUserCode).fontSize(24).fontWeight(FontWeight.Bold)
-                  .fontColor(this.themePrimary).letterSpacing(2).width('100%')
-                SettingsActionButton({
-                  label: pickLocalizedText('重新打开 Microsoft 授权页', 'Reopen Microsoft authorization page'),
-                  compact: true,
-                  buttonHeight: 34,
-                  foreground: this.themePrimary,
-                  onActivate: (): void => {
-                    this.openMicrosoftAuthorizationPage(this.oauthVerificationUri)
-                      .catch((_error: Object): void => {})
-                  }
-                })
-              }.width('100%').alignItems(HorizontalAlign.Start)
+      Scroll() {
+        Column({ space: SETTINGS_SHEET_SECTION_GAP }) {
+          Column({ space: SETTINGS_SHEET_FIELD_GAP }) {
+            Text(pickLocalizedText('账号与认证', 'Account & Authentication'))
+              .font(getSettingsTypography().sectionTitle)
+              .fontColor(getAppUiState().themeTextPrimary)
+              .width('100%')
+
+            this.EmailAddressInput()
+            this.DisplayNameInput()
+            this.UsernameInput()
+            this.AuthenticationSelector()
+
+            if (this.formAuthenticationMethod === EmailAuthenticationMethod.MICROSOFT_OAUTH2) {
+              this.OAuthClientIdInput()
+              if (this.oauthUserCode !== '') {
+                Column({ space: SETTINGS_HEADING_CONTENT_GAP }) {
+                  Text(pickLocalizedText('Microsoft 设备授权代码', 'Microsoft device authorization code'))
+                    .font(getSettingsTypography().fieldLabel)
+                    .fontColor($r('app.color.text_secondary'))
+                    .width('100%')
+                  Text(this.oauthUserCode).fontSize(24).fontWeight(FontWeight.Bold)
+                    .fontColor(this.themePrimary).letterSpacing(2).width('100%')
+                  SettingsActionButton({
+                    label: pickLocalizedText('重新打开 Microsoft 授权页', 'Reopen Microsoft authorization page'),
+                    compact: true,
+                    buttonHeight: 34,
+                    foreground: this.themePrimary,
+                    onActivate: (): void => {
+                      this.openMicrosoftAuthorizationPage(this.oauthVerificationUri)
+                        .catch((_error: Object): void => {})
+                    }
+                  })
+                }.width('100%').alignItems(HorizontalAlign.Start)
+              }
+            } else {
+              this.PasswordInput()
             }
-          } else {
-            this.PasswordInput()
           }
+          .width('100%')
+          .padding(SETTINGS_SHEET_CARD_PADDING)
+          .alignItems(HorizontalAlign.Start)
+          .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+          .backgroundColor(getSheetSectionCardBg(getAppUiState().isDarkMode))
+          .border({ width: 0.5, color: getSheetSectionCardBorder(getAppUiState().isDarkMode) })
 
-          Text('SMTP · ' + pickLocalizedText('发送', 'Send'))
-            .font(getSettingsTypography().sectionTitle)
-            .fontColor(getAppUiState().themeTextPrimary)
-            .margin({ top: 4 })
-          this.SmtpHostInput()
-          this.SmtpPortInput()
-          this.SmtpSecuritySelector()
+          Column({ space: SETTINGS_SHEET_FIELD_GAP }) {
+            Text('SMTP · ' + pickLocalizedText('发送', 'Send'))
+              .font(getSettingsTypography().sectionTitle)
+              .fontColor(getAppUiState().themeTextPrimary)
+              .width('100%')
+            this.SmtpHostInput()
+            this.SmtpPortInput()
+            this.SmtpSecuritySelector()
+          }
+          .width('100%')
+          .padding(SETTINGS_SHEET_CARD_PADDING)
+          .alignItems(HorizontalAlign.Start)
+          .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+          .backgroundColor(getSheetSectionCardBg(getAppUiState().isDarkMode))
+          .border({ width: 0.5, color: getSheetSectionCardBorder(getAppUiState().isDarkMode) })
 
-          Text('IMAP · ' + pickLocalizedText('查看', 'Read'))
-            .font(getSettingsTypography().sectionTitle)
-            .fontColor(getAppUiState().themeTextPrimary)
-            .margin({ top: 4 })
-          this.ImapHostInput()
-          this.ImapPortInput()
-          this.ImapSecuritySelector()
+          Column({ space: SETTINGS_SHEET_FIELD_GAP }) {
+            Text('IMAP · ' + pickLocalizedText('查看', 'Read'))
+              .font(getSettingsTypography().sectionTitle)
+              .fontColor(getAppUiState().themeTextPrimary)
+              .width('100%')
+            this.ImapHostInput()
+            this.ImapPortInput()
+            this.ImapSecuritySelector()
+          }
+          .width('100%')
+          .padding(SETTINGS_SHEET_CARD_PADDING)
+          .alignItems(HorizontalAlign.Start)
+          .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+          .backgroundColor(getSheetSectionCardBg(getAppUiState().isDarkMode))
+          .border({ width: 0.5, color: getSheetSectionCardBorder(getAppUiState().isDarkMode) })
 
           Text(pickLocalizedText(
             '通过加密连接收发邮件，授权信息仅保存在本机。',
@@ -660,6 +703,7 @@ export struct EmailAccountSettingsCard {
             .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
             .fontColor($r('app.color.text_caption'))
             .width('100%')
+            .padding({ left: 4, right: 4 })
 
           if (this.connectionMessage !== '') {
             Text(this.connectionMessage)
@@ -667,6 +711,7 @@ export struct EmailAccountSettingsCard {
               .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
               .fontColor(this.connectionOk ? this.themePrimary : $r('app.color.status_error'))
               .width('100%')
+              .padding({ left: 4, right: 4 })
           }
 
           SettingsActionButton({
@@ -677,9 +722,9 @@ export struct EmailAccountSettingsCard {
               : (this.formAuthenticationMethod === EmailAuthenticationMethod.MICROSOFT_OAUTH2
                 ? pickLocalizedText('Microsoft OAuth2 授权并保存', 'Authorize Microsoft OAuth2')
                 : pickLocalizedText('验证并保存授权', 'Test and Save Authorization')),
-            buttonHeight: 46,
+            buttonHeight: SETTINGS_SHEET_ACTION_BUTTON_HEIGHT,
             foreground: this.themePrimary,
-            tint: withColorAlpha(this.themePrimary, '40'),
+            tint: withColorAlpha(this.themePrimary, '30'),
             isEnabled: !this.isWorking,
             onActivate: (): void => this.testAndSaveAccount()
           })
@@ -687,6 +732,7 @@ export struct EmailAccountSettingsCard {
           if (this.account.configured) {
             SettingsActionButton({
               label: pickLocalizedText('撤销当前邮箱授权', 'Revoke Current Mailbox Authorization'),
+              buttonHeight: SETTINGS_SHEET_ACTION_BUTTON_HEIGHT,
               foreground: $r('app.color.status_error'),
               isEnabled: !this.isWorking,
               onActivate: (): void => this.requestClearAuthorization()
@@ -695,7 +741,12 @@ export struct EmailAccountSettingsCard {
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
-        .padding({ left: 16, right: 16, top: 4, bottom: 24 })
+        .padding({ left: 16, right: 16, top: HDS_SHEET_CONTENT_TOP_PADDING, bottom: 28 })
+      }
+      .width('100%')
+      .height('100%')
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
     }
   }
 
@@ -752,12 +803,13 @@ export struct EmailAccountSettingsCard {
       .borderRadius(LIST_MATERIAL_CARD_RADIUS)
       .backgroundColor(Color.Transparent)
       .bindSheet($$this.showConfigSheet, this.ConfigSheetContent(), withAdaptiveSheetOptions({
-        height: SheetSize.FIT_CONTENT,
+        height: SheetSize.LARGE,
+        detents: [SheetSize.LARGE],
         dragBar: true,
         showClose: false,
         backgroundColor: Color.Transparent,
         blurStyle: shouldUseWrappedMaterial() ? undefined : BlurStyle.Regular,
-        systemMaterial: createAppImmersiveMaterial(),
+        systemMaterial: getStaticSheetMaterial(),
         preferType: SheetType.BOTTOM,
         keyboardAvoidMode: SheetKeyboardAvoidMode.TRANSLATE_AND_RESIZE
       }, AdaptiveBindSheetSize.STANDARD))

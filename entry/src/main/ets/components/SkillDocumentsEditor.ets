@@ -3,8 +3,14 @@ import { pasteboard } from '@kit.BasicServicesKit'
 import { readSkillBytes } from '../services/SkillPackageStorage'
 import { ChatMarkdownRenderer } from './ChatMarkdownRenderer'
 import { ImmersiveFieldSurface } from './ImmersiveFieldSurface'
-import { openSkillDeleteDialog, SkillDeleteDialog } from './SkillDeleteDialog'
+import { showSkillDeleteDialog } from './SkillDeleteDialog'
 import { SettingsActionButton } from './settings/SettingsActionButton'
+import {
+  SETTINGS_FORM_FIELD_HEIGHT,
+  SETTINGS_FORM_FIELD_PADDING_X,
+  SETTINGS_FORM_FIELD_RADIUS,
+  SETTINGS_FORM_VALUE_FONT_SIZE
+} from './settings/SettingsFormSelect'
 import { getSettingsTypography } from './settings/SettingsTypography'
 import { getAppUiState } from '../state/AppUiState'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
@@ -125,20 +131,15 @@ export struct SkillDocumentsEditor {
   private deleteDocument(): void {
     const path = this.selected
     if (this.readOnly || path === SKILL_ENTRY) return
-    openSkillDeleteDialog(this.getUIContext(), (dialogId: number): void => this.DeleteDocumentDialog(path, dialogId))
-  }
-
-  @Builder
-  private DeleteDocumentDialog(path: string, dialogId: number) {
-    SkillDeleteDialog({
-      dialogId: dialogId,
-      title: pickLocalizedText('删除文档', 'Delete document'),
-      message: path,
-      onDelete: (): void => {
+    showSkillDeleteDialog(
+      this.getUIContext(),
+      pickLocalizedText('删除文档', 'Delete document'),
+      path,
+      (): void => {
         this.selected = SKILL_ENTRY
         this.onDocumentsChange(this.documents.filter((doc: SkillDraftDocument): boolean => doc.path !== path))
       }
-    })
+    )
   }
 
   @Builder
@@ -186,27 +187,38 @@ export struct SkillDocumentsEditor {
         }
       }.width('100%')
       if (this.adding) {
-        Row({ space: 4 }) {
-          ImmersiveFieldSurface({ cornerRadius: 14, layoutWeightValue: 1 }) {
+        Row({ space: 8 }) {
+          ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS, layoutWeightValue: 1 }) {
             TextInput({ text: this.newPath, placeholder: 'references/guide.md' })
-              .height(40).fontSize(14).backgroundColor(Color.Transparent)
+              .width('100%')
+              .height(SETTINGS_FORM_FIELD_HEIGHT)
+              .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
+              .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+              .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+              .padding({ left: SETTINGS_FORM_FIELD_PADDING_X, right: SETTINGS_FORM_FIELD_PADDING_X })
+              .backgroundColor(Color.Transparent)
               .onChange((v: string): void => { this.newPath = v })
               .onSubmit((): void => this.addDocument())
           }
           SettingsActionButton({
-            label: pickLocalizedText('添加', 'Add'), compact: true, buttonHeight: 32,
+            label: pickLocalizedText('添加', 'Add'), compact: true, buttonHeight: 34,
             onActivate: (): void => this.addDocument()
           })
-        }.width('100%')
+        }.width('100%').alignItems(VerticalAlign.Center)
       }
       if (this.error) {
-        Text(this.error).fontSize(12).fontColor(Color.Red)
+        Text(this.error).fontSize(12).fontColor($r('app.color.status_error'))
       }
       Select(this.documents.map((doc: SkillDraftDocument): SelectOption => ({ value: doc.path })))
         .value(this.selected)
         .selected(this.documents.findIndex((doc: SkillDraftDocument): boolean => doc.path === this.selected))
-        .width('100%').height(40).borderRadius(12)
-        .font({ size: 14 }).fontColor(getAppUiState().themeTextPrimary)
+        .width('100%')
+        .height(SETTINGS_FORM_FIELD_HEIGHT)
+        .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
+        .padding({ left: 10, right: 10 })
+        .font({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+        .fontColor(getAppUiState().themeTextPrimary)
+        .selectedOptionFontColor(getAppUiState().themePrimary)
         .attributeModifier(new SelectMaterialModifier())
         .onSelect((index: number): void => {
           if (this.documents[index]) this.selected = this.documents[index].path
@@ -245,9 +257,12 @@ export struct SkillDocumentsEditor {
           Text(pickLocalizedText('空文档', 'Empty document')).fontSize(14).fontColor($r('app.color.text_caption'))
         }
       } else {
-        ImmersiveFieldSurface({ cornerRadius: 14 }) {
+        ImmersiveFieldSurface({ cornerRadius: SETTINGS_FORM_FIELD_RADIUS }) {
           TextArea({ text: this.current()?.text ?? '', placeholder: '# Markdown' })
-            .width('100%').height(260).padding(12).fontSize(14).lineHeight(21)
+            .width('100%').height(260).padding(SETTINGS_FORM_FIELD_PADDING_X)
+            .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE).placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
+            .lineHeight(21)
+            .borderRadius(SETTINGS_FORM_FIELD_RADIUS)
             .fontColor(getAppUiState().themeTextPrimary).backgroundColor(Color.Transparent)
             .onChange((value: string): void => {
               const doc = this.current()
