@@ -3,6 +3,7 @@ import { SegmentButtonV2ItemOptions, SegmentButtonV2Items, TextModifier } from '
 import { text } from '@kit.ArkGraphics2D'
 import { DittoCapability, DittoCardKind, DittoRoutineKind, DittoTriggerKind, isCountdownTrigger } from '../../models/DittoModels'
 import { ensureSharedSourceHanSerifSC } from '../../utils/ChatSerifFontUtils'
+import { stripCustomCalloutMarkers } from '../../utils/ChatSessionDisplayHelper'
 
 const DITTO_SERIF_LATIN_ALIAS: string = 'XCubeDittoSerifLatin'
 const DITTO_SERIF_SC_ALIAS: string = 'XCubeSourceHanSerifSC'
@@ -308,13 +309,14 @@ export function stripDittoMarkdown(raw: string): string {
   if (raw === '') {
     return ''
   }
-  return raw
+  return stripCustomCalloutMarkers(raw)
     .replace(/```[a-zA-Z0-9_-]*\s*/g, '')
     .replace(/```/g, '')
+    .replace(/<\/?(?:details|summary)(?:\s+[^<>]*)?>/gi, ' ')
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .replace(/^\s{0,3}#{1,6}\s+/gm, '')
-    .replace(/^\s*>\s?/gm, '')
+    .replace(/^[ \t]*(?:>[ \t]?)+/gm, '')
     .replace(/^\s*([-*_])\1{2,}\s*$/gm, ' ')
     .replace(/^\s*[-*+]\s+/gm, '')
     .replace(/(\*\*|__|~~)/g, '')

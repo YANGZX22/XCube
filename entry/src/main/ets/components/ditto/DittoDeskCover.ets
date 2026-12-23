@@ -9,6 +9,7 @@ import { DittoCapability, DittoCard, DittoCardKind, DittoCardStatus, DittoMood, 
 import { describeDittoTrigger, formatDittoCountdownRemaining, formatDittoDeliveryLabel, getDittoNextRunAt, getDittoService, getDittoState,
   resolveDefaultOnceDate, DittoState } from '../../services/DittoService'
 import { getAppUiState } from '../../state/AppUiState'
+import { getChatContentMaxWidth, LayoutSizeClass, resolveLayoutSizeClass } from '../../config/LayoutProfile'
 import { isChineseAppLanguage } from '../../utils/LocalizedTextUtils'
 import { withAdaptiveSheetOptions, AdaptiveBindSheetSize } from '../../utils/AdaptiveSheetOptions'
 import { getStaticSheetMaterial, shouldUseWrappedMaterial } from '../../utils/WrappedMaterialSupport'
@@ -116,6 +117,8 @@ export struct DittoDeskCover {
   @Local private viewportHeightVp: number = 800
   @Local private topFadeVisible: boolean = false
   @Local private keyboardHeightVp: number = 0
+  @Local private sheetKeyboardHeightVp: number = 0
+  @Local private composerSurfaceHeightVp: number = 52
   @Local private countdownNowMs: number = Date.now()
   private state: DittoState = getDittoState()
   private deskScroller: Scroller = new Scroller()
@@ -128,16 +131,22 @@ export struct DittoDeskCover {
       return
     }
     const rawVp = heightPx > 0 ? this.getUIContext().px2vp(heightPx) : 0
-    const nextVp = (this.showContract || this.showManage || this.showCardDetail) ? 0 : Math.max(0, rawVp)
-    if (Math.abs(nextVp - this.keyboardHeightVp) < 0.5) {
+    const safeRawVp = Math.max(0, rawVp)
+    const sheetOpen = this.showContract || this.showManage || this.showCardDetail
+    const nextDeskVp = sheetOpen ? 0 : safeRawVp
+    const nextSheetVp = sheetOpen ? safeRawVp : 0
+    if (Math.abs(nextDeskVp - this.keyboardHeightVp) < 0.5 &&
+      Math.abs(nextSheetVp - this.sheetKeyboardHeightVp) < 0.5) {
       return
     }
     try {
       this.getUIContext().animateTo({ duration: 240, curve: Curve.FastOutSlowIn }, (): void => {
-        this.keyboardHeightVp = nextVp
+        this.keyboardHeightVp = nextDeskVp
+        this.sheetKeyboardHeightVp = nextSheetVp
       })
     } catch (_error) {
-      this.keyboardHeightVp = nextVp
+      this.keyboardHeightVp = nextDeskVp
+      this.sheetKeyboardHeightVp = nextSheetVp
     }
   }
 
@@ -232,14 +241,28 @@ export struct DittoDeskCover {
     }
   }
 
+  private getContentMaxWidth(): number {
+    const effectiveWidth = this.viewportWidthVp > 0 ? this.viewportWidthVp : getAppUiState().windowWidthVp
+    if (resolveLayoutSizeClass(effectiveWidth, this.viewportHeightVp) === LayoutSizeClass.COMPACT) {
+      return 0
+    }
+    return getChatContentMaxWidth(effectiveWidth)
+  }
+
+  private getEffectiveContentWidth(): number {
+    const maxWidth = this.getContentMaxWidth()
+    if (maxWidth > 0) {
+      return Math.min(this.viewportWidthVp, maxWidth)
+    }
+    return this.viewportWidthVp
+  }
+
   private getPreviewCardWidth(): number {
-    if (this.viewportWidthVp >= 960) {
-      return 340
+    const contentWidth = this.getEffectiveContentWidth()
+    if (contentWidth >= 600) {
+      return Math.min(340, Math.floor((contentWidth - 44) / 2))
     }
-    if (this.viewportWidthVp >= 600) {
-      return Math.min(360, Math.floor((this.viewportWidthVp - 44) / 2))
-    }
-    return Math.max(280, this.viewportWidthVp - 32)
+    return Math.max(280, contentWidth - 32)
   }
 
   private getRoutineCardWidth(): number {
@@ -310,7 +333,7 @@ export struct DittoDeskCover {
 
   private getComposerBarHeight(): number {
     const baseBottom = this.keyboardHeightVp > 0 ? 10 : Math.max(14, this.bottomInsetVp + 6)
-    return 10 + 52 + baseBottom
+    return 10 + this.composerSurfaceHeightVp + baseBottom
   }
 
   private getComposerBottomPadding(): number {
@@ -321,7 +344,7 @@ export struct DittoDeskCover {
   }
 
   private getComposerVisualHeight(): number {
-    return 10 + 52 + this.getComposerBottomPadding()
+    return 10 + this.composerSurfaceHeightVp + this.getComposerBottomPadding()
   }
 
   private get hasOpenSheet(): boolean {
@@ -509,7 +532,7 @@ export struct DittoDeskCover {
       } else if (isCountdownTrigger(routine.trigger)) {
         this.onMessage(this.zh ? `已开始倒计时（${when}）` : `Countdown started (${when})`)
       } else {
-        this.onMessage(this.zh ? `已设好普通提醒（${when}）` : `Reminder set (${when})`)
+        this.onMessage(this.zh ? `已设好简单提醒（${when}）` : `Reminder set (${when})`)
       }
       return
     }
@@ -1312,7 +1335,7 @@ export struct DittoDeskCover {
                 .fontFeature('"tnum" on')
                 .fontColor(DITTO_PINK)
             } else if (routine.kind === DittoRoutineKind.SIMPLE_REMINDER) {
-              Text(routine.ringAlert ? (this.zh ? '响铃提醒' : 'Ring') : (this.zh ? '普通提醒' : 'Reminder'))
+              Text(routine.ringAlert ? (this.zh ? '响铃提醒' : 'Ring') : (this.zh ? '简单提醒' : 'Reminder'))
                 .fontFamily(DITTO_BODY_FONT)
                 .fontSize(11)
                 .fontWeight(FontWeight.Medium)
@@ -1443,48 +1466,70 @@ export struct DittoDeskCover {
 
   @Builder
   private Composer() {
-    Row({ space: 10 }) {
-      ImmersiveInputSurface({ minSurfaceHeight: 52, maxSurfaceHeight: 52, cornerRadius: 26, layoutWeightValue: 1 }) {
-        Row({ space: 8 }) {
-          DittoAvatar({ avatarSize: 26, mood: this.mood, circle: true, animateOnAppear: false, blink: false })
-          TextInput({
-            text: this.inputText,
-            placeholder: this.zh ? '告诉 Ditto 要关照什么…' : 'Tell Ditto what to look after…'
-          })
-            .fontFamily(DITTO_BODY_FONT)
-            .placeholderFont({ size: 15, family: DITTO_BODY_FONT })
-            .layoutWeight(1)
-            .height(52)
-            .fontSize(15)
-            .padding(0)
-            .backgroundColor(Color.Transparent)
-            .caretColor(DITTO_PINK)
-            .enterKeyType(EnterKeyType.Send)
-            .onChange((value: string): void => {
-              this.inputText = value
+    Column() {
+      Row({ space: 10 }) {
+        ImmersiveInputSurface({ minSurfaceHeight: 52, maxSurfaceHeight: 132, cornerRadius: 26, layoutWeightValue: 1 }) {
+          Row({ space: 8 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              DittoAvatar({ avatarSize: 26, mood: this.mood, circle: true, animateOnAppear: false, blink: false })
+            }
+            .width(26)
+            .height(40)
+            .flexShrink(0)
+
+            TextArea({
+              text: this.inputText,
+              placeholder: this.zh ? '告诉 Ditto 要关照什么…' : 'Tell Ditto what to look after…'
             })
-            .onSubmit((): void => this.submitInput(this.inputText))
+              .fontFamily(DITTO_BODY_FONT)
+              .placeholderFont({ size: 15, family: DITTO_BODY_FONT })
+              .layoutWeight(1)
+              .constraintSize({ minHeight: 40, maxHeight: 120 })
+              .fontSize(15)
+              .lineHeight(22)
+              .padding({ left: 0, right: 0, top: 9, bottom: 9 })
+              .backgroundColor(Color.Transparent)
+              .caretColor(DITTO_PINK)
+              .enterKeyType(EnterKeyType.Send)
+              .onChange((value: string): void => {
+                this.inputText = value
+              })
+              .onSubmit((): void => this.submitInput(this.inputText))
+          }
+          .alignItems(VerticalAlign.Bottom)
+          .padding({ left: 13, right: 14, top: 6, bottom: 6 })
+          .onSizeChange((_oldSize: SizeOptions, newSize: SizeOptions): void => {
+            const h = Number(newSize.height)
+            if (Number.isFinite(h) && h > 0) {
+              const clamped = Math.max(52, Math.min(132, h))
+              if (Math.abs(clamped - this.composerSurfaceHeightVp) > 0.5) {
+                this.composerSurfaceHeightVp = clamped
+              }
+            }
+          })
         }
-        .padding({ left: 13, right: 14 })
-        .height(52)
+        InteractiveMaterialButton({
+          surfaceWidth: 52,
+          surfaceHeight: 52,
+          buttonType: ButtonType.Circle,
+          materialColor: this.inputText.trim() !== '' ? DITTO_PINK : Color.Transparent,
+          applyShadow: true,
+          isEnabled: this.inputText.trim() !== '',
+          accessibilityLabel: this.zh ? '交给 Ditto' : 'Send to Ditto',
+          onActivate: (): void => this.submitInput(this.inputText)
+        }) {
+          SymbolGlyph(this.inputText.trim() !== '' ? $r('sys.symbol.paperplane_fill') : $r('sys.symbol.paperplane'))
+            .fontSize(20)
+            .fontColor([this.inputText.trim() !== '' ? DITTO_PINK_INK : $r('app.color.text_secondary')])
+        }
       }
-      InteractiveMaterialButton({
-        surfaceWidth: 52,
-        surfaceHeight: 52,
-        buttonType: ButtonType.Circle,
-        materialColor: this.inputText.trim() !== '' ? DITTO_PINK : Color.Transparent,
-        applyShadow: true,
-        isEnabled: this.inputText.trim() !== '',
-        accessibilityLabel: this.zh ? '交给 Ditto' : 'Send to Ditto',
-        onActivate: (): void => this.submitInput(this.inputText)
-      }) {
-        SymbolGlyph(this.inputText.trim() !== '' ? $r('sys.symbol.paperplane_fill') : $r('sys.symbol.paperplane'))
-          .fontSize(20)
-          .fontColor([this.inputText.trim() !== '' ? DITTO_PINK_INK : $r('app.color.text_secondary')])
-      }
+      .width('100%')
+      .alignItems(VerticalAlign.Bottom)
+      .constraintSize(this.getContentMaxWidth() > 0 ? { maxWidth: this.getContentMaxWidth() } : {})
+      .padding({ left: 16, right: 16, top: 10, bottom: this.getComposerBottomPadding() })
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 10, bottom: this.getComposerBottomPadding() })
+    .alignItems(HorizontalAlign.Center)
     .position({ x: 0, y: '100%' })
     .translate({ x: 0, y: '-100%' })
   }
@@ -1567,8 +1612,10 @@ export struct DittoDeskCover {
     DittoManageSheet({
       initialTab: this.manageTab,
       bottomInsetVp: this.bottomInsetVp,
+      keyboardHeightVp: this.sheetKeyboardHeightVp,
       onClose: (): void => {
         this.showManage = false
+        this.sheetKeyboardHeightVp = 0
       },
       onEditRoutine: (routine: DittoRoutine): void => {
         this.showManage = false
@@ -1593,7 +1640,8 @@ export struct DittoDeskCover {
 
       Scroll(this.deskScroller) {
         Column() {
-          this.Greeting()
+          Column() {
+            this.Greeting()
 
           if (this.contentShown) {
             this.DeskSectionHeader()
@@ -1669,8 +1717,12 @@ export struct DittoDeskCover {
 
             this.PrinciplesRow()
           }
+          }
+          .width('100%')
+          .constraintSize(this.getContentMaxWidth() > 0 ? { maxWidth: this.getContentMaxWidth() } : {})
         }
         .width('100%')
+        .alignItems(HorizontalAlign.Center)
         .padding({ top: this.getTopBarTotalHeight(), bottom: this.getComposerVisualHeight() + 20 })
       }
       .width('100%')
@@ -1731,6 +1783,7 @@ export struct DittoDeskCover {
           preferType: SheetType.BOTTOM,
           onDisappear: (): void => {
             this.showManage = false
+            this.sheetKeyboardHeightVp = 0
           }
         }, AdaptiveBindSheetSize.STANDARD))
       Column()

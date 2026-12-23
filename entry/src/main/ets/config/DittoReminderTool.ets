@@ -1,4 +1,4 @@
-// 聊天模式下召唤 Ditto 伙伴：支持直接拉起「AI 关照」（定时简报/持续跟进/事件触发），以及零模型消耗的「普通提醒」与「倒计时」。
+// 聊天模式下召唤 Ditto 伙伴：支持直接拉起「AI 关照」（定时简报/持续跟进/事件触发），以及零模型消耗的「简单提醒」与「倒计时」。
 import {
   ToolConfig,
   ToolDefinition,
@@ -167,7 +167,7 @@ export function resolveDittoToolCallMode(argumentsJson: string): string {
     if (explicitMode === 'countdown' || explicitMode === 'timer' || explicitMode === '倒计时') {
       return 'countdown'
     }
-    if (explicitMode === 'simple_reminder' || explicitMode === 'reminder' || explicitMode === '普通提醒') {
+    if (explicitMode === 'simple_reminder' || explicitMode === 'reminder' || explicitMode === '简单提醒' || explicitMode === '普通提醒') {
       return 'reminder'
     }
     const rawSchedule = (params.schedule ?? params.trigger ?? params.repeat ?? '').trim().toLowerCase()
@@ -326,7 +326,7 @@ export class DittoCreateReminderExecutor implements ToolExecutor {
         return JSON.stringify(out)
       }
 
-      const kindLabel = isCountdown ? (zh ? '倒计时' : 'timer') : (zh ? '普通提醒' : 'reminder')
+      const kindLabel = isCountdown ? (zh ? '倒计时' : 'timer') : (zh ? '简单提醒' : 'reminder')
       emitDittoReminderCreated({
         routineId: routine.id,
         title: routine.title,

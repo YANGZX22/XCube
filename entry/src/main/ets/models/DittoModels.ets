@@ -4,7 +4,7 @@
 export enum DittoRoutineKind {
   // AI 主动关照：收集授权素材 + 模型整理简报
   AI_TASK = 'ai_task',
-  // 普通提醒：零模型、零 Token，纯粹按时间计划触发提醒
+  // 简单提醒：零模型、零 Token，纯粹按时间计划触发提醒
   SIMPLE_REMINDER = 'simple_reminder'
 }
 

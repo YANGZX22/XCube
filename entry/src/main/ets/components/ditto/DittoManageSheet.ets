@@ -43,6 +43,7 @@ const TOP_SEGMENT_HEIGHT: number = 42
 export struct DittoManageSheet {
   @Param initialTab: number = DittoManageTab.ROUTINES
   @Param bottomInsetVp: number = 0
+  @Param keyboardHeightVp: number = 0
   @Event onClose: () => void = (): void => {}
   @Event onEditRoutine: (routine: DittoRoutine) => void = (_routine: DittoRoutine): void => {}
   @Event onReplayIntro: () => void = (): void => {}
@@ -50,6 +51,7 @@ export struct DittoManageSheet {
 
   @Local private tab: number = DittoManageTab.ROUTINES
   @Local private memoryInput: string = ''
+  @Local private memoryInputFocused: boolean = false
   @Local private expandedReceiptId: string = ''
   @Local private runningRoutineId: string = ''
   @Local private activeModelLabel: string = ''
@@ -58,6 +60,10 @@ export struct DittoManageSheet {
   private state: DittoState = getDittoState()
   private sheetScroller: Scroller = new Scroller()
   private countdownTicker: number = -1
+  private keyboardScrollTimerId: number = -1
+  private sheetScrollHeightVp: number = 0
+  private memoryCardTopY: number = 0
+  private memoryInputRowHeightVp: number = 40
 
   private readonly topTabItems: SegmentButtonV2Items = createDittoSegmentItems([
     pickLocalizedText('关照项', 'Routines'),
@@ -89,6 +95,46 @@ export struct DittoManageSheet {
     if (this.countdownTicker !== -1) {
       clearInterval(this.countdownTicker)
       this.countdownTicker = -1
+    }
+    if (this.keyboardScrollTimerId !== -1) {
+      clearTimeout(this.keyboardScrollTimerId)
+      this.keyboardScrollTimerId = -1
+    }
+  }
+
+  @Monitor('keyboardHeightVp')
+  private onKeyboardHeightChanged(): void {
+    if (this.keyboardHeightVp > 0 && this.memoryInputFocused && this.tab === DittoManageTab.MEMORY) {
+      this.scheduleScrollMemoryInputIntoView(60)
+    }
+  }
+
+  private scheduleScrollMemoryInputIntoView(delayMs: number): void {
+    if (this.keyboardScrollTimerId !== -1) {
+      clearTimeout(this.keyboardScrollTimerId)
+    }
+    this.keyboardScrollTimerId = setTimeout((): void => {
+      this.keyboardScrollTimerId = -1
+      this.scrollMemoryInputIntoView()
+    }, delayMs)
+  }
+
+  private scrollMemoryInputIntoView(): void {
+    if (!this.memoryInputFocused || this.tab !== DittoManageTab.MEMORY ||
+      this.keyboardHeightVp <= 0 || this.sheetScrollHeightVp <= 0 || this.memoryCardTopY <= 0) {
+      return
+    }
+    const visibleHeight = Math.max(120, this.sheetScrollHeightVp - this.keyboardHeightVp)
+    const contentTopOffset = HDS_SHEET_TITLE_BAR_HEIGHT + 6 + TOP_SEGMENT_HEIGHT + 12
+    const inputBottomY = contentTopOffset + this.memoryCardTopY + 14 + this.memoryInputRowHeightVp + 20
+    const currentY = this.sheetScroller.currentOffset()?.yOffset ?? 0
+    const targetY = Math.max(0, inputBottomY - visibleHeight)
+    if (targetY > currentY + 2) {
+      this.sheetScroller.scrollTo({
+        xOffset: 0,
+        yOffset: targetY,
+        animation: { duration: 240, curve: Curve.FastOutSlowIn }
+      })
     }
   }
 
@@ -400,7 +446,7 @@ export struct DittoManageSheet {
         if (routine.kind === DittoRoutineKind.SIMPLE_REMINDER) {
           Text(isCountdownTrigger(routine.trigger) ?
             (this.zh ? '倒计时' : 'Timer') :
-            (this.zh ? '普通提醒' : 'Reminder'))
+            (this.zh ? '简单提醒' : 'Reminder'))
             .fontFamily(DITTO_BODY_FONT)
             .fontSize(11.5)
             .fontColor(DITTO_PINK)
@@ -952,23 +998,33 @@ export struct DittoManageSheet {
       this.SectionHeader(DittoGlyph.MEMORY, this.zh ? '本地记忆' : 'Local memory', 'memories')
       Column({ space: 0 }) {
         Row({ space: 8 }) {
-          TextInput({ text: this.memoryInput, placeholder: this.zh ? '添加一条希望 Ditto 记住的背景…' :
+          TextArea({ text: this.memoryInput, placeholder: this.zh ? '添加一条希望 Ditto 记住的背景…' :
             'Add a preference or context…' })
             .fontFamily(DITTO_BODY_FONT)
             .placeholderFont({ size: 14, family: DITTO_BODY_FONT })
             .layoutWeight(1)
-            .height(40)
+            .constraintSize({ minHeight: 40, maxHeight: 120 })
             .fontSize(14)
+            .lineHeight(20)
             .fontColor($r('app.color.text_primary'))
             .placeholderColor($r('app.color.text_tertiary'))
             .caretColor(DITTO_PINK)
-            .borderRadius(10)
-            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .borderRadius(12)
+            .padding({ left: 12, right: 12, top: 10, bottom: 10 })
             .backgroundColor(this.fieldBg)
+            .enterKeyType(EnterKeyType.NEW_LINE)
             .onChange((value: string): void => {
               this.memoryInput = value
             })
-            .onSubmit((): void => this.submitMemory())
+            .onFocus((): void => {
+              this.memoryInputFocused = true
+              if (this.keyboardHeightVp > 0) {
+                this.scheduleScrollMemoryInputIntoView(60)
+              }
+            })
+            .onBlur((): void => {
+              this.memoryInputFocused = false
+            })
 
           Stack() {
             SymbolGlyph($r('sys.symbol.plus'))
@@ -977,11 +1033,21 @@ export struct DittoManageSheet {
           }
           .width(40)
           .height(40)
-          .borderRadius(10)
+          .borderRadius(12)
           .backgroundColor(this.memoryInput.trim() !== '' ? DITTO_PINK : this.tileNeutral)
           .onClick((): void => this.submitMemory())
         }
         .width('100%')
+        .alignItems(VerticalAlign.Bottom)
+        .onSizeChange((_oldSize: SizeOptions, newSize: SizeOptions): void => {
+          const h = Number(newSize.height)
+          if (Number.isFinite(h) && h > 0 && Math.abs(h - this.memoryInputRowHeightVp) > 0.5) {
+            this.memoryInputRowHeightVp = h
+            if (this.memoryInputFocused && this.keyboardHeightVp > 0) {
+              this.scheduleScrollMemoryInputIntoView(40)
+            }
+          }
+        })
 
         if (this.state.memories.length > 0) {
           Column({ space: 0 }) {
@@ -1022,6 +1088,15 @@ export struct DittoManageSheet {
       .borderRadius(20)
       .backgroundColor(this.cardBg)
       .border({ width: 0.5, color: this.cardBorder })
+      .onAreaChange((_oldArea: Area, newArea: Area): void => {
+        const y = Number(newArea.position.y)
+        if (Number.isFinite(y) && y > 0 && Math.abs(y - this.memoryCardTopY) > 0.5) {
+          this.memoryCardTopY = y
+          if (this.memoryInputFocused && this.keyboardHeightVp > 0) {
+            this.scheduleScrollMemoryInputIntoView(40)
+          }
+        }
+      })
 
       // 底部：重播介绍
       Row({ space: 6 }) {
@@ -1107,13 +1182,23 @@ export struct DittoManageSheet {
             }
           }
           .width('100%')
-          .padding({ left: 16, right: 16, bottom: Math.max(28, this.bottomInsetVp + 18) })
+          .padding({
+            left: 16,
+            right: 16,
+            bottom: this.keyboardHeightVp > 0 ? this.keyboardHeightVp + 24 : Math.max(28, this.bottomInsetVp + 18)
+          })
         }
         .width('100%')
         .height('100%')
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
         .align(Alignment.Top)
+        .onSizeChange((_oldSize: SizeOptions, newSize: SizeOptions): void => {
+          const h = Number(newSize.height)
+          if (Number.isFinite(h) && h > 0 && Math.abs(h - this.sheetScrollHeightVp) > 0.5) {
+            this.sheetScrollHeightVp = h
+          }
+        })
 
         // 顶部悬浮沉浸光感 SegButton：关照项 / 回执 / 记忆与预算
         Column() {

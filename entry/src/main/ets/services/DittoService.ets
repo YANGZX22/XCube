@@ -1103,7 +1103,7 @@ export class DittoService {
       seenFingerprints: [],
       lastAlertAt: 0,
       createdAt: now,
-      // 普通提醒与倒计时初始化 lastRunAt=now，避免创建后未到点就被误判；AI 关照保持 0 以支持创建后立即整理。
+      // 简单提醒与倒计时初始化 lastRunAt=now，避免创建后未到点就被误判；AI 关照保持 0 以支持创建后立即整理。
       lastRunAt: isSimple ? now : 0,
       reminderId: -1
     })
@@ -1975,7 +1975,7 @@ export class DittoService {
   }
 
   private isDue(routine: DittoRoutine, reason: DittoRunReason, now: number, knowledgeDocs: KnowledgeDocument[]): boolean {
-    // 用户主动点「立即整理」时，AI 关照立刻执行；普通提醒只按设定时间触发，不因「立即整理」提前误响。
+    // 用户主动点「立即整理」时，AI 关照立刻执行；简单提醒只按设定时间触发，不因「立即整理」提前误响。
     if (reason === DittoRunReason.MANUAL) {
       if (routine.kind === DittoRoutineKind.SIMPLE_REMINDER) {
         const nextAt = getDittoNextRunAt(routine, now)
@@ -2087,7 +2087,7 @@ export class DittoService {
       note: ''
     }
 
-    // 普通提醒与倒计时：零模型、零 Token，直接生成提醒卡片，不受 Token 预算限制。
+    // 简单提醒与倒计时：零模型、零 Token，直接生成提醒卡片，不受 Token 预算限制。
     if (routine.kind === DittoRoutineKind.SIMPLE_REMINDER) {
       const isCountdown = isCountdownTrigger(routine.trigger)
       const hadSystemReminder = routine.reminderId >= 0
@@ -2100,7 +2100,7 @@ export class DittoService {
       const reminderCard: DittoCard = {
         id: createDittoId('cd'),
         routineId: routine.id,
-        routineTitle: isCountdown ? (zh ? '倒计时' : 'Countdown') : (zh ? '普通提醒' : 'Reminder'),
+        routineTitle: isCountdown ? (zh ? '倒计时' : 'Countdown') : (zh ? '简单提醒' : 'Reminder'),
         kind: DittoCardKind.REMINDER,
         title: routine.title,
         body: noteBody,
@@ -2115,7 +2115,7 @@ export class DittoService {
       await this.persistCards()
       receipt.modelLabel = isCountdown ?
         (zh ? '本地倒计时（零模型消耗）' : 'Local countdown (0 tokens)') :
-        (zh ? '本地普通提醒（零模型消耗）' : 'Local reminder (0 tokens)')
+        (zh ? '本地简单提醒（零模型消耗）' : 'Local reminder (0 tokens)')
       receipt.outcome = DittoRunOutcome.CARD
       receipt.note = reminderCard.title
       await this.finishReceipt(receipt, routine, true)
@@ -3066,7 +3066,7 @@ export class DittoService {
     const system = zh ?
       [
         '你负责把用户的一句话解析为 Ditto 的配置。只输出一个 JSON 对象：',
-        '{"kind": "simple_reminder|ai_task", "title": "不超过 12 个字", "instruction": "补充说明或任务说明（普通提醒/倒计时若无额外说明可为空）",',
+        '{"kind": "simple_reminder|ai_task", "title": "不超过 12 个字", "instruction": "补充说明或任务说明（简单提醒/倒计时若无额外说明可为空）",',
         '"trigger": "once|daily|workdays|weekly|monthly|countdown|watch|on_open|on_knowledge",',
         '"hour": 0-23, "minute": 0-59, "weekday": 1-7(周一=1), "dayOfMonth": 1-31, "onceDate": "YYYY-MM-DD(仅 once 时填写)", "countdownMinutes": 1-1440(仅 countdown 时填写),',
         '"watchIntervalMinutes": 30|60|120|240, "watchCriteria": "持续跟进时的提醒触发条件，非 watch 可为空",',

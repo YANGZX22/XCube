@@ -1,4 +1,4 @@
-// Ditto 新建与编辑面板：顶部原生 SegButton 切换「AI 关照」「普通提醒」「倒计时」三个子页面。
+// Ditto 新建与编辑面板：顶部原生 SegButton 切换「AI 关照」「简单提醒」「倒计时」三个子页面。
 import { SegmentButtonV2Items } from '@kit.ArkUI'
 import { common } from '@kit.AbilityKit'
 import { picker } from '@kit.CoreFileKit'
@@ -99,7 +99,7 @@ export struct DittoContractSheet {
   // 原生 TabSegmentButtonV2 选项集（AI 关照放第一个）
   private readonly topModeItems: SegmentButtonV2Items = createDittoSegmentItems([
     pickLocalizedText('AI 关照', 'AI Routine'),
-    pickLocalizedText('普通提醒', 'Reminder'),
+    pickLocalizedText('简单提醒', 'Reminder'),
     pickLocalizedText('倒计时', 'Timer')
   ])
   private readonly aiWakeCategoryItems: SegmentButtonV2Items = createDittoSegmentItems([
@@ -252,7 +252,7 @@ export struct DittoContractSheet {
     return this.kind === DittoRoutineKind.SIMPLE_REMINDER && !isCountdownTrigger(this.trigger)
   }
 
-  // 0 = AI 关照，1 = 普通提醒，2 = 倒计时
+  // 0 = AI 关照，1 = 简单提醒，2 = 倒计时
   private get activeModeIndex(): number {
     if (this.isCountdown) {
       return 2
@@ -1536,7 +1536,7 @@ export struct DittoContractSheet {
   }
 
   // ---------------------------------------------------------------------------
-  // 子页面 2：普通提醒
+  // 子页面 2：简单提醒
 
   @Builder
   private SimpleReminderForm() {
@@ -1909,7 +1909,7 @@ export struct DittoContractSheet {
           .fontColor($r('app.color.text_secondary'))
           .margin({ bottom: 6 })
 
-        TextInput({ text: this.title, placeholder: this.zh ? '30 分钟专注番茄钟' : 'e.g. 30-min focus (optional)' })
+        TextInput({ text: this.title, placeholder: this.zh ? '25 分钟专注番茄钟' : 'e.g. 25-min focus ' })
           .fontFamily(DITTO_BODY_FONT)
           .placeholderFont({ size: 15.5, family: DITTO_BODY_FONT })
           .width('100%')
@@ -2019,7 +2019,7 @@ export struct DittoContractSheet {
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.Spring)
 
-          // 顶部悬浮沉浸光感 SegButton：AI 关照 / 普通提醒 / 倒计时
+          // 顶部悬浮沉浸光感 SegButton：AI 关照 / 简单提醒 / 倒计时
           Column() {
             ImmersiveSegmentButton({
               items: this.topModeItems,
