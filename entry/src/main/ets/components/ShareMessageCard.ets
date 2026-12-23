@@ -1,393 +1,354 @@
+/**
+ * 分享对话长图：编辑排版风格。
+ * 一张纸、衬线标题、发丝分隔线、无气泡/无渐变/无标签，靠字号与留白建立层级。
+ */
 import { getSkillService } from '../services/SkillService'
 import { splitSkillReference } from '../utils/SlashCommandUtils'
 import { SkillMentionSpans } from './chat/SkillMentionSpans'
-import { getAnnotatedDisplayText } from '../utils/LocalizedTextUtils'
+import { getAnnotatedDisplayText, pickLocalizedText } from '../utils/LocalizedTextUtils'
+import { stripMarkdownForPreview, stripMarkdownToPlainText } from '../utils/ChatSessionDisplayHelper'
+import { ensureSharedSourceHanSerifSC } from '../utils/ChatSerifFontUtils'
 import { FileIcon } from './FileIcon'
-/**
- * 分享消息卡片组件
- * 用于渲染分享图片的卡片样式
- */
 import { ChatMessage, MessageRole, MessageAttachment, AttachmentType } from '../models/ChatModels'
-import { getPresetProviderById } from '../config/PresetProviders'
 import { getCachedModelIconPath, buildIconResourcePath, resolveShareModelIdentity } from '../utils/ProviderIconUtils'
-import { ChatMarkdownHybridRenderer } from './ChatMarkdownHybridRenderer'
+import { ChatMarkdownRenderer } from './ChatMarkdownRenderer'
 import { getAppUiState } from '../state/AppUiState'
+
+export function getSharePaperColor(isDark: boolean): string {
+  return isDark ? '#161615' : '#FBFAF7'
+}
+
+export function getShareInkColor(isDark: boolean): string {
+  return isDark ? '#ECEAE4' : '#1C1B19'
+}
+
+export function getShareMutedInk(isDark: boolean): string {
+  return isDark ? '#8E8B84' : '#8A867E'
+}
+
+export function getShareHairline(isDark: boolean): string {
+  return isDark ? '#2A2926' : '#E6E3DC'
+}
 
 @ComponentV2
 export struct ShareMessageCard {
   @Param messages: ChatMessage[] = []
+  @Param conversationTitle: string = ''
+  @Param includeReasoning: boolean = false
   @Param appName: string = 'XCube'
   @Param currentModelId: string = ''
   @Param iconRenderVersion: number = 0
+  // 预览时带圆角与发丝描边；导出长图时铺满纸张，避免 PNG 透明圆角
+  @Param framed: boolean = true
+
+  private serifFamily: string = ensureSharedSourceHanSerifSC()
+
   private get isDarkMode(): boolean {
     return getAppUiState().isDarkMode
   }
-  private get themePrimary(): string {
+
+  private get ink(): string {
+    return getShareInkColor(this.isDarkMode)
+  }
+
+  private get muted(): string {
+    return getShareMutedInk(this.isDarkMode)
+  }
+
+  private get hairline(): string {
+    return getShareHairline(this.isDarkMode)
+  }
+
+  private get accent(): string {
     return getAppUiState().themePrimary
   }
-  private get themeUserBubble(): string {
-    return getAppUiState().themeUserBubble
-  }
-  private get themeUserBubbleText(): string {
-    return getAppUiState().themeUserBubbleText
-  }
-  private get themeAiBubble(): string {
-    return getAppUiState().themeAiBubble
+
+  private resolveHeadline(): string {
+    const trimmed = this.conversationTitle.trim()
+    if (trimmed !== '' && trimmed !== '新对话' && trimmed !== 'New Chat') {
+      return trimmed
+    }
+    for (let i = 0; i < this.messages.length; i++) {
+      if (this.messages[i].role === MessageRole.USER) {
+        const preview = stripMarkdownForPreview(this.messages[i].content)
+        if (preview !== '') {
+          return preview.length > 40 ? `${preview.substring(0, 40)}…` : preview
+        }
+      }
+    }
+    return pickLocalizedText('一段对话', 'A Conversation')
   }
 
-  // 获取卡片背景色
-  private getCardBackground(): ResourceColor {
-    return $r('app.color.surface')
+  private resolveTimestamp(): number {
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      if (this.messages[i].timestamp > 0) {
+        return this.messages[i].timestamp
+      }
+    }
+    return Date.now()
   }
 
-  // 获取主文字颜色
-  private getPrimaryTextColor(): ResourceColor {
-    return $r('app.color.text_primary')
+  private resolveMetaLine(): string {
+    const date = this.formatDate(this.resolveTimestamp())
+    let turns = 0
+    for (let i = 0; i < this.messages.length; i++) {
+      if (this.messages[i].role === MessageRole.USER) {
+        turns++
+      }
+    }
+    const turnText = turns > 0 ? pickLocalizedText(`${turns} 轮问答`, `${turns} exchanges`) : ''
+    return turnText !== '' ? `${date}  ·  ${turnText}` : date
   }
 
-  // 获取次要文字颜色
-  private getSecondaryTextColor(): ResourceColor {
-    return $r('app.color.text_secondary')
-  }
-
-  // 获取分割线颜色
-  private getDividerColor(): ResourceColor {
-    return getAppUiState().themePrimaryLight
-  }
-
-  // 获取AI头像背景色
-  private getAiAvatarBgColor(): ResourceColor {
-    return this.themeAiBubble
-  }
-
-  // 获取 AI 内容容器背景色
-  private getAiContentBgColor(): ResourceColor {
-    return this.themeAiBubble
-  }
-
-  // 获取用户消息气泡背景色（使用主题色）
-  private getUserBubbleBgColor(): string {
-    return this.themeUserBubble
-  }
-
-  // 获取用户消息文字颜色
-  private getUserBubbleTextColor(): string {
-    return this.themeUserBubbleText
-  }
-
-  // 分享长图只允许使用本地已缓存图标，避免离屏渲染时回退到网络资源。
-  private getMessageModelIconPath(message: ChatMessage): string {
+  private getModelIconResource(message: ChatMessage): string {
+    const version = this.iconRenderVersion
     const id = resolveShareModelIdentity(message.modelId, this.currentModelId, message.modelName)
-    if (id === '' || id === undefined) {
+    if (id === '' || version < 0) {
       return ''
     }
-    return getCachedModelIconPath(id)
+    const path = getCachedModelIconPath(id)
+    return path !== '' ? buildIconResourcePath(path) : ''
   }
 
-  private resolveModelBrandKey(message: ChatMessage): string {
-    const id = resolveShareModelIdentity(message.modelId, this.currentModelId, message.modelName)
-    const lower = id.toLowerCase()
-
-    if (lower.includes('gpt') || lower.includes('o1') || lower.includes('o3') || lower.includes('o4') ||
-      lower.includes('chatgpt')) {
-      return 'openai'
+  private getModelName(message: ChatMessage): string {
+    const name = message.modelName.trim()
+    if (name !== '') {
+      return name
     }
-    if (lower.includes('claude')) {
-      return 'anthropic'
-    }
-    if (lower.includes('gemini')) {
-      return 'gemini'
-    }
-    if (lower.includes('deepseek')) {
-      return 'deepseek'
-    }
-    if (lower.includes('qwen') || lower.includes('qwq') || lower.includes('qvq')) {
-      return 'qwen'
-    }
-    if (lower.includes('glm') || lower.includes('zhipu') || lower.includes('bigmodel') || lower.includes('cogview') ||
-      lower.includes('codegeex') || lower.includes('charglm') || lower.includes('characterglm')) {
-      return 'zhipu'
-    }
-    if (lower.includes('grok')) {
-      return 'grok'
-    }
-    if (lower.includes('moonshot') || lower.includes('kimi')) {
-      return 'moonshotai'
-    }
-    if (lower.includes('minimax') || lower.includes('abab')) {
-      return 'minimax'
-    }
-    return ''
+    const fallback = this.currentModelId.trim()
+    return fallback !== '' ? fallback : 'Assistant'
   }
 
-  private getModelBadgeText(message: ChatMessage): string {
-    const preset = getPresetProviderById(this.resolveModelBrandKey(message))
-    if (preset !== null && preset.textIcon !== '') {
-      return preset.textIcon
-    }
-    const modelName = message.modelName.trim()
-    if (modelName !== '') {
-      return modelName.substring(0, 1).toUpperCase()
-    }
-    return 'AI'
-  }
-
-  private getModelBadgeBgColor(message: ChatMessage): string {
-    const preset = getPresetProviderById(this.resolveModelBrandKey(message))
-    if (preset !== null && preset.textIconBgColor !== '') {
-      return preset.textIconBgColor
-    }
-    return this.themePrimary
-  }
-
-  // 获取消息模型图标资源路径（空字符串表示无可用图标）
-  private getMessageModelIconResourcePath(message: ChatMessage): string {
-    const iconPath = this.getMessageModelIconPath(message)
-    if (iconPath === '') {
-      return ''
-    }
-    return buildIconResourcePath(iconPath)
+  private isFirstOfTurn(index: number): boolean {
+    return index > 0 && this.messages[index].role === MessageRole.USER
   }
 
   build() {
-    // 外层底板容器：带圆角和裁剪，确保截图时圆角生效
     Column() {
-      // 内层卡片内容
+      // 页眉
       Column() {
-        // 卡片头部：应用名称和时间
-        Row() {
-          // 应用图标
-          Image($r('app.media.app_icon'))
-            .width(24)
-            .height(24)
-            .borderRadius(6)
-            .syncLoad(true)
+        Text(this.resolveMetaLine())
+          .fontSize(11)
+          .letterSpacing(0.6)
+          .fontColor(this.muted)
+          .width('100%')
 
-          Text(this.appName)
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.getPrimaryTextColor())
-            .margin({ left: 8 })
+        Text(this.resolveHeadline())
+          .fontFamily(this.serifFamily)
+          .fontSize(25)
+          .fontWeight(FontWeight.Bold)
+          .lineHeight(35)
+          .fontColor(this.ink)
+          .width('100%')
+          .margin({ top: 10 })
 
-          Blank()
-
-          Text(this.formatDateTime(Date.now()))
-            .fontSize(12)
-            .fontColor(this.getSecondaryTextColor())
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 16, bottom: 12 })
-
-        Divider()
-          .color(this.getDividerColor())
-          .margin({ left: 16, right: 16 })
-
-        // 消息列表
-        Column() {
-          ForEach(this.messages, (message: ChatMessage, index: number) => {
-            this.MessageItem(message, index)
-          }, (message: ChatMessage) => message.id)
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 12, bottom: 16 })
+        Row()
+          .width(28)
+          .height(2)
+          .backgroundColor(this.accent)
+          .margin({ top: 18 })
       }
       .width('100%')
-      .backgroundColor(this.getCardBackground())
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 28, right: 28, top: 34, bottom: 8 })
+
+      // 正文
+      Column() {
+        ForEach(this.messages, (message: ChatMessage, index: number) => {
+          Column() {
+            if (this.isFirstOfTurn(index)) {
+              Divider()
+                .strokeWidth(0.5)
+                .color(this.hairline)
+                .margin({ top: 30, bottom: 30 })
+            }
+            if (message.role === MessageRole.USER) {
+              this.UserBlock(message)
+            } else {
+              this.AssistantBlock(message, index > 0 && this.messages[index - 1].role === MessageRole.USER)
+            }
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+        }, (message: ChatMessage) => message.id)
+      }
+      .width('100%')
+      .padding({ left: 28, right: 28, top: 22, bottom: 36 })
+
+      // 页脚
+      Column() {
+        Divider().strokeWidth(0.5).color(this.hairline)
+        Row() {
+          Image($r('app.media.app_icon'))
+            .width(16)
+            .height(16)
+            .borderRadius(4)
+            .syncLoad(true)
+          Text(this.appName)
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.ink)
+            .margin({ left: 7 })
+          Blank()
+          Text(this.formatDate(Date.now()))
+            .fontSize(11)
+            .fontColor(this.muted)
+        }
+        .width('100%')
+        .padding({ top: 16, bottom: 22 })
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+      .padding({ left: 28, right: 28 })
     }
     .width('100%')
-    // 底板背景色：使用轻微的灰色作为分享图片的背景
-    .backgroundColor(this.isDarkMode ? '#1A1A1A' : '#F5F5F5')
-    .borderRadius(16)
-    .clip(true) // 关键：启用裁剪确保圆角生效
-    .shadow({
-      radius: 20,
-      color: this.isDarkMode ? 'rgba(0, 0, 0, 0.3)' : 'rgba(0, 0, 0, 0.1)',
-      offsetX: 0,
-      offsetY: 4
-    })
+    .backgroundColor(getSharePaperColor(this.isDarkMode))
+    .borderRadius(this.framed ? 18 : 0)
+    .border(this.framed ? { width: 0.5, color: this.hairline } : { width: 0 })
+    .clip(true)
   }
 
   @Builder
-  MessageItem(message: ChatMessage, index: number) {
+  UserBlock(message: ChatMessage) {
     Column() {
-      if (message.role === MessageRole.USER) {
-        // 用户消息
-        Row() {
-          Blank()
-
-          Column() {
-            if (message.replyAnnotations.length > 0) {
-              Text(getAnnotatedDisplayText('', message.replyAnnotations.length))
-                .fontSize(12)
-                .fontColor(getAppUiState().themeTextSecondary)
-            }
-            // 附件展示
-            if (message.hasAttachments()) {
-              this.ShareAttachments(message, true)
-            }
-
-            // 文本内容
-            if (message.content.length > 0) {
-              Text() {
-                SkillMentionSpans({
-                  content: message.content,
-                  reference: splitSkillReference(message.content, getSkillService().referenceCommands),
-                  accent: getAppUiState().themePrimary
-                })
-              }
-                .fontSize(15)
-                .fontColor(this.getUserBubbleTextColor())
-                .lineHeight(21)
-                .padding(message.hasAttachments() ? { left: 8, right: 8 } : { left: 0, right: 0 })
-            }
-          }
-          .padding(message.hasAttachments() ? { left: 8, right: 8, top: 8, bottom: 8 } : { left: 14, right: 14, top: 10, bottom: 10 })
-          .backgroundColor(this.getUserBubbleBgColor())
-          .borderRadius({
-            topLeft: 20,
-            topRight: 20,
-            bottomLeft: 20,
-            bottomRight: 6
+      if (message.hasAttachments()) {
+        this.Attachments(message)
+      }
+      if (message.content.trim().length > 0) {
+        Text() {
+          SkillMentionSpans({
+            content: message.content,
+            reference: splitSkillReference(message.content, getSkillService().referenceCommands),
+            accent: this.accent
           })
-          .border({ width: 0.5, color: 'rgba(255, 255, 255, 0.15)' })
-          .constraintSize({ maxWidth: '75%' })
         }
+        .fontFamily(this.serifFamily)
+        .fontSize(17)
+        .fontWeight(FontWeight.Medium)
+        .lineHeight(27)
+        .fontColor(this.ink)
         .width('100%')
-        .margin({ bottom: 12 })
-      } else {
-        // AI 消息
-        Row() {
-          // 模型图标
-          Column() {
-            if (this.getMessageModelIconResourcePath(message) !== '') {
-              Image(this.getMessageModelIconResourcePath(message))
-                .width(18)
-                .height(18)
-                .objectFit(ImageFit.Contain)
-                .syncLoad(true)
-                .borderRadius(9)
-            } else {
-              Text(this.getModelBadgeText(message))
-                .fontSize(12)
-                .fontColor(Color.White)
-                .fontWeight(FontWeight.Bold)
-            }
-          }
-          .width(30)
-          .height(30)
-          .borderRadius(8)
-          .backgroundColor(this.getMessageModelIconResourcePath(message) !== '' ?
-            $r('app.color.model_icon_bg') : this.getModelBadgeBgColor(message))
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
-          .flexShrink(0)
-
-          Column() {
-            Column() {
-              // 附件展示（AI 生成的图片等）
-              if (message.hasAttachments()) {
-                this.ShareAttachments(message, false)
-              }
-
-              // 消息内容 - 使用 Markdown 渲染（紧凑样式）
-              if (message.content.length > 0) {
-                ChatMarkdownHybridRenderer({
-                  content: message.content,
-                  isInputEnded: true,
-                  incrementalAnalysis: false,
-                  chatFontSize: 14,
-                  themeRenderKey: message.id,
-                  showCodeFullScreen: false
-                })
-                  .width('100%')
-                  .backgroundColor(Color.Transparent)
-              }
-            }
-            .width('100%')
-            .padding({ left: 14, right: 14, top: 12, bottom: 10 })
-            .backgroundColor(this.getAiContentBgColor())
-            .borderRadius(16)
-            .border({ width: 0.5, color: $r('app.color.bubble_border') })
-          }
-          .alignItems(HorizontalAlign.Start)
-          .margin({ left: 10 })
-          .layoutWeight(1)
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Top)
-        .margin({ bottom: 12 })
+      }
+      if (message.replyAnnotations.length > 0) {
+        Text(getAnnotatedDisplayText('', message.replyAnnotations.length))
+          .fontSize(11)
+          .fontColor(this.muted)
+          .margin({ top: 6 })
       }
     }
     .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({ left: 14 })
+    .border({ width: { left: 2 }, color: { left: this.accent } })
   }
 
-
-  // 分享卡片中的附件展示（无交互手势，纯静态展示）
   @Builder
-  ShareAttachments(message: ChatMessage, isUserMessage: boolean) {
+  AssistantBlock(message: ChatMessage, followsQuestion: boolean) {
     Column() {
+      Row() {
+        if (this.getModelIconResource(message) !== '') {
+          Image(this.getModelIconResource(message))
+            .width(13)
+            .height(13)
+            .objectFit(ImageFit.Contain)
+            .syncLoad(true)
+            .margin({ right: 6 })
+        }
+        Text(this.getModelName(message))
+          .fontSize(11)
+          .letterSpacing(0.4)
+          .fontColor(this.muted)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(VerticalAlign.Center)
+      .margin({ top: followsQuestion ? 22 : 14, bottom: 10 })
+
+      if (this.includeReasoning && message.reasoningContent.trim().length > 0) {
+        Text(stripMarkdownToPlainText(message.reasoningContent))
+          .fontSize(12.5)
+          .lineHeight(20)
+          .fontColor(this.muted)
+          .width('100%')
+          .padding({ left: 12 })
+          .border({ width: { left: 1 }, color: { left: this.hairline } })
+          .margin({ bottom: 14 })
+      }
+
+      if (message.hasAttachments()) {
+        this.Attachments(message)
+      }
+
+      if (message.content.trim().length > 0) {
+        ChatMarkdownRenderer({
+          useRichBlockMaterial: false,
+          forceLvRenderer: true,
+          syncRender: !this.framed,
+          disableSelection: true,
+          content: message.content,
+          isInputEnded: true,
+          incrementalAnalysis: false,
+          chatFontSize: 15,
+          textColorOverride: this.ink,
+          titleColorOverride: this.ink,
+          themeRenderKey: `share_${message.id}_${this.isDarkMode ? 'd' : 'l'}`,
+          showCodeFullScreen: false
+        })
+          .width('100%')
+          .backgroundColor(Color.Transparent)
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  Attachments(message: ChatMessage) {
+    Column({ space: 8 }) {
       ForEach(message.attachments, (attachment: MessageAttachment) => {
         if (attachment.type === AttachmentType.IMAGE) {
-          // 图片附件：直接显示图片
           if (attachment.filePath !== '') {
             Image('file://' + attachment.filePath)
-              .constraintSize({
-                maxWidth: 180,
-                maxHeight: 180
-              })
+              .constraintSize({ maxWidth: '100%', maxHeight: 260 })
               .objectFit(ImageFit.Contain)
-              .borderRadius(8)
-              .margin({ bottom: 4 })
+              .borderRadius(6)
               .syncLoad(true)
           } else if (attachment.base64Data !== '') {
             Image(`data:${attachment.mimeType};base64,${attachment.base64Data}`)
-              .constraintSize({
-                maxWidth: 180,
-                maxHeight: 180
-              })
+              .constraintSize({ maxWidth: '100%', maxHeight: 260 })
               .objectFit(ImageFit.Contain)
-              .borderRadius(8)
-              .margin({ bottom: 4 })
+              .borderRadius(6)
               .syncLoad(true)
           }
         } else {
-          // 文件附件：图标+文件名
-          Row() {
-            FileIcon({ fileName: attachment.name, mimeType: attachment.mimeType, iconSize: 18, synchronousLoad: true })
-
+          Row({ space: 8 }) {
+            FileIcon({ fileName: attachment.name, mimeType: attachment.mimeType, iconSize: 16, synchronousLoad: true })
             Text(attachment.name)
-              .fontSize(12)
-              .fontColor(isUserMessage ? this.getUserBubbleTextColor() : $r('app.color.text_secondary'))
-              .margin({ left: 6 })
+              .fontSize(12.5)
+              .fontColor(this.muted)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
           }
-          .padding(8)
-          .backgroundColor(isUserMessage
-            ? (this.isDarkMode ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.06)')
-            : getAppUiState().themePrimaryLight)
-          .borderRadius(8)
-          .margin({ bottom: 4 })
+          .width('100%')
+          .padding({ top: 8, bottom: 8 })
+          .border({ width: { top: 0.5, bottom: 0.5 }, color: this.hairline })
         }
       }, (attachment: MessageAttachment) => attachment.id || attachment.filePath)
     }
-    .alignItems(isUserMessage ? HorizontalAlign.End : HorizontalAlign.Start)
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .margin({ bottom: 10 })
   }
 
-  // 格式化日期时间
-  private formatDateTime(timestamp: number): string {
+  private formatDate(timestamp: number): string {
     const date = new Date(timestamp)
-    const year = date.getFullYear()
     const month = (date.getMonth() + 1).toString().padStart(2, '0')
     const day = date.getDate().toString().padStart(2, '0')
-    const hours = date.getHours().toString().padStart(2, '0')
-    const minutes = date.getMinutes().toString().padStart(2, '0')
-    return `${year}/${month}/${day} ${hours}:${minutes}`
+    return `${date.getFullYear()}.${month}.${day}`
   }
 }
 
-// 用于截图的 Builder
 @Builder
 export function ShareMessageCardBuilder(messages: ChatMessage[], appName: string) {
   ShareMessageCard({

@@ -39,6 +39,8 @@ struct ChatLvMarkdownRenderer {
   @Param textTypeface: string = 'HarmonyOS Sans'
   @Param themeRenderKey: string = ''
   @Param paletteOverride: ChatMarkdownPalette | undefined = undefined
+  @Param syncRender: boolean = false
+  @Param disableSelection: boolean = false
 
   @Event onOpenLink: (title: string, url: string) => void =
     (_title: string, _url: string): void => {}
@@ -132,6 +134,8 @@ struct ChatLvMarkdownRenderer {
       this.textColorOverride,
       this.titleColorOverride,
       this.textTypeface,
+      this.syncRender ? 'sync' : 'async',
+      this.disableSelection ? 'nosel' : 'sel',
       uiState.isDarkMode ? 'dark' : 'light',
       uiState.themeMarkdownTitle,
       uiState.themeMarkdownText,
@@ -219,8 +223,8 @@ struct ChatLvMarkdownRenderer {
       .setTodoSelectedColor(uiState.themeMarkdownLink)
       .setMermaidEnable(true)
       .setSetextHeadingEnable(true)
-      .setThreadRenderEnable(true)
-      .setTextSelectionEnable(this.isInputEnded)
+      .setThreadRenderEnable(!this.syncRender)
+      .setTextSelectionEnable(!this.syncRender && !this.disableSelection && this.isInputEnded)
       .setHyperlinkClickListener((title: string, src: string): boolean => {
         this.onOpenLink(title, src)
         return true
@@ -296,6 +300,9 @@ export struct ChatMarkdownRenderer {
   @Param themeRenderKey: string = ''
   @Param paletteOverride: ChatMarkdownPalette | undefined = undefined
   @Param showCodeFullScreen: boolean = true
+  @Param forceLvRenderer: boolean = false
+  @Param syncRender: boolean = false
+  @Param disableSelection: boolean = false
 
   @Event onOpenLink: (title: string, url: string) => void =
     (_title: string, _url: string): void => {}
@@ -321,6 +328,8 @@ export struct ChatMarkdownRenderer {
       titleColorOverride: this.titleColorOverride,
       textTypeface: this.textTypeface,
       themeRenderKey: `${this.themeRenderKey}|${themeMode}`,
+      syncRender: this.syncRender,
+      disableSelection: this.disableSelection,
       onOpenLink: (title: string, url: string): void => {
         this.onOpenLink(title, url)
       },
@@ -372,7 +381,7 @@ export struct ChatMarkdownRenderer {
 
   @Builder
   private MarkdownContent(renderPhase: string) {
-    if (getAppUiState().markdownRenderer === MarkdownRenderer.LV_MARKDOWN_IN) {
+    if (this.forceLvRenderer || getAppUiState().markdownRenderer === MarkdownRenderer.LV_MARKDOWN_IN) {
       // lv 的已生成节点会缓存代码染色；用两个独立分支确保深浅切换时完整重建子树。
       if (this.paletteOverride?.isDarkMode ?? getAppUiState().isDarkMode) {
         this.LvMarkdownContent(`dark|${renderPhase}`)

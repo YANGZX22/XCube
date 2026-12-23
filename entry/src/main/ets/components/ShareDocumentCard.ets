@@ -1,9 +1,10 @@
 /**
- * Canvas 文稿分享卡片。
- * 用于分享预览和离屏长图渲染。
+ * Canvas 文稿长图：与对话长图同一套编辑排版语言。
  */
-import { ChatMarkdownHybridRenderer } from './ChatMarkdownHybridRenderer'
+import { ChatMarkdownRenderer } from './ChatMarkdownRenderer'
 import { getAppUiState } from '../state/AppUiState'
+import { ensureSharedSourceHanSerifSC } from '../utils/ChatSerifFontUtils'
+import { getShareHairline, getShareInkColor, getShareMutedInk, getSharePaperColor } from './ShareMessageCard'
 
 @ComponentV2
 export struct ShareDocumentCard {
@@ -11,6 +12,9 @@ export struct ShareDocumentCard {
   @Param content: string = ''
   @Param updatedAt: number = 0
   @Param appName: string = 'XCube'
+  @Param framed: boolean = true
+
+  private serifFamily: string = ensureSharedSourceHanSerifSC()
 
   private get isDarkMode(): boolean {
     return getAppUiState().isDarkMode
@@ -18,74 +22,85 @@ export struct ShareDocumentCard {
 
   build() {
     Column() {
-      Row() {
-        Image($r('app.media.app_icon'))
-          .width(24)
-          .height(24)
-          .borderRadius(6)
-          .syncLoad(true)
+      Column() {
+        Text(`Canvas  ·  ${this.formatDate(this.updatedAt > 0 ? this.updatedAt : Date.now())}`)
+          .fontSize(11)
+          .letterSpacing(0.6)
+          .fontColor(getShareMutedInk(this.isDarkMode))
+          .width('100%')
 
-        Column({ space: 1 }) {
-          Text(this.appName)
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_primary'))
+        Text(this.resolveTitle())
+          .fontFamily(this.serifFamily)
+          .fontSize(26)
+          .fontWeight(FontWeight.Bold)
+          .lineHeight(36)
+          .fontColor(getShareInkColor(this.isDarkMode))
+          .width('100%')
+          .margin({ top: 10 })
 
-          Text('Canvas')
-            .fontSize(10)
-            .fontColor($r('app.color.text_tertiary'))
-        }
-        .margin({ left: 8 })
-        .alignItems(HorizontalAlign.Start)
-
-        Blank()
-
-        Text(this.formatDateTime(this.updatedAt > 0 ? this.updatedAt : Date.now()))
-          .fontSize(12)
-          .fontColor($r('app.color.text_secondary'))
+        Row()
+          .width(28)
+          .height(2)
+          .backgroundColor(getAppUiState().themePrimary)
+          .margin({ top: 18 })
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 16, bottom: 12 })
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 28, right: 28, top: 34, bottom: 8 })
 
-      Divider()
-        .color(getAppUiState().themePrimaryLight)
-        .margin({ left: 16, right: 16 })
-
-      Column({ space: 14 }) {
-        Text(this.resolveTitle())
-          .width('100%')
-          .fontSize(24)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'))
-          .textAlign(TextAlign.Start)
-
-        if (this.content.trim() !== '') {
-          ChatMarkdownHybridRenderer({
+      if (this.content.trim() !== '') {
+        Column() {
+          ChatMarkdownRenderer({
+            useRichBlockMaterial: false,
+            forceLvRenderer: true,
+            syncRender: !this.framed,
+            disableSelection: true,
             content: this.content,
             isInputEnded: true,
             incrementalAnalysis: false,
-            chatFontSize: 14,
-            themeRenderKey: `canvas-share-${this.updatedAt}`,
+            chatFontSize: 15,
+            textColorOverride: getShareInkColor(this.isDarkMode),
+            titleColorOverride: getShareInkColor(this.isDarkMode),
+            themeRenderKey: `canvas-share-${this.updatedAt}-${this.isDarkMode ? 'd' : 'l'}`,
             showCodeFullScreen: false
           })
             .width('100%')
             .backgroundColor(Color.Transparent)
         }
+        .width('100%')
+        .padding({ left: 28, right: 28, top: 22, bottom: 36 })
+      }
+
+      Column() {
+        Divider().strokeWidth(0.5).color(getShareHairline(this.isDarkMode))
+        Row() {
+          Image($r('app.media.app_icon'))
+            .width(16)
+            .height(16)
+            .borderRadius(4)
+            .syncLoad(true)
+          Text(this.appName)
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(getShareInkColor(this.isDarkMode))
+            .margin({ left: 7 })
+          Blank()
+          Text(this.formatDate(Date.now()))
+            .fontSize(11)
+            .fontColor(getShareMutedInk(this.isDarkMode))
+        }
+        .width('100%')
+        .padding({ top: 16, bottom: 22 })
+        .alignItems(VerticalAlign.Center)
       }
       .width('100%')
-      .padding({ left: 18, right: 18, top: 18, bottom: 22 })
-      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 28, right: 28 })
     }
     .width('100%')
-    .backgroundColor($r('app.color.surface'))
-    .borderRadius(16)
+    .backgroundColor(getSharePaperColor(this.isDarkMode))
+    .borderRadius(this.framed ? 18 : 0)
+    .border(this.framed ? { width: 0.5, color: getShareHairline(this.isDarkMode) } : { width: 0 })
     .clip(true)
-    .shadow({
-      radius: 20,
-      color: this.isDarkMode ? 'rgba(0, 0, 0, 0.3)' : 'rgba(0, 0, 0, 0.1)',
-      offsetX: 0,
-      offsetY: 4
-    })
   }
 
   private resolveTitle(): string {
@@ -93,13 +108,10 @@ export struct ShareDocumentCard {
     return normalizedTitle !== '' ? normalizedTitle : 'Canvas'
   }
 
-  private formatDateTime(timestamp: number): string {
+  private formatDate(timestamp: number): string {
     const date = new Date(timestamp)
-    const year = date.getFullYear()
     const month = (date.getMonth() + 1).toString().padStart(2, '0')
     const day = date.getDate().toString().padStart(2, '0')
-    const hours = date.getHours().toString().padStart(2, '0')
-    const minutes = date.getMinutes().toString().padStart(2, '0')
-    return `${year}/${month}/${day} ${hours}:${minutes}`
+    return `${date.getFullYear()}.${month}.${day}`
   }
 }

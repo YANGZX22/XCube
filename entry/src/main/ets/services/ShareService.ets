@@ -1,21 +1,29 @@
 /**
  * 分享服务
- * 提供消息分享功能：图片分享、Markdown分享、纯文本分享
+ * 提供消息分享功能：长图分享/保存相册、Markdown 分享、纯文本（去 Markdown 符号）分享
  */
 import { systemShare } from '@kit.ShareKit'
 import { uniformTypeDescriptor as utd } from '@kit.ArkData'
-import { fileUri } from '@kit.CoreFileKit'
+import { photoAccessHelper } from '@kit.MediaLibraryKit'
+import { fileUri, fileIo as fs } from '@kit.CoreFileKit'
 import { image } from '@kit.ImageKit'
-import { fileIo as fs } from '@kit.CoreFileKit'
 import { common } from '@kit.AbilityKit'
 import { ChatMessage, MessageRole } from '../models/ChatModels'
-import { getAnnotatedDisplayText } from '../utils/LocalizedTextUtils'
+import { getAnnotatedDisplayText, pickLocalizedText } from '../utils/LocalizedTextUtils'
+import { stripMarkdownToPlainText } from '../utils/ChatSessionDisplayHelper'
+import { skillReferenceText } from '../utils/SlashCommandUtils'
+import { getSkillService } from './SkillService'
 
 // 分享模式枚举
 export enum ShareMode {
-  IMAGE = 'image',      // 图片分享（卡片风格）
+  IMAGE = 'image',       // 图片分享（长图卡片）
   MARKDOWN = 'markdown', // Markdown 格式
-  TEXT = 'text'         // 纯文本格式
+  TEXT = 'text'          // 纯文本格式（去除 Markdown 符号）
+}
+
+export interface ShareConvertOptions {
+  conversationTitle?: string
+  includeReasoning?: boolean
 }
 
 // 分享结果
@@ -31,77 +39,114 @@ export class ShareService {
   private readonly snapshotScale: number = 1
   private readonly snapshotBuilderDelayMs: number = 600
 
-  // 初始化服务
   init(context: common.UIAbilityContext): void {
     this.context = context
   }
 
+  private resolveMeaningfulTitle(rawTitle?: string): string {
+    const trimmed = (rawTitle ?? '').trim()
+    if (trimmed === '' || trimmed === '新对话' || trimmed === 'New Chat') {
+      return ''
+    }
+    return trimmed
+  }
+
+  private resolveSpeakerLabel(msg: ChatMessage, markdown: boolean): string {
+    if (msg.role === MessageRole.USER) {
+      return markdown
+        ? pickLocalizedText('**用户**', '**User**')
+        : pickLocalizedText('用户', 'User')
+    }
+    const modelName = msg.modelName.trim()
+    const displayModel = modelName !== '' ? modelName : 'AI'
+    return markdown ? `**${displayModel}**` : displayModel
+  }
+
   // 将消息列表转换为 Markdown 格式
-  convertToMarkdown(messages: ChatMessage[]): string {
+  convertToMarkdown(messages: ChatMessage[], options?: ShareConvertOptions): string {
+    const includeReasoning = options?.includeReasoning !== false
+    const customTitle = this.resolveMeaningfulTitle(options?.conversationTitle)
+    const headerTitle = customTitle !== '' ? customTitle : pickLocalizedText('对话记录', 'Conversation')
+    const commands = getSkillService().referenceCommands
+
     const lines: string[] = []
-    lines.push('# 对话记录\n')
-    lines.push(`> 导出时间: ${this.formatDateTime(Date.now())}\n`)
+    lines.push(`# ${headerTitle}\n`)
+    lines.push(`> ${pickLocalizedText('导出时间', 'Exported')}: ${this.formatDateTime(Date.now())} · XCube\n`)
     lines.push('---\n')
 
     for (let i = 0; i < messages.length; i++) {
       const msg = messages[i]
-      const roleLabel = msg.role === MessageRole.USER ? '👤 **用户**' : '🤖 **AI**'
+      const roleLabel = this.resolveSpeakerLabel(msg, true)
       const time = this.formatTime(msg.timestamp)
 
       lines.push(`### ${roleLabel} · ${time}\n`)
 
-      // 添加消息内容
-      const content = getAnnotatedDisplayText(msg.content, msg.replyAnnotations.length)
-      if (content.length > 0) {
-        lines.push(content)
-        lines.push('')
-      }
-
-      if (msg.reasoningContent.trim().length > 0) {
+      if (includeReasoning && msg.reasoningContent.trim().length > 0) {
         lines.push('<details>')
-        lines.push('<summary>💭 思考过程</summary>\n')
-        lines.push(msg.reasoningContent)
+        lines.push(`<summary>${pickLocalizedText('思考过程', 'Thinking Process')}</summary>\n`)
+        lines.push(msg.reasoningContent.trim())
         lines.push('</details>\n')
       }
 
-      lines.push('---\n')
+      const normalizedRaw = skillReferenceText(msg.content, commands)
+      const content = getAnnotatedDisplayText(normalizedRaw, msg.replyAnnotations.length)
+      if (content.trim().length > 0) {
+        lines.push(content.trim())
+        lines.push('')
+      }
+
+      if (i < messages.length - 1) {
+        lines.push('---\n')
+      }
     }
 
-    return lines.join('\n')
+    return lines.join('\n').trim()
   }
 
-  // 将消息列表转换为纯文本格式
-  convertToPlainText(messages: ChatMessage[]): string {
-    const lines: string[] = []
-    lines.push('=== 对话记录 ===')
-    lines.push(`导出时间: ${this.formatDateTime(Date.now())}`)
-    lines.push('')
+  // 将消息列表转换为纯文本格式（彻底去除 Markdown 语法符号与自定义引用框标记）
+  convertToPlainText(messages: ChatMessage[], options?: ShareConvertOptions): string {
+    const includeReasoning = options?.includeReasoning === true
+    const customTitle = this.resolveMeaningfulTitle(options?.conversationTitle)
+    const headerTitle = customTitle !== '' ? customTitle : pickLocalizedText('对话记录', 'Conversation')
+    const commands = getSkillService().referenceCommands
+
+    const blocks: string[] = []
+    blocks.push(`${headerTitle}\n${this.formatDateTime(Date.now())} · XCube`)
 
     for (let i = 0; i < messages.length; i++) {
       const msg = messages[i]
-      const roleLabel = msg.role === MessageRole.USER ? '[用户]' : '[AI]'
+      const roleLabel = this.resolveSpeakerLabel(msg, false)
       const time = this.formatTime(msg.timestamp)
+      const turnLines: string[] = [`${roleLabel}  ${time}`]
 
-      lines.push(`${roleLabel} ${time}`)
-      const content = getAnnotatedDisplayText(msg.content, msg.replyAnnotations.length)
-      if (content.length > 0) {
-        lines.push(content)
-      }
-
-      if (msg.reasoningContent.trim().length > 0) {
-        if (content.length > 0) {
-          lines.push('')
+      if (includeReasoning && msg.reasoningContent.trim().length > 0) {
+        const plainReasoning = stripMarkdownToPlainText(msg.reasoningContent)
+        if (plainReasoning !== '') {
+          turnLines.push(`${pickLocalizedText('思考过程：', 'Thinking:')}\n${plainReasoning}`)
         }
-        lines.push('[思考过程]')
-        lines.push(msg.reasoningContent)
       }
 
-      lines.push('')
-      lines.push('---')
-      lines.push('')
+      const normalizedRaw = skillReferenceText(msg.content, commands)
+      const annotated = getAnnotatedDisplayText(normalizedRaw, msg.replyAnnotations.length)
+      const plainContent = stripMarkdownToPlainText(annotated)
+      if (plainContent !== '') {
+        turnLines.push(plainContent)
+      } else if (msg.attachments.length > 0) {
+        const names: string[] = []
+        for (let a = 0; a < msg.attachments.length; a++) {
+          if (msg.attachments[a].name.trim() !== '') {
+            names.push(msg.attachments[a].name.trim())
+          }
+        }
+        if (names.length > 0) {
+          turnLines.push(`${pickLocalizedText('附件：', 'Attachments: ')}${names.join(', ')}`)
+        }
+      }
+
+      blocks.push(turnLines.join('\n'))
     }
 
-    return lines.join('\n')
+    return blocks.join('\n\n').trim()
   }
 
   // 将 Canvas 文稿转换为 Markdown。标题单独存储，导出时补成一级标题。
@@ -121,27 +166,30 @@ export class ShareService {
     return `${titleLine}\n\n${content}`
   }
 
-  // 文本分享保留 Canvas 原文，仅在首部附上独立的文稿标题。
+  // 纯文本分享去除 Canvas 文稿中的全部 Markdown 语法符号，并在首部附上文稿标题。
   convertDocumentToPlainText(title: string, content: string): string {
-    const normalizedTitle = title.trim()
+    const normalizedTitle = stripMarkdownToPlainText(title.trim())
+    const plainBody = stripMarkdownToPlainText(content)
     if (normalizedTitle === '') {
-      return content
+      return plainBody
     }
-    if (content.trim() === '') {
+    if (plainBody === '') {
       return normalizedTitle
     }
-    return `${normalizedTitle}\n\n${content}`
+    if (plainBody === normalizedTitle || plainBody.startsWith(`${normalizedTitle}\n`)) {
+      return plainBody
+    }
+    return `${normalizedTitle}\n\n${plainBody}`
   }
 
   // 分享文本内容
   async shareText(content: string, title: string = '分享对话'): Promise<ShareResult> {
     if (this.context === null) {
       console.error('ShareService', '[shareText] 服务未初始化')
-      return { success: false, errorMessage: '服务未初始化' }
+      return { success: false, errorMessage: pickLocalizedText('服务未初始化', 'Share service not initialized') }
     }
 
     try {
-      console.info('ShareService', `[shareText] 开始分享文本，内容长度: ${content.length}`)
       const shareData = new systemShare.SharedData({
         utd: utd.UniformDataType.PLAIN_TEXT,
         content: content,
@@ -149,17 +197,15 @@ export class ShareService {
       })
 
       const controller = new systemShare.ShareController(shareData)
-      console.info('ShareService', '[shareText] 打开分享面板')
       await controller.show(this.context, {
         selectionMode: systemShare.SelectionMode.SINGLE,
         previewMode: systemShare.SharePreviewMode.DETAIL
       })
 
-      console.info('ShareService', '[shareText] 分享面板已关闭')
       return { success: true, errorMessage: '' }
     } catch (error) {
       console.error('ShareService', `[shareText] 分享文本失败: ${JSON.stringify(error)}`)
-      return { success: false, errorMessage: `分享失败: ${error}` }
+      return { success: false, errorMessage: `${pickLocalizedText('分享失败', 'Share failed')}: ${error}` }
     }
   }
 
@@ -168,7 +214,7 @@ export class ShareService {
     typeId: string = utd.UniformDataType.PNG): Promise<ShareResult> {
     if (this.context === null) {
       console.error('ShareService', '[shareImage] 服务未初始化')
-      return { success: false, errorMessage: '服务未初始化' }
+      return { success: false, errorMessage: pickLocalizedText('服务未初始化', 'Share service not initialized') }
     }
 
     try {
@@ -181,17 +227,49 @@ export class ShareService {
       })
 
       const controller = new systemShare.ShareController(shareData)
-      console.info('ShareService', '[shareImage] 打开分享面板')
       await controller.show(this.context, {
         selectionMode: systemShare.SelectionMode.SINGLE,
         previewMode: systemShare.SharePreviewMode.DETAIL
       })
 
-      console.info('ShareService', '[shareImage] 分享面板已关闭')
       return { success: true, errorMessage: '' }
     } catch (error) {
       console.error('ShareService', `[shareImage] 分享图片失败: ${JSON.stringify(error)}`)
-      return { success: false, errorMessage: `分享失败: ${error}` }
+      return { success: false, errorMessage: `${pickLocalizedText('分享失败', 'Share failed')}: ${error}` }
+    }
+  }
+
+  // 将生成的分享长图保存到系统图库（使用系统安全创建弹窗，无需额外存储权限）
+  async saveImageToAlbum(imagePath: string, titlePrefix: string = 'xcube_share'): Promise<ShareResult> {
+    if (this.context === null) {
+      return { success: false, errorMessage: pickLocalizedText('服务未初始化', 'Share service not initialized') }
+    }
+    try {
+      const srcUri = imagePath.startsWith('file://') ? imagePath : fileUri.getUriFromPath(imagePath)
+      const config: photoAccessHelper.PhotoCreationConfig = {
+        title: `${titlePrefix}_${Date.now()}`,
+        fileNameExtension: 'png',
+        photoType: photoAccessHelper.PhotoType.IMAGE,
+        subtype: photoAccessHelper.PhotoSubtype.DEFAULT
+      }
+      const phAccessHelper = photoAccessHelper.getPhotoAccessHelper(this.context)
+      const destUris = await phAccessHelper.showAssetsCreationDialog([srcUri], [config])
+      if (!destUris || destUris.length === 0) {
+        return { success: false, errorMessage: 'cancelled' }
+      }
+      const rawPath = imagePath.startsWith('file://') ? new fileUri.FileUri(imagePath).path : imagePath
+      const srcFile = fs.openSync(rawPath, fs.OpenMode.READ_ONLY)
+      const destFile = fs.openSync(destUris[0], fs.OpenMode.WRITE_ONLY)
+      try {
+        fs.copyFileSync(srcFile.fd, destFile.fd)
+      } finally {
+        fs.closeSync(srcFile)
+        fs.closeSync(destFile)
+      }
+      return { success: true, errorMessage: '' }
+    } catch (error) {
+      console.error('ShareService', `[saveImageToAlbum] 保存失败: ${JSON.stringify(error)}`)
+      return { success: false, errorMessage: `${pickLocalizedText('保存失败', 'Save failed')}: ${error}` }
     }
   }
 
@@ -319,17 +397,16 @@ export class ShareService {
     return this.describeError(error).indexOf('160001') >= 0
   }
 
-  // 格式化时间
   private formatTime(timestamp: number): string {
+    if (timestamp <= 0) {
+      return ''
+    }
     const date = new Date(timestamp)
-    const hours = date.getHours()
+    const hours = date.getHours().toString().padStart(2, '0')
     const minutes = date.getMinutes().toString().padStart(2, '0')
-    const period = hours >= 12 ? 'PM' : 'AM'
-    const displayHours = hours % 12 || 12
-    return `${displayHours}:${minutes} ${period}`
+    return `${hours}:${minutes}`
   }
 
-  // 格式化日期时间
   private formatDateTime(timestamp: number): string {
     const date = new Date(timestamp)
     const year = date.getFullYear()
@@ -341,7 +418,6 @@ export class ShareService {
   }
 }
 
-// 单例实例
 let shareServiceInstance: ShareService | null = null
 
 export function getShareService(): ShareService {
