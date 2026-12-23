@@ -171,6 +171,15 @@ export struct ChatToolExecutionApprovalSheetContent {
         this.isDarkMode ? '#263D7BFF' : '#140A59F7'
       )
     }
+    if (id === 'use_skill') {
+      return new ApprovalBadgeStyle(
+        pickLocalizedText('导入 Skill', 'Import Skill'),
+        this.isDarkMode ? '#C4B5FD' : '#6345EC',
+        this.isDarkMode ? '#2B7C5CFF' : '#166345EC',
+        this.isDarkMode ? '#C4B5FD' : '#6345EC',
+        this.isDarkMode ? '#287C5CFF' : '#146345EC'
+      )
+    }
     if (id === 'builtin_browser' || id === 'python_sandbox' || id === 'open_map_route') {
       return new ApprovalBadgeStyle(
         pickLocalizedText('运行授权', 'Runtime'),
@@ -806,8 +815,8 @@ export struct ChatToolExecutionApprovalSheetContent {
       if (lower === 'ai_task' || lower === 'ai' || lower === 'routine' || lower === 'ai关照' || lower === 'ai 关照') {
         return pickLocalizedText('AI 关照', 'AI Routine')
       }
-      if (lower === 'reminder' || lower === 'simple_reminder' || lower === '普通提醒') {
-        return pickLocalizedText('普通提醒', 'Reminder')
+      if (lower === 'reminder' || lower === 'simple_reminder' || lower === '简单提醒' || lower === '普通提醒') {
+        return pickLocalizedText('简单提醒', 'Reminder')
       }
       if (lower === 'countdown' || lower === 'timer' || lower === '倒计时') {
         return pickLocalizedText('倒计时', 'Timer')

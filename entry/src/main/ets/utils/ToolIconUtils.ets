@@ -88,6 +88,8 @@ export function resolveToolSymbolResource(toolId: string): Resource {
       return $r('sys.symbol.doc_zipper')
     case 'knowledge_search':
       return $r('sys.symbol.doc_text_badge_magnifyingglass')
+    case 'read_linked_conversation':
+      return $r('sys.symbol.link')
     default:
       return $r('sys.symbol.wrench_and_screwdriver')
   }

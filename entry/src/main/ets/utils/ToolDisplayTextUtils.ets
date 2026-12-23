@@ -138,6 +138,8 @@ export function getLocalizedBuiltinToolName(toolId: string, fallback: string = '
       return pickLocalizedText('收取子智能体结果', 'Collect Sub-agent Results')
     case 'sub_agent_message':
       return pickLocalizedText('引导子智能体', 'Guide Sub-agent')
+    case 'read_linked_conversation':
+      return pickLocalizedText('读取引用对话', 'Read Linked Chat')
     case 'canvas_document':
       return pickLocalizedText('Canvas 文档', 'Canvas Document')
     case 'plan_mode':
@@ -229,8 +231,8 @@ export function getLocalizedBuiltinToolDescription(toolId: string, fallback: str
       return pickLocalizedText('读取 Excel 表格中的数据。',
         'Read data from Excel spreadsheets.')
     case 'use_skill':
-      return pickLocalizedText('使用你添加的技能处理任务。',
-        'Handle tasks with your custom skills.')
+      return pickLocalizedText('读取已启用技能，或从互联网搜索、下载并导入新 Skill。',
+        'Use enabled skills, or search, download, and import new Skills from the web.')
     case 'python_sandbox':
       return pickLocalizedText('在虚拟终端中管理工作区文件并运行 Python 3。',
         'Manage workspace files and run Python 3 in a virtual terminal.')

@@ -43,7 +43,10 @@ export struct SessionCard {
   @Param session: ChatSession = new ChatSession('', '', '')
   @Param enableAnimation: boolean = true
   @Param enableContextMenu: boolean = true
+  @Param isHighlighted: boolean = false
   @Local scaleValue: number = 1
+  @Local private cardWidthVp: number = 0
+  @Local private cardHeightVp: number = 0
   private get isDarkMode(): boolean {
     return getAppUiState().isDarkMode
   }
@@ -72,6 +75,8 @@ export struct SessionCard {
   @Event onDelete: () => void = () => {}
   @Event onMultiSelect: () => void = () => {}
   @Event onShare: () => void = () => {}
+  @Event onCopyLink: () => void = () => {}
+  @Event onTogglePin: () => void = () => {}
   @Event onToggleFavorite: () => void = () => {}
   @Event onRegenerateTitle: () => void = () => {}
   @Event onCustomizeIcon: () => void = () => {}
@@ -131,6 +136,16 @@ export struct SessionCard {
   SessionContextMenu() {
     Menu() {
       MenuItem({
+        symbolStartIcon: createMenuSymbolIcon(
+          this.session.isPinned ? $r('sys.symbol.pin_slash') : $r('sys.symbol.pin')
+        ),
+        content: this.session.isPinned ? $r('app.string.menu_unpin') : $r('app.string.menu_pin')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick(() => {
+          this.onTogglePin()
+        })
+      MenuItem({
         symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.checkmark_circle')),
         content: $r('app.string.menu_multi_select')
       })
@@ -153,6 +168,14 @@ export struct SessionCard {
         .contentFont(APP_MENU_ITEM_FONT)
         .onClick(() => {
           this.onCustomizeIcon()
+        })
+      MenuItem({
+        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.link')),
+        content: $r('app.string.menu_copy_link')
+      })
+        .contentFont(APP_MENU_ITEM_FONT)
+        .onClick(() => {
+          this.onCopyLink()
         })
       MenuItem({
         symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.share')),
@@ -256,6 +279,13 @@ export struct SessionCard {
             .fontColor(this.getMetaTextColor())
             .margin({ left: 2 })
 
+          if (this.session.isPinned) {
+            SymbolGlyph($r('sys.symbol.pin_fill'))
+              .fontSize(10)
+              .fontColor([this.themePrimary])
+              .margin({ left: 6 })
+          }
+
           if (this.session.isFavorite) {
             SymbolGlyph($r('sys.symbol.archivebox_fill'))
               .fontSize(10)
@@ -309,6 +339,16 @@ export struct SessionCard {
     .padding({ left: 12, right: 12, top: 10, bottom: 10 })
     .backgroundColor(Color.Transparent)
     .attributeModifier(this.cardMaterial)
+    .onSizeChange((_oldSize: SizeOptions, newSize: SizeOptions): void => {
+      const w = Number(newSize.width)
+      const h = Number(newSize.height)
+      if (Number.isFinite(w) && w > 0 && Math.abs(w - this.cardWidthVp) > 0.1) {
+        this.cardWidthVp = w
+      }
+      if (Number.isFinite(h) && h > 0 && Math.abs(h - this.cardHeightVp) > 0.1) {
+        this.cardHeightVp = h
+      }
+    })
     .onClick(() => {
       this.onTap()
     })
@@ -317,8 +357,18 @@ export struct SessionCard {
   }
 
   build() {
-    Stack() {
+    Stack({ alignContent: Alignment.TopStart }) {
       this.SessionCardRow()
+
+      if (this.isHighlighted && this.cardWidthVp > 0 && this.cardHeightVp > 0) {
+        Row() {}
+          .width(this.cardWidthVp)
+          .height(this.cardHeightVp)
+          .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+          .border({ width: 2, color: this.themePrimary })
+          .backgroundColor(Color.Transparent)
+          .hitTestBehavior(HitTestMode.None)
+      }
     }
     .width('100%')
     .borderRadius(LIST_MATERIAL_CARD_RADIUS)

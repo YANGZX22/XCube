@@ -69,6 +69,8 @@ export struct IndexSessionListSection {
   @Event onDeleteSession: (sessionId: string) => void = (_sessionId: string): void => {}
   @Event onEnterMultiSelect: (sessionId: string) => void = (_sessionId: string): void => {}
   @Event onShareSession: (session: ChatSession) => void = (_session: ChatSession): void => {}
+  @Event onCopySessionLink: (session: ChatSession) => void = (_session: ChatSession): void => {}
+  @Event onTogglePin: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onToggleFavorite: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onRegenerateTitle: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onCustomizeIcon: (session: ChatSession) => void = (_session: ChatSession): void => {}
@@ -372,6 +374,8 @@ export struct IndexSessionListSection {
             onDeleteSession: this.onDeleteSession,
             onEnterMultiSelect: this.onEnterMultiSelect,
             onShareSession: this.onShareSession,
+            onCopySessionLink: this.onCopySessionLink,
+            onTogglePin: this.onTogglePin,
             onToggleFavorite: this.onToggleFavorite,
             onRegenerateTitle: this.onRegenerateTitle,
             onCustomizeIcon: this.onCustomizeIcon

@@ -223,6 +223,7 @@ export function resolveExecutingStatusForToolId(toolId: string): AgentStatusKey 
     case 'builtin_browser':
       return AgentStatusKey.BROWSING
     case 'knowledge_search':
+    case 'read_linked_conversation':
       return AgentStatusKey.RETRIEVING
     case 'vision_read_image':
       return AgentStatusKey.SCANNING

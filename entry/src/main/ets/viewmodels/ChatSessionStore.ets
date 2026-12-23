@@ -188,6 +188,16 @@ export class ChatSessionStore {
     return isFavorite
   }
 
+  async toggleSessionPinned(sessionId: string): Promise<boolean> {
+    const isPinned = await this.databaseService.toggleSessionPinned(sessionId)
+    if (this.currentSession !== null && this.currentSession.id === sessionId) {
+      this.currentSession.isPinned = isPinned
+      this.currentSession.pinnedAt = isPinned ? Date.now() : 0
+    }
+    this.onSessionListChanged()
+    return isPinned
+  }
+
   async updateCurrentSessionTitle(title: string): Promise<boolean> {
     if (this.currentSession === null) {
       return false

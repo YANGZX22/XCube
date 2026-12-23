@@ -18,7 +18,13 @@ import { ToolRegistry } from '../../services/ToolRegistry'
 import { appendUniqueToolId } from './ChatToolIdHelper'
 import { syncChatMessageFromSource } from './ChatMessageActionHelper'
 import { validateProviderConfig } from '../../utils/ProviderValidationUtils'
-import { ASK_USER_TOOL_ID, CANVAS_DOCUMENT_TOOL_ID, PLAN_MODE_TOOL_ID } from '../../config/BuiltinTools'
+import {
+  ASK_USER_TOOL_ID,
+  CANVAS_DOCUMENT_TOOL_ID,
+  PLAN_MODE_TOOL_ID,
+  READ_LINKED_CONVERSATION_TOOL_ID
+} from '../../config/BuiltinTools'
+import { hasSessionDeepLinksInMessages } from '../../utils/SessionDeepLinkUtils'
 import {
   applyEstimatedBilling,
   ModelBillingSnapshot
@@ -312,6 +318,12 @@ export class ChatSendFlow {
     if (searchEnabled && this.deps.toolRegistry.isToolRegistered('web_search')) {
       appendUniqueToolId(enabledToolIds, 'web_search')
     }
+    const hasLinkedSessions = hasSessionDeepLinksInMessages(this.deps.getMessages(), messageContent)
+    const modelSupportsTools = this.isCurrentModelSupportsTools(currentProvider, currentModelId)
+    if (hasLinkedSessions && modelSupportsTools &&
+      this.deps.toolRegistry.isToolRegistered(READ_LINKED_CONVERSATION_TOOL_ID)) {
+      appendUniqueToolId(enabledToolIds, READ_LINKED_CONVERSATION_TOOL_ID)
+    }
     if (enabledToolIds.length === 0) {
       return new ChatExecutionPlan(ChatExecutionPlanKind.PLAIN_DIRECT)
     }
@@ -320,7 +332,7 @@ export class ChatSendFlow {
       return new ChatExecutionPlan(ChatExecutionPlanKind.MANUAL_SEARCH, enabledToolIds)
     }
 
-    if (this.isCurrentModelSupportsTools(currentProvider, currentModelId)) {
+    if (modelSupportsTools) {
       if (searchEnabled && this.deps.toolRegistry.isToolRegistered(ASK_USER_TOOL_ID)) {
         appendUniqueToolId(enabledToolIds, ASK_USER_TOOL_ID)
       }

@@ -1261,6 +1261,8 @@ export class ChatSession {
   @Trace createdAt: number
   @Trace updatedAt: number
   @Trace isFavorite: boolean
+  @Trace isPinned: boolean
+  @Trace pinnedAt: number
   @Trace lastMessagePreview: string
   @Trace messageCount: number
   @Trace draftText: string
@@ -1297,6 +1299,8 @@ export class ChatSession {
     this.createdAt = Date.now()
     this.updatedAt = Date.now()
     this.isFavorite = false
+    this.isPinned = false
+    this.pinnedAt = 0
     this.lastMessagePreview = ''
     this.messageCount = 0
     this.draftText = ''

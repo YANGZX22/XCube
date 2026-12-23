@@ -1,12 +1,9 @@
-import { createAppImmersiveMaterial } from '../../utils/AppMaterial'
-import { ImmersiveButtonSurface } from '../ImmersiveButtonSurface'
-import {
-  createButtonTouchHandler,
-  getButtonScale,
-  getButtonAnimation
-} from '../../utils/ButtonAnimationUtils'
+import { createAppImmersiveMaterial, getCardMaterialPreset } from '../../utils/AppMaterial'
+import { ImmersiveMaterialAnchor } from '../ImmersiveMaterialBackdrop'
+import { InteractiveMaterialButton } from '../InteractiveMaterialButton'
 import { getAppUiState } from '../../state/AppUiState'
 import { VisualEffectsMode } from '../../models/ThemeColors'
+import { pickLocalizedText } from '../../utils/LocalizedTextUtils'
 import {
   MANUSCRIPT_BODY_FONT,
   MANUSCRIPT_HEADING_FONT,
@@ -16,6 +13,7 @@ import {
 @ComponentV2
 export struct ChatMultiSelectToolbar {
   private static readonly ACTION_SLOT_WIDTH: number = 60
+  private static readonly PANEL_CORNER_RADIUS: number = 28
 
   @Param selectedCount: number = 0
   @Param totalCount: number = 0
@@ -24,10 +22,8 @@ export struct ChatMultiSelectToolbar {
   @Event onShare: () => void = () => {}
   @Event onCancel: () => void = () => {}
 
-  @Local private cancelPressed: boolean = false
-  @Local private selectAllPressed: boolean = false
-  @Local private sharePressed: boolean = false
-  @Local private deletePressed: boolean = false
+  @Local private panelWidthVp: number = 0
+  @Local private panelHeightVp: number = 0
 
   private get themePrimary(): string {
     return getAppUiState().themePrimary
@@ -41,16 +37,13 @@ export struct ChatMultiSelectToolbar {
     return getAppUiState().isDarkMode
   }
 
-  private get panelBorderColor(): string {
-    return this.isDarkMode ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)'
-  }
-
-  private get panelShadowColor(): string {
-    return this.isDarkMode ? 'rgba(0, 0, 0, 0.36)' : 'rgba(15, 23, 42, 0.14)'
+  @Computed
+  private get panelMaterialRenderKey(): string {
+    return `${getCardMaterialPreset()}_${this.isDarkMode ? 'dark' : 'light'}`
   }
 
   private get destructiveButtonBackground(): string {
-    return this.isDarkMode ? 'rgba(255, 107, 107, 0.16)' : 'rgba(255, 107, 107, 0.12)'
+    return this.isDarkMode ? 'rgba(255, 107, 107, 0.22)' : 'rgba(255, 107, 107, 0.16)'
   }
 
   private isAllSelected(): boolean {
@@ -66,181 +59,55 @@ export struct ChatMultiSelectToolbar {
   }
 
   private getSelectAllLabel(): string {
-    return this.isAllSelected() ? '取消全选' : '全选'
+    return this.isAllSelected()
+      ? pickLocalizedText('取消全选', 'Deselect')
+      : pickLocalizedText('全选', 'Select All')
+  }
+
+  private getSelectedCountLabel(): string {
+    return pickLocalizedText(`已选 ${this.selectedCount} 条`, `${this.selectedCount} selected`)
   }
 
   @Builder
-  private CancelAction() {
+  private ToolbarActionButton(
+    symbol: Resource,
+    label: ResourceStr,
+    iconColor: ResourceColor,
+    labelColor: ResourceColor,
+    enabled: boolean,
+    materialColor: ResourceColor,
+    onTap: () => void
+  ) {
     Column({ space: 6 }) {
-      Stack({ alignContent: Alignment.TopStart }) {
-        ImmersiveButtonSurface({
-          materialFactory: () => (createAppImmersiveMaterial({
-            interactive: true,
-            lightEffect: { color: undefined }
-          })),
-          cornerRadius: undefined
-        }) {
-          Button({ type: ButtonType.Circle, stateEffect: false }) {
-            SymbolGlyph($r('sys.symbol.xmark'))
-              .fontSize(18)
-              .fontColor([$r('app.color.text_primary')])
+      Stack({ alignContent: Alignment.Center }) {
+        InteractiveMaterialButton({
+          surfaceWidth: 42,
+          surfaceHeight: 42,
+          buttonType: ButtonType.Circle,
+          isEnabled: enabled,
+          interactive: true,
+          materialColor: enabled ? materialColor : Color.Transparent,
+          applyShadow: false,
+          accessibilityLabel: label,
+          onActivate: (): void => {
+            onTap()
           }
-          .width(42)
-          .height(42)
-          .backgroundColor(Color.Transparent)
-          .onTouch(createButtonTouchHandler((pressed: boolean): void => {
-            this.cancelPressed = pressed
-          }))
-          .onClick(() => {
-            this.onCancel()
-          })
+        }) {
+          SymbolGlyph(symbol)
+            .fontSize(18)
+            .fontColor([enabled ? iconColor : $r('app.color.text_tertiary')])
         }
       }
       .width(42)
       .height(42)
-      .scale(getButtonScale(this.cancelPressed))
-      .animation(getButtonAnimation())
+      .opacity(enabled ? 1 : 0.45)
       .clip(false)
 
-      Text($r('app.string.cancel'))
+      Text(label)
         .fontSize(11)
-        .fontColor($r('app.color.text_secondary'))
-    }
-    .width(ChatMultiSelectToolbar.ACTION_SLOT_WIDTH)
-    .alignItems(HorizontalAlign.Center)
-  }
-
-  @Builder
-  private SelectAllAction() {
-    Column({ space: 6 }) {
-      Stack({ alignContent: Alignment.TopStart }) {
-        ImmersiveButtonSurface({
-          materialFactory: () => (createAppImmersiveMaterial({
-            interactive: true,
-            lightEffect: { color: undefined }
-          })),
-          cornerRadius: undefined
-        }) {
-          Button({ type: ButtonType.Circle, stateEffect: false }) {
-            SymbolGlyph(this.isAllSelected() ? $r('sys.symbol.minus_circle') : $r('sys.symbol.checkmark_circle'))
-              .fontSize(18)
-              .fontColor([this.canToggleSelectAll() ? this.themePrimary : $r('app.color.text_tertiary')])
-          }
-          .width(42)
-          .height(42)
-          .enabled(this.canToggleSelectAll())
-          .backgroundColor(Color.Transparent)
-          .onTouch(createButtonTouchHandler((pressed: boolean): void => {
-            this.selectAllPressed = pressed
-          }))
-          .onClick(() => {
-            this.onSelectAll()
-          })
-        }
-      }
-      .width(42)
-      .height(42)
-      .enabled(this.canToggleSelectAll())
-      .opacity(this.canToggleSelectAll() ? 1 : 0.45)
-      .scale(getButtonScale(this.selectAllPressed))
-      .animation(getButtonAnimation())
-      .clip(false)
-
-      Text(this.getSelectAllLabel())
-        .fontSize(11)
-        .fontColor(this.canToggleSelectAll() ? $r('app.color.text_secondary') : $r('app.color.text_tertiary'))
-        .opacity(this.canToggleSelectAll() ? 1 : 0.6)
-    }
-    .width(ChatMultiSelectToolbar.ACTION_SLOT_WIDTH)
-    .alignItems(HorizontalAlign.Center)
-  }
-
-  @Builder
-  private ShareAction() {
-    Column({ space: 6 }) {
-      Stack({ alignContent: Alignment.TopStart }) {
-        ImmersiveButtonSurface({
-          materialFactory: () => (createAppImmersiveMaterial({
-            interactive: true,
-            lightEffect: { color: undefined }
-          })),
-          cornerRadius: undefined
-        }) {
-          Button({ type: ButtonType.Circle, stateEffect: false }) {
-            SymbolGlyph($r('sys.symbol.share'))
-              .fontSize(18)
-              .fontColor([this.hasSelection() ? $r('app.color.text_primary') : $r('app.color.text_tertiary')])
-          }
-          .width(42)
-          .height(42)
-          .enabled(this.hasSelection())
-          .backgroundColor(Color.Transparent)
-          .onTouch(createButtonTouchHandler((pressed: boolean): void => {
-            this.sharePressed = pressed
-          }))
-          .onClick(() => {
-            this.onShare()
-          })
-        }
-      }
-      .width(42)
-      .height(42)
-      .enabled(this.hasSelection())
-      .opacity(this.hasSelection() ? 1 : 0.45)
-      .scale(getButtonScale(this.sharePressed))
-      .animation(getButtonAnimation())
-      .clip(false)
-
-      Text($r('app.string.menu_share'))
-        .fontSize(11)
-        .fontColor(this.hasSelection() ? $r('app.color.text_secondary') : $r('app.color.text_tertiary'))
-        .opacity(this.hasSelection() ? 1 : 0.6)
-    }
-    .width(ChatMultiSelectToolbar.ACTION_SLOT_WIDTH)
-    .alignItems(HorizontalAlign.Center)
-  }
-
-  @Builder
-  private DeleteAction() {
-    Column({ space: 6 }) {
-      Stack({ alignContent: Alignment.TopStart }) {
-        ImmersiveButtonSurface({
-          materialFactory: () => (createAppImmersiveMaterial({
-            materialColor: this.hasSelection() ? this.destructiveButtonBackground : undefined,
-            interactive: true,
-            lightEffect: { color: undefined }
-          })),
-          cornerRadius: undefined
-        }) {
-          Button({ type: ButtonType.Circle, stateEffect: false }) {
-            SymbolGlyph($r('sys.symbol.trash'))
-              .fontSize(18)
-              .fontColor([this.hasSelection() ? $r('app.color.status_error') : $r('app.color.text_tertiary')])
-          }
-          .width(42)
-          .height(42)
-          .enabled(this.hasSelection())
-          .backgroundColor(Color.Transparent)
-          .onTouch(createButtonTouchHandler((pressed: boolean): void => {
-            this.deletePressed = pressed
-          }))
-          .onClick(() => {
-            this.onDelete()
-          })
-        }
-      }
-      .width(42)
-      .height(42)
-      .enabled(this.hasSelection())
-      .opacity(this.hasSelection() ? 1 : 0.45)
-      .scale(getButtonScale(this.deletePressed))
-      .animation(getButtonAnimation())
-      .clip(false)
-
-      Text($r('app.string.delete'))
-        .fontSize(11)
-        .fontColor(this.hasSelection() ? $r('app.color.status_error') : $r('app.color.text_tertiary'))
-        .opacity(this.hasSelection() ? 1 : 0.6)
+        .fontColor(enabled ? labelColor : $r('app.color.text_tertiary'))
+        .opacity(enabled ? 1 : 0.6)
+        .maxLines(1)
     }
     .width(ChatMultiSelectToolbar.ACTION_SLOT_WIDTH)
     .alignItems(HorizontalAlign.Center)
@@ -311,36 +178,100 @@ export struct ChatMultiSelectToolbar {
     if (this.isManuscriptMode) {
       this.ManuscriptToolbar()
     } else {
-      Column({ space: 10 }) {
-        Text(`已选 ${this.selectedCount} 条`)
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
-
-        Row({ space: 10 }) {
-          this.CancelAction()
-          this.SelectAllAction()
-          this.ShareAction()
-          this.DeleteAction()
+      Stack({ alignContent: Alignment.TopStart }) {
+        if (this.panelWidthVp > 0 && this.panelHeightVp > 0) {
+          ForEach([this.panelMaterialRenderKey], (_key: string) => {
+            ImmersiveMaterialAnchor({
+              surfaceWidth: this.panelWidthVp,
+              surfaceHeight: this.panelHeightVp,
+              cornerRadius: ChatMultiSelectToolbar.PANEL_CORNER_RADIUS,
+              materialFactory: () => createAppImmersiveMaterial({
+                materialColor: Color.Transparent,
+                applyShadow: true,
+                interactive: false,
+                lightEffect: {}
+              }),
+              fallbackShadow: true
+            })
+          }, (key: string): string => key)
         }
-        .alignItems(VerticalAlign.Top)
+
+        Column({ space: 10 }) {
+          Text(this.getSelectedCountLabel())
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'))
+            .fontFeature('tnum')
+
+          Row({ space: 10 }) {
+            this.ToolbarActionButton(
+              $r('sys.symbol.xmark'),
+              $r('app.string.cancel'),
+              $r('app.color.text_primary'),
+              $r('app.color.text_secondary'),
+              true,
+              Color.Transparent,
+              (): void => {
+                this.onCancel()
+              }
+            )
+            this.ToolbarActionButton(
+              this.isAllSelected() ? $r('sys.symbol.minus_circle') : $r('sys.symbol.checkmark_circle'),
+              this.getSelectAllLabel(),
+              this.themePrimary,
+              $r('app.color.text_secondary'),
+              this.canToggleSelectAll(),
+              Color.Transparent,
+              (): void => {
+                this.onSelectAll()
+              }
+            )
+            this.ToolbarActionButton(
+              $r('sys.symbol.share'),
+              $r('app.string.menu_share'),
+              $r('app.color.text_primary'),
+              $r('app.color.text_secondary'),
+              this.hasSelection(),
+              Color.Transparent,
+              (): void => {
+                this.onShare()
+              }
+            )
+            this.ToolbarActionButton(
+              $r('sys.symbol.trash'),
+              $r('app.string.delete'),
+              $r('app.color.status_error'),
+              $r('app.color.status_error'),
+              this.hasSelection(),
+              this.destructiveButtonBackground,
+              (): void => {
+                this.onDelete()
+              }
+            )
+          }
+          .alignItems(VerticalAlign.Top)
+        }
+        .alignItems(HorizontalAlign.Center)
+        .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+        .backgroundColor(Color.Transparent)
+        .borderRadius(ChatMultiSelectToolbar.PANEL_CORNER_RADIUS)
+        .clip(false)
+        .hitTestBehavior(HitTestMode.Default)
+        .onTouch((event: TouchEvent): void => {
+          event.stopPropagation()
+        })
+        .onSizeChange((_oldSize: SizeOptions, newSize: SizeOptions): void => {
+          const width = Number(newSize.width)
+          const height = Number(newSize.height)
+          if (Number.isFinite(width) && width > 0 && Math.abs(width - this.panelWidthVp) > 0.1) {
+            this.panelWidthVp = width
+          }
+          if (Number.isFinite(height) && height > 0 && Math.abs(height - this.panelHeightVp) > 0.1) {
+            this.panelHeightVp = height
+          }
+        })
       }
-      .alignItems(HorizontalAlign.Center)
-      .padding({ left: 16, right: 16, top: 14, bottom: 14 })
-      .backgroundColor(Color.Transparent)
-      .backdropBlur(24)
-      .borderRadius(28)
-      .border({ width: 1, color: this.panelBorderColor })
-      .hitTestBehavior(HitTestMode.Default)
-      .onTouch((event: TouchEvent): void => {
-        event.stopPropagation()
-      })
-      .shadow({
-        radius: 20,
-        color: this.panelShadowColor,
-        offsetX: 0,
-        offsetY: 8
-      })
+      .clip(false)
     }
   }
 }

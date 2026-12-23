@@ -24,6 +24,15 @@ export function getFilteredSessionsForIndex(sessions: ChatSession[], searchText:
   }
 
   filtered.sort((a: ChatSession, b: ChatSession) => {
+    if (a.isPinned !== b.isPinned) {
+      return a.isPinned ? -1 : 1
+    }
+    if (a.isPinned && b.isPinned) {
+      const pinDiff = (b.pinnedAt > 0 ? b.pinnedAt : b.updatedAt) - (a.pinnedAt > 0 ? a.pinnedAt : a.updatedAt)
+      if (pinDiff !== 0) {
+        return pinDiff
+      }
+    }
     return b.updatedAt - a.updatedAt
   })
 
@@ -31,6 +40,7 @@ export function getFilteredSessionsForIndex(sessions: ChatSession[], searchText:
 }
 
 export function getSessionGroupTitle(key: string): Resource {
+  if (key === 'pinned') return $r('app.string.group_pinned')
   if (key === 'today') return $r('app.string.group_today')
   if (key === 'yesterday') return $r('app.string.group_yesterday')
   if (key === 'last7days') return $r('app.string.group_last_7_days')
@@ -38,6 +48,7 @@ export function getSessionGroupTitle(key: string): Resource {
 }
 
 export function buildSessionGroupsForIndex(filteredSessions: ChatSession[], previous: SessionGroupData[] = []): SessionGroupData[] {
+  const pinnedSessions: ChatSession[] = []
   const todaySessions: ChatSession[] = []
   const yesterdaySessions: ChatSession[] = []
   const last7DaysSessions: ChatSession[] = []
@@ -52,7 +63,9 @@ export function buildSessionGroupsForIndex(filteredSessions: ChatSession[], prev
   const weekStart = new Date(year, month, date - 6).getTime()
   for (let i = 0; i < filteredSessions.length; i++) {
     const session = filteredSessions[i]
-    if (session.updatedAt >= today) {
+    if (session.isPinned) {
+      pinnedSessions.push(session)
+    } else if (session.updatedAt >= today) {
       todaySessions.push(session)
     } else if (session.updatedAt >= yesterday) {
       yesterdaySessions.push(session)
@@ -81,6 +94,7 @@ export function buildSessionGroupsForIndex(filteredSessions: ChatSession[], prev
     }
     firstOrdinal += sessions.length
   }
+  addGroup('pinned', pinnedSessions)
   addGroup('today', todaySessions)
   addGroup('yesterday', yesterdaySessions)
   addGroup('last7days', last7DaysSessions)
@@ -90,12 +104,14 @@ export function buildSessionGroupsForIndex(filteredSessions: ChatSession[], prev
 
 export function buildSessionRenderKeyForIndex(session: ChatSession): string {
   const favorite = session.isFavorite ? '1' : '0'
+  const pinned = session.isPinned ? '1' : '0'
+  const pinnedAt = session.pinnedAt.toString()
   const updatedAt = session.updatedAt.toString()
   const messageCount = session.messageCount.toString()
   const title = session.title
   const iconCategory = session.iconCategory
   const preview = getSessionDisplayPreviewText(session)
-  return `${session.id}_${favorite}_${updatedAt}_${messageCount}_${title}_${iconCategory}_${preview}`
+  return `${session.id}_${favorite}_${pinned}_${pinnedAt}_${updatedAt}_${messageCount}_${title}_${iconCategory}_${preview}`
 }
 
 export function buildSessionGroupRenderKey(group: SessionGroupData, filterType: SessionFilterType, searchText: string):

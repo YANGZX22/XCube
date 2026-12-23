@@ -22,6 +22,8 @@ export struct IndexSessionListItem {
   @Event onDeleteSession: (sessionId: string) => void = (_sessionId: string): void => {}
   @Event onEnterMultiSelect: (sessionId: string) => void = (_sessionId: string): void => {}
   @Event onShareSession: (session: ChatSession) => void = (_session: ChatSession): void => {}
+  @Event onCopySessionLink: (session: ChatSession) => void = (_session: ChatSession): void => {}
+  @Event onTogglePin: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onToggleFavorite: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onRegenerateTitle: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onCustomizeIcon: (session: ChatSession) => void = (_session: ChatSession): void => {}
@@ -37,6 +39,12 @@ export struct IndexSessionListItem {
   }
   private readonly handleCardShare = (): void => {
     this.onShareSession(this.session)
+  }
+  private readonly handleCardCopyLink = (): void => {
+    this.onCopySessionLink(this.session)
+  }
+  private readonly handleCardTogglePin = (): void => {
+    this.onTogglePin(this.session)
   }
   private readonly handleCardToggleFavorite = (): void => {
     this.onToggleFavorite(this.session)
@@ -84,6 +92,12 @@ export struct IndexSessionListItem {
           .fontWeight(600)
           .fontColor(getAppUiState().isDarkMode ? '#D9B274' : '#8A6228')
           .fontFeature('tnum')
+
+        if (this.session.isPinned) {
+          SymbolGlyph($r('sys.symbol.pin_fill'))
+            .fontSize(11)
+            .fontColor([getAppUiState().isDarkMode ? '#D9B274' : '#8A6228'])
+        }
 
         Text(this.session.title)
           .fontFamily(MANUSCRIPT_HEADING_FONT)
@@ -163,10 +177,13 @@ export struct IndexSessionListItem {
         session: this.session,
         enableAnimation: false,
         enableContextMenu: !this.isMultiSelectMode,
+        isHighlighted: this.isSelected || this.isActive,
         onTap: this.handleCardTap,
         onDelete: this.handleCardDelete,
         onMultiSelect: this.handleCardMultiSelect,
         onShare: this.handleCardShare,
+        onCopyLink: this.handleCardCopyLink,
+        onTogglePin: this.handleCardTogglePin,
         onToggleFavorite: this.handleCardToggleFavorite,
         onRegenerateTitle: this.handleCardRegenerateTitle,
         onCustomizeIcon: this.handleCardCustomizeIcon
@@ -174,14 +191,7 @@ export struct IndexSessionListItem {
       .width('100%')
       .borderRadius(LIST_MATERIAL_CARD_RADIUS)
       .clip(false)
-      // 选中描边不参与布局，卡片与知识库列表同样占满左右 16vp 边距内的宽度。
-      .outline(this.isSelected || this.isActive ? {
-        width: 2,
-        radius: LIST_MATERIAL_CARD_RADIUS,
-        color: this.themePrimary
-      } : undefined)
       .opacity(this.isMultiSelectMode && !this.isSelected ? 0.5 : 1)
-      .animation(this.isMultiSelectMode ? { duration: 200 } : undefined)
     }
   }
 }

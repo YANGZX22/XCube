@@ -10,6 +10,12 @@ import {
 import { util } from '@kit.ArkTS'
 import { BUILTIN_BROWSER_TOOL_ID } from '../services/BuiltinBrowserPolicy'
 import { BuiltinBrowserExecutor, createBuiltinBrowserConfig, createBuiltinBrowserDefinition } from './BuiltinBrowserTool'
+import {
+  READ_LINKED_CONVERSATION_TOOL_ID,
+  createReadLinkedConversationToolConfig,
+  createReadLinkedConversationToolDefinition,
+  createReadLinkedConversationExecutor
+} from './LinkedConversationTool'
 import { ToolExecutionContext, ToolExecutor, RegisteredTool, getToolRegistry } from '../services/ToolRegistry'
 import { getWebSearchService, SearchResult, WebSearchResult } from '../services/WebSearchService'
 import { cleanSearchQuery } from '../utils/SearchQueryUtils'
@@ -61,7 +67,7 @@ import {
   getOfficeDocumentTextExtractionService,
   OfficeAttachmentTextExtractionRequest
 } from '../services/OfficeDocumentTextExtractionService'
-import { getSkillService } from '../services/SkillService'
+import { getSkillService, SKILL_INSTALL_FROM_URL_ACTION } from '../services/SkillService'
 import {
   getSubAgentService,
   SUB_AGENT_MAX_TASKS,
@@ -3439,8 +3445,49 @@ function createUseSkillToolDefinition(): ToolDefinition {
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["read", "propose_theme", "list_model_config", "update_model_config"],
-        "description": "默认读取技能。主题设计技能可用 propose_theme 展示待用户批准的配色；模型配置技能可用 list_model_config 读取已配置服务商与模型信息，或用 update_model_config 写入部分或完整配置（最大上下文长度、模型计费与服务商余额查询）。"
+        "enum": ["read", "search_online", "inspect_online", "install_from_url", "propose_theme", "list_model_config", "update_model_config"],
+        "description": "操作类型。默认 read 读取本地已启用的 Skill；search_online 在互联网（GitHub 与公开网页）搜索 Skill；inspect_online 预览外部 Skill URL 或列出多技能仓库内的子 Skill 目录；install_from_url（需用户批准）从 HTTPS 链接下载并导入到本地 Skill 库。主题设计技能可用 propose_theme；模型配置技能可用 list_model_config/update_model_config。"
+      },
+      "query": {
+        "type": "string",
+        "description": "仅在 action=search_online 时使用。要搜索的 Skill 关键词（建议附带英文关键词提高 GitHub 命中率，如 react best practices、pdf、frontend-design）。"
+      },
+      "url": {
+        "type": "string",
+        "description": "仅在 action=inspect_online 或 action=install_from_url 时使用。外部 Skill 的 HTTPS 链接，支持 GitHub 仓库/tree 目录/blob 文件链接、raw SKILL.md 链接或 .zip/.skill 压缩包链接。"
+      },
+      "subpath": {
+        "type": "string",
+        "description": "可选。仅在 action=inspect_online 或 action=install_from_url 时使用。当目标仓库或压缩包是包含多个 Skill 的 Skill Tree 时，指定单个子目录路径（如 skills/docx）。"
+      },
+      "subpaths": {
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "可选。仅在 action=install_from_url 时使用。一次从 Skill Tree（GitHub 仓库或 .zip/.skill 压缩包）批量导入多个指定子目录的 Skill（最多 30 个）。"
+      },
+      "install_all": {
+        "type": "boolean",
+        "description": "可选。仅在 action=install_from_url 时使用。设为 true 时批量导入整个 Skill Tree 中的全部 Skill（最多 30 个），并自动按集合归组。"
+      },
+      "group": {
+        "type": "string",
+        "description": "可选。仅在 action=install_from_url 时使用，指定导入后在 Skill 列表中归属的树状分组名称。"
+      },
+      "description": {
+        "type": "string",
+        "description": "可选。仅在 action=install_from_url 时使用，用于覆盖导入后的 Skill 简介。"
+      },
+      "overwrite": {
+        "type": "boolean",
+        "description": "可选。仅在 action=install_from_url 时使用。默认 false；true 时若已存在同名用户 Skill 则覆盖更新。"
+      },
+      "enable": {
+        "type": "boolean",
+        "description": "可选。仅在 action=install_from_url 时使用。导入后是否立即启用，默认 true。"
+      },
+      "limit": {
+        "type": "integer",
+        "description": "可选。仅在 action=search_online 时使用，返回候选数量（1~15，默认 8）。"
       },
       "include_disabled": {
         "type": "boolean",
@@ -3567,7 +3614,7 @@ function createUseSkillToolDefinition(): ToolDefinition {
 
   const func = new ToolFunction(
     USE_SKILL_TOOL_ID,
-    '列出已启用的 Skill，或读取指定文件。空参列出 Skill，传 skill_id 取得 SKILL.md 和相对文件清单，再用同一 skill_id 和 path 按需读取。truncated 时用 next_offset 续读。返回的 base64 表示二进制文件。',
+    '管理与读取 Skill：默认空参列出已启用 Skill，传 skill_id 读取 SKILL.md 和文件清单，再用同一 skill_id 和 path 按需读取（truncated 时用 next_offset 续读）。还支持联网扩展 Skill：action=search_online 在互联网搜索公开 Skill，action=inspect_online 预览仓库子技能列表或 SKILL.md 内容，action=install_from_url（需用户批准）下载并导入到本地 Skill 库。',
     parameters
   )
 
@@ -3578,7 +3625,7 @@ function createUseSkillToolConfig(): ToolConfig {
   return new ToolConfig(
     USE_SKILL_TOOL_ID,
     'Skill',
-    '模型可读取用户启用的技能说明',
+    '模型可读取已启用的技能，或从互联网搜索、下载并导入新 Skill',
     null,
     false,
     false,
@@ -3586,7 +3633,9 @@ function createUseSkillToolConfig(): ToolConfig {
     'builtin',
     USE_SKILL_TOOL_ID,
     '内置工具',
-    ToolPermissionLevel.READ
+    ToolPermissionLevel.READ,
+    false,
+    [SKILL_INSTALL_FROM_URL_ACTION]
   )
 }
 
@@ -4232,6 +4281,17 @@ export function registerBuiltinTools(): void {
     registeredNow += 1
   }
 
+  if (!registry.isToolRegistered(READ_LINKED_CONVERSATION_TOOL_ID)) {
+    const linkedConversationTool = new RegisteredTool(
+      READ_LINKED_CONVERSATION_TOOL_ID,
+      createReadLinkedConversationToolConfig(),
+      createReadLinkedConversationToolDefinition(),
+      createReadLinkedConversationExecutor()
+    )
+    registry.registerTool(linkedConversationTool)
+    registeredNow += 1
+  }
+
   console.info(
     'BuiltinTools',
     `Builtin tools ready: total=${registry.getToolCount()}, newlyRegistered=${registeredNow}`
@@ -4264,6 +4324,9 @@ export function getBuiltinToolIds(): string[] {
     EMAIL_SEND_TOOL_ID,
     SAVED_PLACES_TOOL_ID,
     MAP_SEARCH_ROUTE_TOOL_ID,
-    OPEN_MAP_ROUTE_TOOL_ID
+    OPEN_MAP_ROUTE_TOOL_ID,
+    READ_LINKED_CONVERSATION_TOOL_ID
   ]
 }
+
+export { READ_LINKED_CONVERSATION_TOOL_ID }
