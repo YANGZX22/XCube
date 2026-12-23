@@ -192,6 +192,8 @@ export class DatabaseService {
 	        created_at INTEGER,
         updated_at INTEGER,
         is_favorite INTEGER DEFAULT 0,
+        is_pinned INTEGER DEFAULT 0,
+        pinned_at INTEGER DEFAULT 0,
         auto_archive_exempt INTEGER DEFAULT 0,
         last_message_preview TEXT DEFAULT '',
         message_count INTEGER DEFAULT 0,
@@ -364,6 +366,8 @@ export class DatabaseService {
 	      await this.addSessionConversationGoalColumnIfNeeded()
 	      // 尝试添加会话图标分类字段（用于 24 类默认对话图标）
 	      await this.addSessionIconCategoryColumnIfNeeded()
+	      // 尝试添加会话置顶字段（用于对话列表置顶）
+	      await this.addSessionPinColumnsIfNeeded()
 	      // 尝试添加搜索引用相关字段（用于联网搜索）
 	      await this.addSearchColumnsIfNeeded()
       // 尝试添加工具事件元数据字段（用于通用 tools/MCP）
@@ -856,6 +860,27 @@ export class DatabaseService {
 	      )
 	    } catch (error) {
 	      console.info('DatabaseService', 'icon_category column may already exist')
+	    }
+	  }
+
+	  // 添加会话置顶字段
+	  private async addSessionPinColumnsIfNeeded(): Promise<void> {
+	    if (this.rdbStore === null) {
+	      return
+	    }
+	    try {
+	      await this.rdbStore.executeSql(
+	        `ALTER TABLE ${TableNames.SESSIONS} ADD COLUMN is_pinned INTEGER DEFAULT 0`
+	      )
+	    } catch (error) {
+	      console.info('DatabaseService', 'is_pinned column may already exist')
+	    }
+	    try {
+	      await this.rdbStore.executeSql(
+	        `ALTER TABLE ${TableNames.SESSIONS} ADD COLUMN pinned_at INTEGER DEFAULT 0`
+	      )
+	    } catch (error) {
+	      console.info('DatabaseService', 'pinned_at column may already exist')
 	    }
 	  }
 
@@ -1430,6 +1455,8 @@ export class DatabaseService {
 	      created_at: session.createdAt,
       updated_at: session.updatedAt,
       is_favorite: session.isFavorite ? 1 : 0,
+      is_pinned: session.isPinned ? 1 : 0,
+      pinned_at: session.pinnedAt,
       last_message_preview: session.lastMessagePreview,
       message_count: session.messageCount,
       draft_text: session.draftText,
@@ -1736,6 +1763,36 @@ export class DatabaseService {
     }
   }
 
+  async toggleSessionPinned(sessionId: string): Promise<boolean> {
+    await this.waitForInitialization()
+    if (this.rdbStore === null) {
+      return false
+    }
+
+    const predicates = new relationalStore.RdbPredicates(TableNames.SESSIONS)
+    predicates.equalTo('id', sessionId)
+    try {
+      const resultSet = await this.rdbStore.query(predicates)
+      if (!resultSet.goToNextRow()) {
+        resultSet.close()
+        return false
+      }
+      const currentValue = this.safeGetLong(resultSet, 'is_pinned', 0) === 1
+      resultSet.close()
+
+      const nextValue = !currentValue
+      const valueBucket: relationalStore.ValuesBucket = {
+        is_pinned: nextValue ? 1 : 0,
+        pinned_at: nextValue ? Date.now() : 0
+      }
+      await this.rdbStore.update(valueBucket, predicates)
+      return nextValue
+    } catch (error) {
+      console.error('DatabaseService', `Failed to toggle session pinned: ${JSON.stringify(error)}`)
+      return false
+    }
+  }
+
   // 自动归档超过未活跃期限的会话（跳过已归档、手动取消归档豁免及指定排除中的活跃会话）
   async archiveExpiredSessions(cutoffTimestamp: number, excludeSessionIds: string[] = []): Promise<number> {
     await this.waitForInitialization()
@@ -1751,6 +1808,7 @@ export class DatabaseService {
     }
     const predicates = new relationalStore.RdbPredicates(TableNames.SESSIONS)
     predicates.equalTo('is_favorite', 0)
+    predicates.equalTo('is_pinned', 0)
     predicates.equalTo('auto_archive_exempt', 0)
     predicates.greaterThan('updated_at', 0)
     predicates.lessThanOrEqualTo('updated_at', Math.floor(cutoffTimestamp))
@@ -2476,6 +2534,8 @@ export class DatabaseService {
         session.conversationGoal = this.safeGetString(resultSet, 'conversation_goal')
         session.reasoningLevel = this.safeGetString(resultSet, 'reasoning_level')
         session.iconCategory = this.safeGetString(resultSet, 'icon_category')
+        session.isPinned = this.safeGetLong(resultSet, 'is_pinned', 0) === 1
+        session.pinnedAt = this.safeGetLong(resultSet, 'pinned_at', 0)
         sessions.push(session)
       }
       resultSet.close()
@@ -2566,6 +2626,8 @@ export class DatabaseService {
         session.conversationGoal = this.safeGetString(resultSet, 'conversation_goal')
         session.reasoningLevel = this.safeGetString(resultSet, 'reasoning_level')
         session.iconCategory = this.safeGetString(resultSet, 'icon_category')
+        session.isPinned = this.safeGetLong(resultSet, 'is_pinned', 0) === 1
+        session.pinnedAt = this.safeGetLong(resultSet, 'pinned_at', 0)
         // 压缩摘要只在打开会话时读取；会话列表不需要它，避免首屏多读长文本
         session.contextSummary = this.safeGetString(resultSet, 'context_summary')
         session.contextSummaryAnchorId = this.safeGetString(resultSet, 'context_summary_anchor_id')
@@ -3457,6 +3519,45 @@ export class DatabaseService {
       console.info('DatabaseService', `Tool event saved: ${eventId}`)
     } catch (error) {
       console.error('DatabaseService', `Failed to save tool event: ${JSON.stringify(error)}`)
+    }
+  }
+
+  // 恢复导入的工具事件（保留原始 created_at / completed_at 以保证使用统计与时间线准确）
+  async restoreToolEvent(event: ToolEventData): Promise<void> {
+    await this.waitForInitialization()
+    if (this.rdbStore === null) {
+      return
+    }
+
+    const eventId = event.id !== '' ? event.id : `${event.toolCallId}_${event.createdAt}`
+    const createdAt = event.createdAt > 0 ? event.createdAt : Date.now()
+    const completedAt = event.completedAt >= 0 ? event.completedAt : createdAt
+
+    const valueBucket: relationalStore.ValuesBucket = {
+      id: eventId,
+      session_id: event.sessionId,
+      message_id: event.messageId,
+      tool_call_id: event.toolCallId,
+      tool_name: event.toolName,
+      tool_display_name: event.toolDisplayName || '',
+      source_label: event.sourceLabel || '',
+      source_type: event.sourceType || '',
+      permission_level: event.permissionLevel || 'read',
+      tool_arguments: event.toolArguments || '',
+      tool_result: event.toolResult || '',
+      status: event.status || 'completed',
+      created_at: createdAt,
+      completed_at: completedAt
+    }
+
+    try {
+      await this.rdbStore.insert(
+        TableNames.TOOL_EVENTS,
+        valueBucket,
+        relationalStore.ConflictResolution.ON_CONFLICT_REPLACE
+      )
+    } catch (error) {
+      console.error('DatabaseService', `Failed to restore tool event ${eventId}: ${JSON.stringify(error)}`)
     }
   }
 

@@ -295,7 +295,10 @@ export async function collectAppStorageSnapshot(context: common.Context): Promis
   const customFontBytes =
     measureFileSize(filesDir !== '' ? `${filesDir}/xcube_imported_serif.ttf` : '') +
     measureFileSize(filesDir !== '' ? `${filesDir}/xcube_imported_serif.otf` : '') +
-    measureFileSize(filesDir !== '' ? `${filesDir}/xcube_imported_serif_name.txt` : '')
+    measureFileSize(filesDir !== '' ? `${filesDir}/xcube_imported_serif_name.txt` : '') +
+    measureFileSize(filesDir !== '' ? `${filesDir}/xcube_imported_cjk_serif.ttf` : '') +
+    measureFileSize(filesDir !== '' ? `${filesDir}/xcube_imported_cjk_serif.otf` : '') +
+    measureFileSize(filesDir !== '' ? `${filesDir}/xcube_imported_cjk_serif_name.txt` : '')
   const workspaceAndExtensionsBytes =
     activeWorkspaceBytes + pyodideRuntimeBytes + skillsBytes + voiceRefBytes + customFontBytes
 

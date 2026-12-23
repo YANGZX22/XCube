@@ -237,6 +237,15 @@ export class IconDownloadCache {
     }
   }
 
+  // 重新扫描磁盘缓存目录，刷新内存索引（用于导入备份后立即生效）
+  reloadIndex(): void {
+    if (this.cacheDir === '') {
+      return
+    }
+    this.memoryIndex.clear()
+    this.rebuildIndex()
+  }
+
   // 清空图标缓存目录与内存索引，返回释放的字节数
   clearCache(): number {
     this.memoryIndex.clear()

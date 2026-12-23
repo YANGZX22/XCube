@@ -2179,6 +2179,15 @@ export class TTSService {
     let text = markdown
     text = text.replace(/```[\s\S]*?```/g, '')
     text = text.replace(/`[^`]*`/g, '')
+    text = text.replace(/<\/?(?:details|summary)(?:\s+[^<>]*)?>/gi, '')
+    text = text.replace(
+      /^[ \t]*(?:>[ \t]*)*\[!(?:IMPORTANT|NOTE|FIRST|SECOND|THIRD|NOTDO|SUMMARY|TIP|WARNING|CAUTION)\][+-]?[ \t]*/gim,
+      ''
+    )
+    text = text.replace(
+      /(^|\s)(?:>[ \t]*)*\[!(?:IMPORTANT|NOTE|FIRST|SECOND|THIRD|NOTDO|SUMMARY|TIP|WARNING|CAUTION)\][+-]?[ \t]*/gi,
+      '$1'
+    )
     text = text.replace(/\*\*\*([^*]+)\*\*\*/g, '$1')
     text = text.replace(/\*\*([^*]+)\*\*/g, '$1')
     text = text.replace(/\*([^*]+)\*/g, '$1')
@@ -2187,7 +2196,7 @@ export class TTSService {
     text = text.replace(/_([^_]+)_/g, '$1')
     text = text.replace(/~~([^~]+)~~/g, '$1')
     text = text.replace(/^#{1,6}\s+/gm, '')
-    text = text.replace(/^>\s+/gm, '')
+    text = text.replace(/^[ \t]*(?:>[ \t]?)+/gm, '')
     text = text.replace(/!\[[^\]]*\]\([^)]+\)/g, '')
     text = text.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     text = text.replace(/^[-*+]\s+/gm, '')

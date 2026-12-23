@@ -31,7 +31,7 @@ import {
 } from '../models/ChatModels'
 import { Assistant, DEFAULT_ASSISTANT_ID } from '../models/AssistantModels'
 import { getPresetProviderCategory } from '../config/PresetProviders'
-import { DatabaseService } from './DatabaseService'
+import { DatabaseService, ToolEventData } from './DatabaseService'
 import { AttachmentStorageService } from './AttachmentStorageService'
 import { getPreferencesService, PreferenceKeys, RETIRED_PREFERENCE_KEYS } from './PreferencesService'
 import { getSkillService } from './SkillService'
@@ -46,8 +46,32 @@ import { normalizeCardMaterialPreset, normalizeNavigationMaterialLevel } from '.
 import { setAppUiStateValue } from '../state/AppUiState'
 
 import { normalizeReplyAnnotations, ReplyAnnotation } from '../models/ReplyAnnotation'
+import { KnowledgeDocument, KnowledgeDocumentService } from './KnowledgeDocumentService'
+import {
+  encodePythonWorkspaceSessionDirectory,
+  PythonWorkspaceFileInfo,
+  PythonWorkspaceService
+} from './PythonWorkspaceService'
+import { IconDownloadCache } from './IconDownloadCache'
 
 const ASSISTANT_AVATAR_EXPORT_DIR: string = 'assistant_avatars'
+const TOOL_EVENTS_EXPORT_DIR: string = 'tool_events'
+const PROVIDER_ICON_EXPORT_DIR: string = 'provider_icons'
+const ICON_CACHE_EXPORT_DIR: string = 'icon_cache'
+const KNOWLEDGE_EXPORT_DIR: string = 'knowledge'
+const KNOWLEDGE_EXPORT_FILES_DIR: string = 'knowledge/files'
+const WORKSPACES_EXPORT_DIR: string = 'workspaces'
+const CUSTOM_ASSETS_EXPORT_DIR: string = 'custom_assets'
+const DITTO_FILES_DIR_NAME: string = 'ditto_files'
+const SERIF_FONT_ASSET_FILES: string[] = [
+  'xcube_imported_serif.ttf',
+  'xcube_imported_serif.otf',
+  'xcube_imported_serif_name.txt',
+  'xcube_imported_cjk_serif.ttf',
+  'xcube_imported_cjk_serif.otf',
+  'xcube_imported_cjk_serif_name.txt'
+]
+const MIMO_VOICE_SAMPLE_FILE: string = 'mimo_tts_reference_audio'
 
 // 导出选项
 export interface ExportOptions {
@@ -56,6 +80,8 @@ export interface ExportOptions {
   includeProviders: boolean
   includeApiKeys?: boolean
   includePreferences: boolean
+  includeKnowledge?: boolean
+  includeWorkspaces?: boolean
 }
 
 // 导入选项
@@ -63,6 +89,8 @@ export interface ImportOptions {
   conflictStrategy: 'skip' | 'rename' | 'overwrite' | 'ask'
   importProviders: boolean
   importPreferences: boolean
+  importKnowledge?: boolean
+  importWorkspaces?: boolean
 }
 
 // 统计信息
@@ -72,6 +100,11 @@ export interface StatisticsData {
   attachmentsCount: number
   totalSize: number
   preferencesCount?: number
+  knowledgeCount?: number
+  workspacesCount?: number
+  workspaceFilesCount?: number
+  providerIconsCount?: number
+  cachedIconsCount?: number
 }
 
 // 同步元数据
@@ -94,6 +127,11 @@ export interface ManifestData {
   providersCount?: number
   assistantsCount?: number
   preferencesCount?: number
+  knowledgeCount?: number
+  workspacesCount?: number
+  workspaceFilesCount?: number
+  providerIconsCount?: number
+  cachedIconsCount?: number
 }
 
 // 供应商导出数据
@@ -118,8 +156,34 @@ export interface ProviderExportData {
   textIcon: string
   textIconBgColor: string
   customImagePath: string
+  customImageFileName?: string
   balanceConfigJson?: string
   category?: string
+}
+
+export interface KnowledgeDocumentExportData {
+  id: string
+  title: string
+  originalName: string
+  fileName: string
+  mimeType: string
+  size: number
+  contentHash: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface WorkspaceFileExportEntry {
+  path: string
+  size: number
+  modifiedAt: number
+}
+
+export interface WorkspaceExportEntry {
+  sessionId: string
+  archiveDir: string
+  files: WorkspaceFileExportEntry[]
+  directories: string[]
 }
 
 export interface AssistantExportData {
@@ -166,7 +230,13 @@ export interface ImportPreview {
   messagesCount: number
   attachmentsCount: number
   providersCount: number
+  assistantsCount: number
   preferencesCount: number
+  knowledgeCount: number
+  workspacesCount: number
+  workspaceFilesCount: number
+  providerIconsCount: number
+  cachedIconsCount: number
   conflicts: ConflictInfo[]
   manifest: ManifestData
 }
@@ -177,6 +247,10 @@ export interface ImportResult {
   skipped: number
   overwritten: number
   preferencesRestored: number
+  knowledgeImported: number
+  knowledgeSkipped: number
+  workspacesRestored: number
+  providerIconsRestored: number
 }
 
 // 偏好设置条目
@@ -228,6 +302,8 @@ interface SessionData {
   createdAt: number
   updatedAt: number
   isFavorite: boolean
+  isPinned?: boolean
+  pinnedAt?: number
   lastMessagePreview: string
   messageCount: number
   syncVersion: number
@@ -239,6 +315,7 @@ interface SessionData {
 // 消息数据
 interface MessageData {
   id: string
+  parentId?: string
   role: string
   content: string
   replyAnnotations?: ReplyAnnotation[]
@@ -313,15 +390,36 @@ interface AttachmentMetadata {
   size: number
 }
 
+interface WrittenExportAssetCounts {
+  knowledgeCount: number
+  workspacesCount: number
+  workspaceFilesCount: number
+  providerIconsCount: number
+  cachedIconsCount: number
+}
+
+interface WrittenWorkspaceAssetCounts {
+  workspacesCount: number
+  workspaceFilesCount: number
+}
+
+interface KnowledgeImportSummary {
+  imported: number
+  skipped: number
+}
+
 // 导入文件数据
 interface ImportFileData {
   manifest: ManifestData
   sessions: SessionData[]
   messages: Map<string, MessageData[]>
+  toolEvents: Map<string, ToolEventData[]>
   attachmentsMetadata: Record<string, AttachmentMetadata[]>
   providers: ProviderExportData[]
   assistants: AssistantExportData[]
   preferences: PreferenceEntry[]
+  knowledgeDocuments: KnowledgeDocumentExportData[]
+  workspaces: WorkspaceExportEntry[]
   tempDir: string
 }
 
@@ -368,22 +466,51 @@ export class ImportExportService {
       const sessions = await this.collectSessions(options)
       emitProgress(15)
       const messages = await this.collectMessages(sessions, emitProgress)
+      const toolEvents = await this.collectToolEvents(sessions)
       const attachments = this.collectAttachments(messages, options)
       const providers = options.includeProviders ? await this.collectProviders(options) : []
       const assistants = await this.collectAssistants()
       const preferences = options.includePreferences ? await this.collectPreferences(options) : []
+      const knowledgeDocs = options.includeKnowledge !== false ? await this.collectKnowledgeDocuments() : []
+      const workspaces = options.includeWorkspaces !== false ? await this.collectWorkspaces(sessions, options) : []
 
       emitProgress(30)
-
-      const manifest = this.generateManifest(sessions, messages, attachments, providers, assistants, preferences, options)
 
       const timestamp = Date.now()
       const tempDir = `${this.context.cacheDir}/export_temp_${timestamp}`
       fileIo.mkdirSync(tempDir)
 
-      await this.writeExportFiles(tempDir, manifest, sessions, messages, attachments, providers, assistants, preferences, options)
+      const writtenAssets = await this.writeExportFiles(
+        tempDir,
+        sessions,
+        messages,
+        toolEvents,
+        attachments,
+        providers,
+        assistants,
+        preferences,
+        knowledgeDocs,
+        workspaces,
+        options
+      )
 
-      emitProgress(60)
+      const manifest = this.generateManifest(
+        sessions,
+        messages,
+        attachments,
+        providers,
+        assistants,
+        preferences,
+        writtenAssets.knowledgeCount,
+        writtenAssets.workspacesCount,
+        writtenAssets.workspaceFilesCount,
+        writtenAssets.providerIconsCount,
+        writtenAssets.cachedIconsCount,
+        options
+      )
+      this.writeTextFile(`${tempDir}/manifest.json`, JSON.stringify(manifest, null, 2))
+
+      emitProgress(65)
 
       const zipPath = `${this.context.cacheDir}/xcube_export_${timestamp}.zip`
       const zlibOptions: zlib.Options = {
@@ -408,7 +535,10 @@ export class ImportExportService {
 
   private async collectSessions(options: ExportOptions): Promise<ChatSession[]> {
     const allSessions = await this.dbService.getAllSessions(false)
-    if (options.sessionIds && options.sessionIds.length > 0) {
+    if (options.sessionIds !== undefined) {
+      if (options.sessionIds.length === 0) {
+        return []
+      }
       const result: ChatSession[] = []
       for (const session of allSessions) {
         if (options.sessionIds.includes(session.id)) {
@@ -442,6 +572,22 @@ export class ImportExportService {
       }
     }
     return messages
+  }
+
+  private async collectToolEvents(sessions: ChatSession[]): Promise<Map<string, ToolEventData[]>> {
+    const eventsBySession = new Map<string, ToolEventData[]>()
+    for (let i = 0; i < sessions.length; i++) {
+      const session = sessions[i]
+      try {
+        const events = await this.dbService.getToolEventsBySession(session.id)
+        if (events.length > 0) {
+          eventsBySession.set(session.id, events)
+        }
+      } catch (error) {
+        console.warn('ImportExportService', `Failed to collect tool events for ${session.id}: ${JSON.stringify(error)}`)
+      }
+    }
+    return eventsBySession
   }
 
   private collectAttachments(
@@ -566,6 +712,75 @@ export class ImportExportService {
     return options.includeApiKeys !== false
   }
 
+  private async collectKnowledgeDocuments(): Promise<KnowledgeDocument[]> {
+    if (this.context === null) {
+      return []
+    }
+    try {
+      const kbService = KnowledgeDocumentService.getInstance()
+      await kbService.initialize(this.context)
+      const docs = await kbService.listDocuments()
+      const validDocs: KnowledgeDocument[] = []
+      for (let i = 0; i < docs.length; i++) {
+        const doc = docs[i]
+        if (doc.filePath !== '' && this.fileExistsSafe(doc.filePath)) {
+          validDocs.push(doc)
+        }
+      }
+      return validDocs
+    } catch (error) {
+      console.warn('ImportExportService', `Failed to collect knowledge documents: ${JSON.stringify(error)}`)
+      return []
+    }
+  }
+
+  private async collectWorkspaces(
+    sessions: ChatSession[],
+    options: ExportOptions
+  ): Promise<WorkspaceExportEntry[]> {
+    if (this.context === null) {
+      return []
+    }
+    try {
+      const workspaceService = PythonWorkspaceService.getInstance()
+      workspaceService.initialize(this.context)
+      let targetSessions: ChatSession[] = sessions
+      if (targetSessions.length === 0 && options.includeWorkspaces === true) {
+        targetSessions = await this.dbService.getAllSessions(false)
+      }
+      const entries: WorkspaceExportEntry[] = []
+      for (let i = 0; i < targetSessions.length; i++) {
+        const sessionId = targetSessions[i].id
+        if (sessionId === '') {
+          continue
+        }
+        const files: PythonWorkspaceFileInfo[] = workspaceService.listFiles(sessionId)
+        const directories: string[] = workspaceService.listDirectories(sessionId)
+        if (files.length === 0 && directories.length === 0) {
+          continue
+        }
+        const fileEntries: WorkspaceFileExportEntry[] = []
+        for (let j = 0; j < files.length; j++) {
+          fileEntries.push({
+            path: files[j].path,
+            size: files[j].size,
+            modifiedAt: files[j].modifiedAt
+          })
+        }
+        entries.push({
+          sessionId: sessionId,
+          archiveDir: encodePythonWorkspaceSessionDirectory(sessionId),
+          files: fileEntries,
+          directories: directories
+        })
+      }
+      return entries
+    } catch (error) {
+      console.warn('ImportExportService', `Failed to collect workspaces: ${JSON.stringify(error)}`)
+      return []
+    }
+  }
+
   private generateManifest(
     sessions: ChatSession[],
     messages: Map<string, ChatMessage[]>,
@@ -573,6 +788,11 @@ export class ImportExportService {
     providers: ProviderExportData[],
     assistants: AssistantExportData[],
     preferences: PreferenceEntry[],
+    knowledgeCount: number,
+    workspacesCount: number,
+    workspaceFilesCount: number,
+    providerIconsCount: number,
+    cachedIconsCount: number,
     options: ExportOptions
   ): ManifestData {
     let totalMessages = 0
@@ -613,27 +833,37 @@ export class ImportExportService {
       messagesCount: totalMessages,
       attachmentsCount: totalAttachments,
       totalSize: 0,
-      preferencesCount: preferences.length
+      preferencesCount: preferences.length,
+      knowledgeCount: knowledgeCount,
+      workspacesCount: workspacesCount,
+      workspaceFilesCount: workspaceFilesCount,
+      providerIconsCount: providerIconsCount,
+      cachedIconsCount: cachedIconsCount
     }
 
     const syncMetadata: SyncMetadata = {
       lastSyncTime: 0,
-      syncVersion: 1,
+      syncVersion: 2,
       deviceId: ''
     }
 
     const manifest: ManifestData = {
-      version: '1.0',
+      version: '2.0',
       exportTime: Date.now(),
-      appVersion: '2.2.20',
-      exportType: (options.sessionIds && options.sessionIds.length > 0) ? 'partial' : 'full',
+      appVersion: '2.3.0',
+      exportType: (options.sessionIds !== undefined) ? 'partial' : 'full',
       options: options,
       statistics: statistics,
       sessions: sessionSummaries,
       syncMetadata: syncMetadata,
       providersCount: providers.length,
       assistantsCount: assistants.length,
-      preferencesCount: preferences.length
+      preferencesCount: preferences.length,
+      knowledgeCount: knowledgeCount,
+      workspacesCount: workspacesCount,
+      workspaceFilesCount: workspaceFilesCount,
+      providerIconsCount: providerIconsCount,
+      cachedIconsCount: cachedIconsCount
     }
 
     return manifest
@@ -641,17 +871,17 @@ export class ImportExportService {
 
   private async writeExportFiles(
     tempDir: string,
-    manifest: ManifestData,
     sessions: ChatSession[],
     messages: Map<string, ChatMessage[]>,
+    toolEvents: Map<string, ToolEventData[]>,
     attachments: Map<string, MessageAttachment[]>,
     providers: ProviderExportData[],
     assistants: AssistantExportData[],
     preferences: PreferenceEntry[],
+    knowledgeDocs: KnowledgeDocument[],
+    workspaces: WorkspaceExportEntry[],
     options: ExportOptions
-  ): Promise<void> {
-    this.writeTextFile(`${tempDir}/manifest.json`, JSON.stringify(manifest, null, 2))
-
+  ): Promise<WrittenExportAssetCounts> {
     const sessionsData: SessionData[] = []
     for (const s of sessions) {
       const sessionData: SessionData = {
@@ -666,6 +896,8 @@ export class ImportExportService {
         createdAt: s.createdAt,
         updatedAt: s.updatedAt,
         isFavorite: s.isFavorite,
+        isPinned: s.isPinned,
+        pinnedAt: s.pinnedAt,
         lastMessagePreview: s.lastMessagePreview,
         messageCount: s.messageCount,
         syncVersion: s.syncVersion,
@@ -685,8 +917,28 @@ export class ImportExportService {
     }
 
     const messageKeys = Array.from(messages.keys())
+    const toolEventsDir = `${tempDir}/${TOOL_EVENTS_EXPORT_DIR}`
+    let toolEventsDirCreated = false
     for (const sessionId of messageKeys) {
       const msgs = messages.get(sessionId)
+      const sessionToolEvents = toolEvents.get(sessionId) ?? []
+      const eventsByMessageId = new Map<string, ToolEventData[]>()
+      for (let i = 0; i < sessionToolEvents.length; i++) {
+        const event = sessionToolEvents[i]
+        const list = eventsByMessageId.get(event.messageId)
+        if (list !== undefined) {
+          list.push(event)
+        } else {
+          eventsByMessageId.set(event.messageId, [event])
+        }
+      }
+      if (sessionToolEvents.length > 0) {
+        if (!toolEventsDirCreated) {
+          this.ensureDirectory(toolEventsDir)
+          toolEventsDirCreated = true
+        }
+        this.writeTextFile(`${toolEventsDir}/${sessionId}.json`, JSON.stringify(sessionToolEvents, null, 2))
+      }
       if (msgs) {
         const messagesData: MessageData[] = []
         for (const m of msgs) {
@@ -707,36 +959,62 @@ export class ImportExportService {
             })
           }
 
-          // 收集工具调用数据
+          // 收集工具调用与结果数据（优先使用内存，否则从 tool_events 表回填以兼容旧版导入器）
           const toolCallsData: ToolCallData[] = []
-          for (const tc of m.toolCalls) {
-            toolCallsData.push({
-              id: tc.id,
-              type: tc.type,
-              functionName: tc.functionName,
-              arguments: tc.arguments,
-              toolId: tc.toolId,
-              displayName: tc.displayName,
-              sourceType: tc.sourceType,
-              sourceLabel: tc.sourceLabel,
-              permissionLevel: tc.permissionLevel
-            })
-          }
-
-          // 收集工具结果数据
           const toolResultsData: ToolResultData[] = []
-          for (const tr of m.toolResults) {
-            toolResultsData.push({
-              toolCallId: tr.toolCallId,
-              content: tr.content,
-              isError: tr.isError,
-              displayName: tr.displayName,
-              sourceLabel: tr.sourceLabel
-            })
+          if (m.toolCalls.length > 0) {
+            for (const tc of m.toolCalls) {
+              toolCallsData.push({
+                id: tc.id,
+                type: tc.type,
+                functionName: tc.functionName,
+                arguments: tc.arguments,
+                toolId: tc.toolId,
+                displayName: tc.displayName,
+                sourceType: tc.sourceType,
+                sourceLabel: tc.sourceLabel,
+                permissionLevel: tc.permissionLevel
+              })
+            }
+            for (const tr of m.toolResults) {
+              toolResultsData.push({
+                toolCallId: tr.toolCallId,
+                content: tr.content,
+                isError: tr.isError,
+                displayName: tr.displayName,
+                sourceLabel: tr.sourceLabel
+              })
+            }
+          } else {
+            const msgEvents = eventsByMessageId.get(m.id) ?? []
+            for (let i = 0; i < msgEvents.length; i++) {
+              const ev = msgEvents[i]
+              toolCallsData.push({
+                id: ev.toolCallId,
+                type: 'function',
+                functionName: ev.toolName,
+                arguments: ev.toolArguments,
+                toolId: ev.toolName,
+                displayName: ev.toolDisplayName !== '' ? ev.toolDisplayName : ev.toolName,
+                sourceType: ev.sourceType,
+                sourceLabel: ev.sourceLabel,
+                permissionLevel: ev.permissionLevel
+              })
+              if (ev.toolResult !== '' || ev.status === 'completed' || ev.status === 'failed') {
+                toolResultsData.push({
+                  toolCallId: ev.toolCallId,
+                  content: ev.toolResult,
+                  isError: ev.status === 'failed',
+                  displayName: ev.toolDisplayName,
+                  sourceLabel: ev.sourceLabel
+                })
+              }
+            }
           }
 
           const messageData: MessageData = {
             id: m.id,
+            parentId: m.parentId !== '' ? m.parentId : undefined,
             role: m.role,
             content: m.content,
             timestamp: m.timestamp,
@@ -823,8 +1101,12 @@ export class ImportExportService {
       }
     }
 
-    // 写入供应商数据
+    // 写入供应商数据及自定义/缓存图标
+    let providerIconsCount = 0
+    let cachedIconsCount = 0
     if (options.includeProviders && providers.length > 0) {
+      providerIconsCount = await this.writeProviderIconFiles(tempDir, providers)
+      cachedIconsCount = await this.writeCachedIconFiles(tempDir)
       this.writeTextFile(`${tempDir}/providers.json`, JSON.stringify(providers, null, 2))
     }
 
@@ -833,9 +1115,33 @@ export class ImportExportService {
       this.writeTextFile(`${tempDir}/assistants.json`, JSON.stringify(assistants, null, 2))
     }
 
-    // 写入偏好设置数据
+    // 写入偏好设置数据与自定义本地资源（字体、语音样本、Ditto 附件）
     if (options.includePreferences && preferences.length > 0) {
       this.writeTextFile(`${tempDir}/preferences.json`, JSON.stringify(preferences, null, 2))
+      await this.writeCustomPreferenceAssets(tempDir)
+    }
+
+    // 写入知识库文件与元数据
+    let knowledgeCount = 0
+    if (options.includeKnowledge !== false && knowledgeDocs.length > 0) {
+      knowledgeCount = await this.writeKnowledgeFiles(tempDir, knowledgeDocs)
+    }
+
+    // 写入 Python 工作区文件与目录清单
+    let workspacesCount = 0
+    let workspaceFilesCount = 0
+    if (options.includeWorkspaces !== false && workspaces.length > 0) {
+      const wsResult = await this.writeWorkspaceFiles(tempDir, workspaces)
+      workspacesCount = wsResult.workspacesCount
+      workspaceFilesCount = wsResult.workspaceFilesCount
+    }
+
+    return {
+      knowledgeCount: knowledgeCount,
+      workspacesCount: workspacesCount,
+      workspaceFilesCount: workspaceFilesCount,
+      providerIconsCount: providerIconsCount,
+      cachedIconsCount: cachedIconsCount
     }
   }
 
@@ -886,7 +1192,13 @@ export class ImportExportService {
         messagesCount: manifest.statistics.messagesCount,
         attachmentsCount: manifest.statistics.attachmentsCount,
         providersCount: manifest.providersCount || 0,
+        assistantsCount: manifest.assistantsCount || 0,
         preferencesCount: manifest.preferencesCount || 0,
+        knowledgeCount: manifest.knowledgeCount || manifest.statistics.knowledgeCount || 0,
+        workspacesCount: manifest.workspacesCount || manifest.statistics.workspacesCount || 0,
+        workspaceFilesCount: manifest.workspaceFilesCount || manifest.statistics.workspaceFilesCount || 0,
+        providerIconsCount: manifest.providerIconsCount || manifest.statistics.providerIconsCount || 0,
+        cachedIconsCount: manifest.cachedIconsCount || manifest.statistics.cachedIconsCount || 0,
         conflicts: conflicts,
         manifest: manifest
       }
@@ -924,19 +1236,19 @@ export class ImportExportService {
       await zlib.decompressFile(zipPath, tempDir, zlibOptions)
 
       if (onProgress) {
-        onProgress(30)
+        onProgress(25)
       }
 
       const importData = this.readImportFiles(tempDir)
 
       if (onProgress) {
-        onProgress(50)
+        onProgress(35)
       }
 
-      const result = await this.performImport(importData, options)
+      const result = await this.performImport(importData, options, onProgress)
 
       if (onProgress) {
-        onProgress(90)
+        onProgress(95)
       }
 
       this.deleteDirectory(tempDir)
@@ -968,6 +1280,26 @@ export class ImportExportService {
         messages.set(session.id, sessionMessages)
       } catch (e) {
         console.warn('ImportExportService', `Failed to read messages for session ${session.id}`)
+      }
+    }
+
+    const toolEvents = new Map<string, ToolEventData[]>()
+    const toolEventsDir = `${tempDir}/${TOOL_EVENTS_EXPORT_DIR}`
+    if (this.fileExistsSafe(toolEventsDir)) {
+      for (const session of sessions) {
+        const eventsPath = `${toolEventsDir}/${session.id}.json`
+        if (!this.fileExistsSafe(eventsPath)) {
+          continue
+        }
+        try {
+          const eventsText = this.readTextFile(eventsPath)
+          const sessionEvents = JSON.parse(eventsText) as ToolEventData[]
+          if (Array.isArray(sessionEvents) && sessionEvents.length > 0) {
+            toolEvents.set(session.id, sessionEvents)
+          }
+        } catch (e) {
+          console.warn('ImportExportService', `Failed to read tool events for session ${session.id}`)
+        }
       }
     }
 
@@ -1005,14 +1337,35 @@ export class ImportExportService {
       console.info('ImportExportService', 'No preferences data found')
     }
 
+    // 读取知识库文档清单
+    let knowledgeDocuments: KnowledgeDocumentExportData[] = []
+    try {
+      const kbText = this.readTextFile(`${tempDir}/${KNOWLEDGE_EXPORT_DIR}/documents.json`)
+      knowledgeDocuments = JSON.parse(kbText) as KnowledgeDocumentExportData[]
+    } catch (e) {
+      console.info('ImportExportService', 'No knowledge documents data found')
+    }
+
+    // 读取 Python 工作区清单
+    let workspaces: WorkspaceExportEntry[] = []
+    try {
+      const wsText = this.readTextFile(`${tempDir}/${WORKSPACES_EXPORT_DIR}/manifest.json`)
+      workspaces = JSON.parse(wsText) as WorkspaceExportEntry[]
+    } catch (e) {
+      console.info('ImportExportService', 'No workspaces data found')
+    }
+
     const importData: ImportFileData = {
       manifest: manifest,
       sessions: sessions,
       messages: messages,
+      toolEvents: toolEvents,
       attachmentsMetadata: attachmentsMetadata,
       providers: providers,
       assistants: assistants,
       preferences: preferences,
+      knowledgeDocuments: knowledgeDocuments,
+      workspaces: workspaces,
       tempDir: tempDir
     }
 
@@ -1021,7 +1374,8 @@ export class ImportExportService {
 
   private async performImport(
     importData: ImportFileData,
-    options: ImportOptions
+    options: ImportOptions,
+    onProgress?: (progress: number) => void
   ): Promise<ImportResult> {
     let imported = 0
     let skipped = 0
@@ -1031,6 +1385,9 @@ export class ImportExportService {
     const messages = importData.messages
     const attachmentsMetadata = importData.attachmentsMetadata
     const tempDir = importData.tempDir
+    const sessionIdMap = new Map<string, string>()
+    const skippedSessionIds = new Set<string>()
+    const overwrittenSessionIds = new Set<string>()
 
     if (importData.assistants.length > 0) {
       await this.importAssistants(importData.assistants, tempDir)
@@ -1045,18 +1402,22 @@ export class ImportExportService {
       if (existingSession !== null) {
         if (options.conflictStrategy === 'skip') {
           skipped++
+          skippedSessionIds.add(sessionData.id)
           continue
-        } else if (options.conflictStrategy === 'rename') {
-          finalSessionId = `${sessionData.id}_imported_${Date.now()}`
+        } else if (options.conflictStrategy === 'rename' || options.conflictStrategy === 'ask') {
+          finalSessionId = `${sessionData.id}_imported_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`
           finalTitle = `${sessionData.title} (导入)`
         } else if (options.conflictStrategy === 'overwrite') {
           const deleted = await this.dbService.deleteSession(existingSession.id)
           if (!deleted) {
             throw new Error(`覆盖导入前删除会话失败: ${existingSession.id}`)
           }
+          overwrittenSessionIds.add(sessionData.id)
           overwritten++
         }
       }
+
+      sessionIdMap.set(sessionData.id, finalSessionId)
 
       const assistantId = sessionData.assistantId !== undefined && sessionData.assistantId !== '' ?
         sessionData.assistantId : DEFAULT_ASSISTANT_ID
@@ -1072,6 +1433,8 @@ export class ImportExportService {
       session.createdAt = sessionData.createdAt
       session.updatedAt = sessionData.updatedAt
       session.isFavorite = sessionData.isFavorite || false
+      session.isPinned = sessionData.isPinned === true
+      session.pinnedAt = typeof sessionData.pinnedAt === 'number' ? sessionData.pinnedAt : 0
       session.lastMessagePreview = sessionData.lastMessagePreview || ''
       session.messageCount = sessionData.messageCount || 0
       session.iconCategory = typeof sessionData.iconCategory === 'string' ? sessionData.iconCategory : ''
@@ -1083,16 +1446,26 @@ export class ImportExportService {
       session.deviceId = sessionData.deviceId
       await this.dbService.createSession(session)
 
+      const isRenamedSession = finalSessionId !== sessionData.id
+      const messageIdMap = new Map<string, string>()
       const sessionMessages = messages.get(sessionData.id)
       if (sessionMessages) {
         for (const msgData of sessionMessages) {
+          const finalMessageId = isRenamedSession ? `${msgData.id}_${finalSessionId}` : msgData.id
+          messageIdMap.set(msgData.id, finalMessageId)
+        }
+        for (const msgData of sessionMessages) {
+          const finalMessageId = messageIdMap.get(msgData.id) ?? msgData.id
           const message = new ChatMessage(
-            msgData.id,
+            finalMessageId,
             msgData.role as MessageRole,
             msgData.content,
             msgData.modelName,
             msgData.modelId || ''
           )
+          if (typeof msgData.parentId === 'string' && msgData.parentId !== '') {
+            message.parentId = messageIdMap.get(msgData.parentId) ?? msgData.parentId
+          }
           message.timestamp = msgData.timestamp
           message.replyAnnotations = normalizeReplyAnnotations(msgData.replyAnnotations)
           message.reasoningContent = msgData.reasoningContent || ''
@@ -1224,6 +1597,70 @@ export class ImportExportService {
         }
       }
 
+      // 恢复工具调用事件到 tool_events 表（用于使用统计、消息工具卡片与会话引用）
+      const exportedSessionToolEvents = importData.toolEvents.get(sessionData.id)
+      if (exportedSessionToolEvents !== undefined && exportedSessionToolEvents.length > 0) {
+        for (let i = 0; i < exportedSessionToolEvents.length; i++) {
+          const ev = exportedSessionToolEvents[i]
+          const mappedMessageId = ev.messageId !== '' ? (messageIdMap.get(ev.messageId) ?? ev.messageId) : ''
+          const eventId = isRenamedSession
+            ? `${ev.id !== '' ? ev.id : ev.toolCallId}_${finalSessionId}`
+            : (ev.id !== '' ? ev.id : `${ev.toolCallId}_${ev.createdAt || Date.now()}_${i}`)
+          await this.dbService.restoreToolEvent({
+            id: eventId,
+            sessionId: finalSessionId,
+            messageId: mappedMessageId,
+            toolCallId: ev.toolCallId || '',
+            toolName: ev.toolName || '',
+            toolDisplayName: ev.toolDisplayName || '',
+            sourceLabel: ev.sourceLabel || '',
+            sourceType: ev.sourceType || '',
+            permissionLevel: ev.permissionLevel || 'read',
+            toolArguments: ev.toolArguments || '',
+            toolResult: ev.toolResult || '',
+            status: ev.status || 'completed',
+            createdAt: ev.createdAt > 0 ? ev.createdAt : sessionData.updatedAt,
+            completedAt: ev.completedAt >= 0 ? ev.completedAt : (ev.createdAt > 0 ? ev.createdAt : sessionData.updatedAt)
+          })
+        }
+      } else if (sessionMessages) {
+        // 兼容旧版备份：若无 tool_events 文件但消息内携带 toolCalls，则重建 tool_events 记录
+        for (const msgData of sessionMessages) {
+          if (!msgData.toolCalls || msgData.toolCalls.length === 0) {
+            continue
+          }
+          const mappedMessageId = messageIdMap.get(msgData.id) ?? msgData.id
+          const resultByCallId = new Map<string, ToolResultData>()
+          if (msgData.toolResults) {
+            for (let r = 0; r < msgData.toolResults.length; r++) {
+              resultByCallId.set(msgData.toolResults[r].toolCallId, msgData.toolResults[r])
+            }
+          }
+          for (let t = 0; t < msgData.toolCalls.length; t++) {
+            const tc = msgData.toolCalls[t]
+            const tr = resultByCallId.get(tc.id)
+            const ts = msgData.timestamp > 0 ? msgData.timestamp : sessionData.updatedAt
+            const callId = tc.id !== '' ? tc.id : `${mappedMessageId}_tc_${t}`
+            await this.dbService.restoreToolEvent({
+              id: `${callId}_${ts}_${t}`,
+              sessionId: finalSessionId,
+              messageId: mappedMessageId,
+              toolCallId: callId,
+              toolName: tc.toolId || tc.functionName || '',
+              toolDisplayName: tc.displayName || tc.functionName || '',
+              sourceLabel: tc.sourceLabel || tr?.sourceLabel || '',
+              sourceType: tc.sourceType || '',
+              permissionLevel: tc.permissionLevel || 'read',
+              toolArguments: tc.arguments || '',
+              toolResult: tr ? tr.content : '',
+              status: tr ? (tr.isError === true ? 'failed' : 'completed') : 'completed',
+              createdAt: ts,
+              completedAt: ts
+            })
+          }
+        }
+      }
+
       await this.dbService.refreshSessionSummaryForSession(finalSessionId)
 
       // 恢复会话的原始时间戳（addMessage 会将 updated_at 覆盖为 Date.now()）
@@ -1234,20 +1671,65 @@ export class ImportExportService {
       }
     }
 
-    // 导入供应商数据
+    if (onProgress) {
+      onProgress(55)
+    }
+
+    // 导入供应商数据与自定义/缓存图标
+    let providerIconsRestored = 0
     if (options.importProviders && importData.providers.length > 0) {
       const sortedProviders = this.sortImportedProviders(importData.providers)
       for (const providerData of sortedProviders) {
+        const restoredIcon = await this.resolveImportedProviderCustomImagePath(providerData, tempDir)
+        if (restoredIcon !== '') {
+          providerData.customImagePath = restoredIcon
+          providerIconsRestored++
+        }
         await this.importProvider(providerData)
       }
       await this.restoreProviderOrder(sortedProviders)
+      await this.restoreCachedIconFiles(tempDir)
     }
 
-    // 导入偏好设置
+    if (onProgress) {
+      onProgress(65)
+    }
+
+    // 导入 Python 工作区文件
+    let workspacesRestored = 0
+    if (options.importWorkspaces !== false && importData.workspaces.length > 0) {
+      workspacesRestored = await this.importWorkspaces(
+        importData.workspaces,
+        tempDir,
+        sessionIdMap,
+        skippedSessionIds,
+        overwrittenSessionIds
+      )
+    }
+
+    if (onProgress) {
+      onProgress(75)
+    }
+
+    // 导入偏好设置及本地扩展资源（字体、语音样本、Ditto 本地附件）
     let preferencesRestored = 0
     if (options.importPreferences && importData.preferences.length > 0) {
+      await this.restoreCustomPreferenceAssets(tempDir)
       preferencesRestored = await this.importPreferences(importData.preferences)
       await this.refreshAfterImport()
+    }
+
+    if (onProgress) {
+      onProgress(82)
+    }
+
+    // 导入知识库文档并自动重建检索索引
+    let knowledgeImported = 0
+    let knowledgeSkipped = 0
+    if (options.importKnowledge !== false && importData.knowledgeDocuments.length > 0) {
+      const kbSummary = await this.importKnowledgeDocuments(importData.knowledgeDocuments, tempDir)
+      knowledgeImported = kbSummary.imported
+      knowledgeSkipped = kbSummary.skipped
     }
 
     setAppUiStateValue(AppStorageKeys.SESSION_LIST_REFRESH_AT, Date.now())
@@ -1256,7 +1738,11 @@ export class ImportExportService {
       imported: imported,
       skipped: skipped,
       overwritten: overwritten,
-      preferencesRestored: preferencesRestored
+      preferencesRestored: preferencesRestored,
+      knowledgeImported: knowledgeImported,
+      knowledgeSkipped: knowledgeSkipped,
+      workspacesRestored: workspacesRestored,
+      providerIconsRestored: providerIconsRestored
     }
 
     return result
@@ -1544,6 +2030,540 @@ export class ImportExportService {
     } catch (error) {
       console.warn('ImportExportService', `Failed to import assistant avatar: ${JSON.stringify(error)}`)
       return fallbackAvatar
+    }
+  }
+
+  private isLocalFilePathOrUri(value: string): boolean {
+    const trimmed = value.trim()
+    if (trimmed === '') {
+      return false
+    }
+    const lower = trimmed.toLowerCase()
+    return lower.startsWith('file://') || trimmed.startsWith('/')
+  }
+
+  private fileExistsSafe(filePath: string): boolean {
+    if (filePath === '') {
+      return false
+    }
+    try {
+      return fileIo.accessSync(filePath)
+    } catch (_error) {
+      return false
+    }
+  }
+
+  private async writeProviderIconFiles(tempDir: string, providers: ProviderExportData[]): Promise<number> {
+    let iconDirReady = false
+    let exportedCount = 0
+    const iconDir = `${tempDir}/${PROVIDER_ICON_EXPORT_DIR}`
+    for (let i = 0; i < providers.length; i++) {
+      const provider = providers[i]
+      if (!this.isLocalFilePathOrUri(provider.customImagePath)) {
+        continue
+      }
+      const sourcePath = this.getPathFromFileUri(provider.customImagePath)
+      if (!this.fileExistsSafe(sourcePath)) {
+        continue
+      }
+      if (!iconDirReady) {
+        this.ensureDirectory(iconDir)
+        iconDirReady = true
+      }
+      const ext = this.getExtension(sourcePath.split('?')[0])
+      const baseName = this.sanitizeFileName(provider.id !== '' ? provider.id : `provider_${i}`)
+      const fileName = `${baseName}${ext !== '' ? ext : '.png'}`
+      try {
+        await fileIo.copyFile(sourcePath, `${iconDir}/${fileName}`)
+        provider.customImageFileName = fileName
+        exportedCount++
+      } catch (error) {
+        console.warn('ImportExportService', `Failed to export provider icon ${provider.id}: ${JSON.stringify(error)}`)
+      }
+    }
+    return exportedCount
+  }
+
+  private async resolveImportedProviderCustomImagePath(
+    providerData: ProviderExportData,
+    tempDir: string
+  ): Promise<string> {
+    const rawFileName = providerData.customImageFileName !== undefined
+      ? this.sanitizeFileName(providerData.customImageFileName)
+      : ''
+    if (rawFileName === '' || this.context === null) {
+      return ''
+    }
+    const sourcePath = `${tempDir}/${PROVIDER_ICON_EXPORT_DIR}/${rawFileName}`
+    if (!this.fileExistsSafe(sourcePath)) {
+      return ''
+    }
+    const targetDir = `${this.context.filesDir}/${PROVIDER_ICON_EXPORT_DIR}`
+    this.ensureDirectory(targetDir)
+    const ext = this.getExtension(rawFileName)
+    const safeId = this.sanitizeFileName(providerData.id !== '' ? providerData.id : 'provider')
+    const targetPath =
+      `${targetDir}/icon_${safeId}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}${ext !== '' ? ext : '.png'}`
+    try {
+      await fileIo.copyFile(sourcePath, targetPath)
+      return fileUri.getUriFromPath(targetPath)
+    } catch (error) {
+      console.warn('ImportExportService', `Failed to import provider icon ${providerData.id}: ${JSON.stringify(error)}`)
+      return ''
+    }
+  }
+
+  private async writeCachedIconFiles(tempDir: string): Promise<number> {
+    if (this.context === null) {
+      return 0
+    }
+    const sourceDir = `${this.context.filesDir}/${ICON_CACHE_EXPORT_DIR}`
+    if (!this.fileExistsSafe(sourceDir)) {
+      return 0
+    }
+    let count = 0
+    const destDir = `${tempDir}/${ICON_CACHE_EXPORT_DIR}`
+    let dirCreated = false
+    try {
+      const entries = fileIo.listFileSync(sourceDir)
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i]
+        if (!entry.endsWith('.png') && !entry.endsWith('.svg')) {
+          continue
+        }
+        const srcPath = `${sourceDir}/${entry}`
+        try {
+          if (!fileIo.statSync(srcPath).isFile()) {
+            continue
+          }
+          if (!dirCreated) {
+            this.ensureDirectory(destDir)
+            dirCreated = true
+          }
+          await fileIo.copyFile(srcPath, `${destDir}/${entry}`)
+          count++
+        } catch (_entryErr) {
+        }
+      }
+    } catch (error) {
+      console.warn('ImportExportService', `Failed to export icon cache: ${JSON.stringify(error)}`)
+    }
+    return count
+  }
+
+  private async restoreCachedIconFiles(tempDir: string): Promise<number> {
+    if (this.context === null) {
+      return 0
+    }
+    const sourceDir = `${tempDir}/${ICON_CACHE_EXPORT_DIR}`
+    if (!this.fileExistsSafe(sourceDir)) {
+      return 0
+    }
+    const targetDir = `${this.context.filesDir}/${ICON_CACHE_EXPORT_DIR}`
+    this.ensureDirectory(targetDir)
+    let count = 0
+    try {
+      const entries = fileIo.listFileSync(sourceDir)
+      for (let i = 0; i < entries.length; i++) {
+        const entry = this.sanitizeFileName(entries[i])
+        if (!entry.endsWith('.png') && !entry.endsWith('.svg')) {
+          continue
+        }
+        const srcPath = `${sourceDir}/${entries[i]}`
+        const destPath = `${targetDir}/${entry}`
+        if (this.fileExistsSafe(destPath)) {
+          continue
+        }
+        try {
+          if (!fileIo.statSync(srcPath).isFile()) {
+            continue
+          }
+          await fileIo.copyFile(srcPath, destPath)
+          count++
+        } catch (_entryErr) {
+        }
+      }
+      if (count > 0) {
+        await IconDownloadCache.getInstance().initialize(this.context)
+        IconDownloadCache.getInstance().reloadIndex()
+      }
+    } catch (error) {
+      console.warn('ImportExportService', `Failed to restore icon cache: ${JSON.stringify(error)}`)
+    }
+    return count
+  }
+
+  private async writeKnowledgeFiles(
+    tempDir: string,
+    knowledgeDocs: KnowledgeDocument[]
+  ): Promise<number> {
+    if (knowledgeDocs.length === 0) {
+      return 0
+    }
+    const filesDir = `${tempDir}/${KNOWLEDGE_EXPORT_FILES_DIR}`
+    this.ensureDirectory(filesDir)
+    const exportedDocs: KnowledgeDocumentExportData[] = []
+    for (let i = 0; i < knowledgeDocs.length; i++) {
+      const doc = knowledgeDocs[i]
+      if (!this.fileExistsSafe(doc.filePath)) {
+        continue
+      }
+      const ext = this.getExtension(doc.originalName !== '' ? doc.originalName : doc.filePath)
+      const safeId = this.sanitizeFileName(doc.id !== '' ? doc.id : `kb_${i}`)
+      const fileName = `${safeId}${ext}`
+      try {
+        await fileIo.copyFile(doc.filePath, `${filesDir}/${fileName}`)
+        exportedDocs.push({
+          id: doc.id,
+          title: doc.title,
+          originalName: doc.originalName,
+          fileName: fileName,
+          mimeType: doc.mimeType,
+          size: doc.size,
+          contentHash: doc.contentHash,
+          createdAt: doc.createdAt,
+          updatedAt: doc.updatedAt
+        })
+      } catch (error) {
+        console.warn('ImportExportService', `Failed to export knowledge doc ${doc.id}: ${JSON.stringify(error)}`)
+      }
+    }
+    if (exportedDocs.length > 0) {
+      this.writeTextFile(`${tempDir}/${KNOWLEDGE_EXPORT_DIR}/documents.json`, JSON.stringify(exportedDocs, null, 2))
+    }
+    return exportedDocs.length
+  }
+
+  private async importKnowledgeDocuments(
+    docs: KnowledgeDocumentExportData[],
+    tempDir: string
+  ): Promise<KnowledgeImportSummary> {
+    const summary: KnowledgeImportSummary = { imported: 0, skipped: 0 }
+    if (this.context === null || docs.length === 0) {
+      return summary
+    }
+    try {
+      const kbService = KnowledgeDocumentService.getInstance()
+      await kbService.initialize(this.context)
+      for (let i = 0; i < docs.length; i++) {
+        const doc = docs[i]
+        const safeFileName = this.sanitizeFileName(doc.fileName)
+        const srcPath = `${tempDir}/${KNOWLEDGE_EXPORT_FILES_DIR}/${safeFileName}`
+        if (!this.fileExistsSafe(srcPath)) {
+          continue
+        }
+        try {
+          const importResult = await kbService.importDocument(srcPath, doc.originalName || doc.title || safeFileName)
+          if (importResult.ok) {
+            if (importResult.duplicate) {
+              summary.skipped++
+            } else {
+              summary.imported++
+            }
+          }
+        } catch (docError) {
+          console.warn('ImportExportService', `Failed to import knowledge doc ${doc.originalName}: ${JSON.stringify(docError)}`)
+        }
+      }
+    } catch (error) {
+      console.warn('ImportExportService', `Knowledge import failed: ${JSON.stringify(error)}`)
+    }
+    return summary
+  }
+
+  private async writeWorkspaceFiles(
+    tempDir: string,
+    workspaces: WorkspaceExportEntry[]
+  ): Promise<WrittenWorkspaceAssetCounts> {
+    const counts: WrittenWorkspaceAssetCounts = { workspacesCount: 0, workspaceFilesCount: 0 }
+    if (this.context === null || workspaces.length === 0) {
+      return counts
+    }
+    const workspaceService = PythonWorkspaceService.getInstance()
+    workspaceService.initialize(this.context)
+    const rootDir = `${tempDir}/${WORKSPACES_EXPORT_DIR}`
+    this.ensureDirectory(rootDir)
+    const exportedEntries: WorkspaceExportEntry[] = []
+
+    for (let i = 0; i < workspaces.length; i++) {
+      const ws = workspaces[i]
+      const wsDir = `${rootDir}/${ws.archiveDir}`
+      this.ensureDirectory(wsDir)
+      const copiedFiles: WorkspaceFileExportEntry[] = []
+      for (let j = 0; j < ws.files.length; j++) {
+        const fileEntry = ws.files[j]
+        if (fileEntry.path === '' || fileEntry.path.includes('..') || fileEntry.path.startsWith('/')) {
+          continue
+        }
+        try {
+          const bytes = workspaceService.readBytes(ws.sessionId, fileEntry.path)
+          const destPath = `${wsDir}/${fileEntry.path}`
+          const lastSlash = destPath.lastIndexOf('/')
+          if (lastSlash > 0) {
+            this.ensureDirectory(destPath.substring(0, lastSlash))
+          }
+          const outFile = fileIo.openSync(destPath,
+            fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC)
+          try {
+            if (bytes.byteLength > 0) {
+              fileIo.writeSync(outFile.fd, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength))
+            }
+          } finally {
+            fileIo.closeSync(outFile)
+          }
+          copiedFiles.push(fileEntry)
+          counts.workspaceFilesCount++
+        } catch (fileError) {
+          console.warn('ImportExportService',
+            `Failed to export workspace file ${ws.sessionId}/${fileEntry.path}: ${JSON.stringify(fileError)}`)
+        }
+      }
+      if (copiedFiles.length > 0 || ws.directories.length > 0) {
+        exportedEntries.push({
+          sessionId: ws.sessionId,
+          archiveDir: ws.archiveDir,
+          files: copiedFiles,
+          directories: ws.directories
+        })
+        counts.workspacesCount++
+      }
+    }
+
+    if (exportedEntries.length > 0) {
+      this.writeTextFile(`${rootDir}/manifest.json`, JSON.stringify(exportedEntries, null, 2))
+    }
+    return counts
+  }
+
+  private async importWorkspaces(
+    workspaces: WorkspaceExportEntry[],
+    tempDir: string,
+    sessionIdMap: Map<string, string>,
+    skippedSessionIds: Set<string>,
+    overwrittenSessionIds: Set<string>
+  ): Promise<number> {
+    if (this.context === null || workspaces.length === 0) {
+      return 0
+    }
+    const workspaceService = PythonWorkspaceService.getInstance()
+    workspaceService.initialize(this.context)
+    let restoredCount = 0
+
+    for (let i = 0; i < workspaces.length; i++) {
+      const ws = workspaces[i]
+      if (skippedSessionIds.has(ws.sessionId)) {
+        continue
+      }
+      const targetSessionId = sessionIdMap.get(ws.sessionId) ?? ws.sessionId
+      if (targetSessionId === '') {
+        continue
+      }
+      // 如果是覆盖策略，先清空原会话工作区内的旧文件
+      if (overwrittenSessionIds.has(ws.sessionId)) {
+        try {
+          const existingFiles = workspaceService.listFiles(targetSessionId)
+          for (let f = 0; f < existingFiles.length; f++) {
+            workspaceService.deleteFile(targetSessionId, existingFiles[f].path)
+          }
+          const existingDirs = workspaceService.listDirectories(targetSessionId)
+          for (let d = existingDirs.length - 1; d >= 0; d--) {
+            try {
+              workspaceService.deleteDirectory(targetSessionId, existingDirs[d])
+            } catch (_dirErr) {
+            }
+          }
+        } catch (_clearErr) {
+        }
+      }
+
+      const safeArchiveDir = this.sanitizeFileName(ws.archiveDir)
+      const wsSourceDir = `${tempDir}/${WORKSPACES_EXPORT_DIR}/${safeArchiveDir}`
+      let restoredAny = false
+
+      for (let d = 0; d < ws.directories.length; d++) {
+        const dirRel = ws.directories[d]
+        if (dirRel === '' || dirRel.includes('..') || dirRel.startsWith('/')) {
+          continue
+        }
+        try {
+          workspaceService.createDirectory(targetSessionId, dirRel)
+          restoredAny = true
+        } catch (_dirErr) {
+        }
+      }
+
+      for (let j = 0; j < ws.files.length; j++) {
+        const fileEntry = ws.files[j]
+        if (fileEntry.path === '' || fileEntry.path.includes('..') || fileEntry.path.startsWith('/')) {
+          continue
+        }
+        const srcPath = `${wsSourceDir}/${fileEntry.path}`
+        if (!this.fileExistsSafe(srcPath)) {
+          continue
+        }
+        try {
+          const bytes = this.readFileBytesSafe(srcPath)
+          if (bytes !== null) {
+            workspaceService.writeBytes(targetSessionId, fileEntry.path, bytes)
+            restoredAny = true
+          }
+        } catch (fileError) {
+          console.warn('ImportExportService',
+            `Failed to import workspace file ${targetSessionId}/${fileEntry.path}: ${JSON.stringify(fileError)}`)
+        }
+      }
+
+      if (restoredAny) {
+        restoredCount++
+      }
+    }
+    return restoredCount
+  }
+
+  private async writeCustomPreferenceAssets(tempDir: string): Promise<void> {
+    if (this.context === null) {
+      return
+    }
+    const assetsRoot = `${tempDir}/${CUSTOM_ASSETS_EXPORT_DIR}`
+    let rootCreated = false
+    const ensureRoot = (): void => {
+      if (!rootCreated) {
+        this.ensureDirectory(assetsRoot)
+        rootCreated = true
+      }
+    }
+
+    // 1. 自定义导入衬线字体
+    const serifDestDir = `${assetsRoot}/serif_font`
+    let serifDirCreated = false
+    for (let i = 0; i < SERIF_FONT_ASSET_FILES.length; i++) {
+      const fileName = SERIF_FONT_ASSET_FILES[i]
+      const srcPath = `${this.context.filesDir}/${fileName}`
+      if (!this.fileExistsSafe(srcPath)) {
+        continue
+      }
+      ensureRoot()
+      if (!serifDirCreated) {
+        this.ensureDirectory(serifDestDir)
+        serifDirCreated = true
+      }
+      try {
+        await fileIo.copyFile(srcPath, `${serifDestDir}/${fileName}`)
+      } catch (_err) {
+      }
+    }
+
+    // 2. MiMo TTS 参考音频
+    const voiceSrc = `${this.context.filesDir}/${MIMO_VOICE_SAMPLE_FILE}`
+    if (this.fileExistsSafe(voiceSrc)) {
+      ensureRoot()
+      try {
+        await fileIo.copyFile(voiceSrc, `${assetsRoot}/${MIMO_VOICE_SAMPLE_FILE}`)
+      } catch (_err) {
+      }
+    }
+
+    // 3. Ditto 本地上传附件
+    const dittoSrcDir = `${this.context.filesDir}/${DITTO_FILES_DIR_NAME}`
+    if (this.fileExistsSafe(dittoSrcDir)) {
+      try {
+        const entries = fileIo.listFileSync(dittoSrcDir)
+        const dittoDestDir = `${assetsRoot}/${DITTO_FILES_DIR_NAME}`
+        let dittoDirCreated = false
+        for (let i = 0; i < entries.length; i++) {
+          const entry = entries[i]
+          const srcPath = `${dittoSrcDir}/${entry}`
+          try {
+            if (!fileIo.statSync(srcPath).isFile()) {
+              continue
+            }
+            ensureRoot()
+            if (!dittoDirCreated) {
+              this.ensureDirectory(dittoDestDir)
+              dittoDirCreated = true
+            }
+            await fileIo.copyFile(srcPath, `${dittoDestDir}/${entry}`)
+          } catch (_entryErr) {
+          }
+        }
+      } catch (_err) {
+      }
+    }
+  }
+
+  private async restoreCustomPreferenceAssets(tempDir: string): Promise<void> {
+    if (this.context === null) {
+      return
+    }
+    const assetsRoot = `${tempDir}/${CUSTOM_ASSETS_EXPORT_DIR}`
+    if (!this.fileExistsSafe(assetsRoot)) {
+      return
+    }
+
+    // 1. 恢复自定义衬线字体
+    const serifSrcDir = `${assetsRoot}/serif_font`
+    if (this.fileExistsSafe(serifSrcDir)) {
+      for (let i = 0; i < SERIF_FONT_ASSET_FILES.length; i++) {
+        const fileName = SERIF_FONT_ASSET_FILES[i]
+        const srcPath = `${serifSrcDir}/${fileName}`
+        if (this.fileExistsSafe(srcPath)) {
+          try {
+            await fileIo.copyFile(srcPath, `${this.context.filesDir}/${fileName}`)
+          } catch (_err) {
+          }
+        }
+      }
+    }
+
+    // 2. 恢复 MiMo TTS 参考音频
+    const voiceSrc = `${assetsRoot}/${MIMO_VOICE_SAMPLE_FILE}`
+    if (this.fileExistsSafe(voiceSrc)) {
+      try {
+        await fileIo.copyFile(voiceSrc, `${this.context.filesDir}/${MIMO_VOICE_SAMPLE_FILE}`)
+      } catch (_err) {
+      }
+    }
+
+    // 3. 恢复 Ditto 本地上传附件
+    const dittoSrcDir = `${assetsRoot}/${DITTO_FILES_DIR_NAME}`
+    if (this.fileExistsSafe(dittoSrcDir)) {
+      const dittoDestDir = `${this.context.filesDir}/${DITTO_FILES_DIR_NAME}`
+      this.ensureDirectory(dittoDestDir)
+      try {
+        const entries = fileIo.listFileSync(dittoSrcDir)
+        for (let i = 0; i < entries.length; i++) {
+          const entry = entries[i]
+          if (entry === '.' || entry === '..' || entry.includes('/') || entry.includes('\\')) {
+            continue
+          }
+          const srcPath = `${dittoSrcDir}/${entry}`
+          try {
+            if (fileIo.statSync(srcPath).isFile()) {
+              await fileIo.copyFile(srcPath, `${dittoDestDir}/${entry}`)
+            }
+          } catch (_entryErr) {
+          }
+        }
+      } catch (_err) {
+      }
+    }
+  }
+
+  private readFileBytesSafe(filePath: string): Uint8Array | null {
+    try {
+      const file = fileIo.openSync(filePath, fileIo.OpenMode.READ_ONLY)
+      try {
+        const stat = fileIo.statSync(file.fd)
+        const buffer = new ArrayBuffer(stat.size)
+        if (stat.size > 0) {
+          fileIo.readSync(file.fd, buffer)
+        }
+        return new Uint8Array(buffer)
+      } finally {
+        fileIo.closeSync(file)
+      }
+    } catch (_error) {
+      return null
     }
   }
 
