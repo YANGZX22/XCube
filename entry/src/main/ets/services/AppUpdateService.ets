@@ -67,10 +67,14 @@ function formatReleaseNotesPlainText(markdown: string): string {
 
   for (let i = 0; i < rawLines.length; i++) {
     let line = rawLines[i].trim()
-    // 跳过 GitHub Alert 标记行（如 > [!Note]）和纯 HTML 徽章行
-    if (/^>\s*\[![^\]]+\]\s*$/i.test(line)) {
+    // 跳过或清理自定义引用框 / GitHub Alert 标记头（如 > [!IMPORTANT]- 标题）
+    if (/^>\s*\[![^\]]+\][+-]?\s*$/i.test(line)) {
       continue
     }
+    line = line.replace(
+      /^>\s*\[!(?:IMPORTANT|NOTE|FIRST|SECOND|THIRD|NOTDO|SUMMARY|TIP|WARNING|CAUTION)\][+-]?\s*/i,
+      ''
+    )
     line = line.replace(/^>\s?/, '')
     line = line.replace(/<[^>]+>/g, '')
     line = line.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')

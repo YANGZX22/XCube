@@ -1,56 +1,30 @@
 import { webview } from '@kit.ArkWeb'
-import { ReasoningLevel } from '../models/ChatModels'
 import { getAppUiState } from '../state/AppUiState'
-import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
 import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
 import { KnowledgeFileType } from '../utils/KnowledgeFileCatalog'
 import { NavIconKey } from '../config/NavIconConfig'
 import { SettingsIconKey } from '../config/SettingsIconConfig'
-import { ReasoningEffortIcon } from './chat/ReasoningEffortIcon'
 import { ConversationIcon } from './ConversationIcon'
 import { KnowledgeFileIcon } from './KnowledgeFileIcon'
 import { NavIcon } from './NavIcon'
 import { SettingsIcon } from './SettingsIcon'
-import { ImmersiveInputSurface } from './ImmersiveInputSurface'
 import { InteractiveMaterialButton } from './InteractiveMaterialButton'
 
-export const WHATS_NEW_TARGET_VERSION: string = '2.2.20'
+export const WHATS_NEW_TARGET_VERSION: string = '2.3.0'
+export const WHATS_NEW_SHOWN_TOKEN: string = '2.3.0#1'
 
 const SLIDE_COUNT: number = 4
 const SLIDE_DOT_INDICES: number[] = [0, 1, 2, 3]
-const MAX_REASONING_OPTIONS: string[] = [
-  ReasoningLevel.MINIMAL,
-  ReasoningLevel.LOW,
-  ReasoningLevel.MEDIUM,
-  ReasoningLevel.HIGH,
-  ReasoningLevel.XHIGH,
-  ReasoningLevel.MAX
-]
-const WELCOME_PROMPTS_ZH: string[] = [
-  '帮我规划一次周末短途旅行',
-  '用通俗易懂的方式解释黑洞',
-  '写一封得体的项目跟进邮件',
-  '把我的笔记整理成要点总结'
-]
-const WELCOME_PROMPTS_EN: string[] = [
-  'Plan a weekend in Lisbon',
-  'Explain black holes simply',
-  'Draft a friendly follow-up email',
-  'Turn my notes into a summary'
-]
-const WELCOME_ASK_REVEAL_SEC: number = 3.25
-const WELCOME_TYPE_START_SEC: number = 4.2
-const WELCOME_SLOT_SEC: number = 6.0
-const WELCOME_SENT_SEC: number = 4.6
-const WELCOME_GONE_SEC: number = 5.2
 
-interface WelcomeAskRect {
-  top?: number
-  left?: number
-  width?: number
-  height?: number
-}
+const INTRO_GROUND_LIGHT: string = '#D8D5CF'
+const INTRO_GROUND_DARK: string = '#1A1722'
+const INTRO_INK_LIGHT: string = '#2B2731'
+const INTRO_INK_DARK: string = '#F2EFF8'
+const INTRO_MARK_LIGHT: string = '#62558F'
+const INTRO_MARK_DARK: string = '#B9ABE8'
+const INTRO_DOT_INACTIVE_LIGHT: string = '#3D2B2731'
+const INTRO_DOT_INACTIVE_DARK: string = '#42F2EFF8'
 
 @ComponentV2
 export struct WhatsNewSheet {
@@ -61,30 +35,48 @@ export struct WhatsNewSheet {
 
   @Local private currentIndex: number = 0
   @Local private iconsSlidePlayTick: number = 0
-  @Local private welcomeAskTopVp: number = 0
-  @Local private welcomeAskWidthVp: number = 0
-  @Local private welcomeAskVisible: boolean = false
-  @Local private welcomeTypedText: string = ''
-  @Local private welcomeShowPlaceholder: boolean = true
-  @Local private welcomeCaretVisible: boolean = true
-  @Local private welcomeSendActive: boolean = false
-  @Local private welcomeTextOffsetY: number = 0
-  @Local private welcomeTextOpacity: number = 1
-  @Local private welcomeSendScale: number = 1
-  @Local private welcomeSendIconTrigger: number = 0
+  @Local private primaryButtonWidthVp: number = 0
+  @Local private isWelcomeWebRevealed: boolean = false
   private swiperController: SwiperController = new SwiperController()
   private welcomeWebController: webview.WebviewController = new webview.WebviewController()
   private isWelcomeWebReady: boolean = false
-  private welcomeTimerId: number = -1
-  private welcomeAnchorStartMs: number = 0
-  private welcomePausedElapsedMs: number = 0
-  private welcomePaused: boolean = false
-  private welcomeHostWidthVp: number = 0
-  private lastWelcomeSendActive: boolean = false
+  private welcomeRevealTimerId: number = -1
+  private welcomeFallbackTimerId: number = -1
+
+  aboutToAppear(): void {
+    this.welcomeFallbackTimerId = setTimeout((): void => {
+      this.welcomeFallbackTimerId = -1
+      this.isWelcomeWebRevealed = true
+    }, 450)
+  }
 
   aboutToDisappear(): void {
-    this.stopWelcomeInputTicker()
+    if (this.welcomeRevealTimerId !== -1) {
+      clearTimeout(this.welcomeRevealTimerId)
+      this.welcomeRevealTimerId = -1
+    }
+    if (this.welcomeFallbackTimerId !== -1) {
+      clearTimeout(this.welcomeFallbackTimerId)
+      this.welcomeFallbackTimerId = -1
+    }
     this.runWelcomeScript('window.__welcomeDestroy && window.__welcomeDestroy()')
+  }
+
+  private scheduleRevealWelcomeWeb(delayMs: number): void {
+    if (this.isWelcomeWebRevealed) {
+      return
+    }
+    if (this.welcomeRevealTimerId !== -1) {
+      clearTimeout(this.welcomeRevealTimerId)
+    }
+    this.welcomeRevealTimerId = setTimeout((): void => {
+      this.welcomeRevealTimerId = -1
+      if (this.welcomeFallbackTimerId !== -1) {
+        clearTimeout(this.welcomeFallbackTimerId)
+        this.welcomeFallbackTimerId = -1
+      }
+      this.isWelcomeWebRevealed = true
+    }, delayMs)
   }
 
   private runWelcomeScript(script: string): void {
@@ -97,167 +89,40 @@ export struct WhatsNewSheet {
     }
   }
 
-  private syncWelcomeAskRect(): void {
+  private configureWelcomeIntro(replayOnReady: boolean = false): void {
+    const safeVersion = this.versionName.trim().length > 0 ? this.versionName.trim() : WHATS_NEW_TARGET_VERSION
+    const titleLiteral = JSON.stringify(`XCube ${safeVersion}`)
+    const script =
+      `window.__welcomeConfigure && window.__welcomeConfigure({` +
+      `title: ${titleLiteral}, dark: ${this.isDarkMode ? 'true' : 'false'}, replay: ${replayOnReady ? 'true' : 'false'}})`
     if (!this.isWelcomeWebReady) {
       return
     }
     try {
-      this.welcomeWebController.runJavaScript(
-        'window.__welcomeGetAskRect ? window.__welcomeGetAskRect() : ""',
-        (_error, result: string): void => {
-          if (!result || result === '""' || result === 'null') {
-            return
-          }
-          try {
-            let decoded: string = result
-            if (decoded.startsWith('"')) {
-              decoded = JSON.parse(decoded) as string
-            }
-            const parsed = JSON.parse(decoded) as WelcomeAskRect
-            if (typeof parsed.top === 'number' && Number.isFinite(parsed.top) && parsed.top > 0) {
-              this.welcomeAskTopVp = parsed.top
-            }
-            if (typeof parsed.width === 'number' && Number.isFinite(parsed.width) && parsed.width > 120) {
-              this.welcomeAskWidthVp = parsed.width
-            }
-          } catch (_parseErr) {
-          }
+      this.welcomeWebController.runJavaScript(script).then((): void => {
+        if (replayOnReady) {
+          this.scheduleRevealWelcomeWeb(60)
         }
-      )
-    } catch (_err) {
-    }
-  }
-
-  private get resolvedWelcomeAskTopVp(): number {
-    if (this.welcomeAskTopVp > 0) {
-      return this.welcomeAskTopVp
-    }
-    return Math.round(this.sheetHeightVp * 0.56)
-  }
-
-  private get resolvedWelcomeAskWidthVp(): number {
-    if (this.welcomeAskWidthVp > 120) {
-      return this.welcomeAskWidthVp
-    }
-    const maxAvail = this.welcomeHostWidthVp > 44 ? this.welcomeHostWidthVp - 44 : 320
-    return Math.min(460, maxAvail)
-  }
-
-  private get welcomeSendButtonMaterialColor(): ResourceColor {
-    return withColorAlpha(getAppUiState().themeUserBubble, '40')
-  }
-
-  private resetWelcomeInputAnimation(): void {
-    this.welcomeAnchorStartMs = Date.now()
-    this.welcomePausedElapsedMs = 0
-    this.welcomePaused = false
-    this.welcomeAskVisible = false
-    this.welcomeTypedText = ''
-    this.welcomeShowPlaceholder = true
-    this.welcomeCaretVisible = true
-    this.welcomeSendActive = false
-    this.lastWelcomeSendActive = false
-    this.welcomeTextOffsetY = 0
-    this.welcomeTextOpacity = 1
-    this.welcomeSendScale = 1
-    this.startWelcomeInputTicker()
-  }
-
-  private startWelcomeInputTicker(): void {
-    if (this.welcomeTimerId !== -1) {
-      return
-    }
-    if (this.welcomeAnchorStartMs <= 0) {
-      this.welcomeAnchorStartMs = Date.now()
-    }
-    this.welcomeTimerId = setInterval((): void => {
-      this.stepWelcomeInputAnimation()
-    }, 50)
-  }
-
-  private stopWelcomeInputTicker(): void {
-    if (this.welcomeTimerId !== -1) {
-      clearInterval(this.welcomeTimerId)
-      this.welcomeTimerId = -1
-    }
-  }
-
-  private stepWelcomeInputAnimation(): void {
-    if (this.welcomePaused) {
-      return
-    }
-    const elapsedSec = Math.max(0, (Date.now() - this.welcomeAnchorStartMs) / 1000)
-    if (!this.welcomeAskVisible && elapsedSec >= WELCOME_ASK_REVEAL_SEC) {
-      try {
-        this.getUIContext().animateTo({ duration: 760, curve: Curve.EaseOut }, (): void => {
-          this.welcomeAskVisible = true
-        })
-      } catch (_err) {
-        this.welcomeAskVisible = true
+      }).catch((): void => {
+        if (replayOnReady) {
+          this.scheduleRevealWelcomeWeb(60)
+        }
+      })
+    } catch (_error) {
+      if (replayOnReady) {
+        this.scheduleRevealWelcomeWeb(60)
       }
     }
-
-    const blinkOn = Math.floor(elapsedSec * 2) % 2 === 0
-    if (blinkOn !== this.welcomeCaretVisible) {
-      this.welcomeCaretVisible = blinkOn
-    }
-
-    const isZh = pickLocalizedText('1', '0') === '1'
-    const prompts = isZh ? WELCOME_PROMPTS_ZH : WELCOME_PROMPTS_EN
-    let text = ''
-    let go = 0
-    let isEmpty = false
-    if (elapsedSec < WELCOME_TYPE_START_SEC) {
-      isEmpty = true
-    } else {
-      const slotIndex = Math.floor((elapsedSec - WELCOME_TYPE_START_SEC) / WELCOME_SLOT_SEC)
-      const u = elapsedSec - WELCOME_TYPE_START_SEC - slotIndex * WELCOME_SLOT_SEC
-      const prompt = prompts[slotIndex % prompts.length]
-      const charInterval = isZh ? 0.08 : 0.045
-      if (u < WELCOME_SENT_SEC) {
-        text = prompt.slice(0, Math.floor(u / charInterval))
-      } else if (u < WELCOME_GONE_SEC) {
-        text = prompt
-        go = (u - WELCOME_SENT_SEC) / (WELCOME_GONE_SEC - WELCOME_SENT_SEC)
-      } else {
-        isEmpty = true
-      }
-    }
-
-    const outProgress = go > 0 ? 1 - Math.pow(1 - go, 3) : 0
-    const nextSendActive = text.length > 0 && go < 0.5
-    if (nextSendActive !== this.lastWelcomeSendActive) {
-      this.lastWelcomeSendActive = nextSendActive
-      this.welcomeSendIconTrigger += 1
-    }
-    this.welcomeTypedText = text
-    this.welcomeShowPlaceholder = isEmpty
-    this.welcomeSendActive = nextSendActive
-    this.welcomeTextOffsetY = go > 0 ? -14 * outProgress : 0
-    this.welcomeTextOpacity = go > 0 ? Math.max(0, 1 - outProgress) : 1
-    this.welcomeSendScale = go > 0 && go < 0.5 ? 1 - 0.12 * Math.sin(go * Math.PI * 2) : 1
   }
 
   private replayWelcomeIntro(): void {
     this.runWelcomeScript('window.__welcomeReplay && window.__welcomeReplay()')
-    this.syncWelcomeAskRect()
-    this.resetWelcomeInputAnimation()
   }
 
   private syncWelcomePlayback(activeIndex: number): void {
     if (activeIndex === 0) {
-      if (this.welcomePaused) {
-        this.welcomeAnchorStartMs = Date.now() - this.welcomePausedElapsedMs
-        this.welcomePaused = false
-      }
-      this.startWelcomeInputTicker()
       this.runWelcomeScript('window.__welcomePlay && window.__welcomePlay()')
     } else {
-      if (!this.welcomePaused && this.welcomeAnchorStartMs > 0) {
-        this.welcomePausedElapsedMs = Date.now() - this.welcomeAnchorStartMs
-      }
-      this.welcomePaused = true
-      this.stopWelcomeInputTicker()
       this.runWelcomeScript('window.__welcomePause && window.__welcomePause()')
     }
   }
@@ -301,8 +166,43 @@ export struct WhatsNewSheet {
     return this.isDarkMode ? '#24FFFFFF' : '#14000000'
   }
 
+  private get introGroundColor(): string {
+    return this.isDarkMode ? INTRO_GROUND_DARK : INTRO_GROUND_LIGHT
+  }
+
   private get dotInactiveColor(): string {
+    if (this.currentIndex === 0) {
+      return this.isDarkMode ? INTRO_DOT_INACTIVE_DARK : INTRO_DOT_INACTIVE_LIGHT
+    }
     return this.isDarkMode ? '#30FFFFFF' : '#1F000000'
+  }
+
+  private get dotActiveColor(): string {
+    return this.isDarkMode ? INTRO_MARK_DARK : INTRO_MARK_LIGHT
+  }
+
+  private get primaryActionTextColor(): string {
+    return this.isDarkMode ? INTRO_MARK_DARK : INTRO_MARK_LIGHT
+  }
+
+  private get closeIconColor(): string {
+    if (this.currentIndex === 0) {
+      return this.isDarkMode ? INTRO_INK_DARK : INTRO_INK_LIGHT
+    }
+    return this.themeTextPrimary
+  }
+
+  private get sheetHeightVp(): number {
+    const windowHeight = getAppUiState().windowHeightVp
+    const target = 560
+    if (windowHeight > 0) {
+      return Math.min(Math.max(460, Math.floor(windowHeight * 0.84)), target)
+    }
+    return target
+  }
+
+  private get bottomFooterPaddingVp(): number {
+    return Math.max(16, this.bottomInsetVp + 10)
   }
 
   @Builder
@@ -672,138 +572,15 @@ export struct WhatsNewSheet {
     .width('100%')
   }
 
-  private get sheetHeightVp(): number {
-    const windowHeight = getAppUiState().windowHeightVp
-    const target = 560
-    if (windowHeight > 0) {
-      return Math.min(Math.max(460, Math.floor(windowHeight * 0.84)), target)
-    }
-    return target
-  }
-
-  private get bottomFooterPaddingVp(): number {
-    return Math.max(16, this.bottomInsetVp + 10)
-  }
-
-  @Builder
-  private WelcomeImmersiveInputBar() {
-    Column() {
-      ImmersiveInputSurface({
-        minSurfaceHeight: 52,
-        maxSurfaceHeight: 52,
-        cornerRadius: 26,
-        applyShadow: true
-      }) {
-        Row({ space: 8 }) {
-          // 左侧使用最高推理档位（MAX）实装动态图标
-          Stack({ alignContent: Alignment.Center }) {
-            ReasoningEffortIcon({
-              level: ReasoningLevel.MAX,
-              options: MAX_REASONING_OPTIONS,
-              iconSize: 24,
-              animated: this.currentIndex === 0
-            })
-          }
-          .width(28)
-          .height(28)
-          .margin({ left: 4 })
-          .flexShrink(0)
-
-          // 打字提示词展示区
-          Stack({ alignContent: Alignment.Start }) {
-            if (this.welcomeShowPlaceholder) {
-              Text(pickLocalizedText('给 XCube 发消息', 'Message XCube'))
-                .fontSize(15)
-                .fontColor(this.themeTextSecondary)
-                .opacity(0.75)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-            } else {
-              Row({ space: 1 }) {
-                Text(this.welcomeTypedText)
-                  .fontSize(15)
-                  .fontColor(this.themeTextPrimary)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .translate({ y: this.welcomeTextOffsetY })
-                  .opacity(this.welcomeTextOpacity)
-                  .flexShrink(1)
-
-                if (this.welcomeTextOpacity > 0.6) {
-                  Row()
-                    .width(2)
-                    .height(17)
-                    .borderRadius(1)
-                    .backgroundColor('#7C5CFF')
-                    .opacity(this.welcomeCaretVisible ? 1 : 0)
-                }
-              }
-              .width('100%')
-              .alignItems(VerticalAlign.Center)
-            }
-          }
-          .layoutWeight(1)
-          .height(36)
-          .clip(true)
-
-          // 右侧发送按钮：复用 ChatInputBar 同款 InteractiveMaterialButton + paperplane 动效
-          Stack() {
-            InteractiveMaterialButton({
-              surfaceWidth: 40,
-              surfaceHeight: 40,
-              buttonType: ButtonType.Circle,
-              interactive: true,
-              materialColor: this.welcomeSendButtonMaterialColor,
-              onActivate: (): void => {
-                this.replayWelcomeIntro()
-              }
-            }) {
-              Stack({ alignContent: Alignment.Center }) {
-                SymbolGlyph(this.welcomeSendActive
-                  ? $r('sys.symbol.paperplane_fill')
-                  : $r('sys.symbol.paperplane'))
-                  .fontSize(20)
-                  .fontColor([this.welcomeSendActive ? this.themePrimary : this.themeTextSecondary])
-                  .symbolEffect(
-                    new ScaleSymbolEffect(EffectScope.WHOLE),
-                    this.welcomeSendIconTrigger
-                  )
-              }
-              .width(40)
-              .height(40)
-            }
-          }
-          .width(40)
-          .height(40)
-          .scale({ x: this.welcomeSendScale, y: this.welcomeSendScale })
-          .clip(false)
-          .flexShrink(0)
-        }
-        .width('100%')
-        .height(52)
-        .padding({ left: 10, right: 6 })
-        .alignItems(VerticalAlign.Center)
-      }
-    }
-    .width(this.resolvedWelcomeAskWidthVp)
-    .position({ x: '50%', y: this.resolvedWelcomeAskTopVp })
-    .translate({
-      x: '-50%',
-      y: this.welcomeAskVisible ? 0 : 16
-    })
-    .opacity(this.welcomeAskVisible ? 1 : 0)
-    .clip(false)
-    .zIndex(4)
-  }
-
   @Builder
   private WelcomeCoverSlide() {
-    // 第一页铺满整个弹窗：全尺寸透明承载动画背景，叠加与 ChatPage 一致的原生沉浸光感输入框
     Stack({ alignContent: Alignment.TopStart }) {
       Web({ src: $rawfile('welcome-intro.html'), controller: this.welcomeWebController })
         .width('100%')
         .height('100%')
-        .backgroundColor(Color.Transparent)
+        .backgroundColor(this.introGroundColor)
+        .darkMode(this.isDarkMode ? WebDarkMode.On : WebDarkMode.Off)
+        .forceDarkAccess(false)
         .javaScriptAccess(true)
         .fileAccess(true)
         .domStorageAccess(false)
@@ -817,33 +594,22 @@ export struct WhatsNewSheet {
         })
         .onPageEnd(() => {
           this.isWelcomeWebReady = true
-          const isZh = pickLocalizedText('1', '0') === '1'
-          this.runWelcomeScript(
-            `window.__welcomeConfigure && window.__welcomeConfigure({` +
-            `title: 'XCube ${this.versionName}', shortName: 'XCube', ` +
-            `dark: ${this.isDarkMode ? 'true' : 'false'}, zh: ${isZh ? 'true' : 'false'}})`
-          )
-          this.syncWelcomeAskRect()
-          this.resetWelcomeInputAnimation()
+          this.configureWelcomeIntro(!this.isWelcomeWebRevealed)
           this.syncWelcomePlayback(this.currentIndex)
-          setTimeout((): void => {
-            this.syncWelcomeAskRect()
-          }, 180)
         })
 
-      this.WelcomeImmersiveInputBar()
+      // 遮罩盖住 ArkWeb 首次初始化时的瞬时白底纹理，待深/浅主题与首帧绘制完成后平滑消隐
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.introGroundColor)
+        .opacity(this.isWelcomeWebRevealed ? 0 : 1)
+        .animation({ duration: 180, curve: Curve.EaseOut })
+        .hitTestBehavior(HitTestMode.None)
     }
     .width('100%')
     .height('100%')
-    .onAreaChange((_oldArea: Area, newArea: Area): void => {
-      const width = Number(newArea.width)
-      if (Number.isFinite(width) && width > 0) {
-        this.welcomeHostWidthVp = width
-      }
-      if (this.isWelcomeWebReady) {
-        this.syncWelcomeAskRect()
-      }
-    })
+    .backgroundColor(this.introGroundColor)
     .onClick(() => {
       this.replayWelcomeIntro()
     })
@@ -915,7 +681,7 @@ export struct WhatsNewSheet {
       }) {
         SymbolGlyph($r('sys.symbol.xmark'))
           .fontSize(15)
-          .fontColor([this.themeTextPrimary])
+          .fontColor([this.closeIconColor])
       }
 
       if (this.currentIndex > 0) {
@@ -942,7 +708,6 @@ export struct WhatsNewSheet {
 
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
-      // 全弹窗铺满轮播：第一页动画延伸至整个弹窗四边，其余页面按安全边距整齐排布
       Swiper(this.swiperController) {
         this.WelcomeCoverSlide()
         this.SlidePage(
@@ -980,7 +745,6 @@ export struct WhatsNewSheet {
 
       this.FloatingTopBar()
 
-      // 悬浮底栏：第一页轻盈叠在点阵海上方，其余页紧贴卡片下方
       Column({ space: 12 }) {
         Row({ space: 6 }) {
           ForEach(SLIDE_DOT_INDICES, (dotIndex: number) => {
@@ -988,7 +752,7 @@ export struct WhatsNewSheet {
               .width(this.currentIndex === dotIndex ? 22 : 6)
               .height(6)
               .borderRadius(3)
-              .backgroundColor(this.currentIndex === dotIndex ? this.themePrimary : this.dotInactiveColor)
+              .backgroundColor(this.currentIndex === dotIndex ? this.dotActiveColor : this.dotInactiveColor)
               .animation({ duration: 220, curve: Curve.EaseOut })
               .onClick(() => {
                 this.swiperController.changeIndex(dotIndex, true)
@@ -997,21 +761,43 @@ export struct WhatsNewSheet {
         }
         .justifyContent(FlexAlign.Center)
 
-        Button(
-          this.currentIndex < SLIDE_COUNT - 1
-            ? pickLocalizedText('继续', 'Next')
-            : pickLocalizedText('开始体验', 'Get Started'),
-          { type: ButtonType.Capsule, stateEffect: true }
-        )
-          .width('100%')
-          .height(44)
-          .fontSize(15)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Color.White)
-          .backgroundColor(this.themePrimary)
-          .onClick(() => {
-            this.handlePrimaryAction()
-          })
+        Stack({ alignContent: Alignment.Center }) {
+          if (this.primaryButtonWidthVp > 0) {
+            InteractiveMaterialButton({
+              surfaceWidth: this.primaryButtonWidthVp,
+              surfaceHeight: 44,
+              cornerRadius: 22,
+              buttonType: ButtonType.Capsule,
+              interactive: true,
+              materialColor: Color.Transparent,
+              applyShadow: true,
+              accessibilityLabel: this.currentIndex < SLIDE_COUNT - 1
+                ? pickLocalizedText('继续', 'Next')
+                : pickLocalizedText('开始体验', 'Get Started'),
+              onActivate: (): void => {
+                this.handlePrimaryAction()
+              }
+            }) {
+              Text(
+                this.currentIndex < SLIDE_COUNT - 1
+                  ? pickLocalizedText('继续', 'Next')
+                  : pickLocalizedText('开始体验', 'Get Started')
+              )
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.primaryActionTextColor)
+            }
+          }
+        }
+        .width('100%')
+        .height(44)
+        .clip(false)
+        .onSizeChange((_oldSize: SizeOptions, newSize: SizeOptions): void => {
+          const w = Number(newSize.width)
+          if (Number.isFinite(w) && w > 0 && Math.abs(w - this.primaryButtonWidthVp) > 0.1) {
+            this.primaryButtonWidthVp = w
+          }
+        })
       }
       .width('100%')
       .padding({

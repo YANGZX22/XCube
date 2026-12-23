@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.zixiao.xcube",
     "vendor": "Zixiao",
-    "versionCode": 2002020,
-    "versionName": "2.2.20",
+    "versionCode": 2003000,
+    "versionName": "2.3.0",
     "icon": "$media:layered_image",
     "label": "$string:app_name"
   }
