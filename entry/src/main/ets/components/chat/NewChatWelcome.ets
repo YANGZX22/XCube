@@ -1,13 +1,17 @@
 import {
   ChatBackgroundPreset,
   ChatBackgroundQuietBox,
-  getChatBackgroundPreset
+  getChatBackgroundPreset,
+  INCOGNITO_LANDSCAPE_QUIET,
+  INCOGNITO_PALETTE,
+  INCOGNITO_PORTRAIT_QUIET
 } from '../../config/ChatBackgroundPresets'
 import { VisualEffectsMode } from '../../models/ThemeColors'
+import { shouldUseLandscapeChatBackground } from '../AppThemeBackgroundLayer'
 import { DailySayingItem, getDailySayingService } from '../../services/DailySayingService'
 import { getAppUiState } from '../../state/AppUiState'
 import { withColorAlpha } from '../../utils/ColorAlphaUtils'
-import { isChineseAppLanguage } from '../../utils/LocalizedTextUtils'
+import { isChineseAppLanguage, pickLocalizedText } from '../../utils/LocalizedTextUtils'
 import {
   ensureManuscriptFonts,
   MANUSCRIPT_BODY_FONT,
@@ -57,6 +61,7 @@ export struct NewChatWelcome {
   @Require @Param openedAt: Date
   @Require @Param variant: number
   @Param greetingName: string = ''
+  @Param isIncognito: boolean = false
   @Param topInset: number = 0
   @Param bottomInset: number = 0
 
@@ -137,7 +142,10 @@ export struct NewChatWelcome {
     return 23
   }
 
-  private resolveQuietBoxFrame(preset: ChatBackgroundPreset): ResolvedQuoteBoxFrame | null {
+  private resolveQuietBoxFrameForBoxes(
+    portraitQuiet: ChatBackgroundQuietBox,
+    landscapeQuiet: ChatBackgroundQuietBox
+  ): ResolvedQuoteBoxFrame | null {
     const uiState = getAppUiState()
     const w = this.containerWidthVp > 0 ? this.containerWidthVp : uiState.windowWidthVp
     // 输入法抬起时 KeyboardAvoidMode.RESIZE 会压缩容器高度，但 windowHeightVp 保持不变；
@@ -148,8 +156,8 @@ export struct NewChatWelcome {
     if (w <= 0 || h <= 0) {
       return null
     }
-    const isLandscape = w > h
-    const box: ChatBackgroundQuietBox = isLandscape ? preset.landscapeQuiet : preset.portraitQuiet
+    const isLandscape = shouldUseLandscapeChatBackground(w, h, uiState.windowWidthVp, uiState.windowHeightVp)
+    const box: ChatBackgroundQuietBox = isLandscape ? landscapeQuiet : portraitQuiet
     const horizontalMargin = 20
     const rawWidth = Math.max(200, w * box.w)
     const width = Math.min(rawWidth, Math.max(160, w - horizontalMargin * 2))
@@ -169,6 +177,99 @@ export struct NewChatWelcome {
       width: width,
       height: height
     }
+  }
+
+  private resolveQuietBoxFrame(preset: ChatBackgroundPreset): ResolvedQuoteBoxFrame | null {
+    return this.resolveQuietBoxFrameForBoxes(preset.portraitQuiet, preset.landscapeQuiet)
+  }
+
+  @Builder
+  private IncognitoNoticeBody() {
+    Column({ space: 10 }) {
+      Row({ space: 6 }) {
+        SymbolGlyph($r('sys.symbol.private_browsing_mode'))
+          .fontSize(13)
+          .fontColor([INCOGNITO_PALETTE.accent])
+
+        Text(pickLocalizedText('无痕对话 · 离开即销毁', 'Incognito · Destroyed on leave'))
+          .fontFamily(MANUSCRIPT_BODY_FONT)
+          .fontSize(11.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(INCOGNITO_PALETTE.accent)
+      }
+      .padding({ left: 11, right: 12, top: 5, bottom: 5 })
+      .borderRadius(999)
+      .backgroundColor(withColorAlpha(INCOGNITO_PALETTE.accent, '1A'))
+      .border({ width: 0.6, color: withColorAlpha(INCOGNITO_PALETTE.accent, '38') })
+      .margin({ bottom: 4 })
+
+      Text(pickLocalizedText(
+        '天空没有留下翅膀的痕迹，但我已经飞过。',
+        'I leave no trace of wings in the air, but I am glad I have had my flight.'
+      ))
+        .fontFamily(MANUSCRIPT_HEADING_FONT)
+        .fontSize(21)
+        .lineHeight(31)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(INCOGNITO_PALETTE.ink)
+        .textAlign(TextAlign.Center)
+        .maxLines(4)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+      Text(pickLocalizedText('— 泰戈尔《飞鸟集》', '— Rabindranath Tagore'))
+        .fontFamily(MANUSCRIPT_BODY_FONT)
+        .fontSize(13)
+        .lineHeight(19)
+        .fontColor(withColorAlpha(INCOGNITO_PALETTE.ink, 'B3'))
+        .textAlign(TextAlign.Center)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .width('100%')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
+  private IncognitoWelcome() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      if (this.resolveQuietBoxFrameForBoxes(INCOGNITO_PORTRAIT_QUIET, INCOGNITO_LANDSCAPE_QUIET) !== null) {
+        Column() {
+          this.IncognitoNoticeBody()
+        }
+        .width(this.resolveQuietBoxFrameForBoxes(INCOGNITO_PORTRAIT_QUIET, INCOGNITO_LANDSCAPE_QUIET)!.width)
+        .height(this.resolveQuietBoxFrameForBoxes(INCOGNITO_PORTRAIT_QUIET, INCOGNITO_LANDSCAPE_QUIET)!.height)
+        .position({
+          x: this.resolveQuietBoxFrameForBoxes(INCOGNITO_PORTRAIT_QUIET, INCOGNITO_LANDSCAPE_QUIET)!.left,
+          y: this.resolveQuietBoxFrameForBoxes(INCOGNITO_PORTRAIT_QUIET, INCOGNITO_LANDSCAPE_QUIET)!.top
+        })
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+      } else {
+        Column() {
+          this.IncognitoNoticeBody()
+        }
+        .width('100%')
+        .height('100%')
+        .padding({ left: 28, right: 28, top: this.topInset, bottom: this.bottomInset })
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .clip(true)
+    .onSizeChange((_old: SizeOptions, size: SizeOptions): void => {
+      const nextW = Number(size.width)
+      const nextH = Number(size.height)
+      if (Math.abs(nextW - this.containerWidthVp) > 1) {
+        this.containerWidthVp = nextW
+      }
+      if (Math.abs(nextH - this.containerHeightVp) > 1) {
+        this.containerHeightVp = nextH
+      }
+    })
+    .hitTestBehavior(HitTestMode.None)
   }
 
   @Builder
@@ -243,7 +344,9 @@ export struct NewChatWelcome {
   }
 
   build() {
-    if (this.getActivePreset() !== undefined) {
+    if (this.isIncognito) {
+      this.IncognitoWelcome()
+    } else if (this.getActivePreset() !== undefined) {
       this.IllustratedQuoteWelcome(this.getActivePreset()!)
     } else {
       Column({ space: 12 }) {

@@ -10,20 +10,20 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/HarmonyOS-7_(API_26)-4285F4" alt="HarmonyOS 7" />
-  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.2.20-2ea44f" alt="Version 2.2.20" /></a>
-  <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.20-2ea44f" alt="XCube public testing group" /></a>
+  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/version-2.3.0-2ea44f" alt="Version 2.3.0" /></a>
+  <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.3.0-2ea44f" alt="XCube public testing group" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
 </p>
 
 <p align="center">
-  <a href="./README.zh-CN.md">简体中文</a> · <a href="#features">Features</a> · <a href="#built-in-tools">Built-in Tools</a> · <a href="#getting-started">Getting Started</a> · <a href="./CHANGELOG.md">Changelog</a>
+  <a href="./README.zh-CN.md">简体中文</a> · <a href="#ditto--proactive-ai-companion">Ditto</a> · <a href="#features">Features</a> · <a href="#built-in-tools">Built-in Tools</a> · <a href="#getting-started">Getting Started</a> · <a href="./CHANGELOG.md">Changelog</a>
 </p>
 
 > [!CAUTION]
 > Huawei AppGallery has upgraded invitation testing links to public testing group links. Join the testing group via:
 >
 > <p align="center">
-> <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.20-2ea44f" alt="XCube public testing group" /></a>
+> <a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.3.0-2ea44f" alt="XCube public testing group" /></a>
 > </p>
 >
 > You can install `AppTest` by:
@@ -47,40 +47,63 @@
   </picture>
 </p>
 
+## Latest Screenshots
+
+<p align="center">
+  <img alt="XCube — One Space, Three Forms" src="docs/assets/xcube-showcase-en.png" width="100%" />
+</p>
+
+## Ditto — Proactive AI Companion
+
+**Ditto** is XCube's built-in proactive AI companion, designed to quietly look after the things you care about without interrupting your flow.
+
+- **Three modes of care** — Create **AI Care** watches (continuously follow news, markets, or ongoing topics, prepare briefings or drafts ahead of time, and let the model judge when an update truly warrants a nudge), **Simple Reminders** (local scheduled reminders for one-time, daily, weekday, weekly, or monthly cadences with automatic cleanup of finished one-shots), and **Countdowns** (quick presets or custom durations).
+- **Calm pacing & budget control** — Configure a dedicated Ditto model, custom check-in intervals, daily Token budgets with live usage progress, and one-tap manual organize right from Ditto's desk.
+- **Summon from anywhere** — Ask your assistant inside any conversation to hand off a reminder or AI watch directly to Ditto; unread Ditto cards pin cleanly to the top of your conversation list and tablet sidebar.
+- **Restrained & privacy-first** — Optional access to conversations, email, knowledge base, or local files is strictly **read-only**—Ditto never sends external messages on your behalf. Lock-screen notifications stay discreet (`"You have a new unread message"`) and support one-tap **Mark as Read** directly from the shade.
+
 ## Features
 
-Built entirely in native ArkTS, XCube brings multi-model chat, autonomous agent workflows, local workspaces, and system integrations into a single HarmonyOS app.
+Built entirely in native ArkTS, XCube brings multi-model chat, autonomous agent workflows, stateful local workspaces, and deep HarmonyOS multi-form-factor craft into a single app.
+
+### Adaptive Form Factors & Visual Craft
+- **One Space, Three Forms** — Native responsive layouts for smartphones, dual-fold devices (2-pane workspace with floating collapsed rail), and tri-fold / tablet displays (draggable 2- or 3-pane workbench with live Workspace / Browser side panes).
+- **12 Story Themes & Daily Saying** — Six curated artistic styles × two editions (**Cut Paper**, **Horizon**, **Botanical**, **Line & Water**, **Punctuation**, **Window Light**) with matched light/dark palettes, aspect-aware portrait & landscape illustrations, paired **Daily Saying** quotes (with optional dynamic refresh), and an optional global theme wallpaper toggle.
+- **Incognito Chat** — One-tap zero-persistence private conversations in a dedicated dark-velvet canvas. Never written to local storage, preserved seamlessly across single/dual/triple-screen folds, and permanently wiped on exit with confirmation.
+- **Immersive Light & Custom Typography** — Independent material presets (Strong / Balanced / Weak), GPU-rendered native dynamic icons with 23 personalized conversation icon categories, and unified custom CJK/Latin fonts (system default, built-in serif, or imported TTF/OTF).
 
 ### Models, Billing & Auto-Configuration
 - **15+ preset providers** — OpenAI, Claude, Gemini, DeepSeek, Grok, Ollama, OpenRouter, SiliconFlow, Qwen, Kimi, Z.ai (Zhipu), Doubao, MiniMax, AiHubMix, and MiMo, plus custom OpenAI (Chat Completions / Responses), Anthropic, and Gemini endpoints.
-- **Reasoning & cost visibility** — Automatic reasoning effort discovery and per-model memory; per-reply timing, token speed, cache hit rate, and estimated cost with calendar-range usage analytics.
-- **Granular billing & balance** — Supports per-model currency, cache-hit/miss rates, peak/off-peak time windows, statutory rest-day off-peak pricing, and concurrent provider balance queries.
+- **Reasoning & cost visibility** — Automatic reasoning effort discovery and per-model memory; per-reply TTFT, token speed, cache hit rate, and estimated cost with calendar-range usage & tool-call analytics.
+- **Granular billing & balance** — Multi-currency pricing, cache-hit/miss rates, peak/off-peak time windows, statutory rest-day off-peak pricing, and concurrent provider balance queries.
 - **One-tap AI setup** — Use **Auto-Fill** in Provider Management (`model-config` skill) to look up and populate max context lengths, pricing, and balance endpoints automatically.
 
 ### Agent Workflows & Workspace
-- **Built-in browser** — Models can browse, click, type, scroll, and inspect pages with explicit approval, seamless human takeover/handback, and safe close guards.
-- **Conversation workspace** — Per-conversation sandboxed file tree (up to 64 files / 512 folders, 16 MiB per file, 32 MiB total) with UTF-8 editing, full code view, and shared Pyodide Python execution. Optional per-conversation **Full Access** allows downloading files and installing compatible packages.
+- **Built-in browser** — Live WebView browsing, interaction, and DOM/resource inspection with explicit approval, automatic user handoff on CAPTCHA / human-verification challenges, seamless takeover/handback, and guarded closing.
+- **Stateful Linux & Python workspace** — Per-conversation sandboxed Linux virtual filesystem and POSIX/Bash shell with built-in CLI tools (`awk`, `jq`, `yq`, `git`, `patch`, `tar`/`zip`, V8 Node.js, SQLite3) plus isolated Pyodide Python execution with system CJK fonts and optional network access.
 - **Parallel sub-agents** — Dispatch up to 3 independent sub-agents with isolated context and search budgets, follow up across multiple rounds via `agentId`, and watch progress in Live Preview.
-- **Local knowledge base (RAG)** — Hybrid keyword + vector retrieval (native ArkData Embedding on 2-in-1 devices, or any OpenAI-compatible embedding model) with built-in DOCX/XLSX parsing, local OCR, and one-tap email import.
-- **Skills & MCP** — Import `SKILL.md`, `.skill`, ZIP, or folders, connect remote Streamable MCP servers, and invoke skills or slash commands (`/models`, `/reasoning`, `/canvas`, `/plan`, `/goal`, `/compact`) directly from the composer.
+- **Local knowledge base (RAG)** — Hybrid keyword + vector retrieval (native ArkData Embedding on 2-in-1 devices, or any OpenAI-compatible embedding model) with built-in DOCX/XLSX/PPTX parsing, local OCR, and one-tap email import.
+- **Skill Tree, online discovery & MCP** — Import single skills or multi-skill **Skill Trees** (`SKILL.md`, `.skill`, ZIP, or folders), let AI search/download/import skills online, connect remote Streamable MCP servers, and invoke skills or slash commands (`/models`, `/reasoning`, `/canvas`, `/plan`, `/goal`, `/compact`, `/skill:`) from the composer.
 
-### Chat Experience, Voice & Visual Craft
+### Chat Experience, Audio, Sharing & Sync
 - **In-flight control** — Send follow-up messages while generating to immediately interrupt reasoning and **steer** the current run, **queue** for later, or choose per send.
-- **Navigation & review** — Conversation sidebar, wheel history overview, step-by-step message jumping, conversation branching, quote annotations, unified image gallery, and independent wrap/line-number toggles for code blocks.
-- **Read aloud & offline ASR** — Four TTS engines (HarmonyOS offline TTS, DeepSeek TTS, MiMo TTS, and ElevenLabs) with chunked streaming cache and a collapsible floating progress bar; local SenseVoice speech recognition.
-- **Immersive Light & Manuscript Mode** — Independent material presets (Strong / Balanced / Weak) with automatic color inversion, an editorial **Manuscript** mode, and AI-designed custom light/dark palettes via the built-in `theme-design` skill.
-- **Sync & privacy** — Local import/export, WebDAV sync, secure asset storage for credentials, and explicit user approval for sensitive tools.
+- **Navigation, pinning & deep links** — Pinned conversations, sidebar & wheel history overview, conversation branching, quote annotations, unified image gallery, and cross-conversation deep links (`read_linked_conversation`) so models can read linked chats on demand.
+- **Editorial sharing** — Redesigned paper-style long-image sharing with full rendering of 8 custom callout blocks, plus clean Markdown-stripped plain-text copy/share and unified multi-select.
+- **Background TTS & offline ASR** — Four TTS engines (HarmonyOS offline TTS, DeepSeek TTS, MiMo TTS, and ElevenLabs) with chunked streaming cache, **background playback, AVSession system media controls & custom album cover**, plus local SenseVoice speech recognition.
+- **v2.0 full sync & native updates** — Redesigned import/export and WebDAV sync backing up chats, pins, knowledge base (auto-reindexed on restore), Python workspaces, icons, custom fonts, Ditto files, and tool analytics; native AppGallery Connect update checks with GitHub Releases fallback.
 
 ## Built-in Tools
 
 | Tool | What it does |
 | --- | --- |
+| **Ditto** | Summon Ditto directly from chat to create AI Care watches, Simple Reminders, or countdowns |
 | **Web Search** | Real-time search via Bing (local), Brave, Tavily, Exa, Bocha, or DeepSeek with configurable per-round budgets |
-| **Built-in Browser** | Live WebView browsing, interaction, DOM/resource inspection, human takeover, and guarded closing |
-| **Workspace (Python)** | Sandboxed file management, UTF-8 editing, Pyodide Python execution, and permissioned downloads/packages |
+| **Built-in Browser** | Live WebView browsing, interaction, DOM/resource inspection, CAPTCHA handoff, human takeover, and guarded closing |
+| **Workspace (Linux / Python)** | Stateful sandboxed Linux/Bash terminal, file management, diff previews, Node.js, and Pyodide Python execution |
 | **Sub-agent** | Parallel multi-round delegation to up to 3 sub-agents with live preview |
-| **Knowledge Search** | On-demand hybrid RAG retrieval over local documents, images, and imported emails |
-| **Skill** | Load user skills on demand plus built-in `theme-design` and `model-config` workflows |
+| **Knowledge Search** | On-demand hybrid RAG retrieval over local documents (PDF/DOCX/XLSX/PPTX), images, and imported emails |
+| **Skill & Skill Tree** | Load user skills / multi-skill trees on demand, discover & import skills online, plus built-in `theme-design` and `model-config` |
+| **Linked Conversation** | Paste a copied conversation link so models can read referenced chat history on demand (`read_linked_conversation`) |
 | **Canvas & Plan Mode** | Shared side-by-side Markdown document (`Canvas`) and persistent model-tracked checklists (`/plan`) |
 | **Context Compaction** | Summarizes earlier turns to reclaim context window space (`/compact`) |
 | **Ask User** | Interactive confirmation card when the model needs clarification |
@@ -100,7 +123,7 @@ Built entirely in native ArkTS, XCube brings multi-model chat, autonomous agent 
 XCube public testing group link:
 
 <p align="center">
-<a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.2.20-2ea44f" alt="XCube public testing group" /></a>
+<a href="https://appgallery.huawei.com/apptest/70LmFQDbucw"><img src="https://img.shields.io/badge/AppTest-2.3.0-2ea44f" alt="XCube public testing group" /></a>
 </p>
 
 You can install `AppTest` by:

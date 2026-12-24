@@ -148,7 +148,11 @@ import {
 import { ChatPageRouteParams } from './chat/ChatPageRouteTypes'
 import { resolveModelSwitchReasoningLevel } from './chat/ChatReasoningStateHelper'
 import { getChatContentMaxWidth, LayoutSizeClass } from '../config/LayoutProfile'
-import { AppThemeBackgroundLayer, getAppPageBackgroundColor } from '../components/AppThemeBackgroundLayer'
+import {
+  AppThemeBackgroundLayer,
+  getAppPageBackgroundColor,
+  hasActiveGlobalThemeBackground
+} from '../components/AppThemeBackgroundLayer'
 import { AppUiState, getAppUiState, observeAppUiState, setAppUiStateValue } from '../state/AppUiState'
 import { applyModelDraft } from '../utils/ModelDraftUtils'
 import { ToolPreviewEntry, buildToolArgumentsPreview } from '../utils/ToolPayloadSummaryUtils'
@@ -231,6 +235,76 @@ const TAG = 'ChatPage'
 // 多实例 ChatPage 切换时引用计数保护 KeyboardAvoidMode.NONE，避免旧页面销毁时把新页面改回 RESIZE/OFFSET 导致双重抬升。
 let activeChatPageKeyboardNoneCount: number = 0
 let savedGlobalKeyboardAvoidMode: KeyboardAvoidMode | undefined = undefined
+
+// 仅保存在内存中：一/二/三屏折叠切换导致 CompactRoot <-> ExpandedRoot 重建 ChatPage 时，
+// 保持当前无痕对话不退出、不闪烁浅色；真正离开或关闭应用时立刻销毁，绝不落盘。
+class IncognitoLayoutHandover {
+  ownerInstanceId: number
+  sourceExpandedLayout: boolean
+  sessionId: string
+  messages: ChatMessage[]
+  inputText: string
+  pendingAttachments: MessageAttachment[]
+  pendingAnnotations: ReplyAnnotation[]
+  isNewEmptySession: boolean
+  reasoningLevel: string
+  currentModelId: string
+  currentProviderId: string
+  assistantId: string
+  assistantName: string
+  assistantAvatarSymbol: string
+  assistantColor: string
+  assistantGreetingName: string
+  transferredVisualOverride: boolean = false
+  cleanupTimerId: number = -1
+
+  constructor(
+    ownerInstanceId: number,
+    sourceExpandedLayout: boolean,
+    sessionId: string,
+    messages: ChatMessage[],
+    inputText: string,
+    pendingAttachments: MessageAttachment[],
+    pendingAnnotations: ReplyAnnotation[],
+    isNewEmptySession: boolean,
+    reasoningLevel: string,
+    currentModelId: string,
+    currentProviderId: string,
+    assistantId: string,
+    assistantName: string,
+    assistantAvatarSymbol: string,
+    assistantColor: string,
+    assistantGreetingName: string
+  ) {
+    this.ownerInstanceId = ownerInstanceId
+    this.sourceExpandedLayout = sourceExpandedLayout
+    this.sessionId = sessionId
+    this.messages = messages
+    this.inputText = inputText
+    this.pendingAttachments = pendingAttachments
+    this.pendingAnnotations = pendingAnnotations
+    this.isNewEmptySession = isNewEmptySession
+    this.reasoningLevel = reasoningLevel
+    this.currentModelId = currentModelId
+    this.currentProviderId = currentProviderId
+    this.assistantId = assistantId
+    this.assistantName = assistantName
+    this.assistantAvatarSymbol = assistantAvatarSymbol
+    this.assistantColor = assistantColor
+    this.assistantGreetingName = assistantGreetingName
+  }
+}
+
+let nextChatPageInstanceId: number = 1
+let activeIncognitoHandover: IncognitoLayoutHandover | null = null
+
+function clearIncognitoLayoutHandover(): void {
+  if (activeIncognitoHandover !== null && activeIncognitoHandover.cleanupTimerId !== -1) {
+    clearTimeout(activeIncognitoHandover.cleanupTimerId)
+    activeIncognitoHandover.cleanupTimerId = -1
+  }
+  activeIncognitoHandover = null
+}
 
 class ProviderModelSelection {
   provider: ModelProvider
@@ -491,6 +565,13 @@ export struct ChatPage {
   }
   // 是否为通过"新建对话"创建的空会话（返回时需要删除）
   @Local private isNewEmptySession: boolean = false
+  // 无痕对话模式：仅限新对话页开启，不落库，离开即销毁并恢复原有主题。
+  @Local private isIncognito: boolean = false
+  private holdsIncognitoVisualOverride: boolean = false
+  private incognitoExitDialogOpen: boolean = false
+  private readonly chatPageInstanceId: number = nextChatPageInstanceId++
+  private mountedInExpandedLayout: boolean = false
+  private pendingIncognitoRestore: IncognitoLayoutHandover | null = null
   // 搜索取消标志（用于取消正在进行的联网查询）
   private isSearchCancelled: boolean = false
   private pendingToolExecutionApprovalResolver: ((result: ToolApprovalResult) => void) | null = null
@@ -766,6 +847,8 @@ export struct ChatPage {
   }
 
   aboutToAppear(): void {
+    this.mountedInExpandedLayout = this.isLandscapeExpandedMode()
+    this.tryClaimIncognitoHandover(this.routeParams ?? this.routeParamsSeed)
     this.getUIContext().getHostContext()?.eventHub.on(MODEL_CONFIG_UPDATED, this.onModelConfigUpdated)
     this.getUIContext().getHostContext()?.eventHub.on(SKILL_CATALOG_UPDATED, this.onSkillCatalogUpdated)
     this.overlayState.onCloseGallery = (): void => this.closeImagePreview()
@@ -948,10 +1031,23 @@ export struct ChatPage {
 
   // 从路由参数初始化页面（aboutToAppear 或 onReady 触发）
   private initWithParams(params: ChatPageRouteParams | null): void {
+    if (params?.sessionId !== undefined && params.sessionId !== '') {
+      if (this.pendingIncognitoRestore !== null) {
+        this.pendingIncognitoRestore = null
+        this.isIncognito = false
+        this.releaseIncognitoVisualOverride()
+      }
+    } else if (this.pendingIncognitoRestore === null) {
+      this.tryClaimIncognitoHandover(params)
+    }
     this.applyRouteDisplaySeed(params)
     this.isNewChatTransition = !params?.sessionId
-    this.isNewEmptySession = this.isNewChatTransition
-    if (this.isNewChatTransition && params?.initialDraft) this.inputText = params.initialDraft
+    this.isNewEmptySession = this.pendingIncognitoRestore !== null
+      ? this.pendingIncognitoRestore.isNewEmptySession
+      : this.isNewChatTransition
+    if (this.pendingIncognitoRestore === null && this.isNewChatTransition && params?.initialDraft) {
+      this.inputText = params.initialDraft
+    }
     this.pendingInitialPrompt = params?.initialPrompt?.trim() ?? ''
     this.initialLoad = this.loadData().catch((error: Error): void => {
       this.isLoading = false
@@ -1170,7 +1266,33 @@ export struct ChatPage {
     this.clearSheetDisappearSyncTimers()
     this.clearCanvasAutosaveTimer()
     this.clearDraftAutosaveTimer()
-    if (!this.leavingChat) {
+    if (this.isIncognito) {
+      const alreadyClaimedByNext = activeIncognitoHandover !== null &&
+        activeIncognitoHandover.ownerInstanceId !== this.chatPageInstanceId
+      const isLayoutSwitchRemount = !this.leavingChat &&
+        this.mountedInExpandedLayout !== this.isLandscapeExpandedMode()
+      if (alreadyClaimedByNext) {
+        this.updateIncognitoHandoverFields(activeIncognitoHandover!)
+        this.releaseIncognitoVisualOverride()
+      } else if (isLayoutSwitchRemount) {
+        const handover = this.syncIncognitoHandoverSnapshot()
+        handover.transferredVisualOverride = this.holdsIncognitoVisualOverride
+        this.holdsIncognitoVisualOverride = false
+        handover.cleanupTimerId = setTimeout((): void => {
+          if (activeIncognitoHandover === handover && handover.ownerInstanceId === this.chatPageInstanceId) {
+            const staleSessionId = handover.sessionId
+            const shouldReleaseVisual = handover.transferredVisualOverride
+            clearIncognitoLayoutHandover()
+            this.chatViewModel.destroyIncognitoSession(staleSessionId)
+            if (shouldReleaseVisual) {
+              ServiceRegistry.theme().releaseIncognitoVisualOverride()
+            }
+          }
+        }, 2000)
+      } else {
+        this.destroyIncognitoState()
+      }
+    } else if (!this.leavingChat) {
       this.flushCanvasAutosave(true).catch((error: Error): void => {
         console.error('ChatPage', `Failed to flush canvas on disappear: ${JSON.stringify(error)}`)
       })
@@ -1178,12 +1300,13 @@ export struct ChatPage {
         console.error('ChatPage', `Failed to flush draft on disappear: ${JSON.stringify(error)}`)
       })
     }
+    this.releaseIncognitoVisualOverride()
     this.unregisterAppUiStateObservers()
     this.unregisterCompactionStateObserver()
     this.syncActiveSessionBinding()
     this.syncPreviewWindow(false)
 
-    if (!this.leavingChat && this.shouldDeleteEmptySessionOnDisappear()) {
+    if (!this.leavingChat && !this.isIncognito && this.shouldDeleteEmptySessionOnDisappear()) {
       this.chatViewModel.deleteSession(this.sessionId)
       console.info('ChatPage', '删除空会话: ' + this.sessionId)
     }
@@ -1206,6 +1329,32 @@ export struct ChatPage {
     const startTime = Date.now()
     hilog.info(DOMAIN, TAG, '📂 开始加载聊天页面数据...')
     this.resetScrollStateForSessionLoad()
+
+    const restoredIncognito = this.pendingIncognitoRestore
+    if (restoredIncognito !== null) {
+      this.pendingIncognitoRestore = null
+      await this.appStateManager.loadState()
+      this.webSearchAvailable = await this.preferencesService.getBoolean(PreferenceKeys.SEARCH_SERVICE_ENABLED, false)
+      this.webSearchConversationEnabled = await this.preferencesService.getBoolean(
+        PreferenceKeys.SEARCH_CONVERSATION_ENABLED,
+        this.webSearchAvailable
+      )
+      this.knowledgeConversationEnabled = await this.preferencesService.getBoolean(
+        PreferenceKeys.KNOWLEDGE_CONVERSATION_ENABLED,
+        false
+      )
+      await this.syncToolAvailabilityFromPreferences()
+      const providers = await this.providerViewModel.loadProviders()
+      this.applyRestoredIncognitoState(restoredIncognito)
+      this.refreshWorkspaceActive()
+      await this.applyLoadedProviders(providers)
+      this.isLoading = false
+      this.syncPendingAskUserCalls()
+      this.triggerPostLoadActions()
+      this.activateCurrentSessionRuntimeState()
+      this.refreshMcpToolAvailabilityInBackground(false)
+      return
+    }
 
     // 新建对话时不显示加载动画，让用户无感
     // 只有打开现有对话时才显示加载动画
@@ -1306,6 +1455,9 @@ export struct ChatPage {
     this.pendingAttachments = [...loadResult.draftAttachments]
     this.isNewChatTransition = loadResult.isNewChatTransition
     this.isNewEmptySession = loadResult.isNewEmptySession
+    if (this.isIncognito) {
+      this.chatViewModel.setCurrentSessionIncognito(true)
+    }
     this.applyAssistantSnapshot(loadResult.assistantId, loadResult.assistantName,
       loadResult.assistantAvatarSymbol, loadResult.assistantColor, loadResult.assistantGreetingName)
 
@@ -1464,7 +1616,7 @@ export struct ChatPage {
 
   private async flushCanvasAutosave(immediate: boolean): Promise<void> {
     this.clearCanvasAutosaveTimer()
-    if (!immediate) {
+    if (!immediate || this.isIncognito) {
       return
     }
     await this.persistCanvasDocument()
@@ -4662,10 +4814,202 @@ export struct ChatPage {
   }
 
   private getStatusBarContentColor(): string {
-    if (this.showImagePreview) {
+    if (this.showImagePreview || this.isIncognito) {
       return '#F5F7FA'
     }
     return this.isDarkMode ? '#F5F7FA' : '#1F2329'
+  }
+
+  private canToggleIncognito(): boolean {
+    return this.isNewEmptySession &&
+      this.messages.length === 0 &&
+      !this.isSending &&
+      !this.isSendDispatching &&
+      !this.hasDraftContent()
+  }
+
+  private acquireIncognitoVisualOverride(): void {
+    if (this.holdsIncognitoVisualOverride) {
+      return
+    }
+    this.holdsIncognitoVisualOverride = true
+    ServiceRegistry.theme().acquireIncognitoVisualOverride()
+  }
+
+  private releaseIncognitoVisualOverride(): void {
+    if (!this.holdsIncognitoVisualOverride) {
+      return
+    }
+    this.holdsIncognitoVisualOverride = false
+    ServiceRegistry.theme().releaseIncognitoVisualOverride()
+  }
+
+  private tryClaimIncognitoHandover(params: ChatPageRouteParams | null): void {
+    if (params?.sessionId !== undefined && params.sessionId !== '') {
+      return
+    }
+    const handover = activeIncognitoHandover
+    if (handover === null || handover.sourceExpandedLayout === this.mountedInExpandedLayout) {
+      return
+    }
+    if (handover.cleanupTimerId !== -1) {
+      clearTimeout(handover.cleanupTimerId)
+      handover.cleanupTimerId = -1
+    }
+    handover.ownerInstanceId = this.chatPageInstanceId
+    handover.sourceExpandedLayout = this.mountedInExpandedLayout
+    this.pendingIncognitoRestore = handover
+    this.isIncognito = true
+    if (handover.transferredVisualOverride) {
+      handover.transferredVisualOverride = false
+      this.holdsIncognitoVisualOverride = true
+    } else {
+      this.acquireIncognitoVisualOverride()
+    }
+  }
+
+  private updateIncognitoHandoverFields(handover: IncognitoLayoutHandover): void {
+    if (this.sessionId !== '') {
+      handover.sessionId = this.sessionId
+    }
+    handover.messages = [...this.messages]
+    handover.inputText = this.inputText
+    handover.pendingAttachments = [...this.pendingAttachments]
+    handover.pendingAnnotations = [...this.pendingAnnotations]
+    handover.isNewEmptySession = this.isNewEmptySession
+    handover.reasoningLevel = this.reasoningLevel
+    handover.currentModelId = this.currentModelId
+    handover.currentProviderId = this.currentProvider?.id ?? ''
+    handover.assistantId = this.currentAssistantId
+    handover.assistantName = this.currentAssistantName
+    handover.assistantAvatarSymbol = this.currentAssistantAvatarSymbol
+    handover.assistantColor = this.currentAssistantColor
+    handover.assistantGreetingName = this.assistantGreetingName
+  }
+
+  private syncIncognitoHandoverSnapshot(): IncognitoLayoutHandover {
+    if (activeIncognitoHandover !== null && activeIncognitoHandover.cleanupTimerId !== -1) {
+      clearTimeout(activeIncognitoHandover.cleanupTimerId)
+      activeIncognitoHandover.cleanupTimerId = -1
+    }
+    const handover = new IncognitoLayoutHandover(
+      this.chatPageInstanceId,
+      this.mountedInExpandedLayout,
+      this.sessionId,
+      [...this.messages],
+      this.inputText,
+      [...this.pendingAttachments],
+      [...this.pendingAnnotations],
+      this.isNewEmptySession,
+      this.reasoningLevel,
+      this.currentModelId,
+      this.currentProvider?.id ?? '',
+      this.currentAssistantId,
+      this.currentAssistantName,
+      this.currentAssistantAvatarSymbol,
+      this.currentAssistantColor,
+      this.assistantGreetingName
+    )
+    activeIncognitoHandover = handover
+    return handover
+  }
+
+  private applyRestoredIncognitoState(handover: IncognitoLayoutHandover): void {
+    this.isIncognito = true
+    this.acquireIncognitoVisualOverride()
+    const liveSession = this.chatViewModel.getCurrentSession()
+    if (liveSession !== null && liveSession.id === handover.sessionId) {
+      liveSession.isIncognito = true
+      this.sessionId = liveSession.id
+      const liveMessages = this.chatViewModel.getActivePathForSession(liveSession)
+      this.replaceMessages(liveMessages.length > 0 ? liveMessages : handover.messages)
+      this.isNewEmptySession = liveMessages.length === 0 && handover.isNewEmptySession
+      this.branchIndex = liveSession.branchIndex
+      this.branchCount = liveSession.branchCount
+      this.branchPointIndex = liveSession.branchPointIndex
+    } else {
+      const pending = this.chatViewModel.createPendingSession(
+        '',
+        handover.assistantId,
+        handover.currentModelId,
+        handover.currentProviderId
+      )
+      pending.isIncognito = true
+      this.sessionId = pending.id
+      this.replaceMessages(handover.messages)
+      this.isNewEmptySession = handover.messages.length === 0
+    }
+    this.chatViewModel.setCurrentSessionIncognito(true)
+    this.bindBrowserSession()
+    this.sessionTitle = pickLocalizedText('无痕对话', 'Incognito')
+    this.sessionIconCategory = ''
+    this.isSessionPinned = false
+    this.reasoningLevel = handover.reasoningLevel
+    this.inputText = handover.inputText
+    this.pendingAttachments = [...handover.pendingAttachments]
+    this.pendingAnnotations = [...handover.pendingAnnotations]
+    this.isNewChatTransition = this.isNewEmptySession
+    this.pendingInitialBottomAlignment = this.messages.length > 0
+    this.applyAssistantSnapshot(
+      handover.assistantId,
+      handover.assistantName,
+      handover.assistantAvatarSymbol,
+      handover.assistantColor,
+      handover.assistantGreetingName
+    )
+    this.syncIncognitoHandoverSnapshot()
+  }
+
+  private toggleIncognitoMode(): void {
+    if (!this.canToggleIncognito()) {
+      return
+    }
+    const nextActive = !this.isIncognito
+    this.isIncognito = nextActive
+    this.chatViewModel.setCurrentSessionIncognito(nextActive)
+    if (nextActive) {
+      this.acquireIncognitoVisualOverride()
+      this.syncIncognitoHandoverSnapshot()
+    } else {
+      if (activeIncognitoHandover?.ownerInstanceId === this.chatPageInstanceId) {
+        clearIncognitoLayoutHandover()
+      }
+      this.releaseIncognitoVisualOverride()
+    }
+  }
+
+  private destroyIncognitoState(): void {
+    if (activeIncognitoHandover?.ownerInstanceId === this.chatPageInstanceId) {
+      clearIncognitoLayoutHandover()
+    }
+    const destroyingSessionId = this.sessionId
+    this.isIncognito = false
+    this.clearCanvasAutosaveTimer()
+    this.clearDraftAutosaveTimer()
+    this.ttsRequestGeneration += 1
+    if (this.ttsLoadingMessageId !== '' || this.speakingMessageId !== '' || this.ttsService.getReadingStatus()) {
+      this.ttsService.stop()
+      this.clearTTSMessageState()
+    }
+    this.chatViewModel.destroyIncognitoSession(destroyingSessionId)
+    this.isSending = false
+    this.isSendDispatching = false
+    this.currentTaskId = ''
+    this.clearMessages()
+    this.inputText = ''
+    this.pendingAttachments = []
+    this.pendingAnnotations = []
+    this.sessionId = ''
+    this.sessionTitle = ''
+    this.sessionIconCategory = ''
+    this.isSessionPinned = false
+    this.branchIndex = 0
+    this.branchCount = 1
+    this.branchPointIndex = -1
+    this.isNewEmptySession = false
+    this.workspaceActive = false
+    this.syncActiveSessionBinding()
+    this.releaseIncognitoVisualOverride()
   }
 
   private getTitleBarMenuEndInset(): number {
@@ -4679,7 +5023,9 @@ export struct ChatPage {
   @Builder
   private ChatTitleStackBuilder() {
     ChatNavigationTitleContent({
-      sessionTitle: this.sessionTitle !== '' ? this.sessionTitle : this.getDefaultSessionTitle(),
+      sessionTitle: this.isIncognito
+        ? pickLocalizedText('无痕对话', 'Incognito')
+        : (this.sessionTitle !== '' ? this.sessionTitle : this.getDefaultSessionTitle()),
       sessionIconCategory: this.sessionIconCategory,
       currentModelId: this.currentModelId,
       currentProviderId: this.currentProvider?.id ?? '',
@@ -4689,8 +5035,8 @@ export struct ChatPage {
       currentProviderIconPath: this.currentProvider?.iconPath ?? '',
       currentProviderTextIcon: this.currentProvider?.textIcon ?? '',
       currentProviderCustomImagePath: this.currentProvider?.customImagePath ?? '',
-      isTitleGenerating: this.isTitleGenerating,
-      titleGenerateFailed: this.titleGenerateFailed,
+      isTitleGenerating: !this.isIncognito && this.isTitleGenerating,
+      titleGenerateFailed: !this.isIncognito && this.titleGenerateFailed,
       isSending: this.isSending,
       titleEndInset: this.getTitleBarMenuEndInset(),
       // 窗口未知时不显示进度，避免用默认值算出误导性的 100%
@@ -4700,7 +5046,15 @@ export struct ChatPage {
       embeddedInExpandedLayout: this.isLandscapeExpandedMode(),
       expandedSidebarCollapsed: getAppUiState().expandedSidebarCollapsed,
       isSessionPinned: this.isSessionPinned,
-      canCopySessionLink: this.sessionId !== '' && !this.isNewEmptySession,
+      canCopySessionLink: !this.isIncognito && this.sessionId !== '' && !this.isNewEmptySession,
+      showIncognitoToggle: this.canToggleIncognito(),
+      isIncognito: this.isIncognito,
+      onToggleIncognito: (): void => {
+        this.toggleIncognitoMode()
+      },
+      onExitIncognito: (): void => {
+        this.handleBack()
+      },
       onNewChat: (): void => {
         this.switchChat({})
       },
@@ -4896,7 +5250,10 @@ export struct ChatPage {
         if (this.isNewEmptySession && this.messages.length === 0 && !this.hasDraftContent() &&
           !this.isSending && !this.isSendDispatching && this.pendingInitialPrompt === '') {
           NewChatWelcome({
-            openedAt: this.openedAt, variant: this.greetingVariant, greetingName: this.assistantGreetingName,
+            openedAt: this.openedAt,
+            variant: this.greetingVariant,
+            greetingName: this.assistantGreetingName,
+            isIncognito: this.isIncognito,
             topInset: this.getMessageListContentTopSpacerHeight(),
             bottomInset: this.getListBottomPadding()
           })
@@ -5317,7 +5674,9 @@ export struct ChatPage {
   build() {
     HdsNavDestination() {
       Stack() {
-        AppThemeBackgroundLayer({ chatScope: true })
+        if (!this.isLandscapeExpandedMode()) {
+          AppThemeBackgroundLayer({ chatScope: true })
+        }
         this.ChatWithSidebar()
         DittoSummonCelebrationOverlay()
       }.width('100%').height('100%')
@@ -5348,7 +5707,9 @@ export struct ChatPage {
     )
     .hideBackButton(true)
     .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP])
-    .backgroundColor(this.themeBackground)
+    .backgroundColor(this.isLandscapeExpandedMode() && hasActiveGlobalThemeBackground(true)
+      ? Color.Transparent
+      : (this.isIncognito ? '#17171B' : this.themeBackground))
     .onReady((context: NavDestinationContext) => {
       this.scheduleDestinationReady(context)
     })
@@ -5755,11 +6116,58 @@ export struct ChatPage {
 
   private async leaveChat(navigate: () => void): Promise<void> {
     if (this.leavingChat) return
+    if (this.isIncognito) {
+      this.confirmExitIncognito(navigate)
+      return
+    }
+    await this.executeLeaveChat(navigate)
+  }
+
+  private confirmExitIncognito(navigate: () => void): void {
+    if (this.incognitoExitDialogOpen || this.leavingChat) {
+      return
+    }
+    this.safeStopInputSession()
+    this.incognitoExitDialogOpen = true
+    this.getUIContext().showAlertDialog({
+      title: pickLocalizedText('退出无痕对话', 'Leave Incognito Chat'),
+      message: pickLocalizedText(
+        '离开后本次无痕对话的所有内容将被立即销毁且无法恢复，确定要退出吗？',
+        'All messages in this incognito chat will be permanently destroyed when you leave. Continue?'
+      ),
+      autoCancel: true,
+      systemMaterial: getPopupMaterial(),
+      cancel: (): void => {
+        this.incognitoExitDialogOpen = false
+      },
+      primaryButton: {
+        value: $r('app.string.cancel'),
+        action: (): void => {
+          this.incognitoExitDialogOpen = false
+        }
+      },
+      secondaryButton: {
+        value: pickLocalizedText('销毁并退出', 'Destroy & Leave'),
+        fontColor: $r('app.color.status_error'),
+        action: (): void => {
+          this.incognitoExitDialogOpen = false
+          void this.executeLeaveChat(navigate)
+        }
+      }
+    })
+  }
+
+  private async executeLeaveChat(navigate: () => void): Promise<void> {
+    if (this.leavingChat) return
     this.leavingChat = true
     try {
       await this.initialLoad
       if (this.isPageVisible) {
-        await this.prepareCurrentSessionForTransition()
+        if (this.isIncognito) {
+          this.destroyIncognitoState()
+        } else {
+          await this.prepareCurrentSessionForTransition()
+        }
         if (this.isPageVisible) {
           navigate()
           return
@@ -6727,7 +7135,7 @@ export struct ChatPage {
 
   private async persistCurrentDraftState(content: string, attachments: MessageAttachment[],
     annotations: ReplyAnnotation[] = []): Promise<void> {
-    if (this.isLoading || this.isEditingMessage) {
+    if (this.isLoading || this.isEditingMessage || this.isIncognito) {
       return
     }
     const previousId = this.sessionId
@@ -7525,6 +7933,9 @@ export struct ChatPage {
         if (index === 0) this.titleGenerateFailed = false
         this.chatViewModel.setPendingForkContext({ aiParentId: options.regenerateFromId })
       }
+      if (this.isIncognito) {
+        this.chatViewModel.setCurrentSessionIncognito(true)
+      }
       this.syncActiveSessionBinding()
       await this.getSendFlow().executeSend(
         messageContent,
@@ -8253,6 +8664,9 @@ export struct ChatPage {
 
   // 处理重新生成标题
   private async handleRegenerateTitle(): Promise<void> {
+    if (this.isIncognito) {
+      return
+    }
     if (this.messages.length === 0) {
       this.showChatSnack($r('app.string.chat_empty'), 2000, SnackBarTone.ERROR)
       return
@@ -8387,7 +8801,7 @@ export struct ChatPage {
 
   // 处理保存编辑的标题
   private async handleSaveTitle(newTitle: string): Promise<void> {
-    if (newTitle.trim() === '') {
+    if (this.isIncognito || newTitle.trim() === '') {
       return
     }
     await this.chatViewModel.updateSessionTitle(newTitle.trim())

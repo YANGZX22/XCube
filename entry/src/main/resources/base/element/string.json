@@ -34,7 +34,7 @@
     },
     {
       "name": "input_placeholder",
-      "value": "Message to XCube..."
+      "value": "Message to XCube ..."
     },
     {
       "name": "chat_ai_generation_notice",
@@ -618,7 +618,7 @@
     },
     {
       "name": "appearance_color_theme_desc",
-      "value": "Adjust accent colors and chat bubble style together"
+      "value": "Accent Colors and Theme Styles"
     },
     {
       "name": "appearance_live_preview_title",
@@ -2354,7 +2354,7 @@
     },
     {
       "name": "about_checking_for_updates",
-      "value": "Checking GitHub Releases…"
+      "value": "Checking for updates…"
     },
     {
       "name": "about_already_latest",

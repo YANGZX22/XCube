@@ -510,7 +510,30 @@ export function getChatBackgroundThemeGroup(themeKey: ChatBackgroundThemeKey): C
   return CHAT_BACKGROUND_THEME_GROUPS[0]
 }
 
+export const INCOGNITO_BACKGROUND_DESIGN: string = 'incognito'
+
+export const INCOGNITO_PALETTE: ChatBackgroundPalette = {
+  bg: '#17171B',
+  hi: '#0F0F12',
+  t1: '#1E1E23',
+  t2: '#27272D',
+  t3: '#33333B',
+  t4: '#4B4B56',
+  lit: '#8F8F9C',
+  accent: '#C7AE7C',
+  ink: '#EEEEF2',
+  card: '#2A2A31',
+  mine: '#555563',
+  mineInk: '#FFFFFF'
+}
+
+export const INCOGNITO_PORTRAIT_QUIET: ChatBackgroundQuietBox = { x: 0.1, y: 0.18, w: 0.8, h: 0.34 }
+export const INCOGNITO_LANDSCAPE_QUIET: ChatBackgroundQuietBox = { x: 0.24, y: 0.16, w: 0.52, h: 0.4 }
+
 export function getChatBackgroundPalette(designKey: string, isDarkMode: boolean): ChatBackgroundPalette | undefined {
+  if (designKey === INCOGNITO_BACKGROUND_DESIGN) {
+    return INCOGNITO_PALETTE
+  }
   const preset = getChatBackgroundPreset(designKey)
   if (preset === undefined) {
     return undefined
@@ -524,11 +547,14 @@ export function getChatBackgroundRawfilePath(
   isLandscape: boolean,
   isDarkMode: boolean
 ): string {
+  const orientation = isLandscape ? 'landscape' : 'portrait'
+  if (designKey === INCOGNITO_BACKGROUND_DESIGN) {
+    return `chat-backgrounds/incognito/incognito-${orientation}.webp`
+  }
   const preset = getChatBackgroundPreset(designKey)
   if (preset === undefined) {
     return ''
   }
-  const orientation = isLandscape ? 'landscape' : 'portrait'
   const scheme = isDarkMode ? 'dark' : 'light'
   return `chat-backgrounds/${preset.theme}/${preset.design}-${orientation}-${scheme}.webp`
 }

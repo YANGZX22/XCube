@@ -236,8 +236,8 @@ export struct ChatSessionSidebarHeader {
                 SymbolGlyph(this.favoritesOnly ? $r('sys.symbol.archivebox_fill') : $r('sys.symbol.archivebox')).fontSize(20)
                   .fontColor([this.favoritesOnly ? getAppUiState().themePrimary : getAppUiState().themeTextPrimary])
               }
-              // 同一枚搜索胶囊在上层移动，在此为收起的位置留空。
-              Blank().width(this.controlSize).layoutWeight(0)
+              // 同一枚搜索胶囊在上层移动，在此为收起的位置留空（不能用 Blank，ArkUI Row 不会在 Blank 旁插入 space）。
+              Row().width(this.controlSize).height(this.controlSize).accessibilityLevel('no')
               InteractiveMaterialButton({
                 surfaceWidth: this.controlSize, surfaceHeight: this.controlSize, buttonType: ButtonType.Circle,
                 applyShadow: true,

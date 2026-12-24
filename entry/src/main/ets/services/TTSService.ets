@@ -465,15 +465,15 @@ export class TTSService {
 
   private resolveMediaArtist(engine: TTSEngineType): string {
     if (engine === TTSEngineType.ELEVENLABS) {
-      return 'XCube · ElevenLabs'
+      return 'ElevenLabs'
     }
     if (engine === TTSEngineType.MIMO) {
-      return 'XCube · MiMo TTS'
+      return 'MiMo'
     }
     if (engine === TTSEngineType.DEEPSEEK) {
-      return 'XCube · DeepSeek TTS'
+      return 'DeepSeek'
     }
-    return 'XCube 播报'
+    return 'XCube'
   }
 
   private clearPausedBgReleaseTimer(): void {

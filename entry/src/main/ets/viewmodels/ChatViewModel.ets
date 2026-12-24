@@ -352,6 +352,8 @@ export class ChatViewModel {
 
   // 当前会话
   private currentSession: ChatSession | null = null
+  // 无痕会话 ID 集合（即便会话已离开销毁，仍用于拦截迟到的异步回调写库）
+  private incognitoSessionIds: Set<string> = new Set()
   // 下一次发送的分叉上下文（由 regenerate 设置，发送时消费一次后清空）
   private pendingForkContext: SendForkContext | null = null
   private aiImageSequence: number = 0
@@ -466,6 +468,9 @@ export class ChatViewModel {
   async finishManualContextCompactionUi(message: ChatMessage, applied: boolean): Promise<void> {
     this.finishContextCompactionUi(message, applied)
     if (!applied) {
+      return
+    }
+    if (this.isSessionIncognito(this.currentSession?.id ?? '', this.currentSession)) {
       return
     }
     await this.databaseService.updateMessageContextCompactionUi(message)
@@ -935,6 +940,59 @@ export class ChatViewModel {
     return this.currentSession
   }
 
+  isSessionIncognito(sessionId: string = '', session: ChatSession | null = null): boolean {
+    if (session !== null && session.isIncognito) {
+      return true
+    }
+    if (sessionId !== '' && this.incognitoSessionIds.has(sessionId)) {
+      return true
+    }
+    if (sessionId === '' && session === null && this.currentSession !== null) {
+      return this.currentSession.isIncognito || this.incognitoSessionIds.has(this.currentSession.id)
+    }
+    return false
+  }
+
+  setCurrentSessionIncognito(active: boolean): ChatSession | null {
+    const session = this.sessionStore.setCurrentSessionIncognito(active)
+    this.currentSession = this.sessionStore.getCurrentSession()
+    if (session !== null && session.id !== '') {
+      if (active) {
+        this.incognitoSessionIds.add(session.id)
+      } else {
+        this.incognitoSessionIds.delete(session.id)
+      }
+    }
+    return session
+  }
+
+  destroyIncognitoSession(sessionId: string): void {
+    const targetId = sessionId !== '' ? sessionId : (this.currentSession?.id ?? '')
+    if (targetId !== '') {
+      this.incognitoSessionIds.add(targetId)
+    }
+    // 先清理该无痕会话的待持久化 AI 消息，再中止请求，确保 stopGeneration 不会向数据库回写任何残片。
+    const pendingToClear: string[] = []
+    this.pendingAIMessages.forEach((info: PendingAIMessageInfo, key: string): void => {
+      if (targetId === '' || info.sessionId === targetId || info.session?.isIncognito === true) {
+        pendingToClear.push(key)
+      }
+    })
+    for (let i = 0; i < pendingToClear.length; i++) {
+      this.pendingAIMessages.delete(pendingToClear[i])
+    }
+    this.stopGeneration()
+    if (targetId !== '') {
+      getDocumentAttachmentRegistryService().clearSession(targetId)
+    }
+    this.sessionStore.destroyIncognitoSession(targetId)
+    if (this.currentSession !== null &&
+      (targetId === '' || this.currentSession.id === targetId) &&
+      this.isSessionIncognito(this.currentSession.id, this.currentSession)) {
+      this.currentSession = null
+    }
+  }
+
   // 独立持久化单条用户消息并推进 activeLeafId（防止手动搜索中断/失败后用户消息未入库导致会话或父链丢失）
   async persistStandaloneUserMessage(
     userMessage: ChatMessage,
@@ -948,6 +1006,9 @@ export class ChatViewModel {
     const shouldAutoGenerateTitle = this.isFirstRoundSession(session)
     this.appendMessageToSessionIfMissing(session, userMessage)
     session.activeLeafId = userMessage.id
+    if (this.isSessionIncognito(session.id, session)) {
+      return
+    }
     await this.databaseService.addMessage(session.id, userMessage)
     await this.databaseService.updateSessionActiveLeaf(session.id, userMessage.id)
     if (shouldAutoGenerateTitle && draftTitleContent !== '') {
@@ -1012,7 +1073,7 @@ export class ChatViewModel {
     if (this.currentSession !== null && this.currentSession !== session && this.currentSession.id === sessionId) {
       this.currentSession.activeLeafId = leafId
     }
-    if (sessionId !== '' && leafId !== '') {
+    if (sessionId !== '' && leafId !== '' && !this.isSessionIncognito(sessionId, session)) {
       await this.databaseService.updateSessionActiveLeaf(sessionId, leafId)
     }
   }
@@ -1588,8 +1649,10 @@ export class ChatViewModel {
   private async persistContextCompaction(session: ChatSession, result: ContextCompactionResult): Promise<void> {
     const updatedAt = Date.now()
     const count = session.contextCompactCount + 1
-    await this.databaseService.updateSessionContextCompaction(session.id, result.summary,
-      result.anchorMessageId, updatedAt, count, result.throughToolCallId)
+    if (!this.isSessionIncognito(session.id, session)) {
+      await this.databaseService.updateSessionContextCompaction(session.id, result.summary,
+        result.anchorMessageId, updatedAt, count, result.throughToolCallId)
+    }
     const update = (target: ChatSession): void => {
       target.contextSummary = result.summary
       target.contextSummaryAnchorId = result.anchorMessageId
@@ -2534,6 +2597,9 @@ export class ChatViewModel {
       this.currentSession.activeLeafId = aiMessage.id
     }
     this.clearPendingAIMessageIfMatches(aiMessage.id)
+    if (this.isSessionIncognito(snapshotSessionId, snapshotSession)) {
+      return
+    }
     const messageId = aiMessage.id
     ;(async () => {
       try {
@@ -2595,6 +2661,10 @@ export class ChatViewModel {
         this.currentSession.activeLeafId = messageId
       }
       info.onUpdated(msgToSave)
+      if (this.isSessionIncognito(sessionId, targetSession)) {
+        this.clearPendingAIMessageIfMatches(messageId)
+        continue
+      }
       ;(async () => {
         try {
           await this.databaseService.addMessage(sessionId, msgToSave)
@@ -2723,6 +2793,9 @@ export class ChatViewModel {
     }
     const session = this.sessionStore.getCurrentSession()
     if (session === null) return null
+    if (this.isSessionIncognito(session.id, session)) {
+      return session
+    }
     if (hasDraftContent && this.sessionStore.isCurrentSessionPending()) {
       await this.persistPendingSession()
       if (this.sessionStore.getCurrentSession()?.id !== session.id) return null
@@ -2925,7 +2998,7 @@ export class ChatViewModel {
     }
 
     // 用户消息已进入界面且草稿已清空，无论随后是否按下停止都必须确保落库，避免产生悬空父节点
-    if (snapshotSession !== null && userMessage !== null) {
+    if (snapshotSession !== null && userMessage !== null && !this.isSessionIncognito(snapshotSessionId, snapshotSession)) {
       await this.databaseService.addMessage(snapshotSessionId, userMessage)
       await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, userMessage.id)
       if (shouldAutoGenerateTitle) {
@@ -3240,12 +3313,14 @@ export class ChatViewModel {
           aiMessage.finishGeneration()
           onAIMessageUpdated(aiMessage)
           if (snapshotSession !== null) {
-            await this.databaseService.addMessage(snapshotSessionId, aiMessage)
+            if (!this.isSessionIncognito(snapshotSessionId, snapshotSession)) {
+              await this.databaseService.addMessage(snapshotSessionId, aiMessage)
+            }
             this.syncMessageToMatchingSessions(snapshotSession, snapshotSessionId, aiMessage)
             await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, aiMessage.id)
             this.markPendingAIMessagePersisted(aiMessage.id)
             this.clearPendingAIMessageIfMatches(aiMessage.id)
-            if (shouldAutoGenerateTitle) {
+            if (shouldAutoGenerateTitle && !this.isSessionIncognito(snapshotSessionId, snapshotSession)) {
               this.generateSmartTitle(snapshotSession)
             }
           }
@@ -3545,7 +3620,7 @@ Answer the user's question from this material. State any material gaps or unavai
       onUserMessageAdded(userMessage)
     }
 
-    if (snapshotSession !== null && userMessage !== null) {
+    if (snapshotSession !== null && userMessage !== null && !this.isSessionIncognito(snapshotSessionId, snapshotSession)) {
       await this.databaseService.addMessage(snapshotSessionId, userMessage)
       await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, userMessage.id)
     }
@@ -3780,12 +3855,14 @@ Answer the user's question from this material. State any material gaps or unavai
           aiMessage.finishGeneration()
           onAIMessageUpdated(aiMessage)
           if (snapshotSession !== null) {
-            await this.databaseService.addMessage(snapshotSessionId, aiMessage)
+            if (!this.isSessionIncognito(snapshotSessionId, snapshotSession)) {
+              await this.databaseService.addMessage(snapshotSessionId, aiMessage)
+            }
             this.syncMessageToMatchingSessions(snapshotSession, snapshotSessionId, aiMessage)
             await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, aiMessage.id)
             this.markPendingAIMessagePersisted(aiMessage.id)
             this.clearPendingAIMessageIfMatches(aiMessage.id)
-            if (shouldAutoGenerateTitle) {
+            if (shouldAutoGenerateTitle && !this.isSessionIncognito(snapshotSessionId, snapshotSession)) {
               this.generateSmartTitle(snapshotSession)
             }
           }
@@ -4115,7 +4192,7 @@ Use relevant facts already present in these results to answer directly. Report m
       onUserMessageAdded(userMessage)
     }
 
-    if (snapshotSession !== null && userMessage !== null) {
+    if (snapshotSession !== null && userMessage !== null && !this.isSessionIncognito(snapshotSessionId, snapshotSession)) {
       await this.databaseService.addMessage(snapshotSessionId, userMessage)
       await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, userMessage.id)
     }
@@ -4337,7 +4414,7 @@ Use relevant facts already present in these results to answer directly. Report m
     }
 
     // 保存用户消息到数据库（无论随后是否停止都确保用户消息已落库，避免悬空节点）
-    if (snapshotSession !== null && userMessage !== null) {
+    if (snapshotSession !== null && userMessage !== null && !this.isSessionIncognito(snapshotSessionId, snapshotSession)) {
       await this.databaseService.addMessage(snapshotSessionId, userMessage)
       await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, userMessage.id)
       if (shouldAutoGenerateTitle) {
@@ -4554,7 +4631,7 @@ Use relevant facts already present in these results to answer directly. Report m
         onAIMessageUpdated(aiMessage)
       },
       (subToolCall: ToolCall, subToolResult: ToolResult): void => {
-        if (snapshotSession !== null) {
+        if (snapshotSession !== null && !this.isSessionIncognito(snapshotSessionId, snapshotSession)) {
           this.databaseService.saveToolEvent(
             snapshotSessionId,
             aiMessage.id,
@@ -4782,12 +4859,14 @@ Use relevant facts already present in these results to answer directly. Report m
     onAIMessageUpdated(aiMessage)
 
     if (snapshotSession !== null) {
-      await this.databaseService.addMessage(snapshotSessionId, aiMessage)
+      if (!this.isSessionIncognito(snapshotSessionId, snapshotSession)) {
+        await this.databaseService.addMessage(snapshotSessionId, aiMessage)
+      }
       this.syncMessageToMatchingSessions(snapshotSession, snapshotSessionId, aiMessage)
       await this.advanceActiveLeaf(snapshotSession, snapshotSessionId, aiMessage.id)
       this.markPendingAIMessagePersisted(aiMessage.id)
       this.clearPendingAIMessageIfMatches(aiMessage.id)
-      if (shouldAutoGenerateTitle) {
+      if (shouldAutoGenerateTitle && !this.isSessionIncognito(snapshotSessionId, snapshotSession)) {
         this.generateSmartTitle(snapshotSession)
       }
     }
@@ -5916,7 +5995,7 @@ Use relevant facts already present in these results to answer directly. Report m
             snapshotSessionId
           )
           // 持久化工具事件到数据库（使用快照 sessionId）
-          if (snapshotSession !== null) {
+          if (snapshotSession !== null && !this.isSessionIncognito(snapshotSessionId, snapshotSession)) {
             for (let i = 0; i < toolCalls.length; i++) {
               if (isCancelledFn()) {
                 return
@@ -6707,16 +6786,21 @@ Use relevant facts already present in these results to answer directly. Report m
       const previousActiveLeafId = this.currentSession.activeLeafId
       const reparentFixes = computeReparentFixesForDeletedIds(snapshotBefore, deletedSet)
 
+      const isIncognito = this.isSessionIncognito(this.currentSession.id, this.currentSession)
       for (let i = 0; i < reparentFixes.length; i++) {
         const fix = reparentFixes[i]
         const targetIndex = this.currentSession.messages.findIndex((m: ChatMessage) => m.id === fix.messageId)
         if (targetIndex >= 0) {
           this.currentSession.messages[targetIndex].parentId = fix.parentId
         }
-        await this.databaseService.updateMessageParentId(fix.messageId, fix.parentId)
+        if (!isIncognito) {
+          await this.databaseService.updateMessageParentId(fix.messageId, fix.parentId)
+        }
       }
 
-      await this.databaseService.deleteMessagesByIds(messageIds)
+      if (!isIncognito) {
+        await this.databaseService.deleteMessagesByIds(messageIds)
+      }
 
       for (let i = 0; i < messageIds.length; i++) {
         this.clearPendingAIMessageIfMatches(messageIds[i])
@@ -6735,11 +6819,15 @@ Use relevant facts already present in these results to answer directly. Report m
       )
       if (this.currentSession.activeLeafId !== nextLeafId) {
         this.currentSession.activeLeafId = nextLeafId
-        await this.databaseService.updateSessionActiveLeaf(this.currentSession.id, nextLeafId)
+        if (!isIncognito) {
+          await this.databaseService.updateSessionActiveLeaf(this.currentSession.id, nextLeafId)
+        }
       }
       return
     }
-    await this.databaseService.deleteMessagesByIds(messageIds)
+    if (!this.isSessionIncognito()) {
+      await this.databaseService.deleteMessagesByIds(messageIds)
+    }
   }
 
   // ============ 消息级对话树版本 ============
@@ -6779,7 +6867,9 @@ Use relevant facts already present in these results to answer directly. Report m
     const targetSibling = siblings[targetIndex]
     const leaf = resolveLeafOfSubtree(all, targetSibling)
     this.currentSession.activeLeafId = leaf.id
-    await this.databaseService.updateSessionActiveLeaf(this.currentSession.id, leaf.id)
+    if (!this.isSessionIncognito(this.currentSession.id, this.currentSession)) {
+      await this.databaseService.updateSessionActiveLeaf(this.currentSession.id, leaf.id)
+    }
     return computeActivePath(all, leaf.id)
   }
 
@@ -6797,7 +6887,10 @@ Use relevant facts already present in these results to answer directly. Report m
     if (idsToDelete.length === 0) {
       return null
     }
-    await this.databaseService.deleteMessagesByIds(idsToDelete)
+    const isIncognito = this.isSessionIncognito(this.currentSession.id, this.currentSession)
+    if (!isIncognito) {
+      await this.databaseService.deleteMessagesByIds(idsToDelete)
+    }
     const deleteSet = new Set<string>(idsToDelete)
     // 从内存移除
     for (let i = all.length - 1; i >= 0; i--) {
@@ -6809,13 +6902,17 @@ Use relevant facts already present in these results to answer directly. Report m
     this.currentSession.messageCount = all.length
     const newLeafId = resolveActiveLeafAfterSubtreeDelete(all, message)
     this.currentSession.activeLeafId = newLeafId
-    await this.databaseService.updateSessionActiveLeaf(this.currentSession.id, newLeafId)
+    if (!isIncognito) {
+      await this.databaseService.updateSessionActiveLeaf(this.currentSession.id, newLeafId)
+    }
     return computeActivePath(all, this.currentSession.activeLeafId)
   }
 
   // 更新消息内容
   async updateMessageContent(messageId: string, content: string): Promise<void> {
-    await this.databaseService.updateMessageContent(messageId, content)
+    if (!this.isSessionIncognito(this.currentSession?.id ?? '', this.currentSession)) {
+      await this.databaseService.updateMessageContent(messageId, content)
+    }
     if (this.currentSession !== null) {
       const index = this.currentSession.messages.findIndex((m: ChatMessage) => m.id === messageId)
       if (index >= 0) {
@@ -6831,8 +6928,10 @@ Use relevant facts already present in these results to answer directly. Report m
     attachments: MessageAttachment[]
   ): Promise<void> {
     // 更新数据库
-    await this.databaseService.updateMessageContent(messageId, content)
-    await this.databaseService.updateMessageAttachments(messageId, attachments)
+    if (!this.isSessionIncognito(this.currentSession?.id ?? '', this.currentSession)) {
+      await this.databaseService.updateMessageContent(messageId, content)
+      await this.databaseService.updateMessageAttachments(messageId, attachments)
+    }
 
     // 更新内存中的会话
     if (this.currentSession !== null) {
@@ -6848,6 +6947,9 @@ Use relevant facts already present in these results to answer directly. Report m
   async addMessage(message: ChatMessage): Promise<void> {
     if (this.currentSession === null) {
       console.error('ChatViewModel', 'Cannot add message: no current session')
+      return
+    }
+    if (this.isSessionIncognito(this.currentSession.id, this.currentSession)) {
       return
     }
     await this.databaseService.addMessage(this.currentSession.id, message)
@@ -7289,6 +7391,9 @@ ${context !== '' ? context : '(无历史对话)'}
     retryCount: number = 0,
     allowFallback: boolean = true
   ): Promise<void> {
+    if (this.isSessionIncognito(session.id, session)) {
+      return
+    }
     // 通知开始生成
     if (this.titleCallbacks !== null && this.titleCallbacks.onTitleGenerating !== undefined) {
       this.titleCallbacks.onTitleGenerating(true)

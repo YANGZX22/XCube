@@ -34,7 +34,7 @@
     },
     {
       "name": "input_placeholder",
-      "value": "询问 XCube..."
+      "value": "询问 XCube ..."
     },
     {
       "name": "chat_ai_generation_notice",
@@ -618,7 +618,7 @@
     },
     {
       "name": "appearance_color_theme_desc",
-      "value": "统一调整强调色和聊天气泡风格"
+      "value": "强调色和主题风格"
     },
     {
       "name": "appearance_live_preview_title",
@@ -2318,7 +2318,7 @@
     },
     {
       "name": "about_checking_for_updates",
-      "value": "正在检查 GitHub Releases…"
+      "value": "正在检查更新…"
     },
     {
       "name": "about_already_latest",

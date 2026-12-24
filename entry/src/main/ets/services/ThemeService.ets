@@ -17,6 +17,7 @@ import { AppStorageKeys } from '../config/AppStorageKeys'
 import {
   buildThemeColorConfigFromBackground,
   FIRST_STORY_BACKGROUND_DESIGN,
+  INCOGNITO_BACKGROUND_DESIGN,
   normalizeChatBackgroundDesign
 } from '../config/ChatBackgroundPresets'
 import { applyThemeToAppUiState, setAppUiStateValue } from '../state/AppUiState'
@@ -77,6 +78,8 @@ export class ThemeService {
   private currentChatBackgroundDesign: string = ''
   private currentVisualEffectsMode: VisualEffectsMode = VisualEffectsMode.OFF
   private currentIsDarkMode: boolean = false
+  private incognitoVisualOverrideCount: number = 0
+  private incognitoColorModeListener: ((active: boolean) => void) | null = null
   private callbacks: ThemeColorChangeCallback[] = []
   private isInitialized: boolean = false
 
@@ -165,6 +168,12 @@ export class ThemeService {
 
   // 获取当前颜色配置
   getCurrentColors(): ThemeColorConfig {
+    if (this.incognitoVisualOverrideCount > 0) {
+      const incognitoColors = buildThemeColorConfigFromBackground(INCOGNITO_BACKGROUND_DESIGN, true)
+      if (incognitoColors !== undefined) {
+        return incognitoColors
+      }
+    }
     if (this.currentVisualEffectsMode === VisualEffectsMode.MANUSCRIPT) {
       return getManuscriptColors(this.currentIsDarkMode)
     }
@@ -175,6 +184,35 @@ export class ThemeService {
       }
     }
     return getThemeColors(this.currentTheme, this.currentIsDarkMode, this.aiTheme.palette)
+  }
+
+  isIncognitoVisualOverrideActive(): boolean {
+    return this.incognitoVisualOverrideCount > 0
+  }
+
+  setIncognitoColorModeListener(listener: ((active: boolean) => void) | null): void {
+    this.incognitoColorModeListener = listener
+  }
+
+  acquireIncognitoVisualOverride(): void {
+    this.incognitoVisualOverrideCount += 1
+    if (this.incognitoVisualOverrideCount === 1) {
+      this.incognitoColorModeListener?.(true)
+      this.applyThemeToStorage(true, 260)
+      this.notifyCallbacks()
+    }
+  }
+
+  releaseIncognitoVisualOverride(): void {
+    if (this.incognitoVisualOverrideCount <= 0) {
+      return
+    }
+    this.incognitoVisualOverrideCount -= 1
+    if (this.incognitoVisualOverrideCount === 0) {
+      this.incognitoColorModeListener?.(false)
+      this.applyThemeToStorage(true, 260)
+      this.notifyCallbacks()
+    }
   }
 
   async setVisualEffectsMode(mode: VisualEffectsMode): Promise<void> {
@@ -313,16 +351,22 @@ export class ThemeService {
   // 应用主题颜色到 AppStorage
   private applyThemeToStorage(animated: boolean = false, duration: number = 450): void {
     const colors = this.getCurrentColors()
+    const isIncognito = this.incognitoVisualOverrideCount > 0
+    const effectiveVisualMode = isIncognito ? VisualEffectsMode.OFF : this.currentVisualEffectsMode
+    const effectiveBackground = isIncognito ? INCOGNITO_BACKGROUND_DESIGN : this.currentChatBackgroundDesign
+    const effectiveDarkMode = isIncognito ? true : this.currentIsDarkMode
     if (animated) {
       animateTo({ duration: duration, curve: Curve.EaseInOut }, () => {
-        setAppUiStateValue(AppStorageKeys.VISUAL_EFFECTS_MODE, this.currentVisualEffectsMode)
-        setAppUiStateValue(AppStorageKeys.CHAT_BACKGROUND_DESIGN, this.currentChatBackgroundDesign)
+        setAppUiStateValue(AppStorageKeys.IS_DARK_MODE, effectiveDarkMode)
+        setAppUiStateValue(AppStorageKeys.VISUAL_EFFECTS_MODE, effectiveVisualMode)
+        setAppUiStateValue(AppStorageKeys.CHAT_BACKGROUND_DESIGN, effectiveBackground)
         applyThemeToAppUiState(this.currentTheme, colors)
       })
       return
     }
-    setAppUiStateValue(AppStorageKeys.VISUAL_EFFECTS_MODE, this.currentVisualEffectsMode)
-    setAppUiStateValue(AppStorageKeys.CHAT_BACKGROUND_DESIGN, this.currentChatBackgroundDesign)
+    setAppUiStateValue(AppStorageKeys.IS_DARK_MODE, effectiveDarkMode)
+    setAppUiStateValue(AppStorageKeys.VISUAL_EFFECTS_MODE, effectiveVisualMode)
+    setAppUiStateValue(AppStorageKeys.CHAT_BACKGROUND_DESIGN, effectiveBackground)
     applyThemeToAppUiState(this.currentTheme, colors)
   }
 
