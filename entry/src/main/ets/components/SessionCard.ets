@@ -44,6 +44,9 @@ export struct SessionCard {
   @Param enableAnimation: boolean = true
   @Param enableContextMenu: boolean = true
   @Param isHighlighted: boolean = false
+  @Param grouped: boolean = false
+  @Param isFirstInGroup: boolean = true
+  @Param isLastInGroup: boolean = true
   @Local scaleValue: number = 1
   @Local private cardWidthVp: number = 0
   @Local private cardHeightVp: number = 0
@@ -327,33 +330,83 @@ export struct SessionCard {
     this.SuffixContent()
   }
 
+  private get rowBorderRadius(): BorderRadiuses {
+    if (!this.grouped || (this.isFirstInGroup && this.isLastInGroup)) {
+      return {
+        topLeft: LIST_MATERIAL_CARD_RADIUS,
+        topRight: LIST_MATERIAL_CARD_RADIUS,
+        bottomLeft: LIST_MATERIAL_CARD_RADIUS,
+        bottomRight: LIST_MATERIAL_CARD_RADIUS
+      }
+    }
+    return {
+      topLeft: this.isFirstInGroup ? LIST_MATERIAL_CARD_RADIUS : 0,
+      topRight: this.isFirstInGroup ? LIST_MATERIAL_CARD_RADIUS : 0,
+      bottomLeft: this.isLastInGroup ? LIST_MATERIAL_CARD_RADIUS : 0,
+      bottomRight: this.isLastInGroup ? LIST_MATERIAL_CARD_RADIUS : 0
+    }
+  }
+
+  private get groupedPressedBgColor(): string {
+    return this.isDarkMode ? '#14FFFFFF' : '#0A000000'
+  }
+
   @Builder
   private SessionCardRow() {
-    Row() {
-      this.SessionCardContent()
+    if (this.grouped) {
+      Row() {
+        this.SessionCardContent()
+      }
+      .width('100%')
+      .borderRadius(this.rowBorderRadius)
+      .clip(true)
+      .padding({ left: 12, right: 12, top: 11, bottom: 11 })
+      .stateStyles({
+        normal: { .backgroundColor(Color.Transparent) },
+        pressed: { .backgroundColor(this.groupedPressedBgColor) }
+      })
+      .onSizeChange((_oldSize: SizeOptions, newSize: SizeOptions): void => {
+        const w = Number(newSize.width)
+        const h = Number(newSize.height)
+        if (Number.isFinite(w) && w > 0 && Math.abs(w - this.cardWidthVp) > 0.1) {
+          this.cardWidthVp = w
+        }
+        if (Number.isFinite(h) && h > 0 && Math.abs(h - this.cardHeightVp) > 0.1) {
+          this.cardHeightVp = h
+        }
+      })
+      .onClick(() => {
+        this.onTap()
+      })
+      .bindContextMenu(this.enableContextMenu ? this.SessionContextMenu : undefined, ResponseType.LongPress,
+        this.contextMenuOptions)
+    } else {
+      Row() {
+        this.SessionCardContent()
+      }
+      .width('100%')
+      .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+      .clip(false)
+      .border({ width: 0.5, color: this.themeDivider })
+      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+      .backgroundColor(Color.Transparent)
+      .attributeModifier(this.cardMaterial)
+      .onSizeChange((_oldSize: SizeOptions, newSize: SizeOptions): void => {
+        const w = Number(newSize.width)
+        const h = Number(newSize.height)
+        if (Number.isFinite(w) && w > 0 && Math.abs(w - this.cardWidthVp) > 0.1) {
+          this.cardWidthVp = w
+        }
+        if (Number.isFinite(h) && h > 0 && Math.abs(h - this.cardHeightVp) > 0.1) {
+          this.cardHeightVp = h
+        }
+      })
+      .onClick(() => {
+        this.onTap()
+      })
+      .bindContextMenu(this.enableContextMenu ? this.SessionContextMenu : undefined, ResponseType.LongPress,
+        this.contextMenuOptions)
     }
-    .width('100%')
-    .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-    .clip(false)
-    .border({ width: 0.5, color: this.themeDivider })
-    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-    .backgroundColor(Color.Transparent)
-    .attributeModifier(this.cardMaterial)
-    .onSizeChange((_oldSize: SizeOptions, newSize: SizeOptions): void => {
-      const w = Number(newSize.width)
-      const h = Number(newSize.height)
-      if (Number.isFinite(w) && w > 0 && Math.abs(w - this.cardWidthVp) > 0.1) {
-        this.cardWidthVp = w
-      }
-      if (Number.isFinite(h) && h > 0 && Math.abs(h - this.cardHeightVp) > 0.1) {
-        this.cardHeightVp = h
-      }
-    })
-    .onClick(() => {
-      this.onTap()
-    })
-    .bindContextMenu(this.enableContextMenu ? this.SessionContextMenu : undefined, ResponseType.LongPress,
-      this.contextMenuOptions)
   }
 
   build() {
@@ -364,15 +417,15 @@ export struct SessionCard {
         Row() {}
           .width(this.cardWidthVp)
           .height(this.cardHeightVp)
-          .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+          .borderRadius(this.rowBorderRadius)
           .border({ width: 2, color: this.themePrimary })
           .backgroundColor(Color.Transparent)
           .hitTestBehavior(HitTestMode.None)
       }
     }
     .width('100%')
-    .borderRadius(LIST_MATERIAL_CARD_RADIUS)
-    .clip(false)
+    .borderRadius(this.rowBorderRadius)
+    .clip(this.grouped)
     .hitTestBehavior(HitTestMode.Transparent)
     .accessibilityLevel('no')
   }

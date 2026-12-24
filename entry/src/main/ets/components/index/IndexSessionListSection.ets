@@ -23,6 +23,18 @@ import { DittoState, getDittoState } from '../../services/DittoService'
 import { requestOpenDittoDesk } from '../../services/DittoSignals'
 import { DittoPinnedCardRow } from '../ditto/DittoPinnedCardRow'
 
+class SessionGroupBlock {
+  readonly kind: string
+  readonly key: string
+  readonly group: SessionGroupData
+
+  constructor(kind: string, key: string, group: SessionGroupData) {
+    this.kind = kind
+    this.key = key
+    this.group = group
+  }
+}
+
 class SessionFlatRow {
   readonly kind: string
   readonly key: string
@@ -96,6 +108,17 @@ export struct IndexSessionListSection {
   }
 
   @Computed
+  private get groupBlocks(): SessionGroupBlock[] {
+    const blocks: SessionGroupBlock[] = []
+    for (let g = 0; g < this.sessionGroups.length; g++) {
+      const group = this.sessionGroups[g]
+      blocks.push(new SessionGroupBlock('header', `gh:${group.key}`, group))
+      blocks.push(new SessionGroupBlock('group', `gg:${group.key}`, group))
+    }
+    return blocks
+  }
+
+  @Computed
   private get flatRows(): SessionFlatRow[] {
     const rows: SessionFlatRow[] = []
     for (let g = 0; g < this.sessionGroups.length; g++) {
@@ -132,15 +155,35 @@ export struct IndexSessionListSection {
     return new WrappedMaterialModifier(createAppImmersiveMaterial({ interactive: true, lightEffect: {} }), true)
   }
 
-  private getFavoriteSwipeColor(session: ChatSession): ResourceColor {
+  @Computed
+  private get groupCardMaterial(): WrappedMaterialModifier {
+    const state = getAppUiState()
+    const _key = `${state.cardMaterialPreset}:${state.visualEffectsMode}:${state.isDarkMode ? 'd' : 'l'}:${state.forceWrappedMaterialBlur ? '1' : '0'}`
+    if (_key.length < 0) {
+      return new WrappedMaterialModifier(undefined, false)
+    }
+    return new WrappedMaterialModifier(createAppImmersiveMaterial({
+      materialColor: Color.Transparent,
+      preferRegularInBalanced: true,
+      applyShadow: true,
+      interactive: false,
+      lightEffect: null
+    }), true)
+  }
+
+  private getFavoriteSwipeColor(session: ChatSession): string {
     return resolveOperationAccentColor(
       session.isFavorite ? OperationIconKind.UNARCHIVE : OperationIconKind.ARCHIVE,
       getAppUiState().isDarkMode
     )
   }
 
+  private getDeleteSwipeColor(): string {
+    return resolveOperationAccentColor(OperationIconKind.DELETE, getAppUiState().isDarkMode)
+  }
+
   private getSwipeButtonHeight(): number {
-    return 56
+    return this.isManuscriptMode ? 56 : 48
   }
 
   private get isManuscriptMode(): boolean {
@@ -213,7 +256,7 @@ export struct IndexSessionListSection {
       if (this.swipeStartActiveId === session.id) {
         OperationIcon({
           kind: session.isFavorite ? OperationIconKind.UNARCHIVE : OperationIconKind.ARCHIVE,
-          iconSize: 20,
+          iconSize: this.isManuscriptMode ? 20 : 18,
           playOnAppear: true,
           playTick: this.swipeStartPlayTick
         })
@@ -222,8 +265,8 @@ export struct IndexSessionListSection {
           session.isFavorite ? OperationIconKind.UNARCHIVE : OperationIconKind.ARCHIVE,
           false
         ))
-          .width(20)
-          .height(20)
+          .width(this.isManuscriptMode ? 20 : 18)
+          .height(this.isManuscriptMode ? 20 : 18)
           .objectFit(ImageFit.Contain)
           .draggable(false)
           .hitTestBehavior(HitTestMode.None)
@@ -231,7 +274,7 @@ export struct IndexSessionListSection {
       }
 
       Text(session.isFavorite ? $r('app.string.menu_unarchive_short') : $r('app.string.menu_favorite'))
-        .fontSize(11)
+        .fontSize(this.isManuscriptMode ? 11 : 10.5)
         .fontWeight(FontWeight.Medium)
         .fontColor(this.getFavoriteSwipeColor(session))
         .maxLines(1)
@@ -241,7 +284,7 @@ export struct IndexSessionListSection {
     }
     .width('100%')
     .height(this.getSwipeButtonHeight())
-    .padding({ left: 4, right: 4 })
+    .padding({ left: 3, right: 3 })
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
   }
@@ -263,10 +306,10 @@ export struct IndexSessionListSection {
         this.onToggleFavorite(session)
       })
     }
-    .width(this.getSwipeButtonHeight() + this.getEffectiveHorizontalPadding())
+    .width(this.getSwipeButtonHeight() + (this.isManuscriptMode ? this.getEffectiveHorizontalPadding() : 18))
     .height('100%')
-    .padding({ left: this.getEffectiveHorizontalPadding() })
-    .justifyContent(FlexAlign.Start)
+    .padding(this.isManuscriptMode ? { left: this.getEffectiveHorizontalPadding() } : { left: 10, right: 8, bottom: 2 })
+    .justifyContent(this.isManuscriptMode ? FlexAlign.Start : FlexAlign.Center)
     .alignItems(VerticalAlign.Center)
     .clip(false)
   }
@@ -277,14 +320,14 @@ export struct IndexSessionListSection {
       if (this.swipeEndActiveId === sessionId) {
         OperationIcon({
           kind: OperationIconKind.DELETE,
-          iconSize: 20,
+          iconSize: this.isManuscriptMode ? 20 : 18,
           playOnAppear: true,
           playTick: this.swipeEndPlayTick
         })
       } else {
         Image(resolveOperationIconResource(OperationIconKind.DELETE, false))
-          .width(20)
-          .height(20)
+          .width(this.isManuscriptMode ? 20 : 18)
+          .height(this.isManuscriptMode ? 20 : 18)
           .objectFit(ImageFit.Contain)
           .draggable(false)
           .hitTestBehavior(HitTestMode.None)
@@ -292,9 +335,9 @@ export struct IndexSessionListSection {
       }
 
       Text($r('app.string.delete'))
-        .fontSize(11)
+        .fontSize(this.isManuscriptMode ? 11 : 10.5)
         .fontWeight(FontWeight.Medium)
-        .fontColor(resolveOperationAccentColor(OperationIconKind.DELETE, getAppUiState().isDarkMode))
+        .fontColor(this.getDeleteSwipeColor())
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .textAlign(TextAlign.Center)
@@ -302,7 +345,7 @@ export struct IndexSessionListSection {
     }
     .width('100%')
     .height(this.getSwipeButtonHeight())
-    .padding({ left: 4, right: 4 })
+    .padding({ left: 3, right: 3 })
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
   }
@@ -324,10 +367,10 @@ export struct IndexSessionListSection {
         this.onDeleteSession(session.id)
       })
     }
-    .width(this.getSwipeButtonHeight() + this.getEffectiveHorizontalPadding())
+    .width(this.getSwipeButtonHeight() + (this.isManuscriptMode ? this.getEffectiveHorizontalPadding() : 18))
     .height('100%')
-    .padding({ right: this.getEffectiveHorizontalPadding() })
-    .justifyContent(FlexAlign.End)
+    .padding(this.isManuscriptMode ? { right: this.getEffectiveHorizontalPadding() } : { left: 8, right: 10, bottom: 2 })
+    .justifyContent(this.isManuscriptMode ? FlexAlign.End : FlexAlign.Center)
     .alignItems(VerticalAlign.Center)
     .clip(false)
   }
@@ -356,6 +399,54 @@ export struct IndexSessionListSection {
     .height(32)
     .padding({ left: this.horizontalPadding, right: this.horizontalPadding })
     .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  private GroupedSessionRowItem(
+    session: ChatSession,
+    ordinal: number,
+    isFirstInGroup: boolean,
+    isLastInGroup: boolean
+  ) {
+    ListItem({ style: ListItemStyle.NONE }) {
+      IndexSessionListItem({
+        session: session,
+        ordinal: ordinal,
+        isMultiSelectMode: this.isMultiSelectMode,
+        isSelected: this.isMultiSelectMode && this.selectedIds.has(session.id),
+        isActive: !this.isMultiSelectMode && session.id === this.activeSessionId,
+        grouped: true,
+        isFirstInGroup: isFirstInGroup,
+        isLastInGroup: isLastInGroup,
+        onToggleSelection: this.onToggleSelection,
+        onOpenSession: this.onOpenSession,
+        onDeleteSession: this.onDeleteSession,
+        onEnterMultiSelect: this.onEnterMultiSelect,
+        onShareSession: this.onShareSession,
+        onCopySessionLink: this.onCopySessionLink,
+        onTogglePin: this.onTogglePin,
+        onToggleFavorite: this.onToggleFavorite,
+        onRegenerateTitle: this.onRegenerateTitle,
+        onCustomizeIcon: this.onCustomizeIcon
+      })
+    }
+    .swipeAction(this.isMultiSelectMode ? undefined : {
+      start: {
+        builder: (): void => {
+          this.FavoriteSwipeButton(session)
+        }
+      },
+      end: {
+        builder: (): void => {
+          this.DeleteSwipePanel(session)
+        }
+      },
+      edgeEffect: SwipeEdgeEffect.None,
+      onOffsetChange: (offset: number): void => {
+        this.handleSessionSwipeOffsetChange(session.id, offset)
+      }
+    })
+    .clip(false)
   }
 
   @Builder
@@ -460,23 +551,69 @@ export struct IndexSessionListSection {
         }, (card: DittoCard): string => `${card.id}_${card.status}_${card.createdAt}`)
       }
 
-      Repeat<SessionFlatRow>(this.flatRows)
-        .each((row: RepeatItem<SessionFlatRow>) => {
-          this.SessionRowItem(row)
-        })
-        .key((item: SessionFlatRow): string => item.key)
-        .templateId((item: SessionFlatRow): string => item.kind)
-        .template('header', (row: RepeatItem<SessionFlatRow>) => {
-          ListItem({ style: ListItemStyle.NONE }) {
-            this.SessionGroupHeaderRow(row.item.groupKey, row.item.groupCount)
-          }
-          .focusable(false)
-          .selectable(false)
-        }, { cachedCount: 4 })
-        .template('session', (row: RepeatItem<SessionFlatRow>) => {
-          this.SessionRowItem(row)
-        }, { cachedCount: 6 })
-        .virtualScroll({ totalCount: this.flatRows.length, reusable: true })
+      if (this.isManuscriptMode) {
+        Repeat<SessionFlatRow>(this.flatRows)
+          .each((row: RepeatItem<SessionFlatRow>) => {
+            this.SessionRowItem(row)
+          })
+          .key((item: SessionFlatRow): string => item.key)
+          .templateId((item: SessionFlatRow): string => item.kind)
+          .template('header', (row: RepeatItem<SessionFlatRow>) => {
+            ListItem({ style: ListItemStyle.NONE }) {
+              this.SessionGroupHeaderRow(row.item.groupKey, row.item.groupCount)
+            }
+            .focusable(false)
+            .selectable(false)
+          }, { cachedCount: 4 })
+          .template('session', (row: RepeatItem<SessionFlatRow>) => {
+            this.SessionRowItem(row)
+          }, { cachedCount: 6 })
+          .virtualScroll({ totalCount: this.flatRows.length, reusable: true })
+      } else {
+        Repeat<SessionGroupBlock>(this.groupBlocks)
+          .each((block: RepeatItem<SessionGroupBlock>) => {
+            if (block.item.kind === 'header') {
+              ListItem({ style: ListItemStyle.NONE }) {
+                this.SessionGroupHeaderRow(block.item.group.key, block.item.group.sessions.length)
+              }
+              .focusable(false)
+              .selectable(false)
+            } else {
+              // 每个日期/置顶分组共用一块大沉浸光感背板，显著减少同时渲染的 systemMaterial 材质节点数
+              ListItemGroup({ style: ListItemGroupStyle.NONE }) {
+                Repeat<ChatSession>(block.item.group.sessions)
+                  .each((item: RepeatItem<ChatSession>) => {
+                    this.GroupedSessionRowItem(
+                      item.item,
+                      block.item.group.firstOrdinal + item.index,
+                      item.index === 0,
+                      item.index === block.item.group.sessions.length - 1
+                    )
+                  })
+                  .key((session: ChatSession): string => session.id)
+                  .virtualScroll({ totalCount: block.item.group.sessions.length, reusable: true })
+              }
+              .margin({
+                left: this.getEffectiveHorizontalPadding(),
+                right: this.getEffectiveHorizontalPadding(),
+                top: 4,
+                bottom: 12
+              })
+              .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+              .border({ width: 0.5, color: getAppUiState().themeDivider })
+              .backgroundColor(Color.Transparent)
+              .attributeModifier(this.groupCardMaterial)
+              .divider({
+                strokeWidth: 0.5,
+                color: getAppUiState().themeDivider,
+                startMargin: 58,
+                endMargin: 12
+              })
+              .clip(true)
+            }
+          })
+          .key((block: SessionGroupBlock): string => block.key)
+      }
 
       ListItem() {
         Column() {

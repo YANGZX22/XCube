@@ -257,11 +257,11 @@ export struct IndexSettingsPanel {
       .alignItems(VerticalAlign.Center)
     } else {
       Text(title)
-        .fontSize(this.sidebarMode ? 11 : 12)
+        .fontSize(this.sidebarMode ? 12 : 13)
         .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.text_caption'))
+        .fontColor($r('app.color.text_secondary'))
         .textAlign(TextAlign.Start)
-        .padding({ bottom: SETTINGS_HEADING_CONTENT_GAP })
+        .padding({ top: 6, bottom: 6 })
         .width('100%')
     }
   }
@@ -278,8 +278,9 @@ export struct IndexSettingsPanel {
   @Builder
   private ChevronSuffix() {
     SymbolGlyph($r('sys.symbol.chevron_right'))
-      .fontSize(16)
-      .fontColor([$r('app.color.text_tertiary')])
+      .fontSize(14)
+      .fontColor([getAppUiState().isDarkMode ? getAppUiState().themeTextSecondary : getAppUiState().themeTextTertiary])
+      .margin({ left: 8 })
   }
 
   @Builder
@@ -287,7 +288,7 @@ export struct IndexSettingsPanel {
     if (this.hasSubtitle(item)) {
       Column() {
         Text(item.title)
-          .fontSize(15)
+          .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'))
           .maxLines(1)
@@ -298,18 +299,20 @@ export struct IndexSettingsPanel {
           .maxLines(2)
           .wordBreak(WordBreak.BREAK_WORD)
           .textOverflow({ overflow: TextOverflow.Clip })
-          .margin({ top: 2 })
+          .margin({ top: 4 })
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
+      .margin({ left: 10 })
     } else {
       Text(item.title)
-        .fontSize(15)
+        .fontSize(14)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.text_primary'))
         .layoutWeight(1)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .margin({ left: 10 })
     }
   }
 
@@ -327,7 +330,7 @@ export struct IndexSettingsPanel {
       this.ManuscriptSettingsItemRow(item)
     } else {
       Column() {
-        Row({ space: 12 }) {
+        Row() {
           this.PrefixIcon(item.key)
           this.ItemText(item)
           if (this.hasRowAction(item)) {
@@ -335,14 +338,14 @@ export struct IndexSettingsPanel {
           }
         }
         .width('100%')
+        .alignItems(VerticalAlign.Center)
         .padding({
-          left: this.sidebarMode ? 18 : 16,
+          left: 12,
           right: 12,
-          top: this.hasSubtitle(item) ? (this.sidebarMode ? 13 : 14) : (this.sidebarMode ? 15 : 16),
-          bottom: this.hasSubtitle(item) ? (this.sidebarMode ? 13 : 14) : (this.sidebarMode ? 15 : 16)
+          top: 11,
+          bottom: 11
         })
         .backgroundColor(this.isSelectedItem(item) ? this.themePrimaryLight : Color.Transparent)
-        .borderRadius(this.sidebarMode ? 16 : 14)
         .onClick(() => {
           this.lastTappedRouteName = item.key
           this.rowTapPlayTick += 1
@@ -354,8 +357,9 @@ export struct IndexSettingsPanel {
 
         if (!isLast) {
           Divider()
+            .strokeWidth(0.5)
             .color(this.themeDivider)
-            .margin({ left: this.sidebarMode ? 66 : 64, right: 12 })
+            .margin({ left: 58, right: 12 })
         }
       }
     }

@@ -17,6 +17,9 @@ export struct IndexSessionListItem {
   @Param isSelected: boolean = false
   @Param isActive: boolean = false
   @Param isMultiSelectMode: boolean = false
+  @Param grouped: boolean = false
+  @Param isFirstInGroup: boolean = true
+  @Param isLastInGroup: boolean = true
   @Event onToggleSelection: (sessionId: string) => void = (_sessionId: string): void => {}
   @Event onOpenSession: (session: ChatSession) => void = (_session: ChatSession): void => {}
   @Event onDeleteSession: (sessionId: string) => void = (_sessionId: string): void => {}
@@ -178,6 +181,9 @@ export struct IndexSessionListItem {
         enableAnimation: false,
         enableContextMenu: !this.isMultiSelectMode,
         isHighlighted: this.isSelected || this.isActive,
+        grouped: this.grouped,
+        isFirstInGroup: this.isFirstInGroup,
+        isLastInGroup: this.isLastInGroup,
         onTap: this.handleCardTap,
         onDelete: this.handleCardDelete,
         onMultiSelect: this.handleCardMultiSelect,
@@ -189,7 +195,7 @@ export struct IndexSessionListItem {
         onCustomizeIcon: this.handleCardCustomizeIcon
       })
       .width('100%')
-      .borderRadius(LIST_MATERIAL_CARD_RADIUS)
+      .borderRadius(this.grouped ? 0 : LIST_MATERIAL_CARD_RADIUS)
       .clip(false)
       .opacity(this.isMultiSelectMode && !this.isSelected ? 0.5 : 1)
     }

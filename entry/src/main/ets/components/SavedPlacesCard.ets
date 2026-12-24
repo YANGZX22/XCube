@@ -539,7 +539,7 @@ struct SavedPlaceEditorSheetContent {
               })
                 .width('100%')
                 .backgroundColor(Color.Transparent)
-                .height(SETTINGS_FORM_FIELD_HEIGHT)
+                .height(38)
                 .fontSize(SETTINGS_FORM_VALUE_FONT_SIZE)
                 .placeholderFont({ size: SETTINGS_FORM_VALUE_FONT_SIZE })
                 .borderRadius(SETTINGS_FORM_FIELD_RADIUS)

@@ -59,14 +59,14 @@ export struct AppThemeBackgroundLayer {
           .height(this.stableHeightVp > 0 ? this.stableHeightVp : '100%')
           .objectFit(ImageFit.Cover)
           .backgroundColor(getAppUiState().themeBackground)
-          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+          .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.KEYBOARD], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
       }
     }
     .width('100%')
     .height('100%')
     .clip(true)
     .backgroundColor(getAppUiState().themeBackground)
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+    .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.KEYBOARD], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
     .hitTestBehavior(HitTestMode.None)
     .onSizeChange((_old: SizeOptions, size: SizeOptions): void => {
       const nextW = Number(size.width)
@@ -91,7 +91,7 @@ export struct AppThemePageBackdrop {
   }
 
   build() {
-    Stack() {
+    Stack({ alignContent: Alignment.TopStart }) {
       AppThemeBackgroundLayer({ chatScope: this.chatScope })
       this.content()
     }
