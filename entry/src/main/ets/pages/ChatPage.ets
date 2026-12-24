@@ -8050,6 +8050,9 @@ export struct ChatPage {
       if (requestGeneration !== this.ttsRequestGeneration) {
         return
       }
+      const mediaTitle = this.sessionTitle.trim() !== ''
+        ? this.sessionTitle.trim()
+        : pickLocalizedText('AI 回复播报', 'AI Reply')
       await this.ttsService.speak(content, {
         onStart: () => {
           if (requestGeneration !== this.ttsRequestGeneration) {
@@ -8080,7 +8083,7 @@ export struct ChatPage {
           this.clearTTSMessageState()
           this.showChatSnack(error, 3000, SnackBarTone.ERROR)
         }
-      })
+      }, mediaTitle)
     } catch (error) {
       if (requestGeneration !== this.ttsRequestGeneration) {
         return

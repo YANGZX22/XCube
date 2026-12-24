@@ -9,7 +9,9 @@ export class BackgroundRunGuardService {
   private context: Context | null = null
   private appInBackground: boolean = false
   private runningTaskCount: number = 0
+  private audioPlaybackActive: boolean = false
   private continuousTaskActive: boolean = false
+  private activeModesKey: string = ''
   private syncInProgress: boolean = false
   private syncAgainRequested: boolean = false
 
@@ -26,12 +28,31 @@ export class BackgroundRunGuardService {
 
   onAppBackgroundChanged(inBackground: boolean): void {
     this.appInBackground = inBackground
-    this.syncContinuousTaskState()
+    void this.syncContinuousTaskState()
   }
 
   updateRunningTaskCount(count: number): void {
     this.runningTaskCount = count
-    this.syncContinuousTaskState()
+    void this.syncContinuousTaskState()
+  }
+
+  setAudioPlaybackActive(active: boolean): void {
+    if (this.audioPlaybackActive === active) {
+      return
+    }
+    this.audioPlaybackActive = active
+    void this.syncContinuousTaskState()
+  }
+
+  private buildDesiredModes(): Array<string> {
+    const modes: Array<string> = []
+    if (this.audioPlaybackActive) {
+      modes.push('audioPlayback')
+    }
+    if (this.appInBackground && this.runningTaskCount > 0) {
+      modes.push('dataTransfer')
+    }
+    return modes
   }
 
   private async syncContinuousTaskState(): Promise<void> {
@@ -46,10 +67,11 @@ export class BackgroundRunGuardService {
         return
       }
 
-      if (this.appInBackground && this.runningTaskCount > 0) {
-        await this.startContinuousTaskIfNeeded()
-      } else {
+      const desiredModes = this.buildDesiredModes()
+      if (desiredModes.length === 0) {
         await this.stopContinuousTaskIfNeeded()
+      } else {
+        await this.ensureContinuousTaskModes(desiredModes)
       }
     } finally {
       this.syncInProgress = false
@@ -60,19 +82,37 @@ export class BackgroundRunGuardService {
     }
   }
 
-  private async startContinuousTaskIfNeeded(): Promise<void> {
-    if (this.context === null || this.continuousTaskActive) {
+  private async ensureContinuousTaskModes(modes: Array<string>): Promise<void> {
+    if (this.context === null) {
       return
+    }
+    const desiredKey = modes.join(',')
+    if (this.continuousTaskActive && this.activeModesKey === desiredKey) {
+      return
+    }
+
+    if (this.continuousTaskActive) {
+      try {
+        await backgroundTaskManager.updateBackgroundRunning(this.context, modes)
+        this.activeModesKey = desiredKey
+        console.info('BackgroundRunGuardService', `Background running updated (${desiredKey})`)
+        return
+      } catch (error) {
+        console.warn('BackgroundRunGuardService',
+          `updateBackgroundRunning failed, restarting (${desiredKey}): ${JSON.stringify(error)}`)
+        await this.stopContinuousTaskIfNeeded()
+      }
     }
 
     try {
       const wantAgentObj = await this.createWantAgent()
-      const modes: Array<string> = ['dataTransfer']
       await backgroundTaskManager.startBackgroundRunning(this.context, modes, wantAgentObj)
       this.continuousTaskActive = true
-      console.info('BackgroundRunGuardService', 'Background running started (dataTransfer)')
+      this.activeModesKey = desiredKey
+      console.info('BackgroundRunGuardService', `Background running started (${desiredKey})`)
     } catch (error) {
-      console.error('BackgroundRunGuardService', `Failed to start background running: ${JSON.stringify(error)}`)
+      console.error('BackgroundRunGuardService',
+        `Failed to start background running (${desiredKey}): ${JSON.stringify(error)}`)
     }
   }
 
@@ -84,8 +124,11 @@ export class BackgroundRunGuardService {
     try {
       await backgroundTaskManager.stopBackgroundRunning(this.context)
       this.continuousTaskActive = false
+      this.activeModesKey = ''
       console.info('BackgroundRunGuardService', 'Background running stopped')
     } catch (error) {
+      this.continuousTaskActive = false
+      this.activeModesKey = ''
       console.error('BackgroundRunGuardService', `Failed to stop background running: ${JSON.stringify(error)}`)
     }
   }

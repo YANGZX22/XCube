@@ -1,11 +1,15 @@
 import { TextReader, ReadStateCode } from '@kit.SpeechKit'
 import { BusinessError } from '@kit.BasicServicesKit'
-import { common } from '@kit.AbilityKit'
+import { common, wantAgent, WantAgent } from '@kit.AbilityKit'
 import { fileIo } from '@kit.CoreFileKit'
 import { http } from '@kit.NetworkKit'
 import { media } from '@kit.MediaKit'
+import { audio } from '@kit.AudioKit'
+import { avSession } from '@kit.AVSessionKit'
+import { image } from '@kit.ImageKit'
 import { util } from '@kit.ArkTS'
 import { getPreferencesService, PreferenceKeys } from './PreferencesService'
+import { getBackgroundRunGuardService } from './BackgroundRunGuardService'
 import { getDatabaseService, ProviderConfig } from './DatabaseService'
 import { getEffectiveApiKey } from '../config/PresetProviders'
 import { readMiMoVoiceSample } from './MiMoVoiceSampleService'
@@ -66,7 +70,13 @@ const API_PREFETCH_MAX_CONCURRENCY: number = 2
 const API_CHUNK_RETRY_DELAY_MS: number = 600
 
 // 临时音频缓存默认配置：保存在应用 cacheDir 下，重复播报同一消息直接复用本地缓存，不重复消耗额度。
+export const DEFAULT_TTS_BACKGROUND_PLAYBACK: boolean = true
 export const DEFAULT_TTS_CACHE_ENABLED: boolean = true
+const MEDIA_SESSION_BUNDLE_NAME: string = 'com.zixiao.xcube'
+const MEDIA_SESSION_ABILITY_NAME: string = 'EntryAbility'
+const TTS_ALBUM_COVER_RAWFILE: string = 'tts-album-cover.jpg'
+const PAUSED_BACKGROUND_RELEASE_DELAY_MS: number = 30000
+const MEDIA_STATE_SYNC_MIN_INTERVAL_MS: number = 1000
 export const DEFAULT_TTS_CACHE_MAX_SIZE_MB: number = 50
 export const DEFAULT_TTS_CACHE_RETENTION_HOURS: number = 24
 export const TTS_CACHE_SIZE_OPTIONS_MB: number[] = [20, 50, 100, 200, 500]
@@ -157,6 +167,7 @@ export interface TTSCallback {
 
 class TTSSettingsSnapshot {
   enabled: boolean = true
+  backgroundPlayback: boolean = DEFAULT_TTS_BACKGROUND_PLAYBACK
   engine: TTSEngineType = TTSEngineType.LOCAL
   elevenLabsBaseUrl: string = DEFAULT_ELEVENLABS_BASE_URL
   elevenLabsApiKey: string = ''
@@ -226,12 +237,27 @@ export class ElevenLabsVoiceInfo {
 export class TTSService {
   private context: common.Context | null = null
   private localReaderInitialized: boolean = false
+  private localReaderBackgroundPlayback: boolean | null = null
   private isReading: boolean = false
   private currentCallback: TTSCallback | null = null
   private currentReadId: string = ''
+  private currentMediaTitle: string = 'AI 回复播报'
   private activeRequestToken: number = 0
   private activeEngine: TTSEngineType = TTSEngineType.LOCAL
   private localStopPromise: Promise<void> | null = null
+  private apiBackgroundPlaybackEnabled: boolean = DEFAULT_TTS_BACKGROUND_PLAYBACK
+  private pausedByAudioInterrupt: boolean = false
+  private pausedBgReleaseTimerId: number = -1
+  private mediaSession: avSession.AVSession | null = null
+  private mediaSessionCreating: Promise<avSession.AVSession | null> | null = null
+  private mediaSessionActive: boolean = false
+  private mediaCoverPixelMap: image.PixelMap | null = null
+  private lastOverallCurrentMs: number = 0
+  private lastOverallDurationMs: number = 0
+  private lastMediaMetadataDurationMs: number = -1
+  private lastMediaMetadataTitle: string = ''
+  private lastMediaStateSyncMs: number = 0
+  private lastMediaPlaybackState: avSession.PlaybackState = avSession.PlaybackState.PLAYBACK_STATE_INITIAL
 
   private activeApiRequests: Set<http.HttpRequest> = new Set<http.HttpRequest>()
   private apiPlayer: media.AVPlayer | null = null
@@ -361,7 +387,7 @@ export class TTSService {
   }
 
   // 朗读文本。引擎配置每次读取，设置页修改后无需重建聊天页面。
-  async speak(text: string, callback: TTSCallback): Promise<void> {
+  async speak(text: string, callback: TTSCallback, mediaTitle?: string): Promise<void> {
     if (this.context === null) {
       callback.onError('朗读服务未初始化')
       return
@@ -384,6 +410,8 @@ export class TTSService {
     const requestToken = this.activeRequestToken
     this.currentCallback = callback
     this.activeEngine = settings.engine
+    this.apiBackgroundPlaybackEnabled = settings.backgroundPlayback
+    this.currentMediaTitle = this.resolveMediaTitle(mediaTitle, processedText)
 
     if (settings.engine === TTSEngineType.ELEVENLABS) {
       await this.speakWithElevenLabs(processedText, settings, requestToken)
@@ -397,7 +425,311 @@ export class TTSService {
       await this.speakWithDeepSeek(processedText, settings, requestToken)
       return
     }
-    await this.speakWithLocalReader(processedText, requestToken)
+    await this.speakWithLocalReader(processedText, settings.backgroundPlayback, requestToken)
+  }
+
+  onAppBackgroundChanged(inBackground: boolean): void {
+    if (!inBackground) {
+      return
+    }
+    if (this.activeEngine === TTSEngineType.LOCAL) {
+      return
+    }
+    const hasActiveApiPlayback = this.isReading || this.apiIsLoadingChunk || this.apiPlayer !== null
+    if (!hasActiveApiPlayback) {
+      return
+    }
+    if (!this.apiBackgroundPlaybackEnabled) {
+      // 用户关闭了后台播报：退到后台时自动暂停，切回前台可继续。
+      if (!this.apiIsPaused) {
+        this.pause()
+      }
+      return
+    }
+    if (!this.apiIsPaused) {
+      getBackgroundRunGuardService().setAudioPlaybackActive(true)
+    }
+  }
+
+  private resolveMediaTitle(mediaTitle: string | undefined, processedText: string): string {
+    const trimmedTitle = mediaTitle?.trim() ?? ''
+    if (trimmedTitle !== '') {
+      return trimmedTitle.length > 48 ? `${trimmedTitle.slice(0, 48)}…` : trimmedTitle
+    }
+    const singleLine = processedText.replace(/\s+/g, ' ').trim()
+    if (singleLine !== '') {
+      return singleLine.length > 36 ? `${singleLine.slice(0, 36)}…` : singleLine
+    }
+    return 'AI 回复播报'
+  }
+
+  private resolveMediaArtist(engine: TTSEngineType): string {
+    if (engine === TTSEngineType.ELEVENLABS) {
+      return 'XCube · ElevenLabs'
+    }
+    if (engine === TTSEngineType.MIMO) {
+      return 'XCube · MiMo TTS'
+    }
+    if (engine === TTSEngineType.DEEPSEEK) {
+      return 'XCube · DeepSeek TTS'
+    }
+    return 'XCube 播报'
+  }
+
+  private clearPausedBgReleaseTimer(): void {
+    if (this.pausedBgReleaseTimerId !== -1) {
+      clearTimeout(this.pausedBgReleaseTimerId)
+      this.pausedBgReleaseTimerId = -1
+    }
+  }
+
+  private schedulePausedBgRelease(): void {
+    this.clearPausedBgReleaseTimer()
+    this.pausedBgReleaseTimerId = setTimeout((): void => {
+      this.pausedBgReleaseTimerId = -1
+      if (this.apiIsPaused || !this.isReading) {
+        getBackgroundRunGuardService().setAudioPlaybackActive(false)
+      }
+    }, PAUSED_BACKGROUND_RELEASE_DELAY_MS)
+  }
+
+  private async ensureMediaSession(): Promise<avSession.AVSession | null> {
+    if (this.context === null) {
+      return null
+    }
+    try {
+      if (!canIUse('SystemCapability.Multimedia.AVSession.Core')) {
+        return null
+      }
+    } catch (_error) {
+      return null
+    }
+    if (this.mediaSession !== null) {
+      return this.mediaSession
+    }
+    if (this.mediaSessionCreating !== null) {
+      return await this.mediaSessionCreating
+    }
+
+    const createTask = (async (): Promise<avSession.AVSession | null> => {
+      if (this.context === null) {
+        return null
+      }
+      try {
+        const session = await avSession.createAVSession(this.context, 'XCubeTTS', 'audio')
+        session.on('play', (): void => {
+          this.resume()
+        })
+        session.on('pause', (): void => {
+          this.pause()
+        })
+        session.on('stop', (): void => {
+          this.handleExternalStop()
+        })
+        session.on('seek', (timeMs: number): void => {
+          if (Number.isFinite(timeMs) && timeMs >= 0 && this.lastOverallDurationMs > 0) {
+            this.seekToProgress(timeMs / this.lastOverallDurationMs)
+          }
+        })
+        try {
+          const launchAgent = await this.createMediaLaunchWantAgent()
+          await session.setLaunchAbility(launchAgent)
+        } catch (wantErr) {
+          console.warn('TTSService', `setLaunchAbility skipped: ${JSON.stringify(wantErr)}`)
+        }
+        this.mediaSession = session
+        return session
+      } catch (error) {
+        console.warn('TTSService', `createAVSession failed: ${JSON.stringify(error)}`)
+        return null
+      } finally {
+        this.mediaSessionCreating = null
+      }
+    })()
+
+    this.mediaSessionCreating = createTask
+    return await createTask
+  }
+
+  private async createMediaLaunchWantAgent(): Promise<WantAgent> {
+    const wantInfo: wantAgent.WantAgentInfo = {
+      wants: [
+        {
+          bundleName: MEDIA_SESSION_BUNDLE_NAME,
+          abilityName: MEDIA_SESSION_ABILITY_NAME
+        }
+      ],
+      actionType: wantAgent.OperationType.START_ABILITY,
+      requestCode: 101,
+      actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
+    }
+    return await wantAgent.getWantAgent(wantInfo)
+  }
+
+  private handleExternalStop(): void {
+    const callback = this.currentCallback
+    this.stop()
+    if (callback !== null) {
+      callback.onComplete()
+    }
+  }
+
+  private async ensureMediaCoverPixelMap(): Promise<image.PixelMap | undefined> {
+    if (this.mediaCoverPixelMap !== null) {
+      return this.mediaCoverPixelMap
+    }
+    if (this.context === null) {
+      return undefined
+    }
+    let imageSource: image.ImageSource | null = null
+    try {
+      const rawBytes = await this.context.resourceManager.getRawFileContent(TTS_ALBUM_COVER_RAWFILE)
+      const buffer = rawBytes.buffer.slice(rawBytes.byteOffset, rawBytes.byteOffset + rawBytes.byteLength)
+      imageSource = image.createImageSource(buffer)
+      const pixelMap = await imageSource.createPixelMap({
+        desiredSize: { width: 256, height: 256 },
+        desiredPixelFormat: image.PixelMapFormat.RGBA_8888
+      })
+      this.mediaCoverPixelMap = pixelMap
+      return pixelMap
+    } catch (error) {
+      console.warn('TTSService', `Failed to load TTS album cover: ${JSON.stringify(error)}`)
+      return undefined
+    } finally {
+      if (imageSource !== null) {
+        try {
+          await imageSource.release()
+        } catch (_releaseErr) {}
+      }
+    }
+  }
+
+  private async activateMediaSessionForApi(requestToken: number, durationMs: number): Promise<void> {
+    if (this.activeEngine === TTSEngineType.LOCAL || requestToken !== this.activeRequestToken) {
+      return
+    }
+    if (this.apiBackgroundPlaybackEnabled) {
+      this.clearPausedBgReleaseTimer()
+      getBackgroundRunGuardService().setAudioPlaybackActive(true)
+    }
+    const session = await this.ensureMediaSession()
+    if (session === null || requestToken !== this.activeRequestToken) {
+      return
+    }
+    const coverPixelMap = await this.ensureMediaCoverPixelMap()
+    if (requestToken !== this.activeRequestToken) {
+      return
+    }
+    try {
+      const metadata: avSession.AVMetadata = {
+        assetId: `xcube_tts_${requestToken}`,
+        title: this.currentMediaTitle,
+        artist: this.resolveMediaArtist(this.activeEngine),
+        duration: Math.max(0, Math.round(durationMs)),
+        mediaImage: coverPixelMap
+      }
+      this.lastMediaMetadataTitle = this.currentMediaTitle
+      this.lastMediaMetadataDurationMs = metadata.duration ?? 0
+      await session.setAVMetadata(metadata)
+      if (requestToken !== this.activeRequestToken) {
+        return
+      }
+      if (!this.mediaSessionActive) {
+        await session.activate()
+        this.mediaSessionActive = true
+      }
+      await this.pushMediaPlaybackState(
+        this.apiIsPaused
+          ? avSession.PlaybackState.PLAYBACK_STATE_PAUSE
+          : (this.apiIsLoadingChunk
+            ? avSession.PlaybackState.PLAYBACK_STATE_PREPARE
+            : avSession.PlaybackState.PLAYBACK_STATE_PLAY),
+        this.lastOverallCurrentMs,
+        true
+      )
+    } catch (error) {
+      console.warn('TTSService', `activateMediaSession failed: ${JSON.stringify(error)}`)
+    }
+  }
+
+  private syncMediaSessionProgress(currentMs: number, durationMs: number, force: boolean): void {
+    if (this.activeEngine === TTSEngineType.LOCAL || this.mediaSession === null || !this.mediaSessionActive) {
+      return
+    }
+    const roundedDuration = Math.max(0, Math.round(durationMs))
+    if (roundedDuration > 0 &&
+      (this.lastMediaMetadataTitle !== this.currentMediaTitle ||
+        Math.abs(roundedDuration - this.lastMediaMetadataDurationMs) >= 500)) {
+      this.lastMediaMetadataTitle = this.currentMediaTitle
+      this.lastMediaMetadataDurationMs = roundedDuration
+      const metadata: avSession.AVMetadata = {
+        assetId: `xcube_tts_${this.activeRequestToken}`,
+        title: this.currentMediaTitle,
+        artist: this.resolveMediaArtist(this.activeEngine),
+        duration: roundedDuration,
+        mediaImage: this.mediaCoverPixelMap ?? undefined
+      }
+      void this.mediaSession.setAVMetadata(metadata).catch(() => {})
+    }
+    const nextState = this.apiIsPaused
+      ? avSession.PlaybackState.PLAYBACK_STATE_PAUSE
+      : (this.apiIsLoadingChunk
+        ? avSession.PlaybackState.PLAYBACK_STATE_PREPARE
+        : avSession.PlaybackState.PLAYBACK_STATE_PLAY)
+    void this.pushMediaPlaybackState(nextState, currentMs, force)
+  }
+
+  private async pushMediaPlaybackState(
+    state: avSession.PlaybackState,
+    elapsedMs: number,
+    force: boolean
+  ): Promise<void> {
+    if (this.mediaSession === null || !this.mediaSessionActive) {
+      return
+    }
+    const now = Date.now()
+    if (!force && state === this.lastMediaPlaybackState &&
+      now - this.lastMediaStateSyncMs < MEDIA_STATE_SYNC_MIN_INTERVAL_MS) {
+      return
+    }
+    this.lastMediaPlaybackState = state
+    this.lastMediaStateSyncMs = now
+    const speed = this.activeEngine === TTSEngineType.ELEVENLABS && this.apiSettings !== null
+      ? this.apiSettings.elevenLabsSpeed
+      : 1.0
+    const playbackState: avSession.AVPlaybackState = {
+      state: state,
+      speed: speed,
+      position: {
+        elapsedTime: Math.max(0, Math.round(elapsedMs)),
+        updateTime: now
+      }
+    }
+    try {
+      await this.mediaSession.setAVPlaybackState(playbackState)
+    } catch (_error) {}
+  }
+
+  private endMediaSessionAndBackgroundGuard(): void {
+    this.clearPausedBgReleaseTimer()
+    this.pausedByAudioInterrupt = false
+    getBackgroundRunGuardService().setAudioPlaybackActive(false)
+    if (this.mediaSession !== null && this.mediaSessionActive) {
+      const session = this.mediaSession
+      this.mediaSessionActive = false
+      this.lastMediaPlaybackState = avSession.PlaybackState.PLAYBACK_STATE_STOP
+      void session.setAVPlaybackState({
+        state: avSession.PlaybackState.PLAYBACK_STATE_STOP,
+        position: {
+          elapsedTime: 0,
+          updateTime: Date.now()
+        }
+      }).catch(() => {}).then((): void => {
+        if (!this.mediaSessionActive) {
+          void session.deactivate().catch(() => {})
+        }
+      })
+    }
   }
 
   async resolveConfiguredDeepSeekProviderApiKey(): Promise<string> {
@@ -429,6 +761,10 @@ export class TTSService {
     const prefs = getPreferencesService()
     const settings = new TTSSettingsSnapshot()
     settings.enabled = await prefs.getBoolean(PreferenceKeys.TTS_ENABLED, true)
+    settings.backgroundPlayback = await prefs.getBoolean(
+      PreferenceKeys.TTS_BACKGROUND_PLAYBACK,
+      DEFAULT_TTS_BACKGROUND_PLAYBACK
+    )
     const engine = await prefs.getString(PreferenceKeys.TTS_ENGINE, TTSEngineType.LOCAL)
     settings.engine = normalizeTTSEngine(engine)
     settings.cacheEnabled = await prefs.getBoolean(PreferenceKeys.TTS_CACHE_ENABLED, DEFAULT_TTS_CACHE_ENABLED)
@@ -503,9 +839,18 @@ export class TTSService {
     return settings
   }
 
-  private async ensureLocalReaderInitialized(): Promise<void> {
-    if (this.localReaderInitialized) {
+  private async ensureLocalReaderInitialized(keepBackgroundRunning: boolean): Promise<void> {
+    if (this.localReaderInitialized && this.localReaderBackgroundPlayback === keepBackgroundRunning) {
       return
+    }
+    if (this.localReaderInitialized) {
+      try {
+        TextReader.off('stateChange')
+        TextReader.off('stop')
+      } catch (_offErr) {}
+      await TextReader.release().catch(() => {})
+      this.localReaderInitialized = false
+      this.localReaderBackgroundPlayback = null
     }
     if (this.context === null) {
       throw new Error('应用上下文不可用')
@@ -516,6 +861,7 @@ export class TTSService {
       businessBrandInfo: {
         panelName: 'XCube 播报'
       },
+      keepBackgroundRunning: keepBackgroundRunning,
       // 1 为系统离线合成，保证“本地 TTS”不依赖第三方 API。
       online: 1,
       person: {
@@ -549,7 +895,8 @@ export class TTSService {
         }
       })
       this.localReaderInitialized = true
-      console.info('TTSService', 'Local TextReader initialized successfully')
+      this.localReaderBackgroundPlayback = keepBackgroundRunning
+      console.info('TTSService', `Local TextReader initialized (keepBackground=${keepBackgroundRunning})`)
     } catch (error) {
       const err = error as BusinessError
       console.error('TTSService', `Local TextReader init failed: ${err.code}, ${err.message}`)
@@ -557,21 +904,33 @@ export class TTSService {
     }
   }
 
-  private async speakWithLocalReader(text: string, requestToken: number): Promise<void> {
+  private async speakWithLocalReader(
+    text: string,
+    keepBackgroundRunning: boolean,
+    requestToken: number
+  ): Promise<void> {
     try {
+      // 本地 TextReader 自行托管系统朗读播控，避免与自定义 AVSession 冲突。
+      this.endMediaSessionAndBackgroundGuard()
       await this.waitForLocalStop()
       if (requestToken !== this.activeRequestToken) {
         return
       }
-      await this.ensureLocalReaderInitialized()
+      await this.ensureLocalReaderInitialized(keepBackgroundRunning)
       if (requestToken !== this.activeRequestToken) {
         return
       }
 
+      const coverPixelMap = await this.ensureMediaCoverPixelMap()
+      if (requestToken !== this.activeRequestToken) {
+        return
+      }
       this.currentReadId = `xcube${Date.now()}`
       const readInfoList: TextReader.ReadInfo[] = [{
         id: this.currentReadId,
-        title: { text: 'AI 回复', isClickable: false },
+        title: { text: this.currentMediaTitle, isClickable: false },
+        author: { text: 'XCube 播报', isClickable: false },
+        image: coverPixelMap,
         bodyInfo: text
       }]
       await TextReader.start(readInfoList, this.currentReadId)
@@ -605,6 +964,7 @@ export class TTSService {
       ''
     )
     this.emitApiProgress()
+    void this.activateMediaSessionForApi(requestToken, this.lastOverallDurationMs)
     await this.playChunkAtIndex(0, requestToken, 1)
   }
 
@@ -623,6 +983,7 @@ export class TTSService {
         settings.mimo.voiceSample !== '' ? this.hashText64Hex(settings.mimo.voiceSample) : ''
       )
       this.emitApiProgress()
+      void this.activateMediaSessionForApi(requestToken, this.lastOverallDurationMs)
       await this.playChunkAtIndex(0, requestToken, 1)
     } catch (error) {
       if (requestToken === this.activeRequestToken) {
@@ -657,6 +1018,7 @@ export class TTSService {
         ''
       )
       this.emitApiProgress()
+      void this.activateMediaSessionForApi(requestToken, this.lastOverallDurationMs)
       await this.playChunkAtIndex(0, requestToken, 1)
     } catch (error) {
       if (requestToken === this.activeRequestToken) {
@@ -831,6 +1193,9 @@ export class TTSService {
 
     const overallCurrentMs = Math.min(totalDurationMs, prefixDurationMs + inChunkCurrentMs)
     const overallProgress = totalDurationMs > 0 ? this.clamp(overallCurrentMs / totalDurationMs, 0, 1) : 0
+    this.lastOverallCurrentMs = overallCurrentMs
+    this.lastOverallDurationMs = totalDurationMs
+    this.syncMediaSessionProgress(overallCurrentMs, totalDurationMs, false)
     callback.onProgress(new TTSPlaybackProgress(
       overallCurrentMs,
       totalDurationMs,
@@ -849,8 +1214,11 @@ export class TTSService {
     if (this.activeEngine === TTSEngineType.LOCAL || this.apiPlayer === null || this.apiIsPaused) {
       return
     }
+    this.pausedByAudioInterrupt = false
     this.apiIsPaused = true
     this.emitApiProgress()
+    this.syncMediaSessionProgress(this.lastOverallCurrentMs, this.lastOverallDurationMs, true)
+    this.schedulePausedBgRelease()
     this.apiPlayer.pause().catch((error: Error): void => {
       console.warn('TTSService', `AVPlayer pause failed: ${error.message}`)
     })
@@ -860,8 +1228,14 @@ export class TTSService {
     if (this.activeEngine === TTSEngineType.LOCAL || this.apiPlayer === null || !this.apiIsPaused) {
       return
     }
+    this.pausedByAudioInterrupt = false
+    this.clearPausedBgReleaseTimer()
+    if (this.apiBackgroundPlaybackEnabled) {
+      getBackgroundRunGuardService().setAudioPlaybackActive(true)
+    }
     this.apiIsPaused = false
     this.emitApiProgress()
+    this.syncMediaSessionProgress(this.lastOverallCurrentMs, this.lastOverallDurationMs, true)
     this.apiPlayer.play().catch((error: Error): void => {
       console.warn('TTSService', `AVPlayer resume failed: ${error.message}`)
     })
@@ -1380,6 +1754,30 @@ export class TTSService {
       if (Number.isFinite(seekDoneTime) && seekDoneTime >= 0) {
         this.apiChunkCurrentMs = seekDoneTime
         this.emitApiProgress()
+        this.syncMediaSessionProgress(this.lastOverallCurrentMs, this.lastOverallDurationMs, true)
+      }
+    })
+    createdPlayer.on('audioInterrupt', (info: audio.InterruptEvent) => {
+      if (createdPlayer !== this.apiPlayer || requestToken !== this.activeRequestToken) {
+        return
+      }
+      if (info.forceType === audio.InterruptForceType.INTERRUPT_FORCE) {
+        if (info.hintType === audio.InterruptHint.INTERRUPT_HINT_PAUSE) {
+          if (!this.apiIsPaused) {
+            this.pausedByAudioInterrupt = true
+            this.apiIsPaused = true
+            this.emitApiProgress()
+            this.syncMediaSessionProgress(this.lastOverallCurrentMs, this.lastOverallDurationMs, true)
+            this.schedulePausedBgRelease()
+          }
+        } else if (info.hintType === audio.InterruptHint.INTERRUPT_HINT_STOP) {
+          this.handleExternalStop()
+        }
+      } else if (info.forceType === audio.InterruptForceType.INTERRUPT_SHARE) {
+        if (info.hintType === audio.InterruptHint.INTERRUPT_HINT_RESUME &&
+          this.pausedByAudioInterrupt && this.apiIsPaused) {
+          this.resume()
+        }
       }
     })
     createdPlayer.on('stateChange', (state: media.AVPlayerState, _reason: media.StateChangeReason) => {
@@ -1387,6 +1785,12 @@ export class TTSService {
         return
       }
       if (state === 'initialized') {
+        try {
+          createdPlayer.audioRendererInfo = {
+            usage: audio.StreamUsage.STREAM_USAGE_AUDIOBOOK,
+            rendererFlags: 0
+          }
+        } catch (_infoErr) {}
         createdPlayer.prepare().catch((error: Error): void => {
           if (createdPlayer === this.apiPlayer && requestToken === this.activeRequestToken) {
             this.failCurrentRequest(`音频准备失败: ${error.message}`)
@@ -1421,15 +1825,21 @@ export class TTSService {
         this.isReading = true
         this.apiIsPaused = false
         this.apiIsLoadingChunk = false
+        this.clearPausedBgReleaseTimer()
+        if (this.apiBackgroundPlaybackEnabled) {
+          getBackgroundRunGuardService().setAudioPlaybackActive(true)
+        }
         if (!this.apiStartNotified && this.currentCallback !== null) {
           this.apiStartNotified = true
           this.currentCallback.onStart()
         }
         this.emitApiProgress()
+        this.syncMediaSessionProgress(this.lastOverallCurrentMs, this.lastOverallDurationMs, true)
         this.schedulePrefetch(this.apiChunkIndex + 1, requestToken)
       } else if (state === 'paused') {
         this.apiIsPaused = true
         this.emitApiProgress()
+        this.syncMediaSessionProgress(this.lastOverallCurrentMs, this.lastOverallDurationMs, true)
       } else if (state === 'completed') {
         this.finishApiChunk(createdPlayer, requestToken)
       }
@@ -1472,6 +1882,7 @@ export class TTSService {
         player.off('durationUpdate')
         player.off('timeUpdate')
         player.off('seekDone')
+        player.off('audioInterrupt')
         await player.release()
       } catch (_error) {}
     }
@@ -1522,6 +1933,9 @@ export class TTSService {
     this.apiChunkPromises.clear()
     this.apiProtectedCacheKeys.clear()
     this.cleanupEphemeralAudioFiles()
+    this.lastOverallCurrentMs = 0
+    this.lastOverallDurationMs = 0
+    this.endMediaSessionAndBackgroundGuard()
 
     if (shouldStopLocalReader) {
       const stopPromise = TextReader.stop().catch((error: Error): void => {
@@ -1569,6 +1983,24 @@ export class TTSService {
       })
     }
     this.localReaderInitialized = false
+    this.localReaderBackgroundPlayback = null
+    if (this.mediaSession !== null) {
+      const session = this.mediaSession
+      this.mediaSession = null
+      this.mediaSessionActive = false
+      try {
+        session.off('play')
+        session.off('pause')
+        session.off('stop')
+        session.off('seek')
+      } catch (_offErr) {}
+      await session.destroy().catch(() => {})
+    }
+    if (this.mediaCoverPixelMap !== null) {
+      const cover = this.mediaCoverPixelMap
+      this.mediaCoverPixelMap = null
+      await cover.release().catch(() => {})
+    }
     this.context = null
   }
 
@@ -1592,6 +2024,9 @@ export class TTSService {
     this.apiChunkPromises.clear()
     this.apiProtectedCacheKeys.clear()
     this.cleanupEphemeralAudioFiles()
+    this.lastOverallCurrentMs = 0
+    this.lastOverallDurationMs = 0
+    this.endMediaSessionAndBackgroundGuard()
     const callback = this.currentCallback
     this.currentCallback = null
     if (callback !== null) {
@@ -1621,6 +2056,9 @@ export class TTSService {
     this.apiChunkPromises.clear()
     this.apiProtectedCacheKeys.clear()
     this.cleanupEphemeralAudioFiles()
+    this.lastOverallCurrentMs = 0
+    this.lastOverallDurationMs = 0
+    this.endMediaSessionAndBackgroundGuard()
 
     this.cancelActiveApiRequests()
     const player = this.apiPlayer

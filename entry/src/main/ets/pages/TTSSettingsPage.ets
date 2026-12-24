@@ -22,6 +22,7 @@ import {
   DEFAULT_ELEVENLABS_SIMILARITY_BOOST,
   DEFAULT_ELEVENLABS_SPEED,
   DEFAULT_ELEVENLABS_STABILITY,
+  DEFAULT_TTS_BACKGROUND_PLAYBACK,
   DEFAULT_TTS_CACHE_ENABLED,
   DEFAULT_TTS_CACHE_MAX_SIZE_MB,
   DEFAULT_TTS_CACHE_RETENTION_HOURS,
@@ -67,6 +68,7 @@ let ttsSettingsPathStack: NavPathStack | null = null
 @ComponentV2
 struct TTSSettingsPage {
   @Local ttsEnabled: boolean = true
+  @Local backgroundPlaybackEnabled: boolean = DEFAULT_TTS_BACKGROUND_PLAYBACK
   @Local engine: TTSEngineType = TTSEngineType.LOCAL
   @Local elevenLabsBaseUrl: string = DEFAULT_ELEVENLABS_BASE_URL
   @Local elevenLabsApiKey: string = ''
@@ -174,6 +176,10 @@ struct TTSSettingsPage {
 
   private async loadSettings(loadGeneration: number): Promise<void> {
     const ttsEnabled = await this.preferences.getBoolean(PreferenceKeys.TTS_ENABLED, true)
+    const backgroundPlaybackEnabled = await this.preferences.getBoolean(
+      PreferenceKeys.TTS_BACKGROUND_PLAYBACK,
+      DEFAULT_TTS_BACKGROUND_PLAYBACK
+    )
     const savedEngine = await this.preferences.getString(PreferenceKeys.TTS_ENGINE, TTSEngineType.LOCAL)
     const engine = normalizeTTSEngine(savedEngine)
     const elevenLabsBaseUrl = await this.preferences.getString(
@@ -233,6 +239,7 @@ struct TTSSettingsPage {
     }
 
     this.ttsEnabled = ttsEnabled
+    this.backgroundPlaybackEnabled = backgroundPlaybackEnabled
     this.engine = engine
     this.elevenLabsBaseUrl = elevenLabsBaseUrl
     this.elevenLabsApiKey = elevenLabsApiKey
@@ -384,6 +391,14 @@ struct TTSSettingsPage {
       this.previewService.stop()
       this.isTesting = false
     }
+  }
+
+  private async setBackgroundPlaybackEnabled(value: boolean): Promise<void> {
+    if (this.backgroundPlaybackEnabled === value) {
+      return
+    }
+    this.backgroundPlaybackEnabled = value
+    await this.preferences.setBoolean(PreferenceKeys.TTS_BACKGROUND_PLAYBACK, value)
   }
 
   private selectEngine(engine: TTSEngineType): void {
@@ -737,39 +752,78 @@ struct TTSSettingsPage {
 
   @Builder
   private EnableCardContent() {
-    Row({ space: 14 }) {
-      Column() {
-        SymbolGlyph($r('sys.symbol.speaker_wave_2'))
-          .fontSize(22)
-          .fontColor([this.ttsEnabled ? Color.White : this.themePrimary])
+    Column({ space: 12 }) {
+      Row({ space: 14 }) {
+        Column() {
+          SymbolGlyph($r('sys.symbol.speaker_wave_2'))
+            .fontSize(22)
+            .fontColor([this.ttsEnabled ? Color.White : this.themePrimary])
+        }
+        .width(44)
+        .height(44)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor(this.ttsEnabled ? this.themePrimary : Color.Transparent)
+        .borderRadius(14)
+        .border({ width: 1, color: this.ttsEnabled ? this.themePrimary : this.themePrimaryLight })
+        .scale({ x: this.ttsEnabled ? 1 : 0.92, y: this.ttsEnabled ? 1 : 0.92 })
+        .animation({ duration: 320, curve: curves.springMotion(0.35, 0.82) })
+
+        Text($r('app.string.tts_enabled_desc'))
+          .font(getSettingsTypography().subtitle)
+          .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+          .fontColor($r('app.color.text_caption'))
+          .layoutWeight(1)
+
+        Toggle({ type: ToggleType.Switch, isOn: this.ttsEnabled })
+          .accessibilityText($r('app.string.tts_enabled_title'))
+          .selectedColor(this.themePrimary)
+          .switchPointColor(Color.White)
+          .systemMaterial(createAppImmersiveMaterial())
+          .animation({ duration: 280, curve: curves.springMotion(0.35, 0.82) })
+          .onChange((value: boolean): void => {
+            this.setEnabled(value)
+          })
       }
-      .width(44)
-      .height(44)
-      .justifyContent(FlexAlign.Center)
-      .backgroundColor(this.ttsEnabled ? this.themePrimary : Color.Transparent)
-      .borderRadius(14)
-      .border({ width: 1, color: this.ttsEnabled ? this.themePrimary : this.themePrimaryLight })
-      .scale({ x: this.ttsEnabled ? 1 : 0.92, y: this.ttsEnabled ? 1 : 0.92 })
-      .animation({ duration: 320, curve: curves.springMotion(0.35, 0.82) })
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
 
-      Text($r('app.string.tts_enabled_desc'))
-        .font(getSettingsTypography().subtitle)
-        .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
-        .fontColor($r('app.color.text_caption'))
+      Divider()
+        .strokeWidth(0.5)
+        .color(getAppUiState().themeDivider)
+
+      Row({ space: 12 }) {
+        Column({ space: 2 }) {
+          Text(pickLocalizedText('允许后台播报', 'Background Playback'))
+            .font(getSettingsTypography().itemTitle)
+            .fontColor($r('app.color.text_primary'))
+            .width('100%')
+
+          Text(pickLocalizedText('退到后台或锁屏后继续播报，并支持锁屏与控制中心播控',
+            'Keep speaking in the background or on lock screen with system media controls'))
+            .font(getSettingsTypography().subtitle)
+            .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
+            .fontColor($r('app.color.text_caption'))
+            .width('100%')
+        }
         .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
 
-      Toggle({ type: ToggleType.Switch, isOn: this.ttsEnabled })
-        .accessibilityText($r('app.string.tts_enabled_title'))
-        .selectedColor(this.themePrimary)
-        .switchPointColor(Color.White)
-        .systemMaterial(createAppImmersiveMaterial())
-        .animation({ duration: 280, curve: curves.springMotion(0.35, 0.82) })
-        .onChange((value: boolean): void => {
-          this.setEnabled(value)
-        })
+        Toggle({ type: ToggleType.Switch, isOn: this.backgroundPlaybackEnabled })
+          .accessibilityText(pickLocalizedText('允许后台播报', 'Background Playback'))
+          .selectedColor(this.themePrimary)
+          .switchPointColor(Color.White)
+          .systemMaterial(createAppImmersiveMaterial())
+          .enabled(this.ttsEnabled)
+          .animation({ duration: 280, curve: curves.springMotion(0.35, 0.82) })
+          .onChange((value: boolean): void => {
+            void this.setBackgroundPlaybackEnabled(value)
+          })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      .opacity(this.ttsEnabled ? 1 : 0.48)
     }
     .width('100%')
-    .alignItems(VerticalAlign.Center)
   }
 
   @Builder

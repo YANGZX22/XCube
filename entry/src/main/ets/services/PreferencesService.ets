@@ -132,6 +132,7 @@ export class PreferenceKeys {
 
   // 播报 / TTS 设置
   static readonly TTS_ENABLED: string = 'tts_enabled'
+  static readonly TTS_BACKGROUND_PLAYBACK: string = 'tts_background_playback'
   static readonly TTS_ENGINE: string = 'tts_engine'
   static readonly ELEVENLABS_BASE_URL: string = 'elevenlabs_base_url'
   static readonly ELEVENLABS_API_KEY: string = 'elevenlabs_api_key'
