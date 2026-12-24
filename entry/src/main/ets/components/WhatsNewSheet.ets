@@ -1,21 +1,20 @@
 import { webview } from '@kit.ArkWeb'
+import { FIRST_STORY_BACKGROUND_DESIGN } from '../config/ChatBackgroundPresets'
+import { DittoMood } from '../models/DittoModels'
+import { getThemeService } from '../services/ThemeService'
 import { getAppUiState } from '../state/AppUiState'
+import { withColorAlpha } from '../utils/ColorAlphaUtils'
 import { pickLocalizedText } from '../utils/LocalizedTextUtils'
+import { showToast } from '../utils/ToastUtil'
 import { shouldUseWrappedMaterial } from '../utils/WrappedMaterialSupport'
-import { KnowledgeFileType } from '../utils/KnowledgeFileCatalog'
-import { NavIconKey } from '../config/NavIconConfig'
-import { SettingsIconKey } from '../config/SettingsIconConfig'
-import { ConversationIcon } from './ConversationIcon'
-import { KnowledgeFileIcon } from './KnowledgeFileIcon'
-import { NavIcon } from './NavIcon'
-import { SettingsIcon } from './SettingsIcon'
+import { DittoAvatar } from './ditto/DittoAvatar'
 import { InteractiveMaterialButton } from './InteractiveMaterialButton'
 
 export const WHATS_NEW_TARGET_VERSION: string = '2.3.0'
-export const WHATS_NEW_SHOWN_TOKEN: string = '2.3.0#1'
+export const WHATS_NEW_SHOWN_TOKEN: string = '2.3.0#2'
 
-const SLIDE_COUNT: number = 4
-const SLIDE_DOT_INDICES: number[] = [0, 1, 2, 3]
+const SLIDE_COUNT: number = 5
+const SLIDE_DOT_INDICES: number[] = [0, 1, 2, 3, 4]
 
 const INTRO_GROUND_LIGHT: string = '#D8D5CF'
 const INTRO_GROUND_DARK: string = '#1A1722'
@@ -30,11 +29,14 @@ const INTRO_DOT_INACTIVE_DARK: string = '#42F2EFF8'
 export struct WhatsNewSheet {
   @Param versionName: string = WHATS_NEW_TARGET_VERSION
   @Param bottomInsetVp: number = 0
+  @Event onMounted: () => void = (): void => {}
   @Event onClose: () => void = (): void => {}
+  @Event onComplete: () => void = (): void => {}
   @Event onOpenMarkdownRenderer: () => void = (): void => {}
 
   @Local private currentIndex: number = 0
-  @Local private iconsSlidePlayTick: number = 0
+  @Local private dittoSlidePlayTick: number = 0
+  @Local private isApplyingStoryTheme: boolean = false
   @Local private primaryButtonWidthVp: number = 0
   @Local private isWelcomeWebRevealed: boolean = false
   private swiperController: SwiperController = new SwiperController()
@@ -44,6 +46,7 @@ export struct WhatsNewSheet {
   private welcomeFallbackTimerId: number = -1
 
   aboutToAppear(): void {
+    this.onMounted()
     this.welcomeFallbackTimerId = setTimeout((): void => {
       this.welcomeFallbackTimerId = -1
       this.isWelcomeWebRevealed = true
@@ -147,23 +150,23 @@ export struct WhatsNewSheet {
     return getAppUiState().themeTextSecondary
   }
 
+  private get themeTextTertiary(): string {
+    return getAppUiState().themeTextTertiary
+  }
+
   private get themeSurface(): string {
     return getAppUiState().themeSurface
   }
 
-  private get cardSurfaceColor(): string {
+  private get elevatedCardColor(): string {
     if (shouldUseWrappedMaterial()) {
-      return this.isDarkMode ? '#1AFFFFFF' : '#C8FFFFFF'
+      return this.isDarkMode ? '#22FFFFFF' : '#E0FFFFFF'
     }
     return this.themeSurface
   }
 
-  private get panelBgColor(): string {
-    return this.isDarkMode ? '#14FFFFFF' : '#08000000'
-  }
-
-  private get panelBorderColor(): string {
-    return this.isDarkMode ? '#24FFFFFF' : '#14000000'
+  private get hairlineBorderColor(): string {
+    return this.isDarkMode ? '#2AFFFFFF' : '#16000000'
   }
 
   private get introGroundColor(): string {
@@ -196,380 +199,330 @@ export struct WhatsNewSheet {
     const windowHeight = getAppUiState().windowHeightVp
     const target = 560
     if (windowHeight > 0) {
-      return Math.min(Math.max(460, Math.floor(windowHeight * 0.84)), target)
+      return Math.min(Math.max(470, Math.floor(windowHeight * 0.84)), target)
     }
     return target
+  }
+
+  private get isCompactHeight(): boolean {
+    return this.sheetHeightVp < 520
+  }
+
+  private get heroStageHeightVp(): number {
+    return this.isCompactHeight ? 138 : 164
   }
 
   private get bottomFooterPaddingVp(): number {
     return Math.max(16, this.bottomInsetVp + 10)
   }
 
+  private get isFirstStoryApplied(): boolean {
+    return getAppUiState().chatBackgroundDesign === FIRST_STORY_BACKGROUND_DESIGN
+  }
+
+  private applyFirstStoryTheme(): void {
+    if (this.isApplyingStoryTheme) {
+      return
+    }
+    this.isApplyingStoryTheme = true
+    getThemeService().setChatBackgroundDesign(FIRST_STORY_BACKGROUND_DESIGN).then((): void => {
+      this.isApplyingStoryTheme = false
+      showToast(
+        this.getUIContext(),
+        pickLocalizedText('已装扮「剪纸星夜」故事主题', 'Applied Cut Stars story theme')
+      )
+    }).catch((): void => {
+      this.isApplyingStoryTheme = false
+    })
+  }
+
   @Builder
-  private FeatureListItem(
-    icon: Resource,
-    iconColor: string,
-    iconBg: string,
-    title: string,
-    description: string
+  private StoryFanCard(
+    rawPath: string,
+    cardWidth: number,
+    cardHeight: number,
+    offsetX: number,
+    offsetY: number,
+    angleDeg: number,
+    cropAlignment: Alignment,
+    elevated: boolean
   ) {
-    Row({ space: 12 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        SymbolGlyph(icon)
-          .fontSize(17)
-          .fontColor([iconColor])
-      }
-      .width(36)
-      .height(36)
-      .borderRadius(11)
-      .backgroundColor(iconBg)
-      .flexShrink(0)
+    Stack({ alignContent: cropAlignment }) {
+      Image($rawfile(rawPath))
+        .width('100%')
+        .height(cardHeight * 1.45)
+        .objectFit(ImageFit.Cover)
+    }
+    .width(cardWidth)
+    .height(cardHeight)
+    .borderRadius(16)
+    .clip(true)
+    .border({
+      width: elevated ? 1 : 0.7,
+      color: this.isDarkMode ? '#38FFFFFF' : '#66FFFFFF'
+    })
+    .shadow({
+      radius: elevated ? 22 : 14,
+      color: this.isDarkMode ? '#52000000' : '#24000000',
+      offsetX: 0,
+      offsetY: elevated ? 8 : 5
+    })
+    .rotate({ angle: angleDeg })
+    .translate({ x: offsetX, y: offsetY })
+  }
 
-      Column({ space: 2.5 }) {
-        Text(title)
-          .fontSize(14)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.themeTextPrimary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+  @Builder
+  private StoryThemesHero() {
+    Stack({ alignContent: Alignment.Center }) {
+      this.StoryFanCard(
+        this.isDarkMode
+          ? 'chat-backgrounds/horizon/first-light-portrait-dark.webp'
+          : 'chat-backgrounds/horizon/first-light-portrait-light.webp',
+        this.isCompactHeight ? 74 : 84,
+        this.isCompactHeight ? 98 : 112,
+        this.isCompactHeight ? -68 : -78,
+        10,
+        -8,
+        Alignment.Bottom,
+        false
+      )
 
-        Text(description)
-          .fontSize(12)
-          .lineHeight(17)
-          .fontColor(this.themeTextSecondary)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
+      this.StoryFanCard(
+        this.isDarkMode
+          ? 'chat-backgrounds/garden/olive-branch-portrait-dark.webp'
+          : 'chat-backgrounds/garden/olive-branch-portrait-light.webp',
+        this.isCompactHeight ? 74 : 84,
+        this.isCompactHeight ? 98 : 112,
+        this.isCompactHeight ? 68 : 78,
+        10,
+        8,
+        Alignment.Top,
+        false
+      )
+
+      this.StoryFanCard(
+        this.isDarkMode
+          ? 'chat-backgrounds/stars/cut-stars-portrait-dark.webp'
+          : 'chat-backgrounds/stars/cut-stars-portrait-light.webp',
+        this.isCompactHeight ? 90 : 104,
+        this.isCompactHeight ? 118 : 136,
+        0,
+        -4,
+        0,
+        Alignment.Bottom,
+        true
+      )
     }
     .width('100%')
-    .alignItems(VerticalAlign.Center)
-    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-    .borderRadius(15)
-    .backgroundColor(this.cardSurfaceColor)
-    .border({ width: 0.6, color: this.panelBorderColor })
+    .height(this.heroStageHeightVp)
+    .clip(false)
   }
 
   @Builder
-  private HotfixBadgeItem(label: string, accent: string, tint: string) {
-    Text(label)
-      .fontSize(10.5)
-      .fontWeight(FontWeight.Medium)
-      .fontColor(accent)
-      .maxLines(1)
-      .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-      .borderRadius(8)
-      .backgroundColor(tint)
-  }
+  private DittoHero() {
+    Stack({ alignContent: Alignment.Center }) {
+      Circle()
+        .width(this.isCompactHeight ? 128 : 148)
+        .height(this.isCompactHeight ? 128 : 148)
+        .fill(withColorAlpha(this.themePrimary, this.isDarkMode ? '16' : '0E'))
 
-  @Builder
-  private SlideAnimatedIconsContent() {
-    Column({ space: 9 }) {
-      Row({ space: 8 }) {
-        Column({ space: 5 }) {
-          Stack({ alignContent: Alignment.Center }) {
-            if (this.currentIndex === 1) {
-              ForEach([this.iconsSlidePlayTick], (_tick: number) => {
-                ConversationIcon({
-                  ownerId: 'whatsnew_spark',
-                  iconCategory: 'spark',
-                  iconSize: 34,
-                  animated: true,
-                  forceShowPersonalized: true,
-                  syncWithListPlayEpoch: false
-                })
-              }, (tick: number) => `wn_conv_${tick}`)
-            } else {
-              ConversationIcon({
-                ownerId: 'whatsnew_spark_static',
-                iconCategory: 'spark',
-                iconSize: 34,
-                animated: false,
-                forceShowPersonalized: true,
-                syncWithListPlayEpoch: false
-              })
-            }
-          }
-          .width(44)
-          .height(44)
-          .borderRadius(13)
-          .backgroundColor(this.cardSurfaceColor)
-          .border({ width: 0.6, color: this.panelBorderColor })
+      Circle()
+        .width(this.isCompactHeight ? 98 : 114)
+        .height(this.isCompactHeight ? 98 : 114)
+        .fill(withColorAlpha(this.themePrimary, this.isDarkMode ? '22' : '16'))
+        .stroke(withColorAlpha(this.themePrimary, this.isDarkMode ? '40' : '28'))
+        .strokeWidth(0.8)
 
-          Text(pickLocalizedText('对话', 'Chats'))
-            .fontSize(11)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.themeTextPrimary)
-            .maxLines(1)
-        }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Center)
-
-        Column({ space: 5 }) {
-          Stack({ alignContent: Alignment.Center }) {
-            if (this.currentIndex === 1) {
-              ForEach([this.iconsSlidePlayTick], (_tick: number) => {
-                KnowledgeFileIcon({
-                  ownerId: 'whatsnew_pptx',
-                  fileName: 'slides.pptx',
-                  category: KnowledgeFileType.Other,
-                  iconSize: 34,
-                  animated: true,
-                  syncWithListPlayEpoch: false
-                })
-              }, (tick: number) => `wn_kb_${tick}`)
-            } else {
-              KnowledgeFileIcon({
-                ownerId: 'whatsnew_pptx_static',
-                fileName: 'slides.pptx',
-                category: KnowledgeFileType.Other,
-                iconSize: 34,
-                animated: false,
-                syncWithListPlayEpoch: false
-              })
-            }
-          }
-          .width(44)
-          .height(44)
-          .borderRadius(13)
-          .backgroundColor(this.cardSurfaceColor)
-          .border({ width: 0.6, color: this.panelBorderColor })
-
-          Text(pickLocalizedText('知识库', 'Library'))
-            .fontSize(11)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.themeTextPrimary)
-            .maxLines(1)
-        }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Center)
-
-        Column({ space: 5 }) {
-          Stack({ alignContent: Alignment.Center }) {
-            NavIcon({
-              iconKey: NavIconKey.BALANCE,
-              iconSize: 24,
-              active: true,
-              animated: this.currentIndex === 1,
-              syncWithEntryPlayEpoch: false,
-              playTick: this.iconsSlidePlayTick
-            })
-          }
-          .width(44)
-          .height(44)
-          .borderRadius(13)
-          .backgroundColor(this.cardSurfaceColor)
-          .border({ width: 0.6, color: this.panelBorderColor })
-
-          Text(pickLocalizedText('导航与操作', 'Actions'))
-            .fontSize(11)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.themeTextPrimary)
-            .maxLines(1)
-        }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Center)
-
-        Column({ space: 5 }) {
-          Stack({ alignContent: Alignment.Center }) {
-            SettingsIcon({
-              iconKey: SettingsIconKey.LANGUAGES,
-              iconSize: 34,
-              animated: this.currentIndex === 1,
-              syncWithListPlayEpoch: false,
-              tapPlayTick: this.iconsSlidePlayTick
-            })
-          }
-          .width(44)
-          .height(44)
-          .borderRadius(13)
-          .backgroundColor(this.cardSurfaceColor)
-          .border({ width: 0.6, color: this.panelBorderColor })
-
-          Text(pickLocalizedText('设置', 'Settings'))
-            .fontSize(11)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.themeTextPrimary)
-            .maxLines(1)
-        }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Center)
-      }
-      .width('100%')
-      .padding({ left: 8, right: 8, top: 10, bottom: 9 })
-      .borderRadius(18)
-      .backgroundColor(this.panelBgColor)
-      .border({ width: 0.7, color: this.panelBorderColor })
-      .onClick(() => {
-        this.iconsSlidePlayTick += 1
+      DittoAvatar({
+        avatarSize: this.isCompactHeight ? 74 : 86,
+        mood: DittoMood.AWAKE,
+        circle: true,
+        animateOnAppear: true,
+        blink: true,
+        playTick: this.dittoSlidePlayTick
       })
-
-      this.FeatureListItem(
-        $r('sys.symbol.wand_and_stars'),
-        this.themePrimary,
-        this.themePrimaryLight,
-        pickLocalizedText('23 类个性化对话图标', '23 Topic-Matched Chat Icons'),
-        pickLocalizedText('起标题时自动匹配主题图标，支持长按自定义、重生成标题或一键批量更新',
-          'Auto-matches an icon to each chat topic, with custom picker and one-tap batch update')
-      )
-
-      this.FeatureListItem(
-        $r('sys.symbol.square_grid_2x2'),
-        this.isDarkMode ? '#3FB950' : '#1A7F37',
-        this.isDarkMode ? '#243FB950' : '#161A7F37',
-        pickLocalizedText('覆盖导航、设置、侧滑与智能体', 'Unified Across Navigation & Actions'),
-        pickLocalizedText('导航栏、文件库、设置入口、侧滑删除/归档/更新与子智能体全面换上原生动效',
-          'Native animations across tabs, library files, settings, swipe actions and subagents')
-      )
-
-      this.FeatureListItem(
-        $r('sys.symbol.gearshape_fill'),
-        this.isDarkMode ? '#38BDF8' : '#0284C7',
-        this.isDarkMode ? '#2438BDF8' : '#140284C7',
-        pickLocalizedText('动态图标与个性化独立开关', 'Separate Motion & Icon Controls'),
-        pickLocalizedText('可在外观里单独关闭动态播放或切回默认气泡图标',
-          'Toggle icon animations and personalized icons independently')
-      )
     }
     .width('100%')
+    .height(this.heroStageHeightVp)
+    .onClick((): void => {
+      this.dittoSlidePlayTick += 1
+    })
   }
 
   @Builder
-  private SlideScrollAndNavContent() {
-    Column({ space: 9 }) {
-      Column({ space: 8 }) {
-        Row({ space: 8 }) {
+  private ChatAndShareHero() {
+    Stack({ alignContent: Alignment.Center }) {
+      // 后层柔和叠影卡，呈现纸感长图与跨对话串联层次
+      Column()
+        .width(this.isCompactHeight ? 184 : 204)
+        .height(this.isCompactHeight ? 104 : 118)
+        .borderRadius(18)
+        .backgroundColor(withColorAlpha(this.themePrimary, this.isDarkMode ? '18' : '10'))
+        .border({ width: 0.7, color: withColorAlpha(this.themePrimary, this.isDarkMode ? '34' : '24') })
+        .rotate({ angle: -4 })
+        .translate({ x: -10, y: 6 })
+
+      // 前层极简编辑社卡片预览
+      Column({ space: 10 }) {
+        Row({ space: 7 }) {
           Stack({ alignContent: Alignment.Center }) {
-            SymbolGlyph($r('sys.symbol.square_grid_2x2'))
-              .fontSize(15)
+            SymbolGlyph($r('sys.symbol.link'))
+              .fontSize(12)
               .fontColor([this.themePrimary])
           }
-          .width(28)
-          .height(28)
-          .borderRadius(9)
+          .width(24)
+          .height(24)
+          .borderRadius(8)
           .backgroundColor(this.themePrimaryLight)
 
-          Column({ space: 1 }) {
-            Text(pickLocalizedText('外观新增「组件」标签页', 'New Components Tab in Appearance'))
-              .fontSize(13)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(this.themeTextPrimary)
-              .maxLines(1)
-            Text(pickLocalizedText('集中管理图标动效与导航栏样式，改动所见即所得',
-              'Manage icon animations and navigation bar style in one place with live preview'))
-              .fontSize(11)
-              .fontColor(this.themeTextSecondary)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Row()
+            .width(86)
+            .height(7)
+            .borderRadius(4)
+            .backgroundColor(this.isDarkMode ? '#40FFFFFF' : '#26000000')
+
+          Blank()
+
+          SymbolGlyph($r('sys.symbol.pin_fill'))
+            .fontSize(12)
+            .fontColor([this.themePrimary])
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        // 模拟纸感长图内的主题引用条
+        Row({ space: 8 }) {
+          Column()
+            .width(2.5)
+            .height(26)
+            .borderRadius(2)
+            .backgroundColor(this.themePrimary)
+
+          Column({ space: 6 }) {
+            Row()
+              .width('88%')
+              .height(6)
+              .borderRadius(3)
+              .backgroundColor(this.isDarkMode ? '#33FFFFFF' : '#1E000000')
+            Row()
+              .width('64%')
+              .height(6)
+              .borderRadius(3)
+              .backgroundColor(this.isDarkMode ? '#22FFFFFF' : '#14000000')
           }
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)
         }
         .width('100%')
-        .alignItems(VerticalAlign.Center)
+        .padding({ left: 8, right: 8, top: 7, bottom: 7 })
+        .borderRadius(10)
+        .backgroundColor(withColorAlpha(this.themePrimary, this.isDarkMode ? '18' : '0D'))
 
         Row({ space: 6 }) {
-          this.HotfixBadgeItem(
-            pickLocalizedText('滚动提速', 'Faster Scroll'),
-            this.themePrimary,
-            this.themePrimaryLight
-          )
-          this.HotfixBadgeItem(
-            pickLocalizedText('隐藏导航文字', 'Icon-Only Nav'),
-            this.isDarkMode ? '#3FB950' : '#1A7F37',
-            this.isDarkMode ? '#243FB950' : '#161A7F37'
-          )
-          this.HotfixBadgeItem(
-            pickLocalizedText('更轻薄底栏', 'Slimmer Bar'),
-            this.isDarkMode ? '#F59E0B' : '#D97706',
-            this.isDarkMode ? '#24F59E0B' : '#16D97706'
-          )
-          this.HotfixBadgeItem(
-            pickLocalizedText('清缓存不丢图', 'Cache-Safe'),
-            this.isDarkMode ? '#38BDF8' : '#0284C7',
-            this.isDarkMode ? '#2438BDF8' : '#140284C7'
-          )
+          Row()
+            .width(44)
+            .height(5)
+            .borderRadius(3)
+            .backgroundColor(this.isDarkMode ? '#24FFFFFF' : '#14000000')
+          Blank()
+          SymbolGlyph($r('sys.symbol.share'))
+            .fontSize(12)
+            .fontColor([this.themeTextTertiary])
         }
         .width('100%')
-        .justifyContent(FlexAlign.SpaceBetween)
+        .alignItems(VerticalAlign.Center)
       }
-      .width('100%')
-      .padding({ left: 11, right: 11, top: 10, bottom: 10 })
+      .width(this.isCompactHeight ? 196 : 218)
+      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
       .borderRadius(18)
-      .backgroundColor(this.panelBgColor)
-      .border({ width: 0.7, color: this.panelBorderColor })
-
-      this.FeatureListItem(
-        $r('sys.symbol.bolt'),
-        this.themePrimary,
-        this.themePrimaryLight,
-        pickLocalizedText('对话与知识库滑动更顺滑', 'Smoother Chat & Library Scrolling'),
-        pickLocalizedText('静态图标离线预渲染并持久保存，清系统缓存也不空白，长列表翻滚告别卡顿与闪烁',
-          'Pre-rendered icons survive system cache clears with recycled list rows and zero flash')
-      )
-
-      this.FeatureListItem(
-        $r('sys.symbol.rectangle_on_rectangle'),
-        this.isDarkMode ? '#3FB950' : '#1A7F37',
-        this.isDarkMode ? '#243FB950' : '#161A7F37',
-        pickLocalizedText('导航栏支持隐藏文字只留图标', 'Hide Navigation Bar Labels'),
-        pickLocalizedText('一键切换纯净图标模式，首页、外观与服务商设置导航栏同步生效',
-          'Switch to a clean icon-only navigation bar across home, appearance and provider pages')
-      )
-
-      this.FeatureListItem(
-        $r('sys.symbol.paintbrush_pointed_waveform'),
-        this.isDarkMode ? '#A371F7' : '#8250DF',
-        this.isDarkMode ? '#24A371F7' : '#148250DF',
-        pickLocalizedText('轻薄底栏与细节光影打磨', 'Slimmer Bars & Polished Shadows'),
-        pickLocalizedText('降低外观与服务商悬浮底栏高度，聊天页右上角按钮阴影与左上角胶囊保持一致',
-          'Slimmer 52vp sub-page bars and matching glass shadows across the chat title bar')
-      )
+      .backgroundColor(this.elevatedCardColor)
+      .border({ width: 0.8, color: this.hairlineBorderColor })
+      .shadow({
+        radius: 20,
+        color: this.isDarkMode ? '#4A000000' : '#1C000000',
+        offsetX: 0,
+        offsetY: 8
+      })
+      .translate({ x: 4, y: -2 })
     }
     .width('100%')
+    .height(this.heroStageHeightVp)
+    .clip(false)
   }
 
   @Builder
-  private SlideWorkspaceAndLibraryContent() {
-    Column({ space: 9 }) {
-      this.FeatureListItem(
-        $r('sys.symbol.doc_text'),
-        '#E05A1E',
-        this.isDarkMode ? '#24FF7A30' : '#14FF7A30',
-        pickLocalizedText('知识库新增 PPTX 导入支持', 'PowerPoint (PPTX) in Knowledge Base'),
-        pickLocalizedText('可直接导入 .pptx 幻灯片提取内容检索，上传、解析、完成与失败状态一目了然',
-          'Import .pptx decks directly into your library with live upload and indexing icons')
-      )
+  private OrbMedallion(
+    icon: Resource,
+    orbSize: number,
+    iconSize: number,
+    accent: string,
+    offsetX: number,
+    offsetY: number,
+    elevated: boolean
+  ) {
+    Stack({ alignContent: Alignment.Center }) {
+      SymbolGlyph(icon)
+        .fontSize(iconSize)
+        .fontColor([accent])
+    }
+    .width(orbSize)
+    .height(orbSize)
+    .borderRadius(orbSize / 2)
+    .backgroundColor(this.elevatedCardColor)
+    .border({
+      width: elevated ? 1 : 0.7,
+      color: withColorAlpha(accent, this.isDarkMode ? '48' : '30')
+    })
+    .shadow({
+      radius: elevated ? 22 : 14,
+      color: this.isDarkMode ? '#48000000' : '#1A000000',
+      offsetX: 0,
+      offsetY: elevated ? 8 : 5
+    })
+    .translate({ x: offsetX, y: offsetY })
+  }
 
-      this.FeatureListItem(
-        $r('sys.symbol.person_fill'),
-        this.themePrimary,
-        this.themePrimaryLight,
-        pickLocalizedText('子智能体弹窗更直观易读', 'Clearer Subagent Preview Sheet'),
-        pickLocalizedText('重新整理子智能体预览页，工具调用过程与回复内容层次清晰，配有角色动效头像',
-          'Cleaner layout separating tool calls from final answers with animated role avatars')
-      )
+  @Builder
+  private SkillsAndSyncHero() {
+    Stack({ alignContent: Alignment.Center }) {
+      Circle()
+        .width(this.isCompactHeight ? 116 : 134)
+        .height(this.isCompactHeight ? 116 : 134)
+        .fill(withColorAlpha(this.themePrimary, this.isDarkMode ? '14' : '0B'))
 
-      this.FeatureListItem(
-        $r('sys.symbol.arrow_down_layer'),
-        this.isDarkMode ? '#38BDF8' : '#0284C7',
-        this.isDarkMode ? '#2438BDF8' : '#140284C7',
-        pickLocalizedText('自动压缩上下文修复与光感状态条', 'Context Compaction Fixes & Glass Bar'),
-        pickLocalizedText('修复自动压缩触发与进度条同步问题，压缩状态栏接入沉浸光感材质',
-          'Fixed automatic compaction and progress sync with an immersive light-sensing status bar')
-      )
-
-      this.FeatureListItem(
-        $r('sys.symbol.code_square'),
+      this.OrbMedallion(
+        $r('sys.symbol.folder_fill'),
+        this.isCompactHeight ? 48 : 54,
+        this.isCompactHeight ? 20 : 22,
         this.isDarkMode ? '#3FB950' : '#1A7F37',
-        this.isDarkMode ? '#243FB950' : '#161A7F37',
-        pickLocalizedText('工作区终端写文件与 Node 修复', 'Workspace Terminal & Node Fixes'),
-        pickLocalizedText('修复终端重定向写文件报错并补齐 Node vm 模块，脚本运行与验证更稳定',
-          'Fixed shell redirection/heredoc file writes and added a Node vm shim for local scripts')
+        this.isCompactHeight ? -68 : -78,
+        14,
+        false
+      )
+
+      this.OrbMedallion(
+        $r('sys.symbol.externaldrive_fill'),
+        this.isCompactHeight ? 48 : 54,
+        this.isCompactHeight ? 20 : 22,
+        this.isDarkMode ? '#38BDF8' : '#0284C7',
+        this.isCompactHeight ? 68 : 78,
+        -10,
+        false
+      )
+
+      this.OrbMedallion(
+        $r('sys.symbol.wand_and_stars'),
+        this.isCompactHeight ? 66 : 74,
+        this.isCompactHeight ? 28 : 32,
+        this.themePrimary,
+        0,
+        -2,
+        true
       )
     }
     .width('100%')
+    .height(this.heroStageHeightVp)
+    .clip(false)
   }
 
   @Builder
@@ -616,42 +569,98 @@ export struct WhatsNewSheet {
   }
 
   @Builder
-  private SlidePage(index: number, title: string, subtitle: string) {
-    Column({ space: 12 }) {
-      Column({ space: 4 }) {
-        Text(title)
-          .fontSize(19)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.themeTextPrimary)
-          .textAlign(TextAlign.Start)
-          .width('100%')
+  private EditorialSlide(
+    index: number,
+    eyebrow: string,
+    headline: string,
+    summary: string,
+    whisperTags: string
+  ) {
+    Column() {
+      Column({ space: this.isCompactHeight ? 16 : 22 }) {
+        if (index === 1) {
+          this.StoryThemesHero()
+        } else if (index === 2) {
+          this.DittoHero()
+        } else if (index === 3) {
+          this.ChatAndShareHero()
+        } else {
+          this.SkillsAndSyncHero()
+        }
 
-        Text(subtitle)
-          .fontSize(12.5)
-          .fontColor(this.themeTextSecondary)
-          .textAlign(TextAlign.Start)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
+        Column({ space: 8 }) {
+          Text(eyebrow)
+            .fontSize(11.5)
+            .fontWeight(FontWeight.Medium)
+            .letterSpacing(1.2)
+            .fontColor(this.dotActiveColor)
+            .textAlign(TextAlign.Center)
+            .maxLines(1)
+
+          Text(headline)
+            .fontSize(this.isCompactHeight ? 20 : 22)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.themeTextPrimary)
+            .textAlign(TextAlign.Center)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+          Text(summary)
+            .fontSize(13.5)
+            .lineHeight(21)
+            .fontColor(this.themeTextSecondary)
+            .textAlign(TextAlign.Center)
+            .constraintSize({ maxWidth: 296 })
+            .margin({ top: 2 })
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Center)
+
+        if (index === 1) {
+          Button({ type: ButtonType.Capsule, stateEffect: true }) {
+            Row({ space: 5 }) {
+              SymbolGlyph(this.isFirstStoryApplied
+                ? $r('sys.symbol.checkmark_circle_fill')
+                : $r('sys.symbol.wand_and_stars'))
+                .fontSize(13)
+                .fontColor([this.isFirstStoryApplied ? this.themePrimary : '#FFFFFF'])
+
+              Text(this.isFirstStoryApplied
+                ? pickLocalizedText('已装扮「剪纸星夜」', 'Cut Stars Applied')
+                : pickLocalizedText('一键装扮「剪纸星夜」', 'Try Cut Stars Theme'))
+                .fontSize(12.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.isFirstStoryApplied ? this.themePrimary : '#FFFFFF')
+                .maxLines(1)
+            }
+            .padding({ left: 14, right: 15 })
+          }
+          .height(34)
+          .backgroundColor(this.isFirstStoryApplied ? this.themePrimaryLight : this.themePrimary)
+          .enabled(!this.isApplyingStoryTheme)
+          .onClick((): void => {
+            this.applyFirstStoryTheme()
+          })
+        } else if (whisperTags.length > 0) {
+          Text(whisperTags)
+            .fontSize(11.5)
+            .fontColor(this.themeTextTertiary)
+            .textAlign(TextAlign.Center)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
       }
       .width('100%')
-      .padding({ left: 2, right: 2 })
-
-      if (index === 1) {
-        this.SlideAnimatedIconsContent()
-      } else if (index === 2) {
-        this.SlideScrollAndNavContent()
-      } else {
-        this.SlideWorkspaceAndLibraryContent()
-      }
+      .alignItems(HorizontalAlign.Center)
     }
     .width('100%')
     .height('100%')
-    .justifyContent(FlexAlign.Start)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
     .padding({
-      left: 18,
-      right: 18,
-      top: 64,
+      left: 24,
+      right: 24,
+      top: 52,
       bottom: 88 + this.bottomFooterPaddingVp
     })
   }
@@ -660,7 +669,7 @@ export struct WhatsNewSheet {
     if (this.currentIndex < SLIDE_COUNT - 1) {
       this.swiperController.showNext()
     } else {
-      this.onClose()
+      this.onComplete()
     }
   }
 
@@ -684,21 +693,21 @@ export struct WhatsNewSheet {
           .fontColor([this.closeIconColor])
       }
 
+      Blank().layoutWeight(1)
+
       if (this.currentIndex > 0) {
-        Text(pickLocalizedText(`v${this.versionName} 更新亮点`, `What's New in v${this.versionName}`))
-          .fontSize(17)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.themeTextPrimary)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
+        Text(`v${this.versionName}`)
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.themeTextTertiary)
+          .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+          .borderRadius(999)
+          .backgroundColor(this.isDarkMode ? '#14FFFFFF' : '#0A000000')
           .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
-      } else {
-        Blank().layoutWeight(1)
       }
     }
     .width('100%')
-    .height(56)
+    .height(52)
     .padding({ left: 16, right: 16, top: 8 })
     .alignItems(VerticalAlign.Center)
     .position({ x: 0, y: 0 })
@@ -710,23 +719,49 @@ export struct WhatsNewSheet {
     Stack({ alignContent: Alignment.Bottom }) {
       Swiper(this.swiperController) {
         this.WelcomeCoverSlide()
-        this.SlidePage(
+
+        this.EditorialSlide(
           1,
-          pickLocalizedText('全套原生动态图标焕新', 'Animated Icons Everywhere'),
-          pickLocalizedText('从对话、知识库到导航与设置，处处都是顺滑原生动效',
-            'Smooth GPU animations across chats, library, navigation and settings')
+          pickLocalizedText('故事主题 · 字体', 'STORIES & TYPOGRAPHY'),
+          pickLocalizedText('十二幅故事，伴你落笔', 'Twelve Stories, Framed in Calm'),
+          pickLocalizedText(
+            '全新故事主题、每日一言与自定义字体，\n让每次打开都有恰到好处的留白与温度。',
+            'Illustrated themes, daily quotes, and custom fonts\nthat give every blank page warmth and space.'
+          ),
+          ''
         )
-        this.SlidePage(
+
+        this.EditorialSlide(
           2,
-          pickLocalizedText('滚动提速与导航栏定制', 'Smoother Lists & Nav Bar'),
-          pickLocalizedText('长列表翻滚更跟手，外观新增「组件」页签自由定制导航栏',
-            'Faster scrolling and a new Components tab to customize your nav bar')
+          pickLocalizedText('主动式 AI 伙伴', 'MEET DITTO'),
+          pickLocalizedText('认识 Ditto，安静守望', 'Quietly Looking Out for You'),
+          pickLocalizedText(
+            '持续跟进关心的事、定时轻声提醒，\n严格只读不越界，到了关键节点再出现。',
+            'Follows what matters and nudges right on time —\nstrictly read-only, never in your way.'
+          ),
+          pickLocalizedText('AI 关照  ·  简单提醒  ·  倒计时', 'AI Care  ·  Reminders  ·  Timers')
         )
-        this.SlidePage(
+
+        this.EditorialSlide(
           3,
-          pickLocalizedText('知识库 PPTX、子智能体与终端修复', 'PPTX, Subagents & Terminal'),
-          pickLocalizedText('常用格式更全，协作预览更清晰，压缩与工作区更稳定',
-            'PowerPoint import, clearer subagents and reliable compaction & shell')
+          pickLocalizedText('串联 · 分享', 'CHATS & SHARING'),
+          pickLocalizedText('串联灵感，体面分享', 'Link Thoughts, Share with Grace'),
+          pickLocalizedText(
+            '置顶重要话题、跨对话按需深度引用，\n一键生成质感纸感长图与纯净文本。',
+            'Pin key threads, reference past chats on demand,\nand export clean editorial long cards.'
+          ),
+          pickLocalizedText('置顶对话  ·  深度链接  ·  纸感长图', 'Pin Chats  ·  Deep Links  ·  Long Cards')
+        )
+
+        this.EditorialSlide(
+          4,
+          pickLocalizedText('技能 · 同步', 'SKILLS & SYNC'),
+          pickLocalizedText('技能自生长，数据全同步', 'Open Skills, Complete Sync'),
+          pickLocalizedText(
+            'AI 可联网发现并导入新 Skill，\n全量同步现已完整覆盖知识库与工作区。',
+            'Let AI discover and import web Skills,\nwith full sync across Library and Workspace.'
+          ),
+          pickLocalizedText('Skill 发现  ·  Skill Tree  ·  v2.0 同步', 'Skill Discovery  ·  Skill Tree  ·  v2.0 Sync')
         )
       }
       .width('100%')
@@ -737,8 +772,8 @@ export struct WhatsNewSheet {
       .curve(Curve.FastOutSlowIn)
       .onChange((idx: number) => {
         this.currentIndex = idx
-        if (idx === 1) {
-          this.iconsSlidePlayTick += 1
+        if (idx === 2) {
+          this.dittoSlidePlayTick += 1
         }
         this.syncWelcomePlayback(idx)
       })
@@ -801,8 +836,8 @@ export struct WhatsNewSheet {
       }
       .width('100%')
       .padding({
-        left: 18,
-        right: 18,
+        left: 20,
+        right: 20,
         top: 6,
         bottom: this.bottomFooterPaddingVp
       })

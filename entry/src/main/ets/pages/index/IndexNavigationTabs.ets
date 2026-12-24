@@ -4,6 +4,7 @@ export const OPEN_TAB_FROM_CHAT_SIDEBAR: string = 'xcube.chatSidebar.openTab'
 export const TOGGLE_EXPANDED_SIDEBAR: string = 'xcube.expanded.toggleSidebar'
 export const OPEN_WORKSPACE_SPLIT_PANE: string = 'xcube.expanded.openWorkspaceSplitPane'
 export const CLOSE_WORKSPACE_SPLIT_PANE: string = 'xcube.expanded.closeWorkspaceSplitPane'
+export const WINDOW_BECAME_ACTIVE_EVENT: string = 'xcube.window.becameActive'
 
 export interface WorkspaceSplitPaneRequest {
   sessionId: string

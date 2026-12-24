@@ -9,6 +9,7 @@ import { WindowManager } from '@kit.SpeechKit';
 import { AppStorageKeys } from '../config/AppStorageKeys';
 import { AppError } from '../models/AppError';
 import { ServiceRegistry } from '../services/ServiceRegistry';
+import { getTTSService } from '../services/TTSService';
 import { IconDownloadCache } from '../services/IconDownloadCache';
 import { isExpandedLayoutClass, resolveLayoutSizeClass } from '../config/LayoutProfile';
 import { getAppUiState, setAppUiStateValue } from '../state/AppUiState';
@@ -16,6 +17,7 @@ import { WHATS_NEW_SHOWN_TOKEN, WHATS_NEW_TARGET_VERSION } from '../components/W
 import { resolvePendingUserAgreementMode } from '../config/UserAgreementConfig';
 import { applyImagePreviewWindowBackground } from '../utils/ImagePreviewWindow';
 import { DITTO_SIGNAL_APP_FOREGROUND, emitDittoSignal, requestOpenDittoDesk } from '../services/DittoSignals';
+import { WINDOW_BECAME_ACTIVE_EVENT } from '../pages/index/IndexNavigationTabs';
 
 const DOMAIN = 0x0000;
 
@@ -24,9 +26,16 @@ const STATUS_BAR_CONTENT_DARK = '#F5F7FA';
 
 export default class EntryAbility extends UIAbility {
   private mainWindow: window.Window | null = null;
+  private windowStage: window.WindowStage | null = null;
   private settingsCallback: SettingsChangeCallback | null = null;
   private lastPreferredOrientation: window.Orientation | null = null;
   private foldStatusListenerRegistered: boolean = false;
+  private readonly windowStageEventCallback = (event: window.WindowStageEventType): void => {
+    this.handleWindowStageEvent(event);
+  };
+  private readonly windowEventCallback = (event: window.WindowEventType): void => {
+    this.handleMainWindowEvent(event);
+  };
   private readonly windowSizeChangeCallback = (size: window.Size): void => {
     this.updateLayoutProfile(size.width, size.height);
     this.applyAdaptiveWindowOrientation(Math.round(this.pxToVp(size.width)), Math.round(this.pxToVp(size.height)));
@@ -270,9 +279,48 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  private handleWindowStageEvent(event: window.WindowStageEventType): void {
+    hilog.info(DOMAIN, 'testTag', 'WindowStage event: %{public}d', event);
+    if (event === window.WindowStageEventType.INACTIVE ||
+      event === window.WindowStageEventType.HIDDEN ||
+      event === window.WindowStageEventType.PAUSED) {
+      getAppUiState().isWindowActive = false;
+      getAppUiState().windowEverInactiveSinceLaunch = true;
+      return;
+    }
+    if (event === window.WindowStageEventType.ACTIVE ||
+      event === window.WindowStageEventType.RESUMED ||
+      event === window.WindowStageEventType.SHOWN) {
+      getAppUiState().isWindowActive = true;
+      this.context.eventHub.emit(WINDOW_BECAME_ACTIVE_EVENT);
+    }
+  }
+
+  private handleMainWindowEvent(event: window.WindowEventType): void {
+    hilog.info(DOMAIN, 'testTag', 'MainWindow event: %{public}d', event);
+    if (event === window.WindowEventType.WINDOW_INACTIVE ||
+      event === window.WindowEventType.WINDOW_HIDDEN ||
+      event === window.WindowEventType.WINDOW_DESTROYED) {
+      getAppUiState().isWindowActive = false;
+      getAppUiState().windowEverInactiveSinceLaunch = true;
+      return;
+    }
+    if (event === window.WindowEventType.WINDOW_ACTIVE ||
+      event === window.WindowEventType.WINDOW_SHOWN) {
+      getAppUiState().isWindowActive = true;
+      this.context.eventHub.emit(WINDOW_BECAME_ACTIVE_EVENT);
+    }
+  }
+
   onWindowStageCreate(windowStage: window.WindowStage): void {
     // Main window is created, set main page for this ability
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageCreate');
+    this.windowStage = windowStage;
+    try {
+      windowStage.on('windowStageEvent', this.windowStageEventCallback);
+    } catch (error) {
+      hilog.warn(DOMAIN, 'testTag', 'Failed to register windowStageEvent: %{public}s', JSON.stringify(error));
+    }
 
     // 初始化 WindowManager（TextReader 需要）
     WindowManager.setWindowStage(windowStage);
@@ -337,6 +385,11 @@ export default class EntryAbility extends UIAbility {
         }
       });
       this.mainWindow.on('windowSizeChange', this.windowSizeChangeCallback);
+      try {
+        this.mainWindow.on('windowEvent', this.windowEventCallback);
+      } catch (error) {
+        hilog.warn(DOMAIN, 'testTag', 'Failed to register windowEvent: %{public}s', JSON.stringify(error));
+      }
 
       // 设置窗口背景色与系统栏样式，确保冷启动时状态栏图标颜色与当前主题一致
       this.updateWindowAppearance();
@@ -574,9 +627,18 @@ export default class EntryAbility extends UIAbility {
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageDestroy');
     this.unregisterFoldStatusListener();
     this.lastPreferredOrientation = null;
+    if (this.windowStage !== null) {
+      try {
+        this.windowStage.off('windowStageEvent', this.windowStageEventCallback);
+      } catch (error) {
+        hilog.error(DOMAIN, 'testTag', 'Failed to unregister windowStageEvent: %{public}s', JSON.stringify(error));
+      }
+      this.windowStage = null;
+    }
     if (this.mainWindow !== null) {
       try {
         this.mainWindow.off('windowSizeChange', this.windowSizeChangeCallback);
+        this.mainWindow.off('windowEvent', this.windowEventCallback);
       } catch (error) {
         hilog.error(DOMAIN, 'testTag', 'Failed to unregister windowSizeChange: %{public}s', JSON.stringify(error));
       }
@@ -587,9 +649,12 @@ export default class EntryAbility extends UIAbility {
     // Ability has brought to foreground
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
     setAppUiStateValue(AppStorageKeys.APP_IN_BACKGROUND, false);
+    getAppUiState().isWindowActive = true;
+    this.context.eventHub.emit(WINDOW_BECAME_ACTIVE_EVENT);
     getBuiltinBrowserManager().setForeground(true)
     this.updateWindowAppearance();
     ServiceRegistry.backgroundGuard().onAppBackgroundChanged(false)
+    getTTSService().onAppBackgroundChanged(false)
     // Ditto L2：回到前台时低优先级静默追赶到期的关照项（服务内部节流，必须在服务初始化完成后）。
     void this.servicesInitPromise?.then((): void => {
       emitDittoSignal(DITTO_SIGNAL_APP_FOREGROUND)
@@ -602,5 +667,6 @@ export default class EntryAbility extends UIAbility {
     setAppUiStateValue(AppStorageKeys.APP_IN_BACKGROUND, true);
     getBuiltinBrowserManager().setForeground(false)
     ServiceRegistry.backgroundGuard().onAppBackgroundChanged(true)
+    getTTSService().onAppBackgroundChanged(true)
   }
 }

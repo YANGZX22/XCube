@@ -3,6 +3,7 @@ export type DittoSignalListener = (signal: string) => void
 
 export const DITTO_SIGNAL_KNOWLEDGE_CHANGED: string = 'knowledge_changed'
 export const DITTO_SIGNAL_OPEN_DESK: string = 'open_desk'
+export const DITTO_SIGNAL_GUIDE_ENTRY: string = 'guide_entry'
 export const DITTO_SIGNAL_APP_FOREGROUND: string = 'app_foreground'
 export const DITTO_SIGNAL_REMINDER_CREATED: string = 'reminder_created'
 
@@ -36,6 +37,10 @@ export function emitDittoSignal(signal: string): void {
 export function requestOpenDittoDesk(cardId: string = ''): void {
   pendingFocusCardId = cardId
   emitDittoSignal(DITTO_SIGNAL_OPEN_DESK)
+}
+
+export function requestGuideDittoEntry(): void {
+  emitDittoSignal(DITTO_SIGNAL_GUIDE_ENTRY)
 }
 
 export function consumePendingDittoFocusCardId(): string {

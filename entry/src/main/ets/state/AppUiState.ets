@@ -100,6 +100,8 @@ export class AppUiState {
   @Trace tabletSidebarShowConversationIcons: boolean = false
   @Trace hideNavBarLabels: boolean = false
   @Trace suppressInitialChatAutoFocus: boolean = false
+  @Trace isWindowActive: boolean = true
+  @Trace windowEverInactiveSinceLaunch: boolean = false
   @Trace conversationIconPlayEpoch: number = 1
   @Trace conversationIconCacheVersion: number = 0
   @Trace knowledgeIconPlayEpoch: number = 1

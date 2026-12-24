@@ -14,11 +14,12 @@ import { getAppPromptLanguage } from '../utils/LocalizedTextUtils'
 import { ImmersiveButtonSurface } from '../components/ImmersiveButtonSurface'
 import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/ImmersiveListSurface'
 import { getBlurBottomShadow, getBlurFloatingActionShadow } from '../utils/BlurShadowUtils'
-import { curves, SymbolGlyphModifier } from '@kit.ArkUI'
+import { curves, KeyboardAvoidMode, SymbolGlyphModifier } from '@kit.ArkUI'
 import { ConfigurationConstant, common, bundleManager } from '@kit.AbilityKit'
+import { privacyManager } from '@kit.AppGalleryKit'
 import { notificationManager } from '@kit.NotificationKit'
 import { motion } from '@kit.MultimodalAwarenessKit'
-import { BusinessError } from '@kit.BasicServicesKit'
+import { BusinessError, commonEventManager } from '@kit.BasicServicesKit'
 import abilityAccessCtrl, { Permissions, PermissionRequestResult } from '@ohos.abilityAccessCtrl'
 import {
   HdsNavigation,
@@ -66,6 +67,7 @@ import {
   addDittoSignalListener,
   consumePendingDittoFocusCardId,
   consumePendingDittoOpenDesk,
+  DITTO_SIGNAL_GUIDE_ENTRY,
   DITTO_SIGNAL_OPEN_DESK,
   requestOpenDittoDesk
 } from '../services/DittoSignals'
@@ -115,6 +117,7 @@ import {
 import { IndexBottomTabItem } from '../components/index/IndexBottomTabItem'
 import { DRAWN_TITLE_ACTION_SIZE, getDrawnNavigationBorder, PlainNavigationButtonModifier, shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import { NavIcon } from '../components/NavIcon'
+import { NavigationBackIcon } from '../components/NavigationBackIcon'
 import { TitleActionNavButton } from '../components/TitleActionNavButton'
 import { NavIconKey, resolveNavIconKeyByTabIndex } from '../config/NavIconConfig'
 import { preloadConversationIcons } from '../utils/ConversationIconPreloadCache'
@@ -184,6 +187,7 @@ import {
   OPEN_TAB_FROM_CHAT_SIDEBAR,
   OPEN_WORKSPACE_SPLIT_PANE,
   TOGGLE_EXPANDED_SIDEBAR,
+  WINDOW_BECAME_ACTIVE_EVENT,
   WorkspaceSplitPaneRequest
 } from './index/IndexNavigationTabs'
 import { ExpandedHomeSidebar } from '../components/index/ExpandedHomeSidebar'
@@ -360,22 +364,40 @@ struct Index {
   @Local showWhatsNewSheet: boolean = false
   @Local showDittoOnboarding: boolean = false
   @Local showDittoDesk: boolean = false
+  @Local showDittoEntryGuide: boolean = false
   @Local dittoFocusCardId: string = ''
+  @Local private indexRootOriginX: number = 0
+  @Local private indexRootOriginY: number = 0
+  @Local private dittoEntryButtonX: number = 0
+  @Local private dittoEntryButtonY: number = 0
+  @Local private dittoEntryButtonWidth: number = 0
+  @Local private dittoEntryButtonHeight: number = 0
   private dittoState: DittoState = getDittoState()
   private dittoSignalUnsubscribe: (() => void) | null = null
+  private dittoGuideTimerId: number = -1
   @Local whatsNewVersionName: string = WHATS_NEW_TARGET_VERSION
   private whatsNewTimerId: number = -1
+  private whatsNewWatchdogTimerId: number = -1
+  private whatsNewRetryCount: number = 0
   private pendingWhatsNewPresentation: boolean = false
   private whatsNewAppearedOnScreen: boolean = false
+  private whatsNewPersistedThisSession: boolean = false
   @Local showUserAgreementModal: boolean = false
   @Local userAgreementModalMode: UserAgreementPresentationMode = UserAgreementPresentationMode.INITIAL_CONSENT
   @Local previousAcceptedAgreementVersion: string = ''
   private pendingUserAgreementMode: UserAgreementPresentationMode | null = null
   private userAgreementTimerId: number = -1
+  private userAgreementWatchdogTimerId: number = -1
+  private userAgreementRetryCount: number = 0
+  private userAgreementAppearedOnScreen: boolean = false
   private pendingWhatsNewAfterAgreement: boolean = false
+  private hostedPrivacyPollTimerId: number = -1
+  private hostedPrivacyTransientRetryCount: number = 0
+  private hostedPrivacyEventSubscriber: commonEventManager.CommonEventSubscriber | null = null
   @Local customSystemPrompt: string = ''
   @Local searchText: string = ''
   @Local isSearchExpanded: boolean = false
+  @Local private chatHeaderContentWidth: number = 0
   @Local currentSessionFilter: SessionFilterType = SessionFilterType.ALL
   @Local assistants: Assistant[] = []
   @Local private assistantSwipeOverlayTarget: Assistant | null = null
@@ -595,6 +617,9 @@ struct Index {
   private appUiStateDisposers: Array<() => void> = []
   private handledAssistantAvatarRefreshAt: number = 0
   private searchInputFocusId: string = 'index_session_search_input'
+  private searchFocusTimer: number = -1
+  private previousSearchKeyboardAvoidMode: KeyboardAvoidMode | undefined = undefined
+  private searchKeyboardRestoreTimer: number = -1
   private holdingHandCallback: (status: motion.HoldingHandStatus) => void = (status: motion.HoldingHandStatus): void => {
     if (this.currentHoldingHand !== status) {
       this.getUIContext().animateTo({ duration: 420, curve: curves.springMotion(0.75, 0.86) }, () => {
@@ -1044,6 +1069,7 @@ struct Index {
     }
     if (index !== Index.TAB_ASSISTANTS) {
       this.clearAssistantSwipeOverlay()
+      this.dismissDittoEntryGuide()
     }
     if (index !== Index.TAB_KNOWLEDGE) {
       this.showKnowledgeImportMenu = false
@@ -1381,6 +1407,7 @@ struct Index {
     this.getUIContext().getHostContext()?.eventHub.on(CLOSE_WORKSPACE_SPLIT_PANE, this.handleCloseWorkspaceSplitPane)
     this.getUIContext().getHostContext()?.eventHub.on(OPEN_THEME_DESIGN_CHAT, this.openThemeDesignChat)
     this.getUIContext().getHostContext()?.eventHub.on(OPEN_MODEL_CONFIG_CHAT, this.openModelConfigChat)
+    this.getUIContext().getHostContext()?.eventHub.on(WINDOW_BECAME_ACTIVE_EVENT, this.handleWindowBecameActive)
     this.openInitialChat()
     this.syncExpandedBrowserSidePaneWidth()
     this.registerAppUiStateObservers()
@@ -1405,6 +1432,8 @@ struct Index {
     this.dittoSignalUnsubscribe = addDittoSignalListener((signal: string): void => {
       if (signal === DITTO_SIGNAL_OPEN_DESK) {
         this.openDittoEntry()
+      } else if (signal === DITTO_SIGNAL_GUIDE_ENTRY) {
+        this.navigateToAssistantsAndGuideDitto()
       }
     })
     if (consumePendingDittoOpenDesk()) {
@@ -1412,6 +1441,33 @@ struct Index {
     }
     // 冷启动后低优先级静默追赶到期的关照项（内部已节流）。
     service.scheduleCatchUp(DittoRunReason.OPEN, 2000)
+  }
+
+  private dismissDittoEntryGuide(): void {
+    if (this.dittoGuideTimerId !== -1) {
+      clearTimeout(this.dittoGuideTimerId)
+      this.dittoGuideTimerId = -1
+    }
+    if (this.showDittoEntryGuide) {
+      this.showDittoEntryGuide = false
+    }
+  }
+
+  private navigateToAssistantsAndGuideDitto(): void {
+    this.dismissDittoEntryGuide()
+    this.clearSettingsDestination(false)
+    if (!this.isExpandedLayout() && this.chatTabNavStack.size() > 0) {
+      this.chatTabNavStack.clear(false)
+      this.currentChatRouteName = ''
+      this.chatTabTopSessionId = ''
+    }
+    this.switchToTab(Index.TAB_ASSISTANTS)
+    this.dittoGuideTimerId = setTimeout((): void => {
+      this.dittoGuideTimerId = -1
+      if (this.currentTabIndex === Index.TAB_ASSISTANTS && !this.showDittoDesk && !this.showDittoOnboarding) {
+        this.showDittoEntryGuide = true
+      }
+    }, 280)
   }
 
   private openDittoEntry(): void {
@@ -1447,13 +1503,12 @@ struct Index {
     this.refreshKnowledgeEmbeddingSelection()
     this.refreshKnowledgeRerankSelection()
     this.processInAppTaskAlertPayload(this.inAppTaskAlertPayload)
-    if (this.pendingWhatsNewPresentation && !this.whatsNewAppearedOnScreen &&
-      !this.showWhatsNewSheet && this.whatsNewTimerId === -1) {
-      this.scheduleWhatsNewPresentation(350)
-    }
+    this.resumePendingStartupSheets(280)
   }
 
   aboutToDisappear(): void {
+    this.dismissDittoEntryGuide()
+    this.stopWaitingForHostedPrivacyConsent()
     if (this.dittoSignalUnsubscribe !== null) {
       this.dittoSignalUnsubscribe()
       this.dittoSignalUnsubscribe = null
@@ -1464,14 +1519,25 @@ struct Index {
     this.getUIContext().getHostContext()?.eventHub.off(CLOSE_WORKSPACE_SPLIT_PANE, this.handleCloseWorkspaceSplitPane)
     this.getUIContext().getHostContext()?.eventHub.off(OPEN_THEME_DESIGN_CHAT, this.openThemeDesignChat)
     this.getUIContext().getHostContext()?.eventHub.off(OPEN_MODEL_CONFIG_CHAT, this.openModelConfigChat)
+    this.getUIContext().getHostContext()?.eventHub.off(WINDOW_BECAME_ACTIVE_EVENT, this.handleWindowBecameActive)
     this.clearTaskAlertTimer()
+    this.clearSearchFocusTimer()
+    this.releaseSearchKeyboardAvoidNone(true)
     if (this.whatsNewTimerId !== -1) {
       clearTimeout(this.whatsNewTimerId)
       this.whatsNewTimerId = -1
     }
+    if (this.whatsNewWatchdogTimerId !== -1) {
+      clearTimeout(this.whatsNewWatchdogTimerId)
+      this.whatsNewWatchdogTimerId = -1
+    }
     if (this.userAgreementTimerId !== -1) {
       clearTimeout(this.userAgreementTimerId)
       this.userAgreementTimerId = -1
+    }
+    if (this.userAgreementWatchdogTimerId !== -1) {
+      clearTimeout(this.userAgreementWatchdogTimerId)
+      this.userAgreementWatchdogTimerId = -1
     }
     this.clearAssistantSwipeOverlay()
     this.taskAlertVisible = false
@@ -1505,6 +1571,10 @@ struct Index {
     }
     if (this.taskAlertVisible) {
       this.dismissTaskAlert()
+      return true
+    }
+    if (this.showDittoEntryGuide) {
+      this.dismissDittoEntryGuide()
       return true
     }
     if (this.showDittoDesk) {
@@ -1829,6 +1899,9 @@ struct Index {
     if (this.isSearchExpanded) {
       this.searchText = ''
       this.isSearchExpanded = false
+      this.clearSearchFocusTimer()
+      this.clearSearchInputFocus()
+      this.releaseSearchKeyboardAvoidNone(false)
     }
     if (previousAssistantId !== this.currentAssistantId && (this.isExpandedLayout() || this.isChatSplitLayout()) && this.isChatDetailRouteActive()) {
       if (this.isExpandedLayout()) {
@@ -2396,7 +2469,7 @@ struct Index {
   }
 
   build() {
-    Stack() {
+    Stack({ alignContent: Alignment.TopStart }) {
       AppThemeBackgroundLayer()
 
       if (this.isExpandedLayout()) {
@@ -2649,12 +2722,11 @@ struct Index {
           systemMaterial: createAppImmersiveMaterial(),
           preferType: SheetType.BOTTOM,
           maskColor: '#66000000',
+          onWillAppear: () => {
+            this.markWhatsNewPresented()
+          },
           onAppear: () => {
-            this.whatsNewAppearedOnScreen = true
-            this.pendingWhatsNewPresentation = false
-            getPreferencesService().setWhatsNewShownVersion(WHATS_NEW_SHOWN_TOKEN).catch((err: Object): void => {
-              console.error('Index', `Failed to persist whatsNew shown version: ${JSON.stringify(err)}`)
-            })
+            this.markWhatsNewPresented()
           },
           onDisappear: () => {
             this.showWhatsNewSheet = false
@@ -2672,9 +2744,16 @@ struct Index {
           detents: [SheetSize.LARGE],
           dragBar: false,
           showClose: false,
+          mode: SheetMode.OVERLAY,
           backgroundColor: $r('sys.color.background_secondary'),
           preferType: SheetType.BOTTOM,
           maskColor: '#66000000',
+          onWillAppear: (): void => {
+            this.markUserAgreementPresented()
+          },
+          onAppear: (): void => {
+            this.markUserAgreementPresented()
+          },
           onWillDismiss: (_dismissAction: DismissSheetAction): void => {
             // 必须勾选同意或选择退出应用，禁止通过下滑、点击遮罩或返回键跳过。
           },
@@ -2683,8 +2762,9 @@ struct Index {
           },
           onDisappear: (): void => {
             this.showUserAgreementModal = false
+            this.userAgreementAppearedOnScreen = false
             if (this.pendingUserAgreementMode !== null) {
-              this.scheduleUserAgreementPresentation(this.pendingUserAgreementMode, 180)
+              this.scheduleUserAgreementPresentation(this.pendingUserAgreementMode, 220)
             }
           }
         }, AdaptiveBindSheetSize.STANDARD))
@@ -2711,9 +2791,23 @@ struct Index {
           onSidePaneVisibleChange: this.handleBuiltinBrowserSidePaneVisibleChange
         })
       }, (browser: BuiltinBrowserService): string => `${browser.instanceId}`)
+
+      if (this.showDittoEntryGuide) {
+        this.DittoEntrySpotlightOverlay()
+      }
     }
     .width('100%')
     .height('100%')
+    .onAreaChange((_oldArea: Area, newArea: Area): void => {
+      const rx = Number(newArea.globalPosition.x)
+      const ry = Number(newArea.globalPosition.y)
+      if (Number.isFinite(rx) && Math.abs(rx - this.indexRootOriginX) > 0.5) {
+        this.indexRootOriginX = rx
+      }
+      if (Number.isFinite(ry) && Math.abs(ry - this.indexRootOriginY) > 0.5) {
+        this.indexRootOriginY = ry
+      }
+    })
     .backgroundColor(this.chatOverlays.page?.gallery ? Color.Black : Color.Transparent)
     .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.chatOverlays.page?.gallery
       ? [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM, LayoutSafeAreaEdge.START, LayoutSafeAreaEdge.END] : [])
@@ -3673,17 +3767,84 @@ struct Index {
     })
   }
 
+  private clearSearchFocusTimer(): void {
+    if (this.searchFocusTimer !== -1) {
+      clearTimeout(this.searchFocusTimer)
+      this.searchFocusTimer = -1
+    }
+  }
+
+  private clearSearchKeyboardRestoreTimer(): void {
+    if (this.searchKeyboardRestoreTimer !== -1) {
+      clearTimeout(this.searchKeyboardRestoreTimer)
+      this.searchKeyboardRestoreTimer = -1
+    }
+  }
+
+  private acquireSearchKeyboardAvoidNone(): void {
+    this.clearSearchKeyboardRestoreTimer()
+    if (this.previousSearchKeyboardAvoidMode !== undefined) {
+      try {
+        this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.NONE)
+      } catch (_error) {
+      }
+      return
+    }
+    try {
+      const currentMode = this.getUIContext().getKeyboardAvoidMode()
+      if (currentMode !== KeyboardAvoidMode.NONE) {
+        this.previousSearchKeyboardAvoidMode = currentMode
+        this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.NONE)
+      }
+    } catch (_error) {
+    }
+  }
+
+  private releaseSearchKeyboardAvoidNone(immediate: boolean): void {
+    this.clearSearchKeyboardRestoreTimer()
+    if (this.previousSearchKeyboardAvoidMode === undefined) {
+      return
+    }
+    const restore = (): void => {
+      if (this.isSearchExpanded || this.previousSearchKeyboardAvoidMode === undefined) {
+        return
+      }
+      const modeToRestore = this.previousSearchKeyboardAvoidMode
+      this.previousSearchKeyboardAvoidMode = undefined
+      try {
+        this.getUIContext().setKeyboardAvoidMode(modeToRestore)
+      } catch (_error) {
+      }
+    }
+    if (immediate) {
+      restore()
+      return
+    }
+    this.searchKeyboardRestoreTimer = setTimeout((): void => {
+      this.searchKeyboardRestoreTimer = -1
+      restore()
+    }, 280)
+  }
+
   private expandSearch(): void {
+    this.acquireSearchKeyboardAvoidNone()
     if (this.isSearchExpanded) {
       this.scheduleSearchInputFocus(60)
       return
     }
-    this.isSearchExpanded = true
-    this.scheduleSearchInputFocus(120)
+    this.getUIContext().animateTo({
+      duration: 260,
+      curve: Curve.FastOutSlowIn
+    }, (): void => {
+      this.isSearchExpanded = true
+    })
+    this.scheduleSearchInputFocus(220)
   }
 
   private scheduleSearchInputFocus(delayMs: number): void {
-    setTimeout(() => {
+    this.clearSearchFocusTimer()
+    this.searchFocusTimer = setTimeout(() => {
+      this.searchFocusTimer = -1
       this.requestSearchInputFocusSafely()
     }, delayMs)
   }
@@ -3700,29 +3861,39 @@ struct Index {
   }
 
   private collapseSearch(): void {
-    this.searchText = ''
-    this.isSearchExpanded = false
-    this.refreshSessionListProjection()
+    this.clearSearchFocusTimer()
+    this.clearSearchInputFocus()
+    if (!this.isSearchExpanded && this.searchText === '') {
+      this.releaseSearchKeyboardAvoidNone(false)
+      return
+    }
+    this.getUIContext().animateTo({
+      duration: 260,
+      curve: Curve.FastOutSlowIn
+    }, (): void => {
+      this.searchText = ''
+      this.isSearchExpanded = false
+      this.refreshSessionListProjection()
+    })
+    this.releaseSearchKeyboardAvoidNone(false)
   }
 
   private resetSearchBeforeRouteChange(): void {
+    this.clearSearchFocusTimer()
     if (!this.isSearchExpanded && this.searchText === '') {
+      this.releaseSearchKeyboardAvoidNone(true)
       return
     }
     this.searchText = ''
     this.isSearchExpanded = false
     this.refreshSessionListProjection()
-    try {
-      this.getUIContext().getFocusController().clearFocus()
-    } catch (error) {
-    }
+    this.clearSearchInputFocus()
+    this.releaseSearchKeyboardAvoidNone(true)
   }
 
   private collapseSearchBeforeRouteChange(onFinish: () => void): void {
-    try {
-      this.getUIContext().getFocusController().clearFocus()
-    } catch (error) {
-    }
+    this.clearSearchFocusTimer()
+    this.clearSearchInputFocus()
     this.getUIContext().animateTo({
       duration: 180,
       curve: Curve.EaseOut
@@ -3732,6 +3903,7 @@ struct Index {
       this.refreshSessionListProjection()
     })
     setTimeout(() => {
+      this.releaseSearchKeyboardAvoidNone(true)
       onFinish()
     }, 190)
   }
@@ -3976,24 +4148,26 @@ struct Index {
     return getHdsTopNavigationMaskExtraHeight(this.windowWidthVp, this.windowHeightVp)
   }
 
-  private getFloatingSearchPanelTop(): number {
-    return this.getCompactChatHeaderDefaultHeight() + 16
-  }
-
-  private getFloatingSearchPanelHeight(): number {
-    return 52
-  }
-
-  private useFloatingSearchMaterial(): boolean {
-    return !this.isManuscriptMode() && shouldUseWrappedMaterial()
-  }
-
-  private getFloatingSearchPanelWidth(): number {
-    const availableWidth = this.isChatSplitLayout() ? this.getExpandedChatListWidth() : this.windowWidthVp
-    if (availableWidth <= 0) {
-      return 360
+  private getChatHeaderContentWidth(): number {
+    if (this.chatHeaderContentWidth > 0) {
+      return this.chatHeaderContentWidth
     }
-    return Math.max(0, availableWidth - 24)
+    const hostWidth = this.isChatSplitLayout() ? this.getExpandedChatListWidth() : this.windowWidthVp
+    return Math.max(0, hostWidth - this.getTabTitleHorizontalPadding() * 2)
+  }
+
+  private getChatHeaderSearchCapsuleWidth(): number {
+    const contentWidth = this.getChatHeaderContentWidth()
+    return this.isSearchExpanded
+      ? Math.max(DRAWN_TITLE_ACTION_SIZE, contentWidth - DRAWN_TITLE_ACTION_SIZE - 8)
+      : DRAWN_TITLE_ACTION_SIZE
+  }
+
+  private getChatHeaderSearchCapsuleOffsetX(): number {
+    const contentWidth = this.getChatHeaderContentWidth()
+    return this.isSearchExpanded
+      ? DRAWN_TITLE_ACTION_SIZE + 8
+      : Math.max(0, contentWidth - DRAWN_TITLE_ACTION_SIZE)
   }
 
   @Builder
@@ -5658,6 +5832,202 @@ struct Index {
     }
   }
 
+  private getDittoSpotlightWidth(): number {
+    return this.dittoEntryButtonWidth > 0 ? this.dittoEntryButtonWidth : 98
+  }
+
+  private getDittoSpotlightHeight(): number {
+    return this.dittoEntryButtonHeight > 0 ? this.dittoEntryButtonHeight : 38
+  }
+
+  private getDittoSpotlightX(): number {
+    if (this.dittoEntryButtonWidth > 0) {
+      return Math.max(0, this.dittoEntryButtonX - this.indexRootOriginX)
+    }
+    const w = this.windowWidthVp > 0 ? this.windowWidthVp : 360
+    return Math.max(16, w - this.getTabTitleHorizontalPadding() - 98)
+  }
+
+  private getDittoSpotlightY(): number {
+    if (this.dittoEntryButtonHeight > 0) {
+      return Math.max(0, this.dittoEntryButtonY - this.indexRootOriginY)
+    }
+    return this.px2vp(this.topAvoidHeight) + Math.max(0, (Index.TAB_TITLE_BAR_HEIGHT - 38) / 2)
+  }
+
+  private getDittoSpotlightCardWidth(): number {
+    const w = this.windowWidthVp > 0 ? this.windowWidthVp : 360
+    return Math.min(264, Math.max(204, w - 32))
+  }
+
+  private getDittoSpotlightCardX(): number {
+    const w = this.windowWidthVp > 0 ? this.windowWidthVp : 360
+    const cardW = this.getDittoSpotlightCardWidth()
+    const preferred = this.getDittoSpotlightX() + this.getDittoSpotlightWidth() - cardW
+    return Math.max(16, Math.min(preferred, w - cardW - 16))
+  }
+
+  @Builder
+  private DittoEntrySpotlightOverlay() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      // 全屏暗幕，仅突出右上角 Ditto 入口
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.isDarkMode ? '#BD000000' : '#A6000000')
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        .onClick((): void => {
+          this.dismissDittoEntryGuide()
+        })
+
+      // 柔和的聚光光晕圈
+      Row()
+        .width(this.getDittoSpotlightWidth() + 14)
+        .height(this.getDittoSpotlightHeight() + 14)
+        .borderRadius((this.getDittoSpotlightHeight() + 14) / 2)
+        .backgroundColor('#2EFFFFFF')
+        .border({ width: 1.5, color: '#B8FFFFFF' })
+        .shadow({
+          radius: 30,
+          color: '#99FFB86C',
+          offsetX: 0,
+          offsetY: 0
+        })
+        .position({
+          x: this.getDittoSpotlightX() - 7,
+          y: this.getDittoSpotlightY() - 7
+        })
+        .hitTestBehavior(HitTestMode.None)
+
+      // 唯一亮起的 Ditto 胶囊入口
+      Stack({ alignContent: Alignment.TopEnd }) {
+        Row({ space: 6 }) {
+          DittoAvatar({
+            avatarSize: 24,
+            mood: 'happy',
+            circle: true,
+            animateOnAppear: true,
+            blink: true,
+            busy: this.dittoState.running
+          })
+
+          Image($r('app.media.ditto_wordmark_dusk'))
+            .width(48)
+            .height(18)
+            .objectFit(ImageFit.Contain)
+        }
+        .width(this.getDittoSpotlightWidth())
+        .height(this.getDittoSpotlightHeight())
+        .padding({ left: 7, right: 10 })
+        .borderRadius(this.getDittoSpotlightHeight() / 2)
+        .backgroundColor(this.isDarkMode ? '#332C44' : '#FFFFFF')
+        .border({ width: 1, color: this.isDarkMode ? '#70FFFFFF' : '#FFFFFFFF' })
+        .shadow({
+          radius: 22,
+          color: '#7A000000',
+          offsetX: 0,
+          offsetY: 6
+        })
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+
+        if (this.dittoState.newCardCount > 0) {
+          Text(this.dittoState.newCardCount > 9 ? '9+' : `${this.dittoState.newCardCount}`)
+            .fontSize(9)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#22081A')
+            .height(15)
+            .constraintSize({ minWidth: 15 })
+            .padding({ left: 4, right: 4 })
+            .textAlign(TextAlign.Center)
+            .borderRadius(8)
+            .backgroundColor('#FF4F9A')
+            .translate({ x: 3, y: -3 })
+            .hitTestBehavior(HitTestMode.None)
+        }
+      }
+      .width(this.getDittoSpotlightWidth())
+      .height(this.getDittoSpotlightHeight())
+      .clip(false)
+      .position({
+        x: this.getDittoSpotlightX(),
+        y: this.getDittoSpotlightY()
+      })
+      .onClick((): void => {
+        this.dismissDittoEntryGuide()
+        this.openDittoEntry()
+      })
+
+      // 指向 Ditto 的小三角尖角
+      Row()
+        .width(12)
+        .height(12)
+        .rotate({ angle: 45 })
+        .borderRadius(2)
+        .backgroundColor(this.isDarkMode ? '#262232' : '#FFFFFF')
+        .position({
+          x: this.getDittoSpotlightX() + this.getDittoSpotlightWidth() / 2 - 6,
+          y: this.getDittoSpotlightY() + this.getDittoSpotlightHeight() + 14
+        })
+        .hitTestBehavior(HitTestMode.None)
+
+      // 引导提示气泡卡
+      Row({ space: 10 }) {
+        DittoAvatar({
+          avatarSize: 30,
+          mood: 'happy',
+          circle: true,
+          animateOnAppear: true,
+          blink: true
+        })
+
+        Column({ space: 2 }) {
+          Text(pickLocalizedText('点这里认识 Ditto', 'Tap here to meet Ditto'))
+            .fontSize(14)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(getAppUiState().themeTextPrimary)
+            .maxLines(1)
+          Text(pickLocalizedText('开启你的主动式 AI 关照、提醒与倒计时',
+            'Try proactive AI care, reminders & timers'))
+            .fontSize(11.5)
+            .lineHeight(16)
+            .fontColor(getAppUiState().themeTextSecondary)
+            .maxLines(2)
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([this.themePrimary])
+      }
+      .width(this.getDittoSpotlightCardWidth())
+      .padding({ left: 13, right: 12, top: 12, bottom: 12 })
+      .borderRadius(18)
+      .backgroundColor(this.isDarkMode ? '#262232' : '#FFFFFF')
+      .border({ width: 0.7, color: this.isDarkMode ? '#33FFFFFF' : '#14000000' })
+      .shadow({
+        radius: 26,
+        color: '#66000000',
+        offsetX: 0,
+        offsetY: 10
+      })
+      .alignItems(VerticalAlign.Center)
+      .position({
+        x: this.getDittoSpotlightCardX(),
+        y: this.getDittoSpotlightY() + this.getDittoSpotlightHeight() + 19
+      })
+      .onClick((): void => {
+        this.dismissDittoEntryGuide()
+        this.openDittoEntry()
+      })
+    }
+    .width('100%')
+    .height('100%')
+    .zIndex(999)
+    .transition(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut }))
+  }
+
   @Builder
   private DittoHeaderEntryButton() {
     Stack({ alignContent: Alignment.TopEnd }) {
@@ -5671,6 +6041,7 @@ struct Index {
         applyShadow: true,
         accessibilityLabel: 'Ditto',
         onActivate: (): void => {
+          this.dismissDittoEntryGuide()
           this.openDittoEntry()
         }
       }) {
@@ -5711,6 +6082,26 @@ struct Index {
     .width(98)
     .height(38)
     .clip(false)
+    .onAreaChange((_oldArea: Area, newArea: Area): void => {
+      const bx = Number(newArea.globalPosition.x)
+      const by = Number(newArea.globalPosition.y)
+      const bw = Number(newArea.width)
+      const bh = Number(newArea.height)
+      if (Number.isFinite(bx) && Number.isFinite(by) && Number.isFinite(bw) && Number.isFinite(bh) && bw > 0 && bh > 0) {
+        if (Math.abs(bx - this.dittoEntryButtonX) > 0.5) {
+          this.dittoEntryButtonX = bx
+        }
+        if (Math.abs(by - this.dittoEntryButtonY) > 0.5) {
+          this.dittoEntryButtonY = by
+        }
+        if (Math.abs(bw - this.dittoEntryButtonWidth) > 0.5) {
+          this.dittoEntryButtonWidth = bw
+        }
+        if (Math.abs(bh - this.dittoEntryButtonHeight) > 0.5) {
+          this.dittoEntryButtonHeight = bh
+        }
+      }
+    })
   }
 
   @Builder
@@ -5801,7 +6192,7 @@ struct Index {
         .layoutWeight(1)
       }
     } else {
-      List({ space: this.isManuscriptMode() ? 0 : 8, scroller: this.assistantListScroller }) {
+      List({ space: 0, scroller: this.assistantListScroller }) {
         ListItem() {
           Column()
             .height(this.getAssistantsContentTopPadding())
@@ -5829,7 +6220,7 @@ struct Index {
 
         ListItem() {
           Column() {
-            this.AssistantSectionHeader($r('app.string.assistant_current_section'))
+            this.AssistantSectionHeader($r('app.string.assistant_current_section'), true)
           }
           .width('100%')
           .padding({
@@ -5865,6 +6256,7 @@ struct Index {
               this.handleAssistantSwipeOffsetChange(assistant, offset)
             }
           })
+          .margin({ bottom: this.isManuscriptMode() ? 0 : 10 })
           .borderRadius(this.isManuscriptMode() ? 0 : LIST_MATERIAL_CARD_RADIUS)
           .clip(false)
         }, (assistant: Assistant) => this.getAssistantRenderKey(assistant))
@@ -5909,6 +6301,7 @@ struct Index {
               this.handleAssistantSwipeOffsetChange(assistant, offset)
             }
           })
+          .margin({ bottom: this.isManuscriptMode() ? 0 : 10 })
           .borderRadius(this.isManuscriptMode() ? 0 : LIST_MATERIAL_CARD_RADIUS)
           .clip(false)
         }, (assistant: Assistant) => this.getAssistantRenderKey(assistant))
@@ -5944,7 +6337,7 @@ struct Index {
       .padding({
         left: this.getAssistantsListContainerHorizontalPadding(),
         right: this.getAssistantsListContainerHorizontalPadding(),
-        top: this.isManuscriptMode() ? 0 : 2
+        top: 0
       })
       .clip(false)
       .scrollBar(BarState.Off)
@@ -5959,21 +6352,21 @@ struct Index {
   }
 
   @Builder
-  private AssistantSectionHeader(title: ResourceStr) {
+  private AssistantSectionHeader(title: ResourceStr, isFirst: boolean = false) {
     Text(title)
       .fontFamily(this.isManuscriptMode() ? MANUSCRIPT_BODY_FONT : undefined)
-      .fontSize(this.isManuscriptMode() ? 10 : 12)
+      .fontSize(this.isManuscriptMode() ? 10 : 13)
       .fontWeight(FontWeight.Medium)
       .fontColor(this.isManuscriptMode() ? (getAppUiState().isDarkMode ? '#D9B274' : '#8A6228') :
-        $r('app.color.text_tertiary'))
+        $r('app.color.text_secondary'))
       .letterSpacing(this.isManuscriptMode() ? 1.4 : 0)
       .textCase(this.isManuscriptMode() ? TextCase.UpperCase : TextCase.Normal)
       .width('100%')
       .padding({
-        left: 4,
-        right: 4,
-        top: this.isManuscriptMode() ? 14 : 8,
-        bottom: this.isManuscriptMode() ? 5 : 2
+        left: this.isManuscriptMode() ? 4 : 0,
+        right: this.isManuscriptMode() ? 4 : 0,
+        top: this.isManuscriptMode() ? 14 : (isFirst ? 6 : 8),
+        bottom: this.isManuscriptMode() ? 5 : 6
       })
   }
 
@@ -7094,16 +7487,152 @@ struct Index {
       this.whatsNewVersionName = currentVersion
 
       if (pendingAgreementMode !== null) {
-        // 先弹出用户协议确认，确认通过后再弹出新版本欢迎界面。
+        // 先等待官方托管隐私弹窗完成签署，再弹出 XCube 用户协议与新版本欢迎界面。
         this.pendingWhatsNewAfterAgreement = shouldShowWhatsNew
-        this.scheduleUserAgreementPresentation(pendingAgreementMode, 360)
+        if (this.isHostedPrivacyConsentPending()) {
+          this.startWaitingForHostedPrivacyConsent()
+        } else {
+          this.scheduleUserAgreementPresentation(pendingAgreementMode, 360)
+        }
       } else if (shouldShowWhatsNew) {
         this.pendingWhatsNewPresentation = true
         this.whatsNewAppearedOnScreen = false
-        this.scheduleWhatsNewPresentation(650)
+        if (this.isHostedPrivacyConsentPending()) {
+          this.startWaitingForHostedPrivacyConsent()
+        } else {
+          this.scheduleWhatsNewPresentation(650)
+        }
       }
     } catch (error) {
       console.error('Index', `Failed to check startup sheets state: ${JSON.stringify(error)}`)
+    }
+  }
+
+  private hasAgreedHostedPrivacyResults(results: privacyManager.AppPrivacyResult[] | undefined): boolean {
+    if (!results || results.length === 0) {
+      return false
+    }
+    for (let i = 0; i < results.length; i++) {
+      if (results[i].result !== privacyManager.AppPrivacyResultType.FULL_MODE_AGREED) {
+        return false
+      }
+    }
+    return true
+  }
+
+  private isHostedPrivacyConsentPending(): boolean {
+    try {
+      if (!canIUse('SystemCapability.AppGalleryService.PrivacyManager') ||
+        typeof privacyManager.getAppPrivacyMgmtInfo !== 'function' ||
+        typeof privacyManager.getAppPrivacyResult !== 'function') {
+        return false
+      }
+      const mgmtInfo = privacyManager.getAppPrivacyMgmtInfo()
+      if (!mgmtInfo || mgmtInfo.type !== privacyManager.AppPrivacyMgmtType.FULL_MODE) {
+        return false
+      }
+      const results = privacyManager.getAppPrivacyResult()
+      // 首次安装未签署前 HarmonyOS 官方隐私托管会返回空数组或 DISAGREED，绝不提前放行抢占官方弹窗。
+      return !this.hasAgreedHostedPrivacyResults(results)
+    } catch (error) {
+      const code = (error as BusinessError)?.code
+      // 1006700003 表示未接入隐私托管（如模拟器）；其他瞬时异常最多短暂重试两次避免抢跑。
+      if (code !== 1006700003 && this.hostedPrivacyTransientRetryCount < 2) {
+        this.hostedPrivacyTransientRetryCount += 1
+        return true
+      }
+      return false
+    }
+  }
+
+  private startWaitingForHostedPrivacyConsent(): void {
+    if (this.hostedPrivacyEventSubscriber === null) {
+      try {
+        const subscribeInfo: commonEventManager.CommonEventSubscribeInfo = {
+          events: ['usual.event.PRIVACY_STATE_CHANGED']
+        }
+        const subscriber = commonEventManager.createSubscriberSync(subscribeInfo)
+        this.hostedPrivacyEventSubscriber = subscriber
+        commonEventManager.subscribe(subscriber, (err: BusinessError): void => {
+          if (err) {
+            return
+          }
+          this.onHostedPrivacyStatePossiblyChanged()
+        })
+      } catch (_subErr) {
+        this.hostedPrivacyEventSubscriber = null
+      }
+    }
+    if (this.hostedPrivacyPollTimerId === -1) {
+      this.hostedPrivacyPollTimerId = setInterval((): void => {
+        if (getAppUiState().appInBackground) {
+          return
+        }
+        this.onHostedPrivacyStatePossiblyChanged()
+      }, 350)
+    }
+  }
+
+  private stopWaitingForHostedPrivacyConsent(): void {
+    if (this.hostedPrivacyPollTimerId !== -1) {
+      clearInterval(this.hostedPrivacyPollTimerId)
+      this.hostedPrivacyPollTimerId = -1
+    }
+    if (this.hostedPrivacyEventSubscriber !== null) {
+      const subscriber = this.hostedPrivacyEventSubscriber
+      this.hostedPrivacyEventSubscriber = null
+      try {
+        commonEventManager.unsubscribe(subscriber)
+      } catch (_unsubErr) {
+      }
+    }
+  }
+
+  private onHostedPrivacyStatePossiblyChanged(): void {
+    if (this.isHostedPrivacyConsentPending()) {
+      return
+    }
+    this.stopWaitingForHostedPrivacyConsent()
+    getAppUiState().isWindowActive = true
+    this.resumePendingStartupSheets(320)
+  }
+
+  private readonly handleWindowBecameActive = (): void => {
+    if (this.isHostedPrivacyConsentPending()) {
+      this.startWaitingForHostedPrivacyConsent()
+      return
+    }
+    this.stopWaitingForHostedPrivacyConsent()
+    this.resumePendingStartupSheets(240)
+  }
+
+  private resumePendingStartupSheets(delayMs: number): void {
+    if (getAppUiState().appInBackground) {
+      return
+    }
+    if (this.isHostedPrivacyConsentPending()) {
+      this.startWaitingForHostedPrivacyConsent()
+      return
+    }
+    this.stopWaitingForHostedPrivacyConsent()
+    if (this.pendingUserAgreementMode !== null) {
+      if (this.showUserAgreementModal && this.userAgreementAppearedOnScreen) {
+        return
+      }
+      if (this.showUserAgreementModal && !this.userAgreementAppearedOnScreen) {
+        // 真机系统托管隐私弹窗遮挡期间可能吞掉首次 bindSheet，先重置状态再重弹。
+        this.showUserAgreementModal = false
+      }
+      this.userAgreementRetryCount = 0
+      this.scheduleUserAgreementPresentation(this.pendingUserAgreementMode, delayMs)
+      return
+    }
+    if (this.pendingWhatsNewPresentation && !this.whatsNewAppearedOnScreen) {
+      if (this.showWhatsNewSheet) {
+        this.showWhatsNewSheet = false
+      }
+      this.whatsNewRetryCount = 0
+      this.scheduleWhatsNewPresentation(delayMs)
     }
   }
 
@@ -7116,44 +7645,99 @@ struct Index {
       if (this.showWhatsNewSheet || this.showUserAgreementModal || this.pendingUserAgreementMode !== null) {
         return
       }
-      try {
-        this.getUIContext().getFocusController().clearFocus()
-      } catch (_focusErr) {
+      if (getAppUiState().appInBackground) {
+        return
       }
-      this.showWhatsNewSheet = true
-    }, delayMs)
-  }
-
-  private scheduleUserAgreementPresentation(mode: UserAgreementPresentationMode, delayMs: number): void {
-    if (this.showUserAgreementModal || this.userAgreementTimerId !== -1) {
-      return
-    }
-    this.userAgreementTimerId = setTimeout((): void => {
-      this.userAgreementTimerId = -1
-      if (this.pendingUserAgreementMode === null || this.showUserAgreementModal) {
+      if (this.isHostedPrivacyConsentPending()) {
+        this.startWaitingForHostedPrivacyConsent()
         return
       }
       try {
         this.getUIContext().getFocusController().clearFocus()
       } catch (_focusErr) {
       }
+      this.whatsNewAppearedOnScreen = false
+      this.showWhatsNewSheet = true
+      if (this.whatsNewWatchdogTimerId !== -1) {
+        clearTimeout(this.whatsNewWatchdogTimerId)
+      }
+      this.whatsNewWatchdogTimerId = setTimeout((): void => {
+        this.whatsNewWatchdogTimerId = -1
+        if (this.showWhatsNewSheet && !this.whatsNewAppearedOnScreen && this.pendingWhatsNewPresentation) {
+          this.showWhatsNewSheet = false
+          if (!getAppUiState().appInBackground && this.whatsNewRetryCount < 20) {
+            this.whatsNewRetryCount += 1
+            this.scheduleWhatsNewPresentation(this.whatsNewRetryCount === 1 ? 320 : 900)
+          }
+        }
+      }, 900)
+    }, delayMs)
+  }
+
+  private scheduleUserAgreementPresentation(mode: UserAgreementPresentationMode, delayMs: number): void {
+    if (this.userAgreementTimerId !== -1) {
+      clearTimeout(this.userAgreementTimerId)
+    }
+    this.userAgreementTimerId = setTimeout((): void => {
+      this.userAgreementTimerId = -1
+      if (this.pendingUserAgreementMode === null) {
+        return
+      }
+      if (this.showUserAgreementModal && this.userAgreementAppearedOnScreen) {
+        return
+      }
+      if (getAppUiState().appInBackground) {
+        return
+      }
+      if (this.isHostedPrivacyConsentPending()) {
+        this.startWaitingForHostedPrivacyConsent()
+        return
+      }
+      try {
+        this.getUIContext().getFocusController().clearFocus()
+      } catch (_focusErr) {
+      }
+      this.userAgreementAppearedOnScreen = false
       this.userAgreementModalMode = mode
       this.showUserAgreementModal = true
+      if (this.userAgreementWatchdogTimerId !== -1) {
+        clearTimeout(this.userAgreementWatchdogTimerId)
+      }
+      this.userAgreementWatchdogTimerId = setTimeout((): void => {
+        this.userAgreementWatchdogTimerId = -1
+        if (this.showUserAgreementModal && !this.userAgreementAppearedOnScreen &&
+          this.pendingUserAgreementMode !== null) {
+          this.showUserAgreementModal = false
+          if (!getAppUiState().appInBackground && this.userAgreementRetryCount < 20) {
+            this.userAgreementRetryCount += 1
+            this.scheduleUserAgreementPresentation(
+              this.pendingUserAgreementMode,
+              this.userAgreementRetryCount === 1 ? 320 : 900
+            )
+          }
+        }
+      }, 900)
     }, delayMs)
   }
 
   private async handleUserAgreementAccepted(): Promise<void> {
+    if (this.userAgreementWatchdogTimerId !== -1) {
+      clearTimeout(this.userAgreementWatchdogTimerId)
+      this.userAgreementWatchdogTimerId = -1
+    }
     try {
       await getPreferencesService().setUserAgreementAccepted(CURRENT_USER_AGREEMENT_VERSION)
     } catch (err) {
       console.error('Index', `Failed to persist user agreement consent: ${JSON.stringify(err)}`)
     }
     this.pendingUserAgreementMode = null
+    this.userAgreementAppearedOnScreen = false
     this.showUserAgreementModal = false
     if (this.pendingWhatsNewAfterAgreement) {
       this.pendingWhatsNewAfterAgreement = false
       this.pendingWhatsNewPresentation = true
       this.whatsNewAppearedOnScreen = false
+      this.whatsNewRetryCount = 0
       this.scheduleWhatsNewPresentation(260)
     }
   }
@@ -7174,12 +7758,48 @@ struct Index {
     }
   }
 
+  private markWhatsNewPresented(): void {
+    if (this.whatsNewTimerId !== -1) {
+      clearTimeout(this.whatsNewTimerId)
+      this.whatsNewTimerId = -1
+    }
+    if (this.whatsNewWatchdogTimerId !== -1) {
+      clearTimeout(this.whatsNewWatchdogTimerId)
+      this.whatsNewWatchdogTimerId = -1
+    }
+    this.whatsNewRetryCount = 0
+    this.whatsNewAppearedOnScreen = true
+    this.pendingWhatsNewPresentation = false
+    if (!this.whatsNewPersistedThisSession) {
+      this.whatsNewPersistedThisSession = true
+      getPreferencesService().setWhatsNewShownVersion(WHATS_NEW_SHOWN_TOKEN).catch((err: Object): void => {
+        console.error('Index', `Failed to persist whatsNew shown version: ${JSON.stringify(err)}`)
+      })
+    }
+  }
+
+  private markUserAgreementPresented(): void {
+    if (this.userAgreementTimerId !== -1) {
+      clearTimeout(this.userAgreementTimerId)
+      this.userAgreementTimerId = -1
+    }
+    if (this.userAgreementWatchdogTimerId !== -1) {
+      clearTimeout(this.userAgreementWatchdogTimerId)
+      this.userAgreementWatchdogTimerId = -1
+    }
+    this.userAgreementRetryCount = 0
+    this.userAgreementAppearedOnScreen = true
+  }
+
   @Builder
   private UserAgreementSheetBuilder() {
     UserAgreementModal({
       mode: this.userAgreementModalMode,
       previousAcceptedVersion: this.previousAcceptedAgreementVersion,
       bottomInsetVp: this.getUIContext().px2vp(this.bottomAvoidHeight),
+      onMounted: (): void => {
+        this.markUserAgreementPresented()
+      },
       onAccept: (): void => {
         void this.handleUserAgreementAccepted()
       },
@@ -7247,10 +7867,22 @@ struct Index {
     WhatsNewSheet({
       versionName: this.whatsNewVersionName,
       bottomInsetVp: this.getUIContext().px2vp(this.bottomAvoidHeight),
+      onMounted: (): void => {
+        this.markWhatsNewPresented()
+      },
       onClose: (): void => {
+        this.markWhatsNewPresented()
         this.showWhatsNewSheet = false
       },
+      onComplete: (): void => {
+        this.markWhatsNewPresented()
+        this.showWhatsNewSheet = false
+        setTimeout((): void => {
+          this.navigateToAssistantsAndGuideDitto()
+        }, 220)
+      },
       onOpenMarkdownRenderer: (): void => {
+        this.markWhatsNewPresented()
         this.showWhatsNewSheet = false
         setTimeout((): void => {
           this.openSettingsDestination(
@@ -7405,102 +8037,11 @@ struct Index {
     }
   }
 
-  @Builder
-  private FloatingSearchPanelContent() {
-    Row({ space: 8 }) {
-      Search({ value: this.searchText, placeholder: $r('app.string.search_sessions_placeholder') })
-        .id(this.searchInputFocusId)
-        .layoutWeight(1)
-        .height('100%')
-        .backgroundColor(Color.Transparent)
-        .borderRadius(this.isManuscriptMode() ? 0 : this.getFloatingSearchPanelHeight() / 2)
-        .border({
-          width: this.isManuscriptMode() ? { bottom: 1 } : 0,
-          color: getAppUiState().themeTextSecondary
-        })
-        .searchIcon({ size: 0, color: Color.Transparent })
-        .onChange((value: string) => {
-          this.searchText = value
-          this.refreshSessionListProjection()
-        })
-        .onSubmit((_value: string) => {
-          this.clearSearchInputFocus()
-        })
-        .onAppear(() => {
-          this.scheduleSearchInputFocus(30)
-        })
-
-      if (this.useFloatingSearchMaterial()) {
-        InteractiveMaterialButton({
-          surfaceWidth: 36,
-          surfaceHeight: 36,
-          buttonType: ButtonType.Circle,
-          onActivate: (): void => {
-            this.clearSearchInputFocus()
-          }
-        }) {
-          SymbolGlyph($r('sys.symbol.magnifyingglass'))
-            .fontSize(18)
-            .fontColor([this.themePrimary])
-        }
-      } else {
-        Button({ type: this.isManuscriptMode() ? ButtonType.Normal : ButtonType.Circle,
-          stateEffect: !this.isManuscriptMode() }) {
-          SymbolGlyph($r('sys.symbol.magnifyingglass'))
-            .fontSize(18)
-            .fontColor([this.themePrimary])
-        }
-        .width(36)
-        .height(36)
-        .padding(0)
-        .backgroundColor(Color.Transparent)
-        .borderRadius(this.isManuscriptMode() ? 0 : 18)
-        .border({ width: 0, color: Color.Transparent })
-        .onClick(() => {
-          this.clearSearchInputFocus()
-        })
-      }
-    }
-    .width('100%')
-    .height(this.getFloatingSearchPanelHeight())
-    .borderRadius(this.isManuscriptMode() ? 0 : this.getFloatingSearchPanelHeight() / 2)
-    .clip(false)
-    .padding({ left: 14, right: 10, top: 4, bottom: 4 })
-    .justifyContent(FlexAlign.Center)
-    .alignItems(VerticalAlign.Center)
-    .backgroundColor(Color.Transparent)
-    .backdropBlur(this.isManuscriptMode() || this.useFloatingSearchMaterial() ? 0 : 24)
-    .shadow(getBlurBottomShadow(!this.isManuscriptMode() && !this.useFloatingSearchMaterial()))
-  }
-
   private clearSearchInputFocus(): void {
     try {
       this.getUIContext().getFocusController().clearFocus()
     } catch (_error) {
     }
-  }
-
-  @Builder
-  private FloatingSearchPanel() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      ImmersiveListSurface({
-        isImmersive: this.useFloatingSearchMaterial(),
-        cornerRadius: this.isManuscriptMode() ? 0 : this.getFloatingSearchPanelHeight() / 2
-      }) {
-        this.FloatingSearchPanelContent()
-      }
-    }
-    .width(this.getFloatingSearchPanelWidth())
-    .clip(false)
-    .position({ x: '50%', y: this.getFloatingSearchPanelTop() })
-    .translate({ x: '-50%' })
-    .transition(TransitionEffect.asymmetric(
-      TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -12 }))
-        .animation({ duration: 180, curve: Curve.EaseOut }),
-      TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -8 }))
-        .animation({ duration: 120, curve: Curve.EaseIn })
-    ))
-    .zIndex(10)
   }
 
   @Builder
@@ -7647,21 +8188,8 @@ struct Index {
         }
       })
 
-      TitleActionNavButton({
-        iconKey: NavIconKey.SEARCH,
-        active: this.isSearchExpanded,
-        busy: false,
-        playTick: this.searchIconPlayTick,
-        label: $r('app.string.search_sessions_placeholder'),
-        onActivate: (): void => {
-          this.searchIconPlayTick += 1
-          if (this.isSearchExpanded) {
-            this.collapseSearch()
-          } else {
-            this.expandSearch()
-          }
-        }
-      })
+      // 同一枚搜索胶囊在上层展开与收起，在此为收起状态留出占位。
+      Blank().width(DRAWN_TITLE_ACTION_SIZE).layoutWeight(0)
     }
     .height(DRAWN_TITLE_ACTION_SIZE)
     .alignItems(VerticalAlign.Center)
@@ -7669,27 +8197,277 @@ struct Index {
   }
 
   @Builder
-  private ChatListHeaderMainRow() {
-    if (!this.isMultiSelectMode) {
-      Row({ space: 8 }) {
-        this.AssistantSwitchPill()
+  private ChatHeaderSearchBackButton() {
+    if (shouldUseWrappedMaterial()) {
+      InteractiveMaterialButton({
+        surfaceWidth: DRAWN_TITLE_ACTION_SIZE,
+        surfaceHeight: DRAWN_TITLE_ACTION_SIZE,
+        buttonType: ButtonType.Circle,
+        materialColor: Color.Transparent,
+        interactive: true,
+        applyShadow: true,
+        accessibilityLabel: $r('app.string.action_back'),
+        onActivate: (): void => {
+          this.collapseSearch()
+        }
+      }) {
+        NavigationBackIcon()
+      }
+    } else {
+      Button({ type: ButtonType.Circle, stateEffect: false }) {
+        NavigationBackIcon()
+      }
+      .width(DRAWN_TITLE_ACTION_SIZE)
+      .height(DRAWN_TITLE_ACTION_SIZE)
+      .padding(0)
+      .backgroundColor(withColorAlpha(getAppUiState().themePrimary, '12'))
+      .borderRadius(DRAWN_TITLE_ACTION_SIZE / 2)
+      .border(getDrawnNavigationBorder())
+      .attributeModifier(new PlainNavigationButtonModifier())
+      .accessibilityText($r('app.string.action_back'))
+      .onClick((): void => {
+        this.collapseSearch()
+      })
+    }
+  }
 
-        Blank()
-
-        if (this.isManuscriptMode()) {
-          this.ManuscriptChatHeaderActions()
+  @Builder
+  private ChatHeaderSearchIcon() {
+    Row() {
+      Stack() {
+        if (this.isSearchExpanded) {
+          SymbolGlyph($r('sys.symbol.magnifyingglass'))
+            .fontSize(20)
+            .fontColor([getAppUiState().themeTextSecondary])
         } else {
-          this.StandardChatHeaderActions()
+          NavIcon({
+            iconKey: NavIconKey.SEARCH,
+            iconSize: 22,
+            active: false,
+            busy: false,
+            playTick: this.searchIconPlayTick
+          })
         }
       }
-      .width('100%')
-      .height(Index.TAB_TITLE_BAR_HEIGHT)
-      .padding({
-        left: this.getTabTitleHorizontalPadding(),
-        right: this.getTabTitleHorizontalPadding()
+      .width(DRAWN_TITLE_ACTION_SIZE)
+      .height(DRAWN_TITLE_ACTION_SIZE)
+    }
+    .width('100%')
+    .accessibilityLevel('no')
+  }
+
+  @Builder
+  private ChatHeaderSearchCapsule() {
+    Stack({ alignContent: Alignment.Start }) {
+      if (shouldUseWrappedMaterial()) {
+        InteractiveMaterialButton({
+          surfaceWidth: this.getChatHeaderSearchCapsuleWidth(),
+          surfaceHeight: DRAWN_TITLE_ACTION_SIZE,
+          cornerRadius: DRAWN_TITLE_ACTION_SIZE / 2,
+          buttonType: ButtonType.Capsule,
+          materialColor: Color.Transparent,
+          interactive: !this.isSearchExpanded,
+          applyShadow: true,
+          accessibilityLabel: $r('app.string.search_sessions_placeholder'),
+          onActivate: (): void => {
+            this.searchIconPlayTick += 1
+            this.expandSearch()
+          },
+          content: (): void => this.ChatHeaderSearchIcon()
+        })
+          .hitTestBehavior(this.isSearchExpanded ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Transparent)
+          .accessibilityLevel(this.isSearchExpanded ? 'no-hide-descendants' : 'no')
+      } else {
+        Button({ type: ButtonType.Capsule, stateEffect: false }) {
+          this.ChatHeaderSearchIcon()
+        }
+        .width(this.getChatHeaderSearchCapsuleWidth())
+        .height(DRAWN_TITLE_ACTION_SIZE)
+        .padding(0)
+        .backgroundColor(withColorAlpha(getAppUiState().themePrimary, '12'))
+        .borderRadius(DRAWN_TITLE_ACTION_SIZE / 2)
+        .border(getDrawnNavigationBorder())
+        .attributeModifier(new PlainNavigationButtonModifier())
+        .hitTestBehavior(this.isSearchExpanded ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
+        .accessibilityLevel(this.isSearchExpanded ? 'no-hide-descendants' : 'yes')
+        .onClick((): void => {
+          if (!this.isSearchExpanded) {
+            this.searchIconPlayTick += 1
+            this.expandSearch()
+          }
+        })
+      }
+
+      if (this.isSearchExpanded) {
+        TextInput({ text: this.searchText, placeholder: $r('app.string.search_sessions_placeholder') })
+          .id(this.searchInputFocusId)
+          .width('100%')
+          .height(DRAWN_TITLE_ACTION_SIZE)
+          .borderRadius(DRAWN_TITLE_ACTION_SIZE / 2)
+          .padding({ left: DRAWN_TITLE_ACTION_SIZE, right: 10 })
+          .backgroundColor(Color.Transparent)
+          .fontSize(16)
+          .fontColor(getAppUiState().themeTextPrimary)
+          .placeholderColor(getAppUiState().themeTextSecondary)
+          .caretColor(this.themePrimary)
+          .enterKeyType(EnterKeyType.Search)
+          .cancelButton({ style: CancelButtonStyle.INPUT })
+          .onChange((value: string): void => {
+            this.searchText = value
+            this.refreshSessionListProjection()
+          })
+          .onSubmit((): void => {
+            this.clearSearchInputFocus()
+          })
+          .onAppear((): void => {
+            this.scheduleSearchInputFocus(220)
+          })
+          .transition(TransitionEffect.OPACITY.animation({ duration: 140 }))
+      }
+    }
+    .id('index_session_search_capsule')
+    .width(this.getChatHeaderSearchCapsuleWidth())
+    .height(DRAWN_TITLE_ACTION_SIZE)
+    .clip(false)
+    .translate({ x: this.getChatHeaderSearchCapsuleOffsetX() })
+  }
+
+  @Builder
+  private ManuscriptChatSearchHeaderRow() {
+    Row({ space: 6 }) {
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        SymbolGlyph($r('sys.symbol.chevron_left'))
+          .fontSize(16)
+          .fontColor([this.themePrimary])
+      }
+      .width(30)
+      .height(30)
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .borderRadius(0)
+      .accessibilityText($r('app.string.action_back'))
+      .onClick((): void => {
+        this.collapseSearch()
       })
+
+      Row({ space: 6 }) {
+        SymbolGlyph($r('sys.symbol.magnifyingglass'))
+          .fontSize(15)
+          .fontColor([getAppUiState().themeTextSecondary])
+          .accessibilityLevel('no')
+
+        TextInput({ text: this.searchText, placeholder: $r('app.string.search_sessions_placeholder') })
+          .id(this.searchInputFocusId)
+          .layoutWeight(1)
+          .height(30)
+          .borderRadius(0)
+          .padding({ left: 0, right: 4 })
+          .backgroundColor(Color.Transparent)
+          .fontFamily(MANUSCRIPT_BODY_FONT)
+          .fontSize(14)
+          .fontColor(getAppUiState().themeTextPrimary)
+          .placeholderColor(getAppUiState().themeTextSecondary)
+          .caretColor(this.themePrimary)
+          .enterKeyType(EnterKeyType.Search)
+          .cancelButton({ style: CancelButtonStyle.INPUT })
+          .onChange((value: string): void => {
+            this.searchText = value
+            this.refreshSessionListProjection()
+          })
+          .onSubmit((): void => {
+            this.clearSearchInputFocus()
+          })
+          .onAppear((): void => {
+            this.scheduleSearchInputFocus(220)
+          })
+      }
+      .layoutWeight(1)
+      .height(30)
+      .border({ width: { bottom: 1 }, color: this.themePrimary })
       .alignItems(VerticalAlign.Center)
-      .clip(false)
+    }
+    .width('100%')
+    .height(Index.TAB_TITLE_BAR_HEIGHT)
+    .padding({
+      left: this.getTabTitleHorizontalPadding(),
+      right: this.getTabTitleHorizontalPadding()
+    })
+    .alignItems(VerticalAlign.Center)
+    .transition(TransitionEffect.OPACITY.animation({ duration: 140 }))
+  }
+
+  @Builder
+  private ChatListHeaderMainRow() {
+    if (!this.isMultiSelectMode) {
+      if (this.isManuscriptMode()) {
+        if (this.isSearchExpanded) {
+          this.ManuscriptChatSearchHeaderRow()
+        } else {
+          Row({ space: 8 }) {
+            this.AssistantSwitchPill()
+
+            Blank()
+
+            this.ManuscriptChatHeaderActions()
+          }
+          .width('100%')
+          .height(Index.TAB_TITLE_BAR_HEIGHT)
+          .padding({
+            left: this.getTabTitleHorizontalPadding(),
+            right: this.getTabTitleHorizontalPadding()
+          })
+          .alignItems(VerticalAlign.Center)
+          .clip(false)
+        }
+      } else {
+        Row() {
+          Stack({ alignContent: Alignment.Start }) {
+            if (this.isSearchExpanded) {
+              Row() {
+                this.ChatHeaderSearchBackButton()
+              }
+              .height(DRAWN_TITLE_ACTION_SIZE)
+              .alignItems(VerticalAlign.Center)
+              .clip(false)
+              .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ x: -8 })))
+            } else {
+              Row({ space: 8 }) {
+                this.AssistantSwitchPill()
+
+                Blank()
+
+                this.StandardChatHeaderActions()
+              }
+              .width('100%')
+              .height(Index.TAB_TITLE_BAR_HEIGHT)
+              .alignItems(VerticalAlign.Center)
+              .clip(false)
+              .transition(TransitionEffect.OPACITY.animation({ duration: 120 }))
+            }
+
+            if (this.getChatHeaderContentWidth() > 0) {
+              this.ChatHeaderSearchCapsule()
+            }
+          }
+          .width('100%')
+          .height(Index.TAB_TITLE_BAR_HEIGHT)
+          .clip(false)
+          .onSizeChange((_previous: SizeOptions, current: SizeOptions): void => {
+            const measuredWidth = Number(current.width)
+            if (Number.isFinite(measuredWidth) && measuredWidth > 0) {
+              this.chatHeaderContentWidth = measuredWidth
+            }
+          })
+        }
+        .width('100%')
+        .height(Index.TAB_TITLE_BAR_HEIGHT)
+        .padding({
+          left: this.getTabTitleHorizontalPadding(),
+          right: this.getTabTitleHorizontalPadding()
+        })
+        .alignItems(VerticalAlign.Center)
+        .clip(false)
+      }
     } else {
       Row() {
         Text($r('app.string.select_conversations'))
@@ -7906,10 +8684,6 @@ struct Index {
       Stack({ alignContent: Alignment.Bottom }) {
         this.ChatListViewportContent()
 
-        if (!this.isMultiSelectMode && this.isSearchExpanded) {
-          this.FloatingSearchPanel()
-        }
-
         if (!this.isMultiSelectMode) {
           this.FloatingActionButton()
         }
@@ -7948,10 +8722,6 @@ struct Index {
     } else {
       Stack({ alignContent: Alignment.Bottom }) {
         this.CompactChatListViewport()
-
-        if (!this.isMultiSelectMode && this.isSearchExpanded) {
-          this.FloatingSearchPanel()
-        }
 
         if (this.isMultiSelectMode) {
           Column() {
@@ -8529,6 +9299,7 @@ struct Index {
 
   // 进入多选模式
   private handleEnterMultiSelectMode(sessionId: string): void {
+    this.clearSearchInputFocus()
     this.isMultiSelectMode = true
     this.selectedSessionIds = [sessionId]
   }

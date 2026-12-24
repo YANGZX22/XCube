@@ -6,6 +6,8 @@ import { DittoAttachedFile, DittoCapability, DittoMemoryItem, DittoReceipt, Ditt
 import { getDefaultModelService } from '../../services/DefaultModelService'
 import { describeDittoTrigger, formatDittoCountdownRemaining, formatDittoDeliveryLabel, getDittoService, getDittoState,
   DittoState } from '../../services/DittoService'
+import { addDittoSignalListener, DITTO_SIGNAL_APP_FOREGROUND } from '../../services/DittoSignals'
+import { WINDOW_BECAME_ACTIVE_EVENT } from '../../pages/index/IndexNavigationTabs'
 import { getAppUiState } from '../../state/AppUiState'
 import { isChineseAppLanguage, pickLocalizedText } from '../../utils/LocalizedTextUtils'
 import { withColorAlpha } from '../../utils/ColorAlphaUtils'
@@ -56,11 +58,19 @@ export struct DittoManageSheet {
   @Local private runningRoutineId: string = ''
   @Local private activeModelLabel: string = ''
   @Local private activeModelDedicated: boolean = false
+  @Local private requestingNotificationPermission: boolean = false
   @Local private countdownNowMs: number = Date.now()
   private state: DittoState = getDittoState()
   private sheetScroller: Scroller = new Scroller()
   private countdownTicker: number = -1
   private keyboardScrollTimerId: number = -1
+  private permissionRefreshTimerId: number = -1
+  private permissionPollTimerId: number = -1
+  private permissionPollTicks: number = 0
+  private signalUnsubscribe: (() => void) | null = null
+  private readonly handleWindowActiveForPermission = (): void => {
+    this.scheduleNotificationPermissionRefresh()
+  }
   private sheetScrollHeightVp: number = 0
   private memoryCardTopY: number = 0
   private memoryInputRowHeightVp: number = 40
@@ -81,6 +91,13 @@ export struct DittoManageSheet {
     ensureDittoFonts()
     this.tab = this.initialTab
     void this.loadActiveModelLabel()
+    void getDittoService().refreshNotificationPermissionState()
+    this.getUIContext().getHostContext()?.eventHub.on(WINDOW_BECAME_ACTIVE_EVENT, this.handleWindowActiveForPermission)
+    this.signalUnsubscribe = addDittoSignalListener((signal: string): void => {
+      if (signal === DITTO_SIGNAL_APP_FOREGROUND) {
+        this.scheduleNotificationPermissionRefresh()
+      }
+    })
     this.countdownTicker = setInterval((): void => {
       const now = Date.now()
       const hasActive = this.state.routines.some((item: DittoRoutine) =>
@@ -92,6 +109,16 @@ export struct DittoManageSheet {
   }
 
   aboutToDisappear(): void {
+    this.getUIContext().getHostContext()?.eventHub.off(WINDOW_BECAME_ACTIVE_EVENT, this.handleWindowActiveForPermission)
+    this.stopNotificationPermissionPolling()
+    if (this.permissionRefreshTimerId !== -1) {
+      clearTimeout(this.permissionRefreshTimerId)
+      this.permissionRefreshTimerId = -1
+    }
+    if (this.signalUnsubscribe !== null) {
+      this.signalUnsubscribe()
+      this.signalUnsubscribe = null
+    }
     if (this.countdownTicker !== -1) {
       clearInterval(this.countdownTicker)
       this.countdownTicker = -1
@@ -169,6 +196,72 @@ export struct DittoManageSheet {
     this.activeModelLabel = ''
   }
 
+  private scheduleNotificationPermissionRefresh(): void {
+    void getDittoService().refreshNotificationPermissionState().then((granted: boolean): void => {
+      if (granted) {
+        this.stopNotificationPermissionPolling()
+      }
+    })
+    if (this.permissionRefreshTimerId !== -1) {
+      clearTimeout(this.permissionRefreshTimerId)
+    }
+    this.permissionRefreshTimerId = setTimeout((): void => {
+      this.permissionRefreshTimerId = -1
+      void getDittoService().refreshNotificationPermissionState().then((granted: boolean): void => {
+        if (granted) {
+          this.stopNotificationPermissionPolling()
+        }
+      })
+    }, 280)
+  }
+
+  private startNotificationPermissionPolling(): void {
+    this.stopNotificationPermissionPolling()
+    this.permissionPollTicks = 0
+    this.permissionPollTimerId = setInterval((): void => {
+      this.permissionPollTicks += 1
+      void getDittoService().refreshNotificationPermissionState().then((granted: boolean): void => {
+        if (granted || this.permissionPollTicks >= 50) {
+          this.stopNotificationPermissionPolling()
+        }
+      })
+    }, 600)
+  }
+
+  private stopNotificationPermissionPolling(): void {
+    if (this.permissionPollTimerId !== -1) {
+      clearInterval(this.permissionPollTimerId)
+      this.permissionPollTimerId = -1
+    }
+    this.permissionPollTicks = 0
+  }
+
+  private async handleRequestNotificationPermission(): Promise<void> {
+    if (this.state.notificationPermissionGranted || this.requestingNotificationPermission) {
+      return
+    }
+    this.requestingNotificationPermission = true
+    try {
+      const granted = await getDittoService().ensureNotificationPermission()
+      if (granted) {
+        this.stopNotificationPermissionPolling()
+        this.onMessage(this.zh ? '通知权限已开启' : 'Notification permission enabled')
+        return
+      }
+      // 系统通知设置是模态半窗（UIExtension），开启期间同步轻轮询并在返回焦点时刷新状态。
+      this.startNotificationPermissionPolling()
+      const opened = await getDittoService().openSystemNotificationSettings()
+      if (!opened) {
+        this.stopNotificationPermissionPolling()
+        this.onMessage(this.zh ? '请在系统设置中开启通知权限' : 'Please enable notifications in system settings')
+      } else {
+        this.scheduleNotificationPermissionRefresh()
+      }
+    } finally {
+      this.requestingNotificationPermission = false
+    }
+  }
+
   private get zh(): boolean {
     return isChineseAppLanguage()
   }
@@ -218,6 +311,9 @@ export struct DittoManageSheet {
     }
     this.sheetScroller.scrollEdge(Edge.Top)
     this.tab = tab
+    if (tab === DittoManageTab.MEMORY) {
+      void getDittoService().refreshNotificationPermissionState()
+    }
   }
 
   private getShortCapabilityLabel(capability: string): string {
@@ -914,20 +1010,74 @@ export struct DittoManageSheet {
 
         Row({ space: 12 }) {
           Column({ space: 3 }) {
+            Text(this.zh ? '通知权限' : 'Notification permission')
+              .fontFamily(DITTO_BODY_FONT)
+              .fontSize(14.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.text_primary'))
+            Text(this.state.notificationPermissionGranted
+              ? (this.zh ? '已开启' : 'Enabled')
+              : (this.zh ? '已关闭，点击申请权限' : 'Off — tap to request permission'))
+              .fontFamily(DITTO_BODY_FONT)
+              .fontSize(11.5)
+              .fontColor(this.state.notificationPermissionGranted ? '#2BB673' : '#F2A93B')
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
+          if (this.state.notificationPermissionGranted) {
+            Row({ space: 5 }) {
+              Circle()
+                .width(6)
+                .height(6)
+                .fill('#2BB673')
+              Text(this.zh ? '已开启' : 'Enabled')
+                .fontFamily(DITTO_BODY_FONT)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#2BB673')
+            }
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .borderRadius(12)
+            .backgroundColor(this.dark ? '#222BB673' : '#162BB673')
+          } else {
+            Row({ space: 4 }) {
+              Text(this.requestingNotificationPermission
+                ? (this.zh ? '申请中…' : 'Requesting…')
+                : (this.zh ? '申请权限' : 'Enable'))
+                .fontFamily(DITTO_BODY_FONT)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(DITTO_PINK)
+              if (!this.requestingNotificationPermission) {
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(11)
+                  .fontColor([DITTO_PINK])
+              }
+            }
+            .padding({ left: 11, right: 9, top: 5, bottom: 5 })
+            .borderRadius(12)
+            .backgroundColor(withColorAlpha(DITTO_PINK, this.dark ? '26' : '16'))
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        .padding({ top: 14, bottom: 14 })
+        .onClick((): void => {
+          if (!this.state.notificationPermissionGranted) {
+            void this.handleRequestNotificationPermission()
+          }
+        })
+
+        Divider().color(this.dividerColor)
+
+        Row({ space: 12 }) {
+          Column({ space: 3 }) {
             Text(this.zh ? '系统提醒与消息通知' : 'System reminders & notifications')
               .fontFamily(DITTO_BODY_FONT)
               .fontSize(14.5)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.text_primary'))
-            if (!this.state.notificationPermissionGranted) {
-              Text(this.zh ? '未授予通知权限，点此前往开启' : 'Notification permission off — tap to enable')
-                .fontFamily(DITTO_BODY_FONT)
-                .fontSize(11.5)
-                .fontColor('#F2A93B')
-                .onClick((): void => {
-                  void getDittoService().openSystemNotificationSettings()
-                })
-            }
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)

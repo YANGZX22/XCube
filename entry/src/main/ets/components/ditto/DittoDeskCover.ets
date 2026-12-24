@@ -598,6 +598,24 @@ export struct DittoDeskCover {
     this.getUIContext().animateTo({ duration: 360, curve: Curve.FastOutSlowIn }, action)
   }
 
+  private get deskBackgroundColor(): ResourceColor {
+    return $r('sys.color.background_secondary')
+  }
+
+  private resolveDeskBgHex(): string {
+    const _darkMode = this.dark
+    try {
+      const hostContext = this.getUIContext().getHostContext()
+      if (hostContext) {
+        const argb = hostContext.resourceManager.getColorSync($r('sys.color.background_secondary').id)
+        const rgb = (argb & 0x00FFFFFF).toString(16).padStart(6, '0').toUpperCase()
+        return `#${rgb}`
+      }
+    } catch (_err) {
+    }
+    return _darkMode ? '#191A1C' : '#F1F3F5'
+  }
+
   // ------------------------------------------------------------------ 场景
 
   @Builder
@@ -609,8 +627,8 @@ export struct DittoDeskCover {
         .linearGradient({
           direction: GradientDirection.Bottom,
           colors: this.dark ?
-            [[DITTO_PLUM, 0], ['#2B1D4B', 0.6], [getAppUiState().themeBackground, 1]] :
-            [[DITTO_DAWN, 0], ['#FBE9F2', 0.6], [getAppUiState().themeBackground, 1]]
+            [[DITTO_PLUM, 0], ['#2B1D4B', 0.6], [this.resolveDeskBgHex(), 1]] :
+            [[DITTO_DAWN, 0], ['#FBE9F2', 0.6], [this.resolveDeskBgHex(), 1]]
         })
 
       // 日出：太阳随进入缓缓升起，用径向渐变光晕替代高开销大半径阴影
@@ -652,7 +670,7 @@ export struct DittoDeskCover {
         .height(70)
         .linearGradient({
           direction: GradientDirection.Bottom,
-          colors: [['#00000000', 0], [getAppUiState().themeBackground, 1]]
+          colors: [[withColorAlpha(this.resolveDeskBgHex(), '00'), 0], [this.resolveDeskBgHex(), 1]]
         })
     }
     .width('100%')
@@ -1442,10 +1460,10 @@ export struct DittoDeskCover {
         .linearGradient({
           direction: GradientDirection.Bottom,
           colors: [
-            [withColorAlpha(getAppUiState().themeBackground, '00'), 0],
-            [withColorAlpha(getAppUiState().themeBackground, 'B8'), 0.45],
-            [withColorAlpha(getAppUiState().themeBackground, 'F2'), 0.80],
-            [getAppUiState().themeBackground, 1]
+            [withColorAlpha(this.resolveDeskBgHex(), '00'), 0],
+            [withColorAlpha(this.resolveDeskBgHex(), 'B8'), 0.45],
+            [withColorAlpha(this.resolveDeskBgHex(), 'F2'), 0.80],
+            [this.resolveDeskBgHex(), 1]
           ]
         })
 
@@ -1453,7 +1471,7 @@ export struct DittoDeskCover {
         Column()
           .width('100%')
           .height(this.keyboardHeightVp)
-          .backgroundColor(getAppUiState().themeBackground)
+          .backgroundColor(this.deskBackgroundColor)
       }
     }
     .width('100%')
@@ -1634,7 +1652,7 @@ export struct DittoDeskCover {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor(getAppUiState().themeBackground)
+        .backgroundColor(this.deskBackgroundColor)
 
       this.Scene()
 

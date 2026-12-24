@@ -15,6 +15,7 @@ import { HdsNavigation, HdsNavigationTitleBarOptions, HdsNavigationTitleMode } f
 import { SettingsCompactTitleBarContent } from '../components/settings/SettingsCompactPageHeader'
 import { HDS_SHEET_CONTENT_TOP_PADDING, HdsSheetContainer } from '../components/HdsSheetContainer'
 import { WhatsNewSheet } from '../components/WhatsNewSheet'
+import { requestGuideDittoEntry } from '../services/DittoSignals'
 import { UserAgreementModal } from '../components/UserAgreementModal'
 import {
   CURRENT_USER_AGREEMENT_VERSION,
@@ -1083,6 +1084,15 @@ struct AboutPage {
       bottomInsetVp: this.getUIContext().px2vp(this.bottomAvoidHeight),
       onClose: (): void => {
         this.showWhatsNewSheet = false
+      },
+      onComplete: (): void => {
+        this.showWhatsNewSheet = false
+        setTimeout((): void => {
+          if (aboutPagePathStack !== null && aboutPagePathStack.size() > 0) {
+            aboutPagePathStack.clear(false)
+          }
+          requestGuideDittoEntry()
+        }, 180)
       },
       onOpenMarkdownRenderer: (): void => {
         this.showWhatsNewSheet = false

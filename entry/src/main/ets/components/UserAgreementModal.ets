@@ -299,8 +299,13 @@ export struct UserAgreementModal {
   @Param mode: UserAgreementPresentationMode = UserAgreementPresentationMode.INITIAL_CONSENT
   @Param previousAcceptedVersion: string = ''
   @Param bottomInsetVp: number = 0
+  @Event onMounted: () => void = (): void => {}
   @Event onAccept: () => void = (): void => {}
   @Event onDeclineAndExit: () => void = (): void => {}
+
+  aboutToAppear(): void {
+    this.onMounted()
+  }
 
   private get isUpdateMode(): boolean {
     return this.mode === UserAgreementPresentationMode.UPDATE_CONSENT
