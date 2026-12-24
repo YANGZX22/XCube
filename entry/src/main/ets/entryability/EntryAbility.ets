@@ -250,7 +250,9 @@ export default class EntryAbility extends UIAbility {
         // 注意：此时 SettingsManager 已写入新的 mode，resolveIsDarkMode 内部读取
         // settings.getThemeMode() 即为新模式；当 mode=SYSTEM 时 colorMode=NOT_SET，
         // resolveIsDarkMode 会回退到记录的 systemColorMode 而非未及时刷新的 context.config。
-        const isDarkMode = this.resolveIsDarkMode(colorMode);
+        const isDarkMode = ServiceRegistry.theme().isIncognitoVisualOverrideActive()
+      ? true
+      : this.resolveIsDarkMode(colorMode);
         this.updateColorModeStorage(colorMode);
         ServiceRegistry.theme().updateDarkMode(isDarkMode);
         this.updateWindowAppearance(colorMode);
@@ -266,10 +268,23 @@ export default class EntryAbility extends UIAbility {
       }
     };
     ServiceRegistry.settings().registerCallback(this.settingsCallback);
+    ServiceRegistry.theme().setIncognitoColorModeListener((active: boolean): void => {
+      if (active) {
+        this.setAppColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
+        this.updateWindowAppearance(ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
+      } else {
+        const themeMode = ServiceRegistry.settings().getThemeMode();
+        const targetColorMode = ServiceRegistry.settings().getColorModeFromTheme(themeMode);
+        this.setAppColorMode(targetColorMode);
+        this.updateColorModeStorage(targetColorMode);
+        this.updateWindowAppearance(targetColorMode);
+      }
+    });
   }
 
   onDestroy(): void {
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
+    ServiceRegistry.theme().setIncognitoColorModeListener(null);
     getBuiltinBrowserManager().flush().catch((): void => {
       hilog.warn(DOMAIN, 'testTag', 'Could not finish saving browser state');
     });
@@ -540,6 +555,11 @@ export default class EntryAbility extends UIAbility {
   // 监听配置变化（包括主题切换）
   onConfigurationUpdate(newConfig: Configuration): void {
     hilog.info(DOMAIN, 'testTag', 'Configuration updated: %{public}s', JSON.stringify(newConfig));
+    // 无痕对话临时覆盖为深色模式期间，避免系统配置回传覆盖真实的系统色彩缓存或冲掉无痕主题。
+    if (ServiceRegistry.theme().isIncognitoVisualOverrideActive()) {
+      void ServiceRegistry.language().handleSystemConfigurationUpdate(this.context);
+      return;
+    }
     // 使用 newConfig.colorMode 获取最新系统深浅色，this.context.config 在回调时可能尚未更新
     const latestColorMode = newConfig.colorMode ?? this.context.config.colorMode;
     void this.persistSystemDarkMode(latestColorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
@@ -565,7 +585,9 @@ export default class EntryAbility extends UIAbility {
 
   // 更新颜色模式到 AppStorage
   private updateColorModeStorage(colorMode?: ConfigurationConstant.ColorMode): void {
-    const isDarkMode = this.resolveIsDarkMode(colorMode);
+    const isDarkMode = ServiceRegistry.theme().isIncognitoVisualOverrideActive()
+      ? true
+      : this.resolveIsDarkMode(colorMode);
     setAppUiStateValue(AppStorageKeys.IS_DARK_MODE, isDarkMode);
     hilog.info(DOMAIN, 'testTag', 'isDarkMode updated: %{public}s', isDarkMode.toString());
   }
@@ -595,7 +617,9 @@ export default class EntryAbility extends UIAbility {
     if (this.mainWindow === null) {
       return;
     }
-    const isDarkMode = this.resolveIsDarkMode(colorMode);
+    const isDarkMode = ServiceRegistry.theme().isIncognitoVisualOverrideActive()
+      ? true
+      : this.resolveIsDarkMode(colorMode);
     const backgroundColor = ServiceRegistry.theme().getCurrentColors().background;
     const statusBarContentColor = isDarkMode ? STATUS_BAR_CONTENT_DARK : STATUS_BAR_CONTENT_LIGHT;
     try {

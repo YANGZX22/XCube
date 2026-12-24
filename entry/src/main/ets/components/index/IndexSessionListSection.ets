@@ -402,22 +402,37 @@ export struct IndexSessionListSection {
   }
 
   @Builder
+  private GroupedSessionHeaderRow(block: RepeatItem<SessionGroupBlock>) {
+    Row() {
+      Text(this.onGetGroupTitle(block.item.group.key))
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_secondary'))
+
+      Text(block.item.group.sessions.length.toString())
+        .fontSize(11)
+        .fontColor($r('app.color.text_tertiary'))
+        .margin({ left: 8 })
+    }
+    .width('100%')
+    .padding({ left: this.horizontalPadding, right: this.horizontalPadding, top: 6, bottom: 2 })
+  }
+
+  @Builder
   private GroupedSessionRowItem(
-    session: ChatSession,
-    ordinal: number,
-    isFirstInGroup: boolean,
-    isLastInGroup: boolean
+    item: RepeatItem<ChatSession>,
+    block: RepeatItem<SessionGroupBlock>
   ) {
     ListItem({ style: ListItemStyle.NONE }) {
       IndexSessionListItem({
-        session: session,
-        ordinal: ordinal,
+        session: item.item,
+        ordinal: block.item.group.firstOrdinal + item.index,
         isMultiSelectMode: this.isMultiSelectMode,
-        isSelected: this.isMultiSelectMode && this.selectedIds.has(session.id),
-        isActive: !this.isMultiSelectMode && session.id === this.activeSessionId,
+        isSelected: this.isMultiSelectMode && this.selectedIds.has(item.item.id),
+        isActive: !this.isMultiSelectMode && item.item.id === this.activeSessionId,
         grouped: true,
-        isFirstInGroup: isFirstInGroup,
-        isLastInGroup: isLastInGroup,
+        isFirstInGroup: item.index === 0,
+        isLastInGroup: item.index === block.item.group.sessions.length - 1,
         onToggleSelection: this.onToggleSelection,
         onOpenSession: this.onOpenSession,
         onDeleteSession: this.onDeleteSession,
@@ -433,17 +448,17 @@ export struct IndexSessionListSection {
     .swipeAction(this.isMultiSelectMode ? undefined : {
       start: {
         builder: (): void => {
-          this.FavoriteSwipeButton(session)
+          this.FavoriteSwipeButton(item.item)
         }
       },
       end: {
         builder: (): void => {
-          this.DeleteSwipePanel(session)
+          this.DeleteSwipePanel(item.item)
         }
       },
       edgeEffect: SwipeEdgeEffect.None,
       onOffsetChange: (offset: number): void => {
-        this.handleSessionSwipeOffsetChange(session.id, offset)
+        this.handleSessionSwipeOffsetChange(item.item.id, offset)
       }
     })
     .clip(false)
@@ -574,7 +589,7 @@ export struct IndexSessionListSection {
           .each((block: RepeatItem<SessionGroupBlock>) => {
             if (block.item.kind === 'header') {
               ListItem({ style: ListItemStyle.NONE }) {
-                this.SessionGroupHeaderRow(block.item.group.key, block.item.group.sessions.length)
+                this.GroupedSessionHeaderRow(block)
               }
               .focusable(false)
               .selectable(false)
@@ -583,15 +598,10 @@ export struct IndexSessionListSection {
               ListItemGroup({ style: ListItemGroupStyle.NONE }) {
                 Repeat<ChatSession>(block.item.group.sessions)
                   .each((item: RepeatItem<ChatSession>) => {
-                    this.GroupedSessionRowItem(
-                      item.item,
-                      block.item.group.firstOrdinal + item.index,
-                      item.index === 0,
-                      item.index === block.item.group.sessions.length - 1
-                    )
+                    this.GroupedSessionRowItem(item, block)
                   })
                   .key((session: ChatSession): string => session.id)
-                  .virtualScroll({ totalCount: block.item.group.sessions.length, reusable: true })
+                  .virtualScroll({ totalCount: block.item.group.sessions.length, reusable: false })
               }
               .margin({
                 left: this.getEffectiveHorizontalPadding(),

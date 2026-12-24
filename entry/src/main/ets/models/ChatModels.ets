@@ -1263,6 +1263,8 @@ export class ChatSession {
   @Trace isFavorite: boolean
   @Trace isPinned: boolean
   @Trace pinnedAt: number
+  // 运行时无痕对话标记（不入库、离开即销毁）
+  @Trace isIncognito: boolean = false
   @Trace lastMessagePreview: string
   @Trace messageCount: number
   @Trace draftText: string

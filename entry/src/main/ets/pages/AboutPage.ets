@@ -7,7 +7,7 @@ import { ImmersiveListSurface, LIST_MATERIAL_CARD_RADIUS } from '../components/I
 import { shouldUseDrawnNavigation } from '../utils/DrawnNavigationSupport'
 import { InteractiveMaterialButton } from '../components/InteractiveMaterialButton'
 import { Want, bundleManager, common } from '@kit.AbilityKit'
-import { privacyManager } from '@kit.AppGalleryKit'
+import { privacyManager, updateManager } from '@kit.AppGalleryKit'
 import { BusinessError, pasteboard } from '@kit.BasicServicesKit'
 import { LengthMetricsUnit } from '@kit.ArkUI'
 import { hilog } from '@kit.PerformanceAnalysisKit'
@@ -58,6 +58,12 @@ const CONTACT_MAILTO_URI = `mailto:${CONTACT_EMAIL}`
 const APPTEST_BUNDLE_NAME = 'com.huawei.hmsapp.apptest'
 const APPTEST_STORE_URI = `store://appgallery.huawei.com/app/detail?id=${APPTEST_BUNDLE_NAME}`
 const APPTEST_STORE_WEB_URL = `https://appgallery.huawei.com/app/detail?id=${APPTEST_BUNDLE_NAME}`
+
+enum AppGalleryUpdateCheckOutcome {
+  DIALOG_SHOWN = 'dialog_shown',
+  UP_TO_DATE = 'up_to_date',
+  FALLBACK = 'fallback'
+}
 const APPTEST_INVITE_URL = 'https://appgallery.huawei.com/apptest/70LmFQDbucw'
 const LOGO_CANVAS_SIZE = 96
 const LOGO_VIEWBOX_SIZE = 1024
@@ -883,7 +889,7 @@ struct AboutPage {
                     .margin({ left: 58, right: 12 })
 
                   Row({ space: 12 }) {
-                    this.AboutPrefixIcon($r('sys.symbol.private_browsing_mode'))
+                    this.AboutPrefixIcon($r('sys.symbol.list_square_bill'))
                     this.AboutRowText(
                       $r('app.string.about_user_agreement'),
                       $r('app.string.about_user_agreement_desc')
@@ -1403,8 +1409,29 @@ struct AboutPage {
     this.isCheckingUpdate = true
     this.performCheckForUpdates().catch((error: Object): void => {
       hilog.error(0x0000, TAG, 'Check for updates failed: %{public}s', `${error}`)
-      this.pageToast($r('app.string.about_update_check_failed'))
+      this.pageToast(this.formatUpdateStatusToast(
+        $r('app.string.about_update_check_failed'),
+        '检查更新失败，请稍后重试',
+        'Unable to check for updates. Please try again later.',
+        3
+      ))
     })
+  }
+
+  private formatUpdateStatusToast(
+    resource: Resource,
+    fallbackZh: string,
+    fallbackEn: string,
+    statusCode: number
+  ): string {
+    try {
+      const text = this.getUIContext().getHostContext()?.resourceManager.getStringSync(resource.id)
+      if (text && text.trim() !== '') {
+        return `${text} (${statusCode})`
+      }
+    } catch (_) {
+    }
+    return `${pickLocalizedText(fallbackZh, fallbackEn)} (${statusCode})`
   }
 
   private showCacheCleanupWarning(): void {
@@ -1473,11 +1500,62 @@ struct AboutPage {
     }
   }
 
+  private async tryCheckAppGalleryUpdate(): Promise<AppGalleryUpdateCheckOutcome> {
+    try {
+      if (!canIUse('SystemCapability.AppGalleryService.Distribution.Update') ||
+        typeof updateManager.checkAppUpdate !== 'function' ||
+        typeof updateManager.showUpdateDialog !== 'function') {
+        hilog.info(0x0000, TAG, 'AppGallery updateManager unavailable, falling back to GitHub')
+        return AppGalleryUpdateCheckOutcome.FALLBACK
+      }
+      const hostContext = this.getUIContext().getHostContext()
+      if (!hostContext) {
+        return AppGalleryUpdateCheckOutcome.FALLBACK
+      }
+      const context = hostContext as common.UIAbilityContext
+      const checkResult = await updateManager.checkAppUpdate(context)
+      if (checkResult.updateAvailable === updateManager.UpdateAvailableCode.LATER_VERSION_EXIST) {
+        hilog.info(0x0000, TAG, 'AppGallery update available, showing native update dialog')
+        const showResult = await updateManager.showUpdateDialog(context)
+        if (showResult === updateManager.ShowUpdateResultCode.SHOW_DIALOG_SUCCESS) {
+          return AppGalleryUpdateCheckOutcome.DIALOG_SHOWN
+        }
+        hilog.warn(0x0000, TAG, 'AppGallery showUpdateDialog returned failure, falling back to GitHub')
+        return AppGalleryUpdateCheckOutcome.FALLBACK
+      }
+      return AppGalleryUpdateCheckOutcome.UP_TO_DATE
+    } catch (error) {
+      const bizError = error as BusinessError
+      const code = typeof bizError?.code === 'number' ? bizError.code : -1
+      hilog.warn(0x0000, TAG, 'AppGallery update check failed (code=%{public}d): %{public}s, falling back to GitHub',
+        code, `${error}`)
+      return AppGalleryUpdateCheckOutcome.FALLBACK
+    }
+  }
+
   private async performCheckForUpdates(): Promise<void> {
     try {
+      const agcOutcome = await this.tryCheckAppGalleryUpdate()
+      if (agcOutcome === AppGalleryUpdateCheckOutcome.DIALOG_SHOWN) {
+        return
+      }
+      if (agcOutcome === AppGalleryUpdateCheckOutcome.UP_TO_DATE) {
+        this.pageToast(this.formatUpdateStatusToast(
+          $r('app.string.about_already_latest'),
+          '当前已是最新版本',
+          "You're using the latest version",
+          1
+        ))
+        return
+      }
       const update = await getAppUpdateService().checkForUpdate(this.versionName)
       if (!update.hasUpdate) {
-        this.pageToast($r('app.string.about_already_latest'))
+        this.pageToast(this.formatUpdateStatusToast(
+          $r('app.string.about_already_latest'),
+          '当前已是最新版本',
+          "You're using the latest version",
+          2
+        ))
         return
       }
       this.showUpdateAvailableDialog(update)

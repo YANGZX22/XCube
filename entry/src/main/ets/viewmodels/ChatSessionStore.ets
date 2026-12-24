@@ -73,7 +73,7 @@ export class ChatSessionStore {
 
   async persistPendingSession(): Promise<void> {
     const session = this.pendingSession
-    if (session === null) return
+    if (session === null || session.isIncognito) return
     const existing = this.pendingInserts.get(session.id)
     if (existing) return existing
     const insert = this.databaseService.createSession(session).then((): void => {
@@ -82,6 +82,35 @@ export class ChatSessionStore {
     }).finally((): void => { this.pendingInserts.delete(session.id) })
     this.pendingInserts.set(session.id, insert)
     return insert
+  }
+
+  setCurrentSessionIncognito(active: boolean): ChatSession | null {
+    const session = this.currentSession
+    if (session === null) {
+      return null
+    }
+    session.isIncognito = active
+    if (active) {
+      this.pendingSession = session
+    }
+    return session
+  }
+
+  destroyIncognitoSession(sessionId: string): void {
+    if (this.currentSession !== null &&
+      (sessionId === '' || this.currentSession.id === sessionId) &&
+      this.currentSession.isIncognito) {
+      this.currentSession.messages = []
+      this.currentSession.draftText = ''
+      this.currentSession.draftAttachments = []
+      this.currentSession.draftAnnotations = []
+      this.currentSession = null
+    }
+    if (this.pendingSession !== null &&
+      (sessionId === '' || this.pendingSession.id === sessionId) &&
+      this.pendingSession.isIncognito) {
+      this.pendingSession = null
+    }
   }
 
   async loadSession(sessionId: string): Promise<ChatSession | null> {
@@ -165,6 +194,11 @@ export class ChatSessionStore {
   }
 
   async deleteSession(sessionId: string): Promise<boolean> {
+    if ((this.currentSession !== null && this.currentSession.id === sessionId && this.currentSession.isIncognito) ||
+      (this.pendingSession !== null && this.pendingSession.id === sessionId && this.pendingSession.isIncognito)) {
+      this.destroyIncognitoSession(sessionId)
+      return true
+    }
     const deleted = await this.databaseService.deleteSession(sessionId)
     if (!deleted) {
       return false
@@ -204,6 +238,9 @@ export class ChatSessionStore {
     }
 
     this.currentSession.title = title
+    if (this.currentSession.isIncognito) {
+      return true
+    }
     await this.databaseService.updateSessionTitle(this.currentSession.id, title)
     this.onSessionListChanged()
     return true
@@ -216,6 +253,7 @@ export class ChatSessionStore {
     session.modelId = modelId
     session.providerId = providerId
     session.reasoningLevel = reasoningLevel
+    if (session.isIncognito) return true
     const insert = this.pendingInserts.get(session.id)
     if (this.pendingSession === session && !insert) return true
     const write = this.modelSelectionWrite.then(async (): Promise<void> => {
@@ -233,7 +271,8 @@ export class ChatSessionStore {
     }
 
     this.currentSession.conversationGoal = conversationGoal
-    if (this.pendingSession !== null && this.pendingSession.id === this.currentSession.id) {
+    if (this.currentSession.isIncognito ||
+      (this.pendingSession !== null && this.pendingSession.id === this.currentSession.id)) {
       return true
     }
 

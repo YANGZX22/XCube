@@ -31,13 +31,6 @@ export interface ParsedTermsDocument {
   blocks: TermsMarkdownBlock[]
 }
 
-export interface UserAgreementChangeNotice {
-  version: string
-  effectiveDate: string
-  summaryZh: string[]
-  summaryEn: string[]
-}
-
 export enum UserAgreementPresentationMode {
   /** 首次进入（如升级至 v2.2.20 或首次安装，尚未确认过协议）——强制确认 */
   INITIAL_CONSENT = 'initial_consent',
@@ -57,31 +50,11 @@ export enum UserAgreementPresentationMode {
  * 【未来发布协议变更弹窗的操作方式】
  * 1. 编辑仓库根目录 TERMS.md（更新协议版本、生效日期及对应条款）；
  * 2. 同步递增 CURRENT_USER_AGREEMENT_VERSION 与 CURRENT_USER_AGREEMENT_EFFECTIVE_DATE；
- * 3. 在 CURRENT_USER_AGREEMENT_CHANGE_NOTICE.summaryZh / summaryEn 填写本次变更要点；
  * 已同意过旧版本的用户在下次启动时会自动弹出「用户协议已更新」变更确认弹窗。
  */
-export const CURRENT_USER_AGREEMENT_VERSION: string = '1.0.0'
-export const CURRENT_USER_AGREEMENT_EFFECTIVE_DATE: string = '2026-12-17'
+export const CURRENT_USER_AGREEMENT_VERSION: string = '1.1.0'
+export const CURRENT_USER_AGREEMENT_EFFECTIVE_DATE: string = '2026-12-24'
 export const USER_AGREEMENT_RAWFILE_NAME: string = 'TERMS.md'
-
-export const CURRENT_USER_AGREEMENT_CHANGE_NOTICE: UserAgreementChangeNotice = {
-  version: CURRENT_USER_AGREEMENT_VERSION,
-  effectiveDate: CURRENT_USER_AGREEMENT_EFFECTIVE_DATE,
-  summaryZh: [
-    '明确 XCube 仅面向年满 18 周岁的成年用户，以及个人开源项目通过测试链接非商业分发的定位与能力边界。',
-    '补充 v2.2.20 之前历史版本的维护范围与升级后数据适用说明。',
-    '逐项说明日历读写、模糊/确切定位与麦克风 5 项核心隐私权限的按需用途与管理方式。',
-    '说明他人修改再分发、被篡改或来源不明的非官方版本不影响本协议，建议仅通过官方渠道获取。',
-    '建立协议版本管理与实质性变更时的主动重新确认机制。'
-  ],
-  summaryEn: [
-    'Clarifies that XCube is for adults aged 18+ and defines the scope of an individually maintained open-source testing release.',
-    'Explains maintenance boundaries and data coverage for versions prior to v2.2.20.',
-    'Details the on-demand purpose and management of 5 core privacy permissions (calendar, location, and microphone).',
-    'Clarifies that modified, redistributed, tampered, or unverified builds by others do not affect this Agreement, and recommends official channels only.',
-    'Establishes versioned agreement tracking and re-consent prompts when material changes occur.'
-  ]
-}
 
 /**
  * 根据本地已同意的协议版本号判断本次启动是否需要弹出用户协议弹窗。

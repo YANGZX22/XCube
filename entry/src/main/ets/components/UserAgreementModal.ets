@@ -1,6 +1,5 @@
 import { util } from '@kit.ArkTS'
 import {
-  CURRENT_USER_AGREEMENT_CHANGE_NOTICE,
   CURRENT_USER_AGREEMENT_EFFECTIVE_DATE,
   CURRENT_USER_AGREEMENT_VERSION,
   InlineMarkdownSpan,
@@ -21,6 +20,30 @@ import { getSettingsTypography } from './settings/SettingsTypography'
 
 const AGREEMENT_ACCENT_BLUE: string = '#0A59F7'
 
+function buildAgreementDeclineButtonMaterial(): WrappedMaterialModifier | undefined {
+  if (!shouldUseWrappedMaterial()) {
+    return undefined
+  }
+  return new WrappedMaterialModifier(createAppImmersiveMaterial({
+    materialColor: Color.Transparent,
+    applyShadow: true,
+    interactive: true,
+    lightEffect: {}
+  }))
+}
+
+function buildAgreementAcceptButtonMaterial(): WrappedMaterialModifier | undefined {
+  if (!shouldUseWrappedMaterial()) {
+    return undefined
+  }
+  return new WrappedMaterialModifier(createAppImmersiveMaterial({
+    materialColor: AGREEMENT_ACCENT_BLUE,
+    applyShadow: true,
+    interactive: true,
+    lightEffect: {}
+  }))
+}
+
 let cachedParsedTermsDoc: ParsedTermsDocument | null = null
 
 /**
@@ -30,9 +53,6 @@ let cachedParsedTermsDoc: ParsedTermsDocument | null = null
  */
 @ComponentV2
 export struct UserAgreementDocumentBody {
-  @Param showChangeHighlights: boolean = false
-  @Param previousAcceptedVersion: string = ''
-
   @Local private parsedDoc: ParsedTermsDocument = {
     title: 'XCube 用户协议',
     version: CURRENT_USER_AGREEMENT_VERSION,
@@ -66,33 +86,12 @@ export struct UserAgreementDocumentBody {
     }
   }
 
-  private get isDarkMode(): boolean {
-    return getAppUiState().isDarkMode
-  }
-
-  private get themePrimary(): string {
-    return getAppUiState().themePrimary
-  }
-
   private get themeTextPrimary(): ResourceColor {
     return $r('sys.color.font_primary')
   }
 
   private get themeDivider(): ResourceColor {
     return $r('sys.color.comp_divider')
-  }
-
-  private get calloutBgColor(): ResourceColor {
-    return withColorAlpha(this.themePrimary, this.isDarkMode ? '1E' : '10')
-  }
-
-  private get calloutBorderColor(): ResourceColor {
-    return withColorAlpha(this.themePrimary, this.isDarkMode ? '44' : '28')
-  }
-
-  private get changeBullets(): string[] {
-    const notice = CURRENT_USER_AGREEMENT_CHANGE_NOTICE
-    return isChineseAppLanguage() ? notice.summaryZh : notice.summaryEn
   }
 
   @Builder
@@ -128,15 +127,10 @@ export struct UserAgreementDocumentBody {
           .width('100%')
 
         Text(
-          this.showChangeHighlights && this.previousAcceptedVersion !== ''
-            ? pickLocalizedText(
-              `协议版本：v${this.previousAcceptedVersion} → v${this.parsedDoc.version}　生效日期：${this.parsedDoc.effectiveDate}`,
-              `Version: v${this.previousAcceptedVersion} → v${this.parsedDoc.version} · Effective: ${this.parsedDoc.effectiveDate}`
-            )
-            : pickLocalizedText(
-              `协议版本：v${this.parsedDoc.version}　生效日期：${this.parsedDoc.effectiveDate}`,
-              `Version: v${this.parsedDoc.version} · Effective: ${this.parsedDoc.effectiveDate}`
-            )
+          pickLocalizedText(
+            `协议版本：v${this.parsedDoc.version}　生效日期：${this.parsedDoc.effectiveDate}`,
+            `Version: v${this.parsedDoc.version} · Effective: ${this.parsedDoc.effectiveDate}`
+          )
         )
           .fontSize(13)
           .lineHeight(20)
@@ -147,46 +141,6 @@ export struct UserAgreementDocumentBody {
       .width('100%')
       .alignItems(HorizontalAlign.Center)
       .margin({ bottom: 4 })
-
-      // 协议变更要点高亮卡片（仅在 UPDATE_CONSENT 模式展示）
-      if (this.showChangeHighlights && this.changeBullets.length > 0) {
-        Column({ space: 8 }) {
-          Row({ space: 6 }) {
-            SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-              .fontSize(14)
-              .fontColor([this.themePrimary])
-            Text(pickLocalizedText('本次主要变更', 'Summary of Changes'))
-              .fontSize(13.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.themePrimary)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-
-          ForEach(this.changeBullets, (bullet: string, index: number) => {
-            Row({ space: 8 }) {
-              Circle()
-                .width(5)
-                .height(5)
-                .fill(this.themePrimary)
-                .margin({ top: 7 })
-              Text(bullet)
-                .fontSize(13)
-                .lineHeight(20)
-                .fontColor(this.themeTextPrimary)
-                .layoutWeight(1)
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Top)
-          }, (_bullet: string, index: number) => `change_bullet_${index}`)
-        }
-        .width('100%')
-        .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-        .borderRadius(14)
-        .backgroundColor(this.calloutBgColor)
-        .border({ width: 1, color: this.calloutBorderColor })
-        .margin({ bottom: 4 })
-      }
 
       // 引言正文（无底色，完整渲染 **加粗**）
       if (this.parsedDoc.introParagraphs.length > 0) {
@@ -289,9 +243,175 @@ export struct UserAgreementDocumentBody {
 }
 
 /**
+ * 面向已同意过旧版协议老用户的精简更新提示弹窗：
+ * - 简明提示协议已更新，其中蓝色「《XCube 用户协议》」可点击；
+ * - 点击链接后直接关闭本弹窗并拉起完整的新版用户协议半模态弹窗，由用户在新版半模态中确认进入；
+ * - 点击「同意并进入」则直接接受最新条款进入应用。
+ */
+@ComponentV2
+export struct UserAgreementUpdateDialog {
+  @Event onMounted: () => void = (): void => {}
+  @Event onViewTerms: () => void = (): void => {}
+  @Event onAccept: () => void = (): void => {}
+  @Event onDeclineAndExit: () => void = (): void => {}
+
+  aboutToAppear(): void {
+    this.onMounted()
+  }
+
+  private get isDarkMode(): boolean {
+    return getAppUiState().isDarkMode
+  }
+
+  private get themeTextPrimary(): ResourceColor {
+    return $r('sys.color.font_primary')
+  }
+
+  private get sheetBgColor(): ResourceColor {
+    return $r('sys.color.background_secondary')
+  }
+
+  private get declineButtonMaterialModifier(): WrappedMaterialModifier | undefined {
+    return buildAgreementDeclineButtonMaterial()
+  }
+
+  private get acceptButtonMaterialModifier(): WrappedMaterialModifier | undefined {
+    return buildAgreementAcceptButtonMaterial()
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#66000000')
+        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.KEYBOARD], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        .onClick((): void => {
+          // 必须选择同意或退出，禁止点击遮罩关闭。
+        })
+
+      Column({ space: 14 }) {
+        SymbolGlyph($r('sys.symbol.list_square_bill'))
+          .fontSize(30)
+          .fontColor([AGREEMENT_ACCENT_BLUE])
+
+        Text(pickLocalizedText('用户协议已更新', 'User Agreement Updated'))
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.themeTextPrimary)
+          .textAlign(TextAlign.Center)
+          .width('100%')
+
+        if (isChineseAppLanguage()) {
+          Text() {
+            Span('我们已更新')
+              .fontColor($r('app.color.text_secondary'))
+            Span('《XCube 用户协议》')
+              .fontColor(AGREEMENT_ACCENT_BLUE)
+              .fontWeight(FontWeight.Medium)
+              .onClick((): void => {
+                this.onViewTerms()
+              })
+            Span('，点击“同意并进入”即表示您已阅读并接受最新条款。')
+              .fontColor($r('app.color.text_secondary'))
+          }
+          .fontSize(14.5)
+          .lineHeight(23)
+          .textAlign(TextAlign.Center)
+          .wordBreak(WordBreak.BREAK_WORD)
+          .width('100%')
+        } else {
+          Text() {
+            Span('We have updated the ')
+              .fontColor($r('app.color.text_secondary'))
+            Span('XCube User Agreement')
+              .fontColor(AGREEMENT_ACCENT_BLUE)
+              .fontWeight(FontWeight.Medium)
+              .onClick((): void => {
+                this.onViewTerms()
+              })
+            Span('. Tapping "Agree & Enter" means you have read and accept the latest terms.')
+              .fontColor($r('app.color.text_secondary'))
+          }
+          .fontSize(14.5)
+          .lineHeight(23)
+          .textAlign(TextAlign.Center)
+          .wordBreak(WordBreak.BREAK_WORD)
+          .width('100%')
+        }
+
+        Row({ space: 12 }) {
+          Button({ type: ButtonType.Capsule, stateEffect: true }) {
+            Text(pickLocalizedText('暂不同意并退出', 'Disagree & Exit'))
+              .fontSize(14.5)
+              .minFontSize(11)
+              .maxFontSize(14.5)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.themeTextPrimary)
+              .textAlign(TextAlign.Center)
+          }
+            .layoutWeight(1)
+            .height(44)
+            .padding({ left: 10, right: 10 })
+            .backgroundColor(Color.Transparent)
+            .attributeModifier(this.declineButtonMaterialModifier)
+            .onClick((): void => {
+              this.onDeclineAndExit()
+            })
+
+          Button({ type: ButtonType.Capsule, stateEffect: true }) {
+            Text(pickLocalizedText('同意并进入', 'Agree & Enter'))
+              .fontSize(14.5)
+              .minFontSize(11)
+              .maxFontSize(14.5)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+              .textAlign(TextAlign.Center)
+          }
+            .layoutWeight(1)
+            .height(44)
+            .padding({ left: 10, right: 10 })
+            .backgroundColor(AGREEMENT_ACCENT_BLUE)
+            .attributeModifier(this.acceptButtonMaterialModifier)
+            .onClick((): void => {
+              this.onAccept()
+            })
+        }
+        .width('100%')
+        .margin({ top: 6 })
+      }
+      .width('88%')
+      .constraintSize({ maxWidth: 368 })
+      .padding({ left: 22, right: 22, top: 24, bottom: 20 })
+      .borderRadius(26)
+      .backgroundColor(this.sheetBgColor)
+      .border({
+        width: 0.7,
+        color: this.isDarkMode ? '#2AFFFFFF' : '#14000000'
+      })
+      .shadow({
+        radius: 28,
+        color: this.isDarkMode ? '#66000000' : '#24000000',
+        offsetX: 0,
+        offsetY: 10
+      })
+      .alignItems(HorizontalAlign.Center)
+    }
+    .width('100%')
+    .height('100%')
+    .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.KEYBOARD], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+    .transition(TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.EaseOut }))
+  }
+}
+
+/**
  * 原生 bindSheet + HdsNavigation 用户协议确认弹窗：
  * - 纯白底色（深色模式下自动适配深色背景）；
- * - 底部白色渐变淡出遮罩 + private_browsing_mode 图标 + 同意声明；
+ * - 底部白色渐变淡出遮罩 + list_square_bill 图标 + 同意声明；
  * - 底部「暂不同意并退出」与「同意并继续」（#0A59F7）等宽沉浸光感按钮。
  */
 @ComponentV2
@@ -321,10 +441,6 @@ export struct UserAgreementModal {
 
   private get sheetBgColor(): ResourceColor {
     return $r('sys.color.background_secondary')
-  }
-
-  private get secondaryBtnBg(): ResourceColor {
-    return this.isDarkMode ? '#22FFFFFF' : '#12000000'
   }
 
   private resolveSheetBgHex(): string {
@@ -384,27 +500,11 @@ export struct UserAgreementModal {
   }
 
   private get declineButtonMaterialModifier(): WrappedMaterialModifier | undefined {
-    if (!shouldUseWrappedMaterial()) {
-      return undefined
-    }
-    return new WrappedMaterialModifier(createAppImmersiveMaterial({
-      materialColor: Color.Transparent,
-      applyShadow: true,
-      interactive: true,
-      lightEffect: {}
-    }))
+    return buildAgreementDeclineButtonMaterial()
   }
 
   private get acceptButtonMaterialModifier(): WrappedMaterialModifier | undefined {
-    if (!shouldUseWrappedMaterial()) {
-      return undefined
-    }
-    return new WrappedMaterialModifier(createAppImmersiveMaterial({
-      materialColor: AGREEMENT_ACCENT_BLUE,
-      applyShadow: true,
-      interactive: true,
-      lightEffect: {}
-    }))
+    return buildAgreementAcceptButtonMaterial()
   }
 
   build() {
@@ -421,10 +521,7 @@ export struct UserAgreementModal {
         Scroll() {
           Row() {
             Column() {
-              UserAgreementDocumentBody({
-                showChangeHighlights: this.isUpdateMode,
-                previousAcceptedVersion: this.previousAcceptedVersion
-              })
+              UserAgreementDocumentBody()
             }
             .width('100%')
             .constraintSize({ maxWidth: 720 })
@@ -444,10 +541,10 @@ export struct UserAgreementModal {
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
 
-        // 底部白色渐变淡出层 + 隐私盾图标 + 同意说明 + 等宽沉浸光感按钮
+        // 底部白色渐变淡出层 + 协议图标 + 同意说明 + 等宽沉浸光感按钮
         Column() {
           Column({ space: 10 }) {
-            SymbolGlyph($r('sys.symbol.private_browsing_mode'))
+            SymbolGlyph($r('sys.symbol.list_square_bill'))
               .fontSize(24)
               .fontColor([AGREEMENT_ACCENT_BLUE])
 
@@ -459,24 +556,40 @@ export struct UserAgreementModal {
               .width('100%')
 
             Row({ space: 12 }) {
-              Button(pickLocalizedText('暂不同意并退出', 'Disagree & Exit'), { type: ButtonType.Capsule, stateEffect: true })
+              Button({ type: ButtonType.Capsule, stateEffect: true }) {
+                Text(pickLocalizedText('暂不同意并退出', 'Disagree & Exit'))
+                  .fontSize(14.5)
+                  .minFontSize(11)
+                  .maxFontSize(14.5)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.themeTextPrimary)
+                  .textAlign(TextAlign.Center)
+              }
                 .layoutWeight(1)
                 .height(44)
-                .fontSize(14.5)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.themeTextPrimary)
-                .backgroundColor(shouldUseWrappedMaterial() ? Color.Transparent : this.secondaryBtnBg)
+                .padding({ left: 10, right: 10 })
+                .backgroundColor(Color.Transparent)
                 .attributeModifier(this.declineButtonMaterialModifier)
                 .onClick((): void => {
                   this.onDeclineAndExit()
                 })
 
-              Button(this.acceptButtonLabel, { type: ButtonType.Capsule, stateEffect: true })
+              Button({ type: ButtonType.Capsule, stateEffect: true }) {
+                Text(this.acceptButtonLabel)
+                  .fontSize(14.5)
+                  .minFontSize(11)
+                  .maxFontSize(14.5)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Color.White)
+                  .textAlign(TextAlign.Center)
+              }
                 .layoutWeight(1)
                 .height(44)
-                .fontSize(14.5)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Color.White)
+                .padding({ left: 10, right: 10 })
                 .backgroundColor(AGREEMENT_ACCENT_BLUE)
                 .attributeModifier(this.acceptButtonMaterialModifier)
                 .onClick((): void => {

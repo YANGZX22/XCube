@@ -72,7 +72,7 @@ import {
   requestOpenDittoDesk
 } from '../services/DittoSignals'
 import { DittoCard, DittoCardStatus, DittoRunReason } from '../models/DittoModels'
-import { UserAgreementModal } from '../components/UserAgreementModal'
+import { UserAgreementModal, UserAgreementUpdateDialog } from '../components/UserAgreementModal'
 import {
   CURRENT_USER_AGREEMENT_VERSION,
   resolvePendingUserAgreementMode,
@@ -383,8 +383,10 @@ struct Index {
   private whatsNewAppearedOnScreen: boolean = false
   private whatsNewPersistedThisSession: boolean = false
   @Local showUserAgreementModal: boolean = false
+  @Local showUserAgreementUpdateDialog: boolean = false
   @Local userAgreementModalMode: UserAgreementPresentationMode = UserAgreementPresentationMode.INITIAL_CONSENT
   @Local previousAcceptedAgreementVersion: string = ''
+  private userAgreementUpdateExpandedToSheet: boolean = false
   private pendingUserAgreementMode: UserAgreementPresentationMode | null = null
   private userAgreementTimerId: number = -1
   private userAgreementWatchdogTimerId: number = -1
@@ -1551,7 +1553,7 @@ struct Index {
 
   // 处理返回键/返回手势
   onBackPress(): boolean {
-    if (this.showUserAgreementModal) {
+    if (this.showUserAgreementModal || this.showUserAgreementUpdateDialog) {
       return true
     }
     if (getBuiltinBrowserManager().dismissOnBack()) {
@@ -2795,6 +2797,24 @@ struct Index {
       if (this.showDittoEntryGuide) {
         this.DittoEntrySpotlightOverlay()
       }
+
+      if (this.showUserAgreementUpdateDialog) {
+        UserAgreementUpdateDialog({
+          onMounted: (): void => {
+            this.markUserAgreementPresented()
+          },
+          onViewTerms: (): void => {
+            this.handleOpenFullUserAgreementFromUpdateDialog()
+          },
+          onAccept: (): void => {
+            void this.handleUserAgreementAccepted()
+          },
+          onDeclineAndExit: (): void => {
+            void this.handleUserAgreementDeclined()
+          }
+        })
+          .zIndex(900)
+      }
     }
     .width('100%')
     .height('100%')
@@ -2987,6 +3007,10 @@ struct Index {
 
       // 第二栏：聊天内容区 / 助手 / 知识库 / 设置
       Stack({ alignContent: Alignment.TopStart }) {
+        if (this.currentTabIndex === Index.TAB_CHAT) {
+          AppThemeBackgroundLayer({ chatScope: true })
+        }
+
         Column() {
           if (this.currentTabIndex === Index.TAB_CHAT) {
             Column() {
@@ -3009,7 +3033,7 @@ struct Index {
             ? 0
             : this.getExpandedCollapsedSidebarGuardWidth()
         })
-        .backgroundColor(this.pageBackgroundColor)
+        .backgroundColor(this.currentTabIndex === Index.TAB_CHAT ? Color.Transparent : this.pageBackgroundColor)
 
         if (this.isExpandedSidebarCollapsed) {
           Column() {
@@ -3032,8 +3056,10 @@ struct Index {
       }
       .layoutWeight(1)
       .height('100%')
-      .backgroundColor(this.pageBackgroundColor)
-      .clip(true)
+      .backgroundColor(this.currentTabIndex === Index.TAB_CHAT
+        ? getAppPageBackgroundColor(true)
+        : this.pageBackgroundColor)
+      .clip(false)
 
       // 第三栏：打开工作区或内置浏览器时自动切换为三段式
       if (this.hasExpandedRightPane()) {
@@ -3300,20 +3326,23 @@ struct Index {
   }
 
   private getAssistantSwitchMaxWidth(): number {
-    if (this.windowWidthVp <= 0) {
-      return this.isManuscriptMode() ? 188 : 260 -
-        (this.getTabTitleHorizontalPadding() - Index.TAB_TITLE_CONTENT_HORIZONTAL_PADDING)
-    }
     if (this.isManuscriptMode()) {
+      if (this.windowWidthVp <= 0) {
+        return 188
+      }
       const manuscriptActionWidth = this.isMultiSelectMode ? 44 : 132
       return Math.max(112, this.windowWidthVp - manuscriptActionWidth - 56)
     }
-    return Math.max(140, this.windowWidthVp - 104 -
-      (this.getTabTitleHorizontalPadding() - Index.TAB_TITLE_CONTENT_HORIZONTAL_PADDING))
+    const contentWidth = this.getChatHeaderContentWidth()
+    const actionsWidth = DRAWN_TITLE_ACTION_SIZE * 3 + 8 * 2
+    if (contentWidth <= 0) {
+      return 174
+    }
+    return Math.max(96, contentWidth - actionsWidth - 8)
   }
 
   private getAssistantSwitchNameMaxWidth(): number {
-    return Math.max(72, this.getAssistantSwitchMaxWidth() - 82)
+    return Math.max(48, this.getAssistantSwitchMaxWidth() - (this.isManuscriptMode() ? 82 : 69))
   }
 
   private isTabActive(index: number): boolean {
@@ -4103,7 +4132,7 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.pageBackgroundColor)
+    .backgroundColor(this.isExpandedLayout() ? Color.Transparent : this.pageBackgroundColor)
     .titleBar(this.getCompactChatTitleBarOptions())
     .hideTitleBar(!this.showChatListRoot)
     .hideNavBar(this.isExpandedLayout())
@@ -7683,7 +7712,7 @@ struct Index {
       if (this.pendingUserAgreementMode === null) {
         return
       }
-      if (this.showUserAgreementModal && this.userAgreementAppearedOnScreen) {
+      if ((this.showUserAgreementModal || this.showUserAgreementUpdateDialog) && this.userAgreementAppearedOnScreen) {
         return
       }
       if (getAppUiState().appInBackground) {
@@ -7699,6 +7728,12 @@ struct Index {
       }
       this.userAgreementAppearedOnScreen = false
       this.userAgreementModalMode = mode
+      if (mode === UserAgreementPresentationMode.UPDATE_CONSENT && !this.userAgreementUpdateExpandedToSheet) {
+        this.showUserAgreementModal = false
+        this.showUserAgreementUpdateDialog = true
+        return
+      }
+      this.showUserAgreementUpdateDialog = false
       this.showUserAgreementModal = true
       if (this.userAgreementWatchdogTimerId !== -1) {
         clearTimeout(this.userAgreementWatchdogTimerId)
@@ -7720,6 +7755,14 @@ struct Index {
     }, delayMs)
   }
 
+  private handleOpenFullUserAgreementFromUpdateDialog(): void {
+    this.userAgreementUpdateExpandedToSheet = true
+    this.showUserAgreementUpdateDialog = false
+    this.userAgreementAppearedOnScreen = false
+    this.userAgreementRetryCount = 0
+    this.scheduleUserAgreementPresentation(UserAgreementPresentationMode.UPDATE_CONSENT, 40)
+  }
+
   private async handleUserAgreementAccepted(): Promise<void> {
     if (this.userAgreementWatchdogTimerId !== -1) {
       clearTimeout(this.userAgreementWatchdogTimerId)
@@ -7732,6 +7775,8 @@ struct Index {
     }
     this.pendingUserAgreementMode = null
     this.userAgreementAppearedOnScreen = false
+    this.userAgreementUpdateExpandedToSheet = false
+    this.showUserAgreementUpdateDialog = false
     this.showUserAgreementModal = false
     if (this.pendingWhatsNewAfterAgreement) {
       this.pendingWhatsNewAfterAgreement = false
@@ -7743,10 +7788,12 @@ struct Index {
   }
 
   private async handleUserAgreementDeclined(): Promise<void> {
-    try {
-      await getPreferencesService().clearUserAgreementAccepted()
-    } catch (err) {
-      console.error('Index', `Failed to clear user agreement consent: ${JSON.stringify(err)}`)
+    if (this.userAgreementModalMode !== UserAgreementPresentationMode.UPDATE_CONSENT) {
+      try {
+        await getPreferencesService().clearUserAgreementAccepted()
+      } catch (err) {
+        console.error('Index', `Failed to clear user agreement consent: ${JSON.stringify(err)}`)
+      }
     }
     try {
       const hostContext = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined
@@ -7969,7 +8016,7 @@ struct Index {
       }, (renderKey: string) => renderKey)
     }
     .height(44)
-    .padding({ left: 0, right: 10 })
+    .padding({ left: 0, right: this.isManuscriptMode() ? 10 : 4 })
     .constraintSize({ maxWidth: this.getAssistantSwitchMaxWidth() })
     .backgroundColor(Color.Transparent)
     .borderRadius(0)
@@ -8188,9 +8235,13 @@ struct Index {
         }
       })
 
-      // 同一枚搜索胶囊在上层展开与收起，在此为收起状态留出占位。
-      Blank().width(DRAWN_TITLE_ACTION_SIZE).layoutWeight(0)
+      // 同一枚搜索胶囊在上层展开与收起，在此为收起状态留出占位（不能用 Blank，ArkUI Row 不会在 Blank 旁插入 space）。
+      Row()
+        .width(DRAWN_TITLE_ACTION_SIZE)
+        .height(DRAWN_TITLE_ACTION_SIZE)
+        .accessibilityLevel('no')
     }
+    .width(DRAWN_TITLE_ACTION_SIZE * 3 + 8 * 2)
     .height(DRAWN_TITLE_ACTION_SIZE)
     .alignItems(VerticalAlign.Center)
     .clip(false)
@@ -8432,9 +8483,11 @@ struct Index {
               .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ x: -8 })))
             } else {
               Row({ space: 8 }) {
-                this.AssistantSwitchPill()
-
-                Blank()
+                Row() {
+                  this.AssistantSwitchPill()
+                }
+                .layoutWeight(1)
+                .alignItems(VerticalAlign.Center)
 
                 this.StandardChatHeaderActions()
               }

@@ -2294,8 +2294,8 @@ export struct ThemeAppearanceSettingsView {
               .width('100%')
 
             Text(pickLocalizedText(
-              '开启后每日更新新对话页欢迎语。',
-              'Fetches a fresh quote daily.'
+              '开启后每日更新新对话页欢迎语',
+              'Fetches a fresh quote daily'
             ))
               .font(getSettingsTypography().subtitle)
               .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)
@@ -2332,8 +2332,8 @@ export struct ThemeAppearanceSettingsView {
               .width('100%')
 
             Text(pickLocalizedText(
-              '开启后所有页面将铺设主题壁纸。该选项会带来大量渲染开销，可能导致掉帧卡顿或机身发热。',
-              'Applies the theme wallpaper to all pages outside chat. This adds significant rendering overhead and may cause stutter or device heating.'
+              '开启后所有页面将铺设主题壁纸。该选项会带来大量渲染开销，可能导致掉帧卡顿或机身发热',
+              'Applies the theme wallpaper to all pages outside chat. This adds significant rendering overhead and may cause stutter or device heating'
             ))
               .font(getSettingsTypography().subtitle)
               .lineHeight(SETTINGS_SUBTITLE_LINE_HEIGHT)

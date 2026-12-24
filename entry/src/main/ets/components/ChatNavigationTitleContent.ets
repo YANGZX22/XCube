@@ -86,11 +86,15 @@ export struct ChatNavigationTitleContent {
   @Param expandedSidebarCollapsed: boolean = false
   @Param isSessionPinned: boolean = false
   @Param canCopySessionLink: boolean = false
+  @Param showIncognitoToggle: boolean = false
+  @Param isIncognito: boolean = false
 
   @Event onModelSelect: () => void = () => {}
   @Event onRegenerateTitle: () => void = () => {}
   @Event onTogglePinChat: () => void = () => {}
   @Event onCopySessionLink: () => void = () => {}
+  @Event onToggleIncognito: () => void = () => {}
+  @Event onExitIncognito: () => void = () => {}
   @Event onWillEditTitle: () => void = () => {}
   @Event onTitleChanged: (newTitle: string) => void = (_newTitle: string): void => {}
   @Event onNewChat: () => void = () => {}
@@ -173,7 +177,7 @@ export struct ChatNavigationTitleContent {
   }
 
   private startEditingTitle(): void {
-    if (this.isEditingTitle) {
+    if (this.isEditingTitle || this.isIncognito) {
       return
     }
     this.onWillEditTitle()
@@ -197,12 +201,18 @@ export struct ChatNavigationTitleContent {
   @Builder
   private IdentityIconBuilder() {
     Stack() {
-      Image(resolveConversationIconGlyphResource(this.effectiveTitleIconKey))
-        .width(17)
-        .height(17)
-        .objectFit(ImageFit.Contain)
-        .syncLoad(true)
-        .draggable(false)
+      if (this.isIncognito) {
+        SymbolGlyph($r('sys.symbol.private_browsing_mode'))
+          .fontSize(17)
+          .fontColor([Color.Black])
+      } else {
+        Image(resolveConversationIconGlyphResource(this.effectiveTitleIconKey))
+          .width(17)
+          .height(17)
+          .objectFit(ImageFit.Contain)
+          .syncLoad(true)
+          .draggable(false)
+      }
     }
     .width(22)
     .height(22)
@@ -227,64 +237,85 @@ export struct ChatNavigationTitleContent {
   @Builder
   private MoreMenuBuilder() {
     Menu() {
-      MenuItem({
-        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.plus')),
-        content: $r('app.string.chat_new_conversation')
-      })
-        .contentFont(APP_MENU_ITEM_FONT)
-        .onClick(() => this.onNewChat())
-
-      MenuItem({
-        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.square_and_pencil')),
-        content: $r('app.string.edit_chat_title')
-      })
-        .contentFont(APP_MENU_ITEM_FONT)
-        .onClick(() => {
-          this.startEditingTitle()
-        })
-
-      MenuItem({
-        symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.arrow_clockwise')),
-        content: $r('app.string.regenerate_title')
-      })
-        .contentFont(APP_MENU_ITEM_FONT)
-        .enabled(!this.isTitleGenerating)
-        .onClick(() => {
-          this.onRegenerateTitle()
-        })
-
-      if (this.canCopySessionLink) {
+      if (this.isIncognito) {
         MenuItem({
-          symbolStartIcon: createMenuSymbolIcon(
-            this.isSessionPinned ? $r('sys.symbol.pin_slash') : $r('sys.symbol.pin')
-          ),
-          content: this.isSessionPinned ? $r('app.string.menu_unpin') : $r('app.string.menu_pin')
+          symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.plus')),
+          content: $r('app.string.chat_new_conversation')
+        })
+          .contentFont(APP_MENU_ITEM_FONT)
+          .onClick(() => this.onNewChat())
+
+        MenuItemGroup() {
+          MenuItem({
+            symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.trash'), $r('app.color.status_error')),
+            content: pickLocalizedText('退出无痕对话', 'Leave Incognito')
+          })
+            .contentFont(APP_MENU_ITEM_FONT)
+            .contentFontColor($r('app.color.status_error'))
+            .onClick(() => {
+              this.onExitIncognito()
+            })
+        }
+      } else {
+        MenuItem({
+          symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.plus')),
+          content: $r('app.string.chat_new_conversation')
+        })
+          .contentFont(APP_MENU_ITEM_FONT)
+          .onClick(() => this.onNewChat())
+
+        MenuItem({
+          symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.square_and_pencil')),
+          content: $r('app.string.edit_chat_title')
         })
           .contentFont(APP_MENU_ITEM_FONT)
           .onClick(() => {
-            this.onTogglePinChat()
+            this.startEditingTitle()
           })
 
         MenuItem({
-          symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.link')),
-          content: $r('app.string.menu_copy_link')
+          symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.arrow_clockwise')),
+          content: $r('app.string.regenerate_title')
         })
           .contentFont(APP_MENU_ITEM_FONT)
+          .enabled(!this.isTitleGenerating)
           .onClick(() => {
-            this.onCopySessionLink()
+            this.onRegenerateTitle()
           })
-      }
 
-      MenuItemGroup() {
-        MenuItem({
-          symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.trash'), $r('app.color.status_error')),
-          content: $r('app.string.delete_chat')
-        })
-          .contentFont(APP_MENU_ITEM_FONT)
-          .contentFontColor($r('app.color.status_error'))
-          .onClick(() => {
-            this.onDeleteChat()
+        if (this.canCopySessionLink) {
+          MenuItem({
+            symbolStartIcon: createMenuSymbolIcon(
+              this.isSessionPinned ? $r('sys.symbol.pin_slash') : $r('sys.symbol.pin')
+            ),
+            content: this.isSessionPinned ? $r('app.string.menu_unpin') : $r('app.string.menu_pin')
           })
+            .contentFont(APP_MENU_ITEM_FONT)
+            .onClick(() => {
+              this.onTogglePinChat()
+            })
+
+          MenuItem({
+            symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.link')),
+            content: $r('app.string.menu_copy_link')
+          })
+            .contentFont(APP_MENU_ITEM_FONT)
+            .onClick(() => {
+              this.onCopySessionLink()
+            })
+        }
+
+        MenuItemGroup() {
+          MenuItem({
+            symbolStartIcon: createMenuSymbolIcon($r('sys.symbol.trash'), $r('app.color.status_error')),
+            content: $r('app.string.delete_chat')
+          })
+            .contentFont(APP_MENU_ITEM_FONT)
+            .contentFontColor($r('app.color.status_error'))
+            .onClick(() => {
+              this.onDeleteChat()
+            })
+        }
       }
     }
     .borderRadius(APP_MENU_BORDER_RADIUS)
@@ -312,6 +343,27 @@ export struct ChatNavigationTitleContent {
       `Context window, ${this.contextPercent}% used`))
     .onClick(() => {
       this.onContextProgressClick()
+    })
+  }
+
+  @Builder
+  private IncognitoToggleButtonContent() {
+    Button({ type: this.isManuscriptMode ? ButtonType.Normal : ButtonType.Circle,
+      stateEffect: false }) {
+      SymbolGlyph($r('sys.symbol.private_browsing_mode'))
+        .fontSize(this.getActionButtonIconSize())
+        .fontColor([this.isIncognito ? this.themePrimary : this.moreIconColor])
+    }
+    .width(this.getActionButtonSize())
+    .height(this.getActionButtonSize())
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .borderRadius(this.isManuscriptMode ? 0 : this.getActionButtonSize() / 2)
+    .accessibilityText(this.isIncognito
+      ? pickLocalizedText('关闭无痕对话', 'Disable Incognito')
+      : pickLocalizedText('开启无痕对话', 'Enable Incognito'))
+    .onClick(() => {
+      this.onToggleIncognito()
     })
   }
 
@@ -346,6 +398,21 @@ export struct ChatNavigationTitleContent {
             spacing: 0,
             colorInvert: this.invertNavigationColors,
             content: (): void => this.ContextProgressButtonContent()
+          })
+        }
+      }
+
+      if (this.showIncognitoToggle) {
+        if (this.isManuscriptMode) {
+          this.IncognitoToggleButtonContent()
+        } else {
+          InteractiveMaterialRow({
+            surfaceWidth: this.getActionButtonSize(),
+            surfaceHeight: this.getActionButtonSize(),
+            horizontalPadding: 0,
+            spacing: 0,
+            colorInvert: this.invertNavigationColors,
+            content: (): void => this.IncognitoToggleButtonContent()
           })
         }
       }
